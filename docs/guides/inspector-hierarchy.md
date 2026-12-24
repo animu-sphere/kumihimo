@@ -523,11 +523,10 @@ The Enabled label includes an eight-unit circular status mark, green when the se
 ```cpp
 .width = Dimension::points(8),
 .aspect_ratio = 1.f,
-.background_shape = FillShape::ellipse,
-.background_antialias = true
+.background_shape = FillShape::ellipse
 ```
 
-Its 8-unit width and an [`aspect_ratio`](../architecture/layout.md#implemented-aspect-ratio) of 1 make a circle; another ratio would make an ellipse. The property card also opts into smooth fill-boundary coverage for its radial gradient. Both use the [analytic fill contract](../architecture/rendering.md#implemented-analytic-fills), with fixed 4x4 physical-pixel samples on CPU and Vulkan. Background shape does not change borders, shadows, outlines, descendant clips, rectangular input or pane allocation; the status mark has no action and Enabled retains its existing Checkbox command.
+Its 8-unit width and an [`aspect_ratio`](../architecture/layout.md#implemented-aspect-ratio) of 1 make a circle; another ratio would make an ellipse. The mark and the property card's rounded radial gradient are smooth without asking for it. Both use the [analytic fill contract](../architecture/rendering.md#implemented-analytic-fills), with fixed 4x4 physical-pixel samples on CPU and Vulkan. Background shape does not change borders, shadows, outlines, descendant clips, rectangular input or pane allocation; the status mark has no action and Enabled retains its existing Checkbox command.
 
 The window-free smoke compares actual smooth/hard decoration pixels at scales 1, 1.25, 1.5 and 2, checks that the indicator follows an accepted enabled edit and keeps its geometry, and retains the existing edit/selection/scroll/resize checks. The injected native smoke presents the complete CPU-rendered form. GPU owner checks validate the built-in shapes, not this application's glyphs.
 
@@ -569,8 +568,7 @@ ui::Column(children, {
             .center = {.25f, .2f}, .radius = {.85f, .95f},
             .stops = {{0, {.96f, .99f, 1, 1}},
                       {.42f, {.84f, .92f, 1, 1}},
-                      {1, {.98f, .9f, .98f, 1}}}},
-        .background_antialias = true
+                      {1, {.98f, .9f, .98f, 1}}}}
     }
 });
 ```

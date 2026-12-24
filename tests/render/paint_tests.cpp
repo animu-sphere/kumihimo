@@ -80,8 +80,10 @@ void order_geometry_opacity_and_ownership() {
     f.compute();
     auto list = f.paint();
     check(list.commands.size() == 6, "Expected parent background/border, text background/border/glyphs, sibling");
-    check(std::get<kumihimo::DrawRect>(list.commands[0]) ==
-              kumihimo::DrawRect{f.layout.boxes[0].border_box, {1, 0, 0, 0.25f}, 6},
+    check(std::get<kumihimo::DrawRect>(list.commands[0]) == kumihimo::DrawRect{.rect = f.layout.boxes[0].border_box,
+                                                                               .color = {1, 0, 0, 0.25f},
+                                                                               .corner_radius = 6,
+                                                                               .antialias = true},
           "Root paint differs");
     check(std::get<kumihimo::DrawBorder>(list.commands[1]) ==
               kumihimo::DrawBorder{f.layout.boxes[0].border_box, root.border, {0, 1, 0, 0.5f}, 6},
@@ -136,6 +138,37 @@ void fill_shapes() {
     check(fill.shape == kumihimo::FillShape::ellipse && fill.antialias &&
               std::get<kumihimo::DrawRect>(f.paint().commands[0]).shape == kumihimo::FillShape::rectangle,
           "Resolved paint must own its shape after style replacement");
+}
+
+// Fills are smooth without a declaration exactly where an edge is curved or turned.
+void smooth_fill_defaults() {
+    Fixture f(box({box()}));
+    auto& style = f.styles[0];
+    style.width = Dimension::points(40);
+    style.height = Dimension::points(20);
+    style.background = {1, 0, 0, 1};
+    const auto smooth = [&] {
+        f.compute();
+        const auto paint = f.paint();
+        for (const auto& command : paint.commands)
+            if (const auto* fill = std::get_if<kumihimo::DrawRect>(&command)) return fill->antialias;
+        return false;
+    };
+    check(!smooth(), "An upright square fill must stay hard, so its straight edges stay crisp");
+    style.corner_radius = 4;
+    check(smooth(), "A rounded fill must be smooth by default");
+    style.background_antialias = false;
+    check(!smooth(), "An explicit false must keep a rounded fill hard");
+    style.background_antialias = true;
+    style.corner_radius = 0;
+    style.background_shape = kumihimo::FillShape::ellipse;
+    check(smooth(), "An elliptical fill must be smooth by default");
+    style.background_shape = kumihimo::FillShape::rectangle;
+    style.background_custom_shape = kumihimo::CustomShape{"example.blob", {}, 0};
+    check(smooth(), "A custom shape must be smooth by default");
+    style.background_custom_shape.reset();
+    style.transform.rotation = 10;
+    check(smooth(), "A turned square fill must be smooth by default");
 }
 
 void procedural_fills() {
@@ -757,6 +790,7 @@ void clip_shapes() {
     UiDrawList expected{{DrawRect{boxes[0].border_box, white, 8}, PushClip{*boxes[1].clip},
                          PushLayer{1, std::nullopt, clip}, DrawRect{boxes[1].border_box, white},
                          DrawRect{boxes[2].border_box, white}, PopLayer{}, PopClip{}}};
+    std::get<DrawRect>(expected.commands[0]).antialias = true; // The rounded box alone; its children are square.
     check(f.paint() == expected,
           "A box clipping to its background composes its descendants once through its inner rounded shape");
 
@@ -786,11 +820,12 @@ void clip_shapes() {
 
     UiDrawList rectangular{{DrawRect{boxes[0].border_box, white, 8}, PushClip{*boxes[1].clip},
                             DrawRect{boxes[1].border_box, white}, DrawRect{boxes[2].border_box, white}, PopClip{}}};
+    std::get<DrawRect>(rectangular.commands[0]).antialias = true;
     f.styles[0].clip_shape = ClipShape::box;
     check(f.paint() == rectangular, "The default clip shape stays the rectangular padding box");
     f.styles[0].clip_shape = ClipShape::background;
     f.styles[1].background = f.styles[2].background = Color{};
-    check(f.paint() == UiDrawList{{DrawRect{boxes[0].border_box, white, 8}}},
+    check(f.paint() == UiDrawList{{rectangular.commands[0]}},
           "Descendants that paint nothing open no layer");
     f.styles[0].overflow = Overflow::visible;
     f.styles[1].background = f.styles[2].background = white;
@@ -1059,6 +1094,7 @@ int main() {
         box_shadows();
         outlines();
         fill_shapes();
+        smooth_fill_defaults();
         procedural_fills();
         procedural_motion();
         shader_parameter_animation();

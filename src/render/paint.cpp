@@ -327,8 +327,12 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         }
         const auto background = faded(style.background, opacity);
         // Background/gradient are the declared fallback of a procedural fill, faded the same way.
-        DrawRect fill{
-            box.border_box, background, style.corner_radius, {}, style.background_shape, style.background_antialias};
+        // An upright square box has no edge to smooth: its straight edges keep the pixel-center rule and stay crisp.
+        const bool curved = style.corner_radius > 0 || style.background_shape != FillShape::rectangle ||
+                            style.background_custom_shape || !box.transform.upright();
+        DrawRect fill{box.border_box,         background,
+                      style.corner_radius,    {},
+                      style.background_shape, style.background_antialias && curved};
         bool fill_visible = background.a > 0;
         if (style.background_gradient) {
             auto gradient = *style.background_gradient;

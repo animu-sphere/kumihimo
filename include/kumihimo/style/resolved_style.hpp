@@ -210,7 +210,9 @@ struct ResolvedStyle {
     std::vector<BoxShadow> extra_shadows;
     std::optional<Outline> outline;
     FillShape background_shape = FillShape::rectangle;
-    bool background_antialias = false;
+    // Smooth coverage where the background's edge is curved or its box is turned; paint keeps a square corner of an
+    // upright box hard, so straight edges stay crisp. false tests pixel centers everywhere.
+    bool background_antialias = true;
     // Requests a procedural fill inside the background shape; background/background_gradient
     // remain the fallback a backend draws when it lacks the shader. Not inherited.
     std::optional<ProceduralFill> background_procedural;

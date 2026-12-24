@@ -101,6 +101,12 @@ float4 gradientStops(uint first, uint count, float t) {
     float a = kumihimoFillData[2 * (low - 1) + 1].x, b = kumihimoFillData[2 * low + 1].x;
     return lerp(kumihimoFillData[2 * (low - 1)], kumihimoFillData[2 * low], (t - a) / (b - a));
 }
+// Whether the smooth fill's sample at this pixel offset lies inside the half-open box and its shape.
+bool fillSample(VertexOutput input, float2 offset, bool ellipse) {
+    float2 local = pixelLocal(input, offset);
+    return all(local >= 0) && all(local < input.rect.zw) &&
+           fillContains(local, input.rect.zw, input.params.x, ellipse);
+}
 // Background fill coverage shared by built-in and procedural fills: hard or 4x4 sampled
 // rectangle/ellipse membership. Discards uncovered pixels and leaves input.local at the pixel center.
 float fillCoverage(inout VertexOutput input) {
@@ -108,15 +114,16 @@ float fillCoverage(inout VertexOutput input) {
     bool ellipse = (uint(input.transform1.w) & 1u) != 0;
     if (ellipse) input.local = pixelLocal(input, float2(0,0));
     if ((uint(input.transform1.w) & 2u) != 0) {
-        coverage = 0;
-        for (int y = 0; y < 4; ++y)
-            for (int x = 0; x < 4; ++x) {
-                float2 local = pixelLocal(input, (float2(x,y) + .5) / 4 - .5);
-                if (all(local >= 0) && all(local < input.rect.zw))
-                    coverage += fillContains(local, input.rect.zw, input.params.x, ellipse) ? 1 : 0;
-            }
-        coverage /= 16;
-        if (coverage == 0) discard;
+        // Both shapes are convex, so the four outer samples decide a whole pixel.
+        if (!(fillSample(input, float2(-.375, -.375), ellipse) && fillSample(input, float2(.375, -.375), ellipse) &&
+              fillSample(input, float2(-.375, .375), ellipse) && fillSample(input, float2(.375, .375), ellipse))) {
+            coverage = 0;
+            for (int y = 0; y < 4; ++y)
+                for (int x = 0; x < 4; ++x)
+                    coverage += fillSample(input, (float2(x,y) + .5) / 4 - .5, ellipse) ? 1 : 0;
+            coverage /= 16;
+            if (coverage == 0) discard;
+        }
         input.local = pixelLocal(input, float2(0,0));
     } else if (!fillContains(input.local, input.rect.zw, input.params.x, ellipse)) discard;
     return coverage;

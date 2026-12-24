@@ -325,19 +325,19 @@ void outline_field_tokens() {
 
 void fill_shape_tokens() {
     const auto ui = tree();
-    Theme theme{{{"shape", ThemeValue{FillShape::ellipse}}, {"smooth", ThemeValue{true}}}};
+    Theme theme{{{"shape", ThemeValue{FillShape::ellipse}}, {"smooth", ThemeValue{false}}}};
     StyleSheet sheet{{{StyleSelector::of_id("button"),
                        {},
                        {binding("background_shape", "shape"), binding("background_antialias", "smooth")}}}};
     auto result = resolve_styles({ui.get(), &sheet, {}, {}, &theme});
     check(result && result.value->at(1).background_shape == FillShape::ellipse &&
-              result.value->at(1).background_antialias && !result.value->at(2).background_antialias,
+              !result.value->at(1).background_antialias && result.value->at(2).background_antialias,
           "Shape and boolean tokens must resolve through ordinary noninherited declarations");
     theme.variables[0].value = ThemeValue{FillShape::rectangle};
-    theme.variables[1].value = ThemeValue{false};
+    theme.variables[1].value = ThemeValue{true};
     result = resolve_styles({ui.get(), &sheet, {}, {}, &theme});
     check(result && result.value->at(1).background_shape == FillShape::rectangle &&
-              !result.value->at(1).background_antialias,
+              result.value->at(1).background_antialias,
           "Default-valued tokens must replace the previous fill");
     theme.variables[1].value = ThemeValue{1.f};
     result = resolve_styles({ui.get(), &sheet, {}, {}, &theme});

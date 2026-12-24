@@ -1294,7 +1294,7 @@ JsonValue style_json(const ResolvedStyle& s) {
                                              {"dash_offset", real_json(outline.dash_offset)}}};
     }
     if (s.background_shape != FillShape::rectangle) result["background_shape"] = JsonValue{std::string("ellipse")};
-    if (s.background_antialias) result["background_antialias"] = JsonValue{true};
+    if (!s.background_antialias) result["background_antialias"] = JsonValue{false};
     const auto parameters_json = [](const auto& request) {
         if (request.named_parameters) {
             Object parameters;

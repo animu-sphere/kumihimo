@@ -1681,7 +1681,6 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
                                     .aspect_ratio = 1.f,
                                     .background = item.enabled ? Color{.15f, .6f, .4f, 1} : Color{.55f, .6f, .68f, 1},
                                     .background_shape = FillShape::ellipse,
-                                    .background_antialias = true,
                                     .transition =
                                         Transition{{.background = true, .transform = true}, .18f, Easing::ease_in_out},
                                     .transform = item.enabled ? BoxTransform{} : BoxTransform{{1, 1}, {.75f, .75f}}}}),
@@ -1909,24 +1908,23 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
     auto inspector =
         show_items
             ? ui::Column({std::move(section_tabs)}, inspector_props)
-            : ui::ScrollView(
-                  {ui::Column(std::move(card), {.id = "item-card",
-                                                .style = {.border = Edges{1, 1, 1, 1},
-                                                          .padding = Edges{12, 12, 12, 12},
-                                                          .gap = 12.f,
-                                                          .border_color = Color{.72f, .8f, .92f, 1},
-                                                          .corner_radius = 12.f,
-                                                          .background_gradient =
-                                                              RadialGradient{.center = {.25f, .2f},
-                                                                             .radius = {.85f, .95f},
-                                                                             .stops = {{0, {.96f, .99f, 1, 1}},
-                                                                                       {.42f, {.84f, .92f, 1, 1}},
-                                                                                       {1, {.98f, .9f, .98f, 1}}}},
-                                                          .box_shadow = BoxShadow{{0, 4}, 8, {.18f, .22f, .38f, .18f}},
-                                                          .background_antialias = true}}),
-                   ui::HorizontalSeparator({.id = "help-separator"}),
-                   ui::Accordion(std::move(help), {.node = {.id = "help"}})},
-                  inspector_props);
+            : ui::ScrollView({ui::Column(std::move(card),
+                                         {.id = "item-card",
+                                          .style = {.border = Edges{1, 1, 1, 1},
+                                                    .padding = Edges{12, 12, 12, 12},
+                                                    .gap = 12.f,
+                                                    .border_color = Color{.72f, .8f, .92f, 1},
+                                                    .corner_radius = 12.f,
+                                                    .background_gradient =
+                                                        RadialGradient{.center = {.25f, .2f},
+                                                                       .radius = {.85f, .95f},
+                                                                       .stops = {{0, {.96f, .99f, 1, 1}},
+                                                                                 {.42f, {.84f, .92f, 1, 1}},
+                                                                                 {1, {.98f, .9f, .98f, 1}}}},
+                                                    .box_shadow = BoxShadow{{0, 4}, 8, {.18f, .22f, .38f, .18f}}}}),
+                              ui::HorizontalSeparator({.id = "help-separator"}),
+                              ui::Accordion(std::move(help), {.node = {.id = "help"}})},
+                             inspector_props);
     panels.push_back({"inspector", "Inspector", "dock.show.inspector", {std::move(inspector)}});
     // The Performance panel joins the layout on request and composes only while its tab is shown.
     std::vector<ui::Element> observation;

@@ -6,9 +6,8 @@ Shift from widget coverage to making an ordinary desktop application comfortable
 
 ### Smooth edges
 
-Draw rounded fills and borders without stair steps in every widget, through the shared primitives, under the [smooth edges design](../proposals/look.md#smooth-edges). The reference application is the [UI Kit](../guides/ui-kit.md), whose [edge board](../guides/ui-kit.md#edge-board) shows each edge at whole and fractional scales.
+Draw rounded borders and shadows without stair steps in every widget, through the shared primitives, under the [smooth edges design](../proposals/look.md#smooth-edges). The reference application is the [UI Kit](../guides/ui-kit.md), whose [edge board](../guides/ui-kit.md#edge-board) shows each edge at whole and fractional scales.
 
-- Make rounded and elliptical fills smooth by default, sampling only the pixels an edge crosses.
 - Make borders smooth, with no fringe where they meet the fill, and decide how straight edges at fractional positions are drawn.
 
 Done when:
