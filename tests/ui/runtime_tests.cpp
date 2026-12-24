@@ -4244,6 +4244,7 @@ void profiling() {
 
     check(take(app->invoke("app.add")).replaced, "The command replaces the presentation");
     frame = last();
+    check(frame.stage(CpuStage::style).calls == 1, "Without hover, press or focus a replacement resolves styles once");
     check(frame.outcome == FrameOutcome::accepted && available(frame, CpuStage::commands) &&
               frame.counter(WorkCounter::commands) == 1u && frame.generation == app->inspection().generation,
           "A command's frame times its handler and counts it");

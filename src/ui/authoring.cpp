@@ -40,6 +40,9 @@ Again again(const NodeProps& props, Compose compose) {
                 return compose(std::move(changed));
             }};
 }
+// A choice of two styles that few elements have, kept out of line so that every other element stays small to make and
+// copy. Copies share it.
+using StylePair = std::shared_ptr<const std::array<StyleDeclarations, 2>>;
 struct ElementData {
     NodeKind kind = NodeKind::box;
     Props props;
@@ -47,16 +50,16 @@ struct ElementData {
     // A toggle owner's controlled checked value, projected as its `selected` property. Its
     // generated parts choose styles from the same snapshot: [unchecked, checked].
     std::optional<Value<bool>> checked;
-    std::optional<std::array<StyleDeclarations, 2>> checked_styles;
+    StylePair checked_styles;
     // The widget defaults of a part whose look follows its owner's checked state, unchecked then checked.
-    std::optional<std::array<StyleDeclarations, 2>> checked_defaults;
+    StylePair checked_defaults;
     std::optional<Value<bool>> disabled;
     // Controlled editing observation, presented as the value Text, the selection Text, the input
     // owner's semantic edit_value, or, for a presence part, only the choice of presence_styles.
     std::optional<Value<TextEditState>> editing;
     enum class EditPart : std::uint8_t { value, selection, owner, presence } edit_part = EditPart::value;
     // A presence part's styles while the presented text is [empty, not empty].
-    std::optional<std::array<StyleDeclarations, 2>> presence_styles;
+    StylePair presence_styles;
     // The line mode the generated value/selection parts require of the observation.
     TextLines edit_lines = TextLines::single;
     std::optional<std::string> action;
@@ -1538,7 +1541,8 @@ Element Switch(Value<std::string> label, Value<bool> on, std::string action, Swi
     thumb->part = "thumb";
     auto part = std::make_shared<detail::ElementData>();
     part->props = {.id = prefix + "-track", .source = data->props.source};
-    part->checked_defaults = std::array<StyleDeclarations, 2>{std::move(track), std::move(checked_track)};
+    part->checked_defaults = std::make_shared<const std::array<StyleDeclarations, 2>>(
+        std::array<StyleDeclarations, 2>{std::move(track), std::move(checked_track)});
     part->look = switch_track_look();
     part->part = "track";
     part->children.push_back(Element(std::move(thumb)));
@@ -1824,8 +1828,9 @@ Element detail::Lowerer::presence_part(std::shared_ptr<ElementData> part, const 
     hidden.display = Display::none;
     part->editing = query;
     part->edit_part = ElementData::EditPart::presence;
-    part->presence_styles = when_empty ? std::array{part->props.style, std::move(hidden)}
-                                       : std::array{std::move(hidden), part->props.style};
+    part->presence_styles = std::make_shared<const std::array<StyleDeclarations, 2>>(
+        when_empty ? std::array{part->props.style, std::move(hidden)}
+                   : std::array{std::move(hidden), part->props.style});
     return Element(std::move(part));
 }
 
