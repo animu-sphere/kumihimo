@@ -249,8 +249,8 @@ void serve_agent(ui::Runtime& app, std::string_view name, const std::function<vo
             if (!posted) return;
             posted = false;
         }
-        (void)queue.drain(session);
-        settle();
+        // Settling can change the UI once more, which a client may be waiting for.
+        while (queue.drain(session)) settle();
     }
 }
 #endif
@@ -751,10 +751,10 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                     server = take(agent_rpc::LocalServer::listen(queue, options.agent_name));
                     out << "Listening at " << server->address() << std::endl;
                 }
-                const bool reloaded = watch && watch();
-                if (!queue.drain(session)) return reloaded;
-                settle();
-                return true;
+                bool changed = watch && watch();
+                // The last drain runs no request but shows a waiting client what changed, a person's input included.
+                for (; queue.drain(session); changed = true) settle();
+                return changed;
             };
 #endif
         return window.run();

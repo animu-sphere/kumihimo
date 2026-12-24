@@ -4,7 +4,7 @@
 
 ## Problem
 
-An agent, a test runner or an IDE can already read what a Kumihimo UI means and compare two of its states, but only from files that a tool writes after a scripted scenario. In process it can now find a control in a running UI and operate it. It can also ask what changed since it last looked, under permissions its host decides, and do all of this from another process. It cannot yet wait for a change or verify what it did. The goal is one interface for that loop: discover, understand, operate, observe, verify and replay.
+An agent, a test runner or an IDE can already read what a Kumihimo UI means and compare two of its states, but only from files that a tool writes after a scripted scenario. In process it can now find a control in a running UI and operate it. It can also ask what changed since it last looked, under permissions its host decides, and do all of this from another process. It cannot yet verify what it did. The goal is one interface for that loop: discover, understand, operate, observe, verify and replay.
 
 The interface is a C++ API first. JSON-RPC and MCP carry it to other processes and add no operation of their own, because a protocol defines messages, not what an operation means, who may run it or when it has finished.
 
@@ -14,7 +14,7 @@ The interface is a C++ API first. JSON-RPC and MCP carry it to other processes a
 | --- | --- | --- |
 | Read the UI | [Semantic snapshots](../architecture/semantics.md#implemented-semantic-snapshot-contract) and [inspection](../architecture/inspection.md#implemented-prototype-capture-and-target-resolution) | Reading layout and properties through a session |
 | Find and operate a control | [Queries, actions and outcomes](../architecture/agent-api.md#implemented-queries-and-actions) | None |
-| See what changed and what is possible | [Revisions, changes and the schema](../architecture/agent-api.md#implemented-revisions-and-schema) | Being told of changes; application components in the schema, from the [shared widget schema](../roadmap/backlog.md#p1--custom-widgets-and-extensibility) |
+| See what changed and what is possible | [Revisions, changes and the schema](../architecture/agent-api.md#implemented-revisions-and-schema) | Application components in the schema, from the [shared widget schema](../roadmap/backlog.md#p1--custom-widgets-and-extensibility) |
 | Verify | [Invariants](../architecture/inspection.md#implemented-in-process-ui-invariant-boundary), [snapshot bundles](../architecture/inspection.md#implemented-snapshot-bundle-tooling) and [Replay](../architecture/replay.md), all without a window | Reaching them from another process |
 
 ## Layers
@@ -44,7 +44,7 @@ The [implemented](../architecture/agent-api.md#implemented-queries-and-actions) 
 
 ## Sessions and dispatch
 
-[Exposure and the request queue](../architecture/agent-api.md#implemented-exposure) are implemented. A client does not resend an action whose response was lost without reading first, since neither a timeout nor a lost connection undoes anything. Closing a session drops its queued requests and subscriptions.
+[Exposure and the request queue](../architecture/agent-api.md#implemented-exposure) are implemented. A client does not resend an action whose response was lost without reading first, since neither a timeout nor a lost connection undoes anything. Closing a session drops its queued requests and waits.
 
 ## Exposure and permission
 
@@ -52,7 +52,7 @@ Beyond the [implemented exposure](../architecture/agent-api.md#implemented-expos
 
 - Requests that need a person's confirmation. Until then a host gives such a command `read` access.
 - Profiles for a transport to start from: **read only**, **interactive** (the actions the host permits) or **authoring** (source edits and reload within permitted roots). Operations with outside effects, such as deleting a file, are permitted one by one, not by a profile.
-- Captures and notifications leave sensitive values out as reads and changes do.
+- Captures leave sensitive values out as reads and changes do.
 - Text shown in the UI is data. Nothing it says changes a session's permissions, and an adapter marks it as content rather than instructions where its protocol allows.
 - Source edits stay within permitted roots after resolving `..` and links.
 - An audit record holds the session, operation, target and outcome, without sensitive values.
@@ -65,7 +65,6 @@ The [protocol reference](../reference/agent-rpc.md) owns the implemented methods
 
 | Method | Purpose |
 | --- | --- |
-| `ui.subscribe`, `ui.unsubscribe`, `ui.wait` | Change notifications; waiting for a condition |
 | `ui.capture`, `ui.verify`, `ui.replay` | Snapshot bundles, invariants and replay |
 | `ui.source`, `ui.reload` | Source locations and [live reload](live-reload.md#development-connection) |
 
@@ -75,9 +74,9 @@ No method calls an arbitrary function or runs code.
 
 [stdio and local connections](../architecture/agent-api.md#implemented-json-rpc-adapter) are implemented. TCP, HTTP and WebSocket stay out until a consumer needs them and authentication, encryption and auditing are designed.
 
-## Subscriptions and waiting
+## Pushed changes
 
-A subscription sends semantic changes from one revision to the next, filtered by scope and change kind. It merges changes a slow reader has not taken and falls back to `resync_required` rather than growing. A wait checks its condition at once, then after each revision, until it holds, times out or is cancelled, so a change between the read and the wait is not missed.
+A client [waits](../architecture/agent-api.md#implemented-json-rpc-adapter) for the next change and asks again from the revision it got, which merges what a slow client missed and stores nothing for it. Notifications the host sends by itself stay out until a consumer needs them, such as one that cannot keep a request open. They would need a bound on what is unsent and the same fallback to `resync_required`.
 
 ## MCP adapter
 

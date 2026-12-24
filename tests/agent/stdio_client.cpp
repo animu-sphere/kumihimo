@@ -246,6 +246,21 @@ void connect_by_name(const std::string& path) {
         check(set.find("\"status\":\"succeeded\"") != std::string::npos, "The first program cannot act: " + set);
     }
     {
+        // One program waits for a change and makes it on the same connection.
+        test::LocalClient client(address);
+        const auto read = client.ask(R"({"jsonrpc":"2.0","id":1,"method":"ui.query","params":{"id":"username"}})");
+        check(client.send(R"({"jsonrpc":"2.0","id":2,"method":"ui.wait","params":{"revision":"2"}})"
+                          "\n"
+                          R"({"jsonrpc":"2.0","id":3,"method":"ui.act","params":{"command":"settings.apply"}})"
+                          "\n"),
+              "The host closed the connection");
+        const auto one = client.line(), other = client.line();
+        check(read.find("\"revision\":\"2\"") != std::string::npos &&
+                  (one + other).find("save-result") != std::string::npos &&
+                  (one + other).find("\"met\":true") != std::string::npos,
+              "The wait did not end with the change: " + one + other);
+    }
+    {
         test::LocalClient client(address);
         const auto diff = client.ask(R"({"jsonrpc":"2.0","id":1,"method":"ui.diff","params":{"revision":"1"}})");
         check(diff.find("Grace") != std::string::npos, "The second program does not see the change: " + diff);

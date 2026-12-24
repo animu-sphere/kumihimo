@@ -5,7 +5,7 @@
 
 namespace kumihimo::agent_rpc::detail {
 
-// One connection's bytes, used by the one thread that serves it.
+// One connection's bytes. One thread reads while another writes.
 class Channel {
 public:
     virtual ~Channel() = default;

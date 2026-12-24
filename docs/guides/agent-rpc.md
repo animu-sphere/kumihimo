@@ -71,7 +71,28 @@ with open(r"\\.\pipe\kumihimo.settings", "r+b", buffering=0) as pipe:
     print(json.loads(answer)["result"])
 ```
 
-One program is connected at a time. After losing a connection, connect again and send `ui.diff` with the last revision you had; the session kept it. Without `--native` the host has no window and runs until its standard input closes, which suits a test.
+Wait for something instead of asking again and again. This follows the UI, whoever changes it:
+
+```python
+def ask(pipe, method, **params):
+    pipe.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode() + b"\n")
+    answer = b""
+    while not answer.endswith(b"\n"):
+        answer += pipe.read(65536)
+    return json.loads(answer)["result"]
+
+with open(r"\\.\pipe\kumihimo.settings", "r+b", buffering=0) as pipe:
+    revision = ask(pipe, "ui.query")["revision"]
+    while True:
+        news = ask(pipe, "ui.wait", revision=revision, timeout_ms=60000)
+        if news["met"]:
+            print([change["kind"] for change in news["diff"]["changes"]])
+            revision = news["to"]
+```
+
+To wait for one state, give the filters it must match: `ask(pipe, "ui.wait", query={"id": "save-result", "name": "Not saved"}, matches="none")`. Other requests can be sent while a wait is open; its answer comes when it ends, so tell answers apart by `id`.
+
+One program is connected at a time. On Windows, opening the pipe fails while another program has it and for a moment after that one leaves, so try again after a short pause. After losing a connection, connect again and send `ui.diff` with the last revision you had; the session kept it. Without `--native` the host has no window and runs until its standard input closes, which suits a test.
 
 ## Serve your own application
 
@@ -89,7 +110,7 @@ std::jthread reader([&] {
     agent_rpc::serve_stdio(queue);
     quit_ui_thread(); // The parent closed the connection.
 });
-// On the UI thread, at an update point:
+// On the UI thread, at an update point and after a person's input, which a client may wait for:
 queue.drain(session);
 ```
 

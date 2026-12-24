@@ -76,6 +76,71 @@ void deadlines_and_reentry() {
     check(threw && queue.drain(host.session) == 1 && ran == 3, "A throwing request must not stop the queue for good");
 }
 
+void watches() {
+    Host host;
+    const auto shown = host.app.state("shown", std::string("a"));
+    take(host.app.mount([&] { return authoring::Column({authoring::Text(shown.read()).id("shown")}); }));
+    const auto show = [&](std::string text) { take(host.app.update([&](auto& change) { change.set(shown, text); })); };
+    RequestQueue queue(2);
+    int checks = 0;
+    std::vector<Dropped> dropped;
+    const auto watch = [&](std::function<bool(Session&)> check,
+                           std::optional<std::chrono::steady_clock::time_point> deadline = {}) {
+        return queue.watch({std::move(check), [&](Dropped why) { dropped.push_back(why); }, deadline});
+    };
+    // Checked at once, then only when the UI means something else.
+    const auto until_b = take(watch([&](Session&) { return ++checks, shown.read() == "b"; }));
+    check(queue.watching() == 1 && queue.waiting() == 0 && queue.drain(host.session) == 0 && checks == 1,
+          "A watch must be checked at the first drain and is not a request");
+    (void)queue.drain(host.session);
+    check(checks == 1, "A watch must not be checked again without a change");
+    show("c");
+    (void)queue.drain(host.session);
+    show("b");
+    (void)queue.drain(host.session);
+    check(checks == 3 && queue.watching() == 0 && !queue.cancel(until_b) && dropped.empty(),
+          "A watch must end once, when it is met");
+    // A request drained with it shows its change at once.
+    (void)take(watch([&](Session&) { return ++checks, shown.read() == "d"; }));
+    (void)take(queue.post({.run = [&](Session&) { show("d"); }}));
+    check(queue.drain(host.session) == 1 && queue.watching() == 0, "A watch must see what the same drain changed");
+
+    const auto now = std::chrono::steady_clock::now();
+    (void)take(watch([&](Session&) { return ++checks, false; }, now - std::chrono::seconds(1)));
+    const auto waiting = take(watch([](Session&) { return false; }));
+    check(has(watch([](Session&) { return true; }).diagnostics, "queue_full", ""), "Watches must be bounded");
+    checks = 0;
+    (void)queue.drain(host.session);
+    check(checks == 0 && dropped == std::vector{Dropped::expired} && queue.cancel(waiting) &&
+              dropped == std::vector{Dropped::expired, Dropped::cancelled},
+          "A watch must be dropped at its deadline and when cancelled");
+    // Cancelled while it is being checked, and a check that throws or that posts.
+    RequestQueue::Id self = 0;
+    self = take(watch([&](Session&) {
+        check(queue.cancel(self) && dropped.size() == 2, "A watch being checked ends after its check");
+        return false;
+    }));
+    (void)queue.drain(host.session);
+    check(dropped.size() == 3 && queue.watching() == 0, "A watch cancelled by its check must end");
+    (void)take(watch([](Session&) -> bool { throw std::runtime_error("check"); }));
+    (void)take(watch([&](Session&) { return ++checks, true; }));
+    bool threw = false;
+    try {
+        (void)queue.drain(host.session);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    check(threw && queue.watching() == 1 && dropped.size() == 3, "A throwing check must end its watch alone");
+    (void)queue.drain(host.session);
+    check(checks == 1 && queue.watching() == 0, "The watches after a throwing check must go on");
+    (void)take(watch([&](Session&) { return queue.close(), false; }));
+    (void)take(watch([](Session&) { return false; }));
+    (void)queue.drain(host.session);
+    check(dropped.size() == 5 && dropped.back() == Dropped::closed && queue.watching() == 0 &&
+              has(watch([](Session&) { return true; }).diagnostics, "queue_closed", ""),
+          "Closing must drop every watch");
+}
+
 // Requests from several threads all end exactly once, and all that run do so on the draining thread.
 void threads() {
     Host host;
@@ -113,6 +178,7 @@ int main() {
     try {
         order_and_limits();
         deadlines_and_reentry();
+        watches();
         threads();
         std::cout << "Agent request queue tests passed.\n";
     } catch (const std::exception& failure) {

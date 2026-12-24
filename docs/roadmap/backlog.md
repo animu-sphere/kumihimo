@@ -244,7 +244,7 @@ Specialized, GPU-native and developer-tool widgets on the shared UI model. Write
 
 ## P2 — Agent experience
 
-Operation and verification by meaning, on the same state-transition contract as human input. The external access rows below build on the [agent API](../architecture/agent-api.md) and its JSON-RPC adapter under the [agent API proposal](../proposals/agent-api.md), in this order, after the [subscriptions and waits](current.md#agent-subscriptions-and-waits) that current selects: MCP, verification, then verified edits. [Source maps](#kumihimo-language-candidates) and the [shared widget schema](#p1--custom-widgets-and-extensibility) stay in their own areas.
+Operation and verification by meaning, on the same state-transition contract as human input. The external access rows below build on the [agent API](../architecture/agent-api.md) and its JSON-RPC adapter under the [agent API proposal](../proposals/agent-api.md), in this order: MCP, verification, then verified edits. [Source maps](#kumihimo-language-candidates) and the [shared widget schema](#p1--custom-widgets-and-extensibility) stay in their own areas.
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
