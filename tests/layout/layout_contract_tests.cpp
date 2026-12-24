@@ -201,6 +201,37 @@ void snapshot_memos() {
     check(value(reentrant()) == 7, "An unheld snapshot's build may enter the registry");
     check(held.hold(tree.get(), styles, &layout) && value(reentrant()) == 7 && value(memo()) == 7,
           "A held snapshot's build may enter the registry, and its value is shared");
+
+    // Styles that only paint differently keep the values derived from the same layout, as moved parts do.
+    using kumihimo::detail::SnapshotMemo;
+    const auto derived = [&](std::span<const kumihimo::ResolvedStyle> of, SnapshotMemo slot) {
+        return kumihimo::detail::snapshot_memo(tree.get(), of, &layout, slot,
+                                               [&] { return std::make_shared<const int>(++builds); });
+    };
+    const auto targeting = derived(styles, SnapshotMemo::targeting),
+               semantics = derived(styles, SnapshotMemo::semantics);
+    auto painted = styles;
+    painted[1].background = {1, 0, 0, 1};
+    kumihimo::detail::ValidatedLayout repainted, reordered, moved;
+    check(repainted.hold_repainted(held, tree.get(), painted, &layout, true) &&
+              derived(painted, SnapshotMemo::targeting) == targeting &&
+              derived(painted, SnapshotMemo::semantics) == semantics,
+          "A repainted snapshot must share what its layout derived");
+    auto raised = painted;
+    raised[1].z_index = 1;
+    check(reordered.hold_repainted(repainted, tree.get(), raised, &layout, false) &&
+              derived(raised, SnapshotMemo::targeting) != targeting &&
+              derived(raised, SnapshotMemo::semantics) == semantics,
+          "Another stacking order must derive targeting again and share semantics");
+    const auto taken = std::move(painted);
+    check(moved.take(repainted, tree.get(), taken, &layout) && derived(taken, SnapshotMemo::semantics) == semantics,
+          "Moved parts must keep their derived values");
+    // A layout the holder does not hold is validated as hold() does.
+    auto padded = styles;
+    padded[1].padding.left = 3;
+    const auto other = layout;
+    check(!repainted.hold_repainted(held, tree.get(), padded, &other, true),
+          "Repainting another layout's snapshot must validate it");
 }
 
 } // namespace

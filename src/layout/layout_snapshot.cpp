@@ -64,15 +64,38 @@ bool ValidatedLayout::take(const ValidatedLayout& from, const UiTree* tree, std:
         key.style_count != from.key_.style_count || key.boxes != from.key_.boxes ||
         key.box_count != from.key_.box_count)
         return hold(tree, styles, layout);
+    auto derived = from.memos();
     release();
-    enter(key);
+    enter(key, std::move(derived));
     return true;
 }
 
-void ValidatedLayout::enter(const SnapshotKey& key) {
+bool ValidatedLayout::hold_repainted(const ValidatedLayout& from, const UiTree* tree,
+                                     std::span<const ResolvedStyle> styles, const LayoutResult* layout,
+                                     bool same_order) {
+    const auto key = key_of(tree, styles, layout);
+    if (!from.held_ || key.tree != from.key_.tree || key.style_count != from.key_.style_count ||
+        key.layout != from.key_.layout || key.boxes != from.key_.boxes || key.box_count != from.key_.box_count)
+        return hold(tree, styles, layout);
+    auto derived = from.memos();
+    if (!same_order) derived[static_cast<std::size_t>(SnapshotMemo::targeting)].reset();
+    release();
+    enter(key, std::move(derived));
+    return true;
+}
+
+ValidatedLayout::Memos ValidatedLayout::memos() const {
     auto& registry = held();
     std::lock_guard lock(registry.mutex);
-    registry.entries.push_back({this, key});
+    const auto entry = std::find_if(registry.entries.begin(), registry.entries.end(),
+                                    [&](const HeldEntry& entry) { return entry.holder == this; });
+    return entry == registry.entries.end() ? Memos{} : entry->memos;
+}
+
+void ValidatedLayout::enter(const SnapshotKey& key, Memos memos) {
+    auto& registry = held();
+    std::lock_guard lock(registry.mutex);
+    registry.entries.push_back({this, key, std::move(memos)});
     held_ = true;
     key_ = key;
 }

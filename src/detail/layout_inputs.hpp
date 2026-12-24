@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kumihimo/style/resolved_style.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include <algorithm>
 #include <span>
 
@@ -38,6 +39,16 @@ inline bool same_layout_inputs(const ResolvedStyle& a, const ResolvedStyle& b) {
     clear_paint_fields(left);
     clear_paint_fields(right);
     return left == right;
+}
+
+// The stages whose output can differ between two styles of one node. A layout input reaches every stage; the stacking
+// order reaches input targeting beside paint, and every other field paint alone. Semantics read no style but through
+// layout.
+inline PropertyStages affected_stages(const ResolvedStyle& from, const ResolvedStyle& to) {
+    using enum PropertyStages;
+    if (from == to) return none;
+    if (!same_layout_inputs(from, to)) return layout | paint | input | semantics;
+    return from.z_index != to.z_index ? paint | input : paint;
 }
 
 // Whether a layout computed from `a` is the layout of the same tree, viewport and offsets with `b`.

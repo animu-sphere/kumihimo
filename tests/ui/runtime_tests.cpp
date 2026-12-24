@@ -4704,16 +4704,19 @@ void profiling() {
           "Input that changes nothing is an unchanged frame");
     const auto focused = take(app->dispatch({2us, FocusNext{}}, CommandSource::keyboard));
     check(app->focused() == "add" && !focused.replaced && last().outcome == FrameOutcome::unchanged &&
-              available(last(), CpuStage::semantics) && skipped(last(), CpuStage::paint),
-          "A focus move that changes no style resolves styles, paints nothing new and captures semantics again");
-    // Nothing here follows time, so a new time paints the same frame.
+              available(last(), CpuStage::style) && skipped(last(), CpuStage::semantics) &&
+              skipped(last(), CpuStage::paint) && take(app->semantic("add")).focused,
+          "A focus move that changes no style runs no stage after styles, and is still observed");
+    // Nothing here follows time, so the frame stands at a new time without being painted again.
     check(!take(app->advance(.5)).replaced && !take(app->advance(.5)).replaced, "Advancing keeps a static frame");
     const auto all = frames();
     const auto& advanced = all[all.size() - 2];
-    check(advanced.outcome == FrameOutcome::unchanged && available(advanced, CpuStage::paint) &&
-              skipped(advanced, CpuStage::style) && skipped(advanced, CpuStage::layout) &&
-              skipped(advanced, CpuStage::render_prepare) && skipped(all.back(), CpuStage::paint),
-          "Advancing times paint alone, and the same time paints nothing");
+    for (const auto* still : {&advanced, &all.back()})
+        for (const auto stage :
+             {CpuStage::style, CpuStage::layout, CpuStage::semantics, CpuStage::paint, CpuStage::render_prepare})
+            check(still->outcome == FrameOutcome::unchanged && skipped(*still, stage),
+                  "Advancing a frame that does not follow time runs no stage");
+    check(app->time() == .5, "Advancing keeps the time it was given");
 
     // A host frame around several calls records one frame, accepted when any call accepted.
     const auto recorded = profiler.snapshot().recorded;
@@ -4741,6 +4744,128 @@ void profiling() {
               take(app->semantic("count")).name == "Count 3" && plain->focused() == app->focused(),
           "Profiling changes neither paint nor semantics");
     check(prepared > 0, "The host's preparation ran");
+}
+
+// What the accepted presentation shows equals what every stage computes from scratch for its styles, whichever stages
+// an update skipped. Copied styles and layout are a snapshot nothing holds, so nothing is shared with the runtime.
+void check_full_stages(const Runtime& app, TextShaper& text, std::string_view step) {
+    const auto shown = app.presentation();
+    const std::vector<ResolvedStyle> styles(shown.styles.begin(), shown.styles.end());
+    const LayoutResult layout = shown.layout;
+    std::vector<Point> offsets(shown.tree.size());
+    for (const auto& box : layout.boxes)
+        if (box.scroll) offsets[box.node.index] = box.scroll->offset;
+    const std::string at(step);
+    check(take(compute_layout({&shown.tree, styles, app.viewport(), &text, offsets})) == layout,
+          "Layout differs from the full stage: " + at);
+    check(take(build_semantic_tree({&shown.tree, styles, &layout, shown.focused})) == app.inspection().semantics,
+          "Semantics differ from the full stage: " + at);
+    for (std::size_t i = 0; i < styles.size(); ++i)
+        check(app.inspection().elements[i].style == styles[i], "Inspected styles differ: " + at);
+    check(take(build_paint_list({&shown.tree, styles, &layout, &text, app.time()})) == app.frame(),
+          "Paint differs from the full stage: " + at);
+    for (float y = 1; y < app.viewport().height; y += 9)
+        for (float x = 1; x < app.viewport().width; x += 13)
+            check(take(hit_test({&shown.tree, styles, &layout}, {x, y})).target ==
+                      take(hit_test(shown.hit(), {x, y})).target,
+                  "Hit testing differs from the full stage: " + at);
+}
+
+// Interaction and time run only the stages the changed style fields reach, and present what the full stages do.
+void stage_invalidation() {
+    PlaceholderTextShaper text;
+    TickingClock clock;
+    auto profiler = take(FrameProfiler::create({.enabled = true, .clock = &clock}));
+    const auto declared = [](auto set) {
+        StyleDeclarations result;
+        set(result);
+        return result;
+    };
+    const auto place = [&](float left, std::int32_t order) {
+        return declared([&](auto& d) {
+            d.position = Position::absolute;
+            d.left = std::optional<float>{left};
+            d.top = std::optional<float>{0.f};
+            d.z_index = order;
+        });
+    };
+    // Hovering `paint` recolors it, `raise` moves it over its overlapping neighbor and `grow` lays out again.
+    const StyleSheet sheet{{
+        {StyleSelector::of_id("under"), place(10, 1), {}},
+        {StyleSelector::of_id("raise"), place(0, 0), {}},
+        {StyleSelector::of_id("paint", {.hover = true}),
+         declared([](auto& d) { d.background = Color{1, 0, 0, 1}; }),
+         {}},
+        {StyleSelector::of_id("raise", {.hover = true}), declared([](auto& d) { d.z_index = 2; }), {}},
+        {StyleSelector::of_id("grow", {.hover = true}), declared([](auto& d) { d.padding = Edges{9, 9, 9, 9}; }), {}},
+    }};
+    for (const bool eases : {false, true}) {
+        Runtime app(
+            {.viewport = viewport, .text = &text, .sheet = &sheet, .transitions = eases, .profiler = &profiler});
+        (void)take(app.command(Command("app.go", "Go").run([](Change&) {})));
+        const Transition fade{.properties = {.opacity = true, .background = true, .border_color = true, .color = true},
+                              .duration = 1,
+                              .easing = Easing::linear};
+        take(app.mount(Column({Button("Paint", "app.go").id("paint").transition(fade),
+                               Column({Button("Raise", "app.go").id("raise"), Button("Under", "app.go").id("under")})
+                                   .id("pile")
+                                   .height(30),
+                               Button("Grow", "app.go").id("grow"), Button("Last", "app.go").id("last")})
+                           .id("form")));
+        const auto ran = [&](CpuStage stage) { return profiler.snapshot().frames.back().stage(stage).calls > 0; };
+        std::int64_t now = 0;
+        const auto move = [&](Point to) {
+            return take(app.dispatch({std::chrono::microseconds(++now), PointerMove{{1}, to}}, CommandSource::pointer))
+                .replaced;
+        };
+        check_full_stages(app, text, "mount");
+
+        check(move(center(app, "paint")) && ran(CpuStage::style) && ran(CpuStage::paint) && !ran(CpuStage::layout) &&
+                  !ran(CpuStage::semantics),
+              "A recolored control must run style and paint alone");
+        check_full_stages(app, text, "paint");
+        if (eases) {
+            check(app.transitioning(), "The recolored control must ease");
+            for (const double time : {.25, .5}) {
+                check(take(app.advance(time)).replaced && ran(CpuStage::paint) && !ran(CpuStage::style) &&
+                          !ran(CpuStage::layout) && !ran(CpuStage::semantics),
+                      "A frame of an easing color must run paint alone");
+                check_full_stages(app, text, "easing");
+            }
+            take(app.advance(2));
+            check_full_stages(app, text, "eased");
+        }
+        check(!take(app.advance(3)).replaced && !ran(CpuStage::paint) && app.time() == 3,
+              "A settled frame must stand at a later time");
+
+        // The left edge of the pile shows `raise` alone, the overlap whichever is over the other.
+        const auto pile = take(resolve_target(app.inspection(), AuthorIdTarget{"raise"}));
+        const auto corner = app.inspection().elements[pile.index].geometry->border_box.origin;
+        const Point overlap{corner.x + 14, corner.y + 4};
+        const auto over = [&] { return app.press_target(overlap); };
+        check(over() == "under", "The later control must start over its neighbor");
+        check(move({corner.x + 4, corner.y + 4}) && !ran(CpuStage::layout) && !ran(CpuStage::semantics) &&
+                  over() == "raise",
+              "A raised control must take input where it is shown, without layout");
+        check_full_stages(app, text, "raise");
+
+        check(move(center(app, "grow")) && ran(CpuStage::layout) && ran(CpuStage::semantics) && over() == "under",
+              "A padded control must run layout and what reads it");
+        check_full_stages(app, text, "grow");
+        for (int i = 0; i < 5; ++i) {
+            (void)take(app.dispatch({std::chrono::microseconds(++now), FocusNext{}}, CommandSource::keyboard));
+            check_full_stages(app, text, "focus");
+        }
+        // A replacement resolves the pointer's and focus's states over the candidate's own resolution.
+        (void)take(app.invoke("app.go"));
+        check_full_stages(app, text, "replacement");
+        (void)take(app.dispatch({std::chrono::microseconds(++now), PointerDown{{1}, center(app, "paint")}},
+                                CommandSource::pointer));
+        check_full_stages(app, text, "press");
+        (void)take(app.dispatch({std::chrono::microseconds(++now), PointerUp{{1}, center(app, "paint")}},
+                                CommandSource::pointer));
+        check_full_stages(app, text, "release");
+    }
 }
 
 int main() {
@@ -4799,9 +4924,10 @@ int main() {
         host_integration();
         lazy_inspection();
         profiling();
+        stage_invalidation();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, command argument, state rule, decimal, tab and radio binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub, adjustment and binding, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording, host integration and profiling "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, command argument, state rule, decimal, tab and radio binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub, adjustment and binding, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording, host integration, profiling and stage invalidation "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
