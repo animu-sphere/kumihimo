@@ -495,6 +495,70 @@ void pictures() {
     check(has(failing.capture().diagnostics, "capture_mismatch", ""), "A frame of another size must be refused");
 }
 
+// What a session did plays back to the frame it saw, and nothing withheld leaves in a recording.
+void recordings() {
+    using agent::Access;
+    Form form;
+    check(has(form.session.record(), "recording_unavailable", "") && !form.session.records() &&
+              has(form.session.replay({}).diagnostics, "recording_unavailable", ""),
+          "A session records nothing unless its host lets it");
+    Blocks blocks;
+    GlyphCache cache(blocks);
+    CpuFrameCapture frames(&cache);
+    const agent::SessionOptions options{.exposure = {.access = Access::operate},
+                                        .frames = &frames,
+                                        .recording = agent::RecordingOptions{{}, &form.text}};
+    agent::Session session(form.app, options);
+    check(has(session.record(), "runtime_unmounted", ""), "A recording before mount must be refused");
+    form.mount();
+    check(has(session.stop_recording().diagnostics, "recording_inactive", ""), "No recording was begun");
+
+    check(session.record().empty() && has(session.record(), "recording_active", ""), "One recording at a time");
+    check(session.act({id("name"), Action::set_value, "Grace"}).status == Status::succeeded &&
+              session.act({id("enabled")}).status == Status::succeeded,
+          "Acting while recording differs");
+    take(form.app.dispatch(InputEvent{.data = FocusNext{}},
+                           CommandSource::keyboard)); // A person's input is recorded too.
+    const auto recording = take(session.stop_recording());
+    const auto seen = take(session.capture());
+    const auto played = take(session.replay(recording));
+    check(played.steps == recording.steps.size() && played.steps >= 3 && played.generations > 1 &&
+              played.viewport == seen.viewport && played.image == seen.image,
+          "Playback must end at the picture the session took");
+    (void)session.act({id("name"), Action::set_value, "Later"});
+    check(take(session.replay(recording)).image == seen.image && form.name.read().text == "Later",
+          "Playback must neither read nor change the running UI");
+
+    auto other = recording;
+    other.environment.text = {ReplayText::Kind::font_profile, "other", std::string(64, 'a')};
+    check(has(session.replay(other).diagnostics, "text_service_unavailable", "/environment/text"),
+          "A recording of another text service must be refused");
+
+    // Whatever the rules withhold, even an element the UI does not have now, refuses or ends a recording.
+    const std::vector<agent::Exposure> rules{{.access = Access::none},
+                                             {.access = Access::operate, .elements = {{"later", Access::none}}},
+                                             {.access = Access::operate, .commands = {{"form.save", Access::none}}},
+                                             {.access = Access::operate, .sensitive = {"later"}}};
+    for (const auto& rule : rules) {
+        session.expose(options.exposure);
+        check(session.record().empty(), "Recording must begin again");
+        session.expose(rule);
+        check(has(session.record(), "recording_withheld", ""), "A recording under these rules must be refused");
+        session.expose(options.exposure);
+        check(has(session.stop_recording().diagnostics, "recording_inactive", "") && !form.app.recording(),
+              "Rules that withhold something must drop the recording");
+    }
+    // The host's own recording is left alone, and a session that ends takes its own with it.
+    check(form.app.record().empty() && has(session.record(), "recording_active", "") &&
+              has(session.stop_recording().diagnostics, "recording_inactive", "") && form.app.stop_recording(),
+          "A session must not take the host's recording");
+    {
+        agent::Session brief(form.app, options);
+        check(brief.record().empty(), "Another session must record");
+    }
+    check(!form.app.recording(), "A session that ends must end its recording");
+}
+
 // Invariants are checked on what the session may see.
 void verification() {
     using agent::Access;
@@ -635,6 +699,7 @@ int main() {
         exposure();
         sensitive_values();
         pictures();
+        recordings();
         verification();
         queries();
         actions();

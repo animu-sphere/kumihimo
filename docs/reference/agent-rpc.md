@@ -18,13 +18,15 @@ Every member of `params` is optional unless marked **required**.
 
 | Method | `params` | `result` |
 | --- | --- | --- |
-| `agent.capabilities` | None | `api_version`, `methods`, `actions`, `operate` (whether the host lets this session act on anything), `capture` (whether it lets this session take pictures) and `limits` (`message_bytes`, `response_bytes`, `batch`, `waits`, `wait_ms`) |
+| `agent.capabilities` | None | `api_version`, `methods`, `actions`, `operate` (whether the host lets this session act on anything), `capture` (whether it lets this session take pictures), `record` (whether it lets this session record and play back) and `limits` (`message_bytes`, `response_bytes`, `batch`, `waits`, `wait_ms`) |
 | `ui.query` | `id`, `role`, `name`, `enabled`, `focused`, `selected`, `expanded`, `action`, `within` | `revision` and `nodes`, the matching entries in document order; without filters, the whole UI |
 | `ui.schema` | None | The `kumihimo-agent-schema` object: `revision`, `actions`, `commands` with their parameters, `objects` and `view` |
 | `ui.act` | Either `target` and `action`, with `value` for `set_value`, or `command`, with `arguments`; also `expected_revision` | `status` (`succeeded` or `failed`), `revision`, `changed`, `commands` that ran with their `results`, and `diagnostics` |
 | `ui.diff` | `revision` (**required**), `within` | `from`, `to` and `diff`, a [`kumihimo-semantic-diff`](../architecture/inspection.md#implemented-semantic-diff) object |
 | `ui.verify` | `invariants` (**required**), an array of 1 to 256 | `revision`, `passed` (whether every one passed), `viewport` and `results`, in the order given |
 | `ui.capture` | None | `revision`, `viewport` and `image`: `mime_type` (`image/png`), `width`, `height` and `data`, the file in base64 |
+| `ui.record` | `active` (**required**): `true` begins a recording, `false` ends it | `active`; when it ended, also `steps` and `recording`, the [Replay JSON](../architecture/replay.md) as one string |
+| `ui.replay` | `recording` (**required**), as `ui.record` returned it | `steps`, `generations`, `viewport` and, when the session takes pictures, `image` of the last presentation, as `ui.capture` gives it |
 | `ui.wait` | Either `query`, an object of `ui.query` filters, with `matches` (`"some"` by default, or `"none"`), or `revision`, with `within`; also `timeout_ms` (30000) | `met`; when `true`, the `ui.query` result for a query, or the `ui.diff` result for a revision |
 | `ui.cancel` | `request` (**required**), the `id` of a `ui.wait` of this connection | An empty object. The wait ends at once and gives `met: false`; an `id` that is not waiting changes nothing |
 
@@ -37,6 +39,7 @@ Every member of `params` is optional unless marked **required**.
   - `inside_viewport` and `no_overlap` compare places with an optional `tolerance` in logical pixels; `no_overlap` requires `other`, a second target.
 - **Verified.** Each of `results` has `name`, `status`, `observations` and `diagnostics`. `failed` means the UI does not satisfy the invariant, and `error` that it could not be checked, such as `target_not_found`, `ambiguous_target`, `invariant_unavailable` or `invariant_withheld`; neither is an error of the call. An observation, one for each target found, has its `key` and, where the check reads or knows them, `state`, `semantic_name`, `bounds` and `clip`.
 - **Picture.** The UI as it is now, at one pixel per logical unit. What the host hides or withholds is [left empty](../architecture/agent-api.md#implemented-pictures). A picture can change within one revision.
+- **Recording.** It holds the whole UI and everything done to it, by a person too, and is [refused](../architecture/agent-api.md#implemented-recording-and-playback) while the host hides or withholds anything. Each accepted change adds the whole document: about 80 KB for a form of a few controls. An ended recording whose answer would be over `response_bytes` is lost, so keep it short.
 - **Waiting.** A wait ends at once when its state holds, and otherwise when a change of meaning makes it hold. With `query` it waits for a matching entry, or for none; with `revision`, for a change since it, within the scope if one is given. A wait whose time runs out gives `met: false`, which is not an error. A state that came and went between two updates of the host can be missed.
 - **Following changes.** Send `ui.wait` with the last revision read, then again with the `to` of each answer. Changes made in between are merged into the next answer, and nothing is stored for a client that is slow or gone. After `resync_required`, read the UI again and continue from its revision.
 - **Arguments.** An object ID is a string, a list an array and a record an object, as the schema's defaults show them.
@@ -55,7 +58,7 @@ Every member of `params` is optional unless marked **required**.
 | `-32603` | `internal_error` | The application threw outside a command; its text is not returned. The request may have run in part |
 | `-32001` | `stale_revision` | The UI means something else than at `expected_revision` |
 | `-32002` | `resync_required` | The revision to compare from is no longer kept |
-| `-32003` | The first diagnostic's code, such as `target_not_found`, `ambiguous_target`, `stale_target`, `not_permitted`, `disabled_target`, `unsupported_action`, `unknown_command`, `unknown_revision`, `invariant_duplicate_name` or `capture_unavailable` | The agent API refused the request |
+| `-32003` | The first diagnostic's code, such as `target_not_found`, `ambiguous_target`, `stale_target`, `not_permitted`, `disabled_target`, `unsupported_action`, `unknown_command`, `unknown_revision`, `invariant_duplicate_name` `capture_unavailable`, `recording_unavailable`, `recording_withheld`, `recording_active` or `recording_inactive` | The agent API refused the request |
 | `-32003` | `wait_unavailable` | A `ui.wait` or `ui.cancel` in a batch, or over a transport that cannot answer later |
 | `-32004` | `timed_out`, `busy`, `closed` | The host did not take the request; it did not run. `busy` also tells of too many waits, and `closed` ends a wait |
 | `-32005` | `message_too_large` | The line is over `message_bytes`; answered with a `null` ID |
@@ -65,7 +68,7 @@ A `ui.act` whose answer would be too large still tells its `status`, `revision` 
 
 ## Limits
 
-[`Limits`](../../modules/agent_rpc/include/kumihimo/agent_rpc/server.hpp) sets them for a host: 1 MiB a message, 8 MiB an answer line, 32 requests a batch, 10 seconds for the host to take a message from its queue, and 8 waits of at most 5 minutes at a time. The queue's time ends only a wait, never a request that has started.
+[`Limits`](../../modules/agent_rpc/include/kumihimo/agent_rpc/server.hpp) sets them for a host: 8 MiB a message, 8 MiB an answer line, 32 requests a batch, 10 seconds for the host to take a message from its queue, and 8 waits of at most 5 minutes at a time. The queue's time ends only a wait, never a request that has started.
 
 ## Compatibility
 

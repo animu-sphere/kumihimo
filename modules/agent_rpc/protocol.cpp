@@ -2,6 +2,7 @@
 #include "../../src/detail/png_encoder.hpp"
 #include "../../src/inspection/command_json.hpp"
 #include "../../src/ui/json_detail.hpp"
+#include <kumihimo/replay/replay_serialization.hpp>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -436,19 +437,65 @@ std::string base64(std::string_view bytes) {
     return out;
 }
 
+JsonValue image_json(const CapturedImage& image) {
+    const auto png = kumihimo::detail::encode_png(image);
+    if (!png) throw from_diagnostics(png.diagnostics);
+    return JsonValue{Object{{"mime_type", text("image/png")},
+                            {"width", number(image.extent.width)},
+                            {"height", number(image.extent.height)},
+                            {"data", text(base64(*png.value))}}};
+}
+
 Object capture(agent::Session& session, const Object& params, const Limits&) {
     Reader(params, "").done();
     const auto taken = session.capture();
     if (!taken) throw from_diagnostics(taken.diagnostics);
     const auto& picture = *taken.value;
-    const auto png = kumihimo::detail::encode_png(picture.image);
-    if (!png) throw from_diagnostics(png.diagnostics);
     return {{"revision", revision_text(picture.revision)},
             {"viewport", size_json(picture.viewport)},
-            {"image", JsonValue{Object{{"mime_type", text("image/png")},
-                                       {"width", number(picture.image.extent.width)},
-                                       {"height", number(picture.image.extent.height)},
-                                       {"data", text(base64(*png.value))}}}}};
+            {"image", image_json(picture.image)}};
+}
+
+Object record(agent::Session& session, const Object& params, const Limits&) {
+    Reader read(params, "");
+    const auto active = read.boolean("active");
+    read.done();
+    if (!active) bad_params("/active", "Give true to begin a recording and false to end it.");
+    if (*active) {
+        if (auto errors = session.record(); !errors.empty()) throw from_diagnostics(std::move(errors));
+        return {{"active", JsonValue{true}}};
+    }
+    const auto recording = session.stop_recording();
+    if (!recording) throw from_diagnostics(recording.diagnostics);
+    // As text, so a client stores and sends back the very bytes, and the tools read them as a file.
+    const auto saved = save_replay(*recording.value);
+    if (!saved) throw from_diagnostics(saved.diagnostics);
+    return {{"active", JsonValue{false}},
+            {"steps", number(recording.value->steps.size())},
+            {"recording", text(*saved.value)}};
+}
+
+Object replay(agent::Session& session, const Object& params, const Limits&) {
+    Reader read(params, "");
+    const auto given = read.string("recording");
+    read.done();
+    if (!given) bad_params("/recording", "Give the recording ui.record returned.");
+    const auto located = [](std::vector<Diagnostic> diagnostics) {
+        for (auto& item : diagnostics) item.path = "/recording" + item.path;
+        return from_diagnostics(std::move(diagnostics));
+    };
+    if (!session.records()) // Before reading the recording, which is not needed to refuse it.
+        throw from_diagnostics(
+            {{"recording_unavailable", Severity::error, "", "The host lets this session play nothing back.", {}}});
+    const auto recording = load_replay(*given);
+    if (!recording) throw located(recording.diagnostics);
+    const auto played = session.replay(*recording.value);
+    if (!played) throw located(played.diagnostics);
+    Object result{{"steps", number(played.value->steps)},
+                  {"generations", number(played.value->generations)},
+                  {"viewport", size_json(played.value->viewport)}};
+    if (played.value->image) result["image"] = image_json(*played.value->image);
+    return result;
 }
 
 // What one ui.wait waits for, read from its params.
@@ -551,6 +598,8 @@ constexpr Method methods[]{
     {"ui.diff", diff},
     {"ui.verify", verify},
     {"ui.capture", capture},
+    {"ui.record", record},
+    {"ui.replay", replay},
     {"ui.wait", wait},
     {"ui.cancel", cancel},
 };
@@ -572,6 +621,7 @@ Object capabilities(agent::Session& session, const Object& params, const Limits&
             {"operate", JsonValue{exposure.access == agent::Access::operate || operates(exposure.elements) ||
                                   operates(exposure.commands)}},
             {"capture", JsonValue{session.captures()}}, // Whether the host lets this session take pictures.
+            {"record", JsonValue{session.records()}},   // And record and play back.
             {"limits", JsonValue{Object{{"message_bytes", number(limits.max_message_bytes)},
                                         {"response_bytes", number(limits.max_response_bytes)},
                                         {"batch", number(limits.max_batch)},

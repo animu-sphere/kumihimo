@@ -4,6 +4,7 @@
 #include <kumihimo/inspection/semantic_diff.hpp>
 #include <kumihimo/render/capture.hpp>
 #include <kumihimo/ui/runtime.hpp>
+#include <chrono>
 #include <deque>
 #include <map>
 #include <optional>
@@ -130,6 +131,15 @@ struct Picture {
     CapturedImage image;
 };
 
+// How a recording ended when it was played back, beside the running UI, which it does not touch.
+struct Playback {
+    std::size_t steps = 0;
+    std::size_t generations = 0; // Presentations the recording settled, the first one included.
+    Size viewport;               // Of the last one.
+    // The last one as pixels, when the session takes pictures.
+    std::optional<CapturedImage> image;
+};
+
 struct ActionDescriptor {
     Action action = Action::activate;
     std::string_view name; // As JSON spells it, such as "set_value".
@@ -171,6 +181,13 @@ struct Exposure {
     std::set<std::string, std::less<>> sensitive;
 };
 
+// Lets a session record what happens to the UI and play recordings back.
+struct RecordingOptions {
+    // What a recording declares and a played one must have been made with: the text service must be the same.
+    ReplayEnvironment environment;
+    TextShaper* text = nullptr; // Required: the service `environment` declares, which must outlive the session.
+};
+
 struct SessionOptions {
     Exposure exposure;
     // How many revisions changes_since can compare from, and the bytes they may take together. The present
@@ -180,6 +197,8 @@ struct SessionOptions {
     // Renders Session::capture, on the session's thread; without it the session takes no pictures. It is borrowed and
     // must outlive the session. Give it the glyphs and images the host's own frames use.
     FrameCapture* frames = nullptr;
+    // Without it the session neither records nor plays recordings back.
+    std::optional<RecordingOptions> recording;
 };
 
 // Borrows a runtime, which must outlive it, on the runtime's thread. A revision numbers one meaning of the UI, its
@@ -190,13 +209,15 @@ class Session final {
 public:
     explicit Session(authoring::Runtime& runtime, SessionOptions options = {})
         : runtime_(&runtime), options_(std::move(options)) {}
+    ~Session(); // Ends a recording it began.
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
 
     const Exposure& exposure() const noexcept { return options_.exposure; }
     bool captures() const noexcept { return options_.frames != nullptr; }
+    bool records() const noexcept { return options_.recording && options_.recording->text; }
     // Replaces what the caller may see and do, from the next request on. Earlier revisions could hold what is hidden
-    // now, so they are dropped and changes_since asks for a new read.
+    // now, so they are dropped and changes_since asks for a new read. It drops a recording if anything is withheld now.
     void expose(Exposure);
 
     // The present revision. Like the other reads, it fails with runtime_unmounted before mount.
@@ -217,6 +238,18 @@ public:
     // stay. Space such an element takes stays empty. Paint is not meaning, so pictures can differ within one revision.
     // Fails with capture_unavailable when the host gave no SessionOptions::frames.
     Result<Picture> capture();
+    // Records what happens to the UI from now on, a person's input included, as Runtime::record does. A recording holds
+    // the whole UI, so it fails with recording_withheld while the exposure hides or withholds anything, whether or not
+    // the UI has it now. Fails with recording_unavailable when the host gave no SessionOptions::recording, and with
+    // recording_active when the runtime records already. Each accepted presentation adds its whole document.
+    std::vector<Diagnostic> record();
+    // Ends the recording and returns it. Fails with recording_inactive when this session has none, and with the
+    // diagnostic that ended it, as Runtime::stop_recording does.
+    Result<ReplayRecording> stop_recording();
+    // Plays a recording back without a window, as run_offscreen does but rendering its last presentation only. It
+    // neither reads nor changes the running UI, and takes the session's thread until it ends. Diagnostics are located
+    // in the recording.
+    Result<Playback> replay(const ReplayRecording&);
     // Runs one action on one entry with CommandSource::agent.
     Outcome act(const Request&);
     // Runs a command by ID without a control.
@@ -233,6 +266,8 @@ private:
     std::vector<Diagnostic> observe();
     Outcome refused(std::vector<Diagnostic>) const;
     std::optional<Outcome> stale(std::optional<std::uint64_t> expected) const;
+    Result<CapturedImage> render(const UiDrawList&, std::uint64_t generation, Size viewport, float scale,
+                                 std::chrono::microseconds time);
     template<class Work> Outcome run(bool sensitive, Work&&);
     Access access(std::string_view command) const;
     bool permits(Access element, const SemanticNode&, Action) const;
@@ -241,6 +276,7 @@ private:
     SessionOptions options_;
     std::deque<Revision> revisions_; // Oldest first; the last is the present one.
     std::size_t bytes_ = 0;
+    bool recording_ = false; // The runtime's recording is this session's.
     std::uint64_t last_ = 0; // The last revision given, which survives expose().
 };
 
