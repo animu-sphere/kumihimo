@@ -1,10 +1,10 @@
 # Agent API and external protocols
 
-> Proposed design, not yet implemented. [Current work](../roadmap/current.md#agent-operation) selects its first slices, up to JSON-RPC over stdio; the [backlog](../roadmap/backlog.md#p2--agent-experience) owns the rest. Method names, fields and error codes here are illustrative until an owner test fixes them.
+> Partly implemented: queries, actions and their outcomes in process are described under the [agent API](../architecture/agent-api.md#implemented-queries-and-actions). The rest is a proposed design. [Current work](../roadmap/current.md#agent-operation) selects its first slices, up to JSON-RPC over stdio; the [backlog](../roadmap/backlog.md#p2--agent-experience) owns the rest. Method names, fields and error codes here are illustrative until an owner test fixes them.
 
 ## Problem
 
-An agent, a test runner or an IDE can already read what a Kumihimo UI means and compare two of its states, but only from files that a tool writes after a scripted scenario. It cannot find a control in a running UI, operate it and see what changed. The goal is one interface for that loop: discover, understand, operate, observe, verify and replay.
+An agent, a test runner or an IDE can already read what a Kumihimo UI means and compare two of its states, but only from files that a tool writes after a scripted scenario. In process it can now find a control in a running UI and operate it. It cannot yet do so from another process, under permissions, or ask what changed since it last looked. The goal is one interface for that loop: discover, understand, operate, observe, verify and replay.
 
 The interface is a C++ API first. JSON-RPC and MCP carry it to other processes and add no operation of their own, because a protocol defines messages, not what an operation means, who may run it or when it has finished.
 
@@ -13,9 +13,7 @@ The interface is a C++ API first. JSON-RPC and MCP carry it to other processes a
 | Need | Reuse | Missing |
 | --- | --- | --- |
 | Read the UI | [Semantic snapshots](../architecture/semantics.md#implemented-semantic-snapshot-contract) and [inspection](../architecture/inspection.md#implemented-prototype-capture-and-target-resolution) | A read limited to what the caller may see |
-| Find a control | Target resolution by author ID, role and exact name, path or point, giving exactly one element | Queries by state, action or ancestor that return several entries |
-| Operate it | `Runtime::activate` and `Runtime::invoke` in the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade), and semantic `activate`, `expand` and `collapse` requests | Focus, value and expansion requests by target through the runtime |
-| Know the outcome | [Command outcomes](../architecture/commands.md#implemented-host-execution-and-result-boundary) and located diagnostics | One result for every action, whether or not it runs a command |
+| Find and operate a control | [Queries, actions and outcomes](../architecture/agent-api.md#implemented-queries-and-actions) | Calling them from another process |
 | See what changed | [Semantic diff](../architecture/inspection.md#implemented-semantic-diff) of two snapshots | A revision to compare from, with bounded retention |
 | Know what is possible | [Capability manifest](../architecture/inspection.md#implemented-capability-manifest), command schemas and the widget kinds `kumihimo_view schema` prints | One schema response, later fed by the [shared widget schema](../roadmap/backlog.md#p1--custom-widgets-and-extensibility) |
 | Verify | [Invariants](../architecture/inspection.md#implemented-in-process-ui-invariant-boundary), [snapshot bundles](../architecture/inspection.md#implemented-snapshot-bundle-tooling) and [Replay](../architecture/replay.md), all without a window | Reaching them from another process |
@@ -40,11 +38,10 @@ MCP adapter           JSON-RPC adapter -- stdio, later local IPC
 
 ## Queries and actions
 
-- **Query.** Filters on author ID, role, name, state, available action and ancestor combine. A query returns every match with its actions and the revision it was read at; no match is an empty result, not an error.
-- **Targets.** An action takes exactly one target. Missing, ambiguous, hidden and disabled targets are refused under the [target rules](../architecture/inspection.md#proposed-target-resolution-and-operations). Coordinates are a last resort.
-- **Actions.** A small fixed vocabulary, `activate`, `focus`, `set_value`, `expand` and `collapse`, plus running a command by ID with typed arguments. An item, tab or option is selected by its `activate`, as a person selects it. There is no method for each widget: an entry lists the actions it accepts.
-- **Same path.** `set_value` makes the request that typing or dragging makes, so the control's command, validation rules and rejection apply. A control accepts it only when its semantic entry carries a value; Slider, SplitPane and ColorPicker areas wait for [range semantics](../roadmap/backlog.md#p1--accessibility-and-os-integration).
-- **Result.** Commands run synchronously, so a result reports the actual outcome: succeeded, unchanged, cancelled, failed or refused, with the revision after it, the command's declared result and located diagnostics. Work the host continues later is observed as a later change; a result never claims that it finished.
+The [implemented](../architecture/agent-api.md#implemented-queries-and-actions) vocabulary stays small and fixed: a protocol adds no method for each widget, because an entry lists the actions it accepts. Still proposed:
+
+- `set_value` on Slider, SplitPane and ColorPicker areas, once they have [range semantics](../roadmap/backlog.md#p1--accessibility-and-os-integration).
+- Targets by coordinates, as a last resort, only for a consumer that needs them.
 
 ## Revisions and differences
 
@@ -120,8 +117,6 @@ An agent's edit to UI sources is a candidate that is validated, previewed, verif
 
 ## Open decisions
 
-- Where the agent API lives: beside the runtime facade, or in a module of its own that hosts composing the stages themselves could also use.
-- Whether actions beyond `activate` become recorded Replay steps or stay recorded as the presentations they produce.
 - Retention limits for revisions, and default queue, message and time bounds.
 - How a request that needs a person's confirmation is reported while it waits.
 

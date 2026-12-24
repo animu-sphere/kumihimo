@@ -57,7 +57,7 @@ A proposal is drafted, selected, partially implemented, and finally implemented,
 
 ## Architecture
 
-[Overview](architecture/overview.md) · [Reactive runtime](architecture/reactive-runtime.md) · [UI model](architecture/ui-model.md) · [Layout](architecture/layout.md) · [Styling](architecture/styling.md) · [Rendering](architecture/rendering.md) · [Text](architecture/text.md) · [Localization](architecture/localization.md) · [Input](architecture/input.md) · [Commands](architecture/commands.md) · [Semantics](architecture/semantics.md) · [Replay](architecture/replay.md) · [Inspection](architecture/inspection.md)
+[Overview](architecture/overview.md) · [Reactive runtime](architecture/reactive-runtime.md) · [UI model](architecture/ui-model.md) · [Layout](architecture/layout.md) · [Styling](architecture/styling.md) · [Rendering](architecture/rendering.md) · [Text](architecture/text.md) · [Localization](architecture/localization.md) · [Input](architecture/input.md) · [Commands](architecture/commands.md) · [Semantics](architecture/semantics.md) · [Replay](architecture/replay.md) · [Inspection](architecture/inspection.md) · [Agent API](architecture/agent-api.md)
 
 ## Guides
 
