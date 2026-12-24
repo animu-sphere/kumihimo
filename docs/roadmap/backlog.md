@@ -57,7 +57,8 @@ Every widget has [public parts and a token-driven default look](../architecture/
 | Advanced strokes | Round dash caps and custom joins for [outlines](../architecture/rendering.md#implemented-outlines-and-dashed-strokes), outlines along arbitrary paths, dashed [vector paths](../architecture/rendering.md#implemented-vector-paths), variable-width strokes |
 | Shape boolean operations | Union, intersection, subtraction, XOR and smooth SDF composition with declared distance semantics |
 | Shape-aware hit testing | Opt-in CPU geometry for input; never an implicit GPU shader for hit testing |
-| Advanced antialiasing | Beyond [smooth edges](current.md#smooth-edges): derivative-based distance coverage where it measures faster than the sample grid, and strokes too thin for the grid, against reference coverage with declared tolerances |
+| Advanced antialiasing | Beyond [smooth edges](../proposals/look.md#smooth-edges): derivative-based distance coverage where it measures faster than the sample grid, and strokes too thin for the grid, against reference coverage with declared tolerances |
+| Snapped outlines and content | Extend [edge snapping](../architecture/rendering.md#implemented-edge-snapping) to outlines, so a focus ring keeps its distance to a snapped box, and to children that fill a bordered parent, which can leave a one-pixel gap at fractional scales |
 | SVG features | Gradients, `use` and clip paths beyond the implemented [SVG subset](../architecture/rendering.md#implemented-vector-paths) |
 
 ### Paint, images and color
@@ -337,7 +338,7 @@ Done when, for every performance row: a concrete consumer, a baseline, reference
 | Retained render packets | Partial buffer uploads and stable batch reuse when resolved paint permits |
 | Parameter-only updates | For [parameter animation](../architecture/rendering.md#implemented-procedural-parameter-animation) and procedural effects, without reevaluating unrelated stages |
 | Culling and caching | Subtree visibility culling, descriptor/binding reuse and bounded layer raster caching |
-| Coverage early-outs | Exact early-outs that keep the 4x4 coverage for strokes and custom shapes; fills and borders are part of [smooth edges](current.md#smooth-edges), and pixel-changing antialiasing is [advanced antialiasing](#shape-and-vector-graphics) |
+| Coverage early-outs | Exact early-outs that keep the 4x4 coverage for strokes and custom shapes; pixel-changing antialiasing is [advanced antialiasing](#shape-and-vector-graphics) |
 | Rounded clips without a layer | [Shape clipping](../architecture/rendering.md#implemented-shape-clipping) that attenuates its content directly where the result equals the offscreen layer's, once measurements show the layer's cost |
 | GPU-driven submission | Only after CPU preparation, upload and batching measurements identify a remaining bottleneck |
 

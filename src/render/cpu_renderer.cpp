@@ -1,6 +1,7 @@
 #include <kumihimo/render/cpu_renderer.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/path_geometry.hpp"
+#include "../detail/pixel_snap.hpp"
 #include "../detail/shadow.hpp"
 #include "../detail/stroke.hpp"
 #include <algorithm>
@@ -65,6 +66,24 @@ bool rounded(double x, double y, double w, double h, double radius) {
     const double r = std::min(radius, std::min(w, h) * 0.5);
     const double qx = std::abs(x - w * 0.5) - (w * 0.5 - r), qy = std::abs(y - h * 0.5) - (h * 0.5 - r);
     return std::hypot(std::max(qx, 0.0), std::max(qy, 0.0)) + std::min(std::max(qx, qy), 0.0) <= r;
+}
+// Inside the box and outside the hole its border leaves; a border that fills the box leaves none.
+bool border_contains(double x, double y, double w, double h, double radius, const Edges& e) {
+    if (!rounded(x, y, w, h, radius)) return false;
+    const double iw = w - e.left - e.right, ih = h - e.top - e.bottom;
+    const double ix = x - e.left, iy = y - e.top;
+    return !(iw > 0 && ih > 0 && ix >= 0 && iy >= 0 && ix < iw && iy < ih &&
+             rounded(ix, iy, iw, ih, std::max(0.0, radius - std::max({e.top, e.right, e.bottom, e.left}))));
+}
+// Whether every point within `reach` of (x, y) lies in the hole a border leaves.
+bool border_clears(double x, double y, double w, double h, double radius, const Edges& e, double reach) {
+    const double iw = w - e.left - e.right, ih = h - e.top - e.bottom;
+    const double ix = x - e.left - reach, iy = y - e.top - reach;
+    return iw > 2 * reach && ih > 2 * reach && ix >= 0 && iy >= 0 && ix < iw - 2 * reach && iy < ih - 2 * reach &&
+           rounded(ix, iy, iw - 2 * reach, ih - 2 * reach,
+                   std::max(0.0, std::min(std::max(0.0, radius - std::max({e.top, e.right, e.bottom, e.left})),
+                                          std::min(iw, ih) * .5) -
+                                     reach));
 }
 bool fill_contains(double x, double y, double w, double h, double radius, FillShape shape) {
     if (w == 0 || h == 0) return false;
@@ -449,8 +468,12 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
         const auto path = "/commands/" + std::to_string(i);
         std::visit(
-            [&](const auto& cmd) {
-                using T = std::decay_t<decltype(cmd)>;
+            [&](const auto& command) {
+                using T = std::decay_t<decltype(command)>;
+                std::optional<T> aligned;
+                if constexpr (std::is_same_v<T, PushLayer>)
+                    aligned = detail::snapped(command, state.transform, frame.device_scale);
+                const T& cmd = aligned ? *aligned : command;
                 if constexpr (std::is_same_v<T, PushLayer>) {
                     stack.push_back(state);
                     const auto region = pixels_in(state.clip, target_.extent);
@@ -552,8 +575,10 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
         const auto& s = states[i];
         std::visit(
-            [&](const auto& cmd) {
-                using T = std::decay_t<decltype(cmd)>;
+            [&](const auto& command) {
+                using T = std::decay_t<decltype(command)>;
+                const std::optional<T> aligned = detail::snapped(command, s.transform, frame.device_scale);
+                const T& cmd = aligned ? *aligned : command;
                 if constexpr (std::is_same_v<T, PushLayer>) {
                     // Commands inside paint only within this clip, so the surface covers all of them.
                     const auto region = pixels_in(s.clip, target_.extent);
@@ -623,7 +648,12 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                         rect = *detail::shadow_bounds(rect, cmd.softness, cmd.inset, cmd.blur, cmd.spread);
                     auto physical = bounds(rect, s.transform, frame.device_scale);
                     bool smooth = std::is_same_v<T, DrawStroke>;
-                    if constexpr (std::is_same_v<T, DrawRect>) smooth = cmd.antialias;
+                    if constexpr (std::is_same_v<T, DrawRect> || std::is_same_v<T, DrawBorder>) smooth = cmd.antialias;
+                    [[maybe_unused]] bool hard_shadow = false;
+                    if constexpr (std::is_same_v<T, DrawShadow>) {
+                        hard_shadow = cmd.softness == 0 && cmd.blur == 0;
+                        smooth = cmd.antialias && (cmd.inset || hard_shadow);
+                    }
                     if (smooth) {
                         physical.left -= .5;
                         physical.top -= .5;
@@ -640,6 +670,10 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                y1 = pixel_edge(box.bottom, target_.extent.height);
                     const auto& t = s.transform;
                     const double det = t.a * t.d - t.b * t.c;
+                    // The farthest a sample lies from its pixel's center, in local units, and a little more.
+                    const double reach = .376 *
+                                         std::max(std::hypot(t.d - t.c, t.a - t.b), std::hypot(t.d + t.c, t.a + t.b)) /
+                                         (std::abs(det) * frame.device_scale);
                     std::vector<std::pair<double, Pixel>> gradient_stops;
                     std::array<double, 4> projection{};
                     enum class GradientKind { linear, radial, conic } gradient_kind = GradientKind::linear;
@@ -686,7 +720,9 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                             const double lx = (t.d * px - t.c * py) / det - cmd.rect.origin.x,
                                          ly = (-t.b * px + t.a * py) / det - cmd.rect.origin.y;
                             if constexpr (std::is_same_v<T, DrawShadow>) {
-                                if (cmd.inset) {
+                                if (smooth) {
+                                    // Every edge takes its samples below.
+                                } else if (cmd.inset) {
                                     if (!outer_contains(lx, ly, cmd.rect.size.width, cmd.rect.size.height, t) ||
                                         !rounded(lx, ly, cmd.rect.size.width, cmd.rect.size.height, cmd.corner_radius))
                                         continue;
@@ -713,6 +749,20 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                     }
                                 return covered / 16.0;
                             };
+                            const double box_width = cmd.rect.size.width, box_height = cmd.rect.size.height;
+                            // Coverage of the box, less what a border drawn over it later takes.
+                            [[maybe_unused]] const auto beneath = [&](double box, const auto& inside) {
+                                if constexpr (std::is_same_v<T, DrawRect> || std::is_same_v<T, DrawShadow>)
+                                    if (cmd.border && box > 0 && box < 1) {
+                                        const double ring = coverage([&](double sx, double sy) {
+                                            return inside(sx, sy) &&
+                                                   border_contains(sx, sy, box_width, box_height, cmd.corner_radius,
+                                                                   cmd.border->widths);
+                                        });
+                                        return detail::coverage_beneath(box, ring, cmd.border->alpha);
+                                    }
+                                return box;
+                            };
                             Pixel color;
                             bool premultiplied = false;
                             if constexpr (std::is_same_v<T, DrawStroke>) {
@@ -723,10 +773,36 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                                                    cmd.gap_length, cmd.dash_offset);
                                 });
                             } else if constexpr (std::is_same_v<T, DrawShadow>) {
+                                const auto shade = [&](double sx, double sy) {
+                                    return shadow_coverage(sx - cmd.offset.x, sy - cmd.offset.y, box_width, box_height,
+                                                           cmd.corner_radius, cmd.softness, cmd.blur, cmd.spread,
+                                                           cmd.inset);
+                                };
+                                double covered = 0;
+                                if (!smooth) {
+                                    covered = shade(lx, ly);
+                                } else if (!cmd.inset) {
+                                    covered = coverage([&](double sx, double sy) { return shade(sx, sy) > 0; });
+                                } else {
+                                    const auto inside = [&](double sx, double sy) {
+                                        return sx >= 0 && sy >= 0 && sx < box_width && sy < box_height &&
+                                               rounded(sx, sy, box_width, box_height, cmd.corner_radius);
+                                    };
+                                    const double share =
+                                        border_clears(lx, ly, box_width, box_height, cmd.corner_radius, {}, reach)
+                                            ? 1
+                                            : coverage(inside);
+                                    if (share == 0) continue;
+                                    // The share of the box in shadow, or the shadow's strength at the center.
+                                    covered = hard_shadow ? coverage([&](double sx, double sy) {
+                                                                return inside(sx, sy) && shade(sx, sy) > 0;
+                                                            }) / share
+                                                          : shade(lx, ly);
+                                    covered *= beneath(share, inside);
+                                }
+                                if (covered == 0) continue;
                                 color = linear(cmd.color);
-                                color[3] *= shadow_coverage(lx - cmd.offset.x, ly - cmd.offset.y, cmd.rect.size.width,
-                                                            cmd.rect.size.height, cmd.corner_radius, cmd.softness,
-                                                            cmd.blur, cmd.spread, cmd.inset);
+                                color[3] *= covered;
                             } else if constexpr (std::is_same_v<T, DrawImage>) {
                                 const auto& bound = images_.at(cmd.image.value);
                                 color = sample(
@@ -757,24 +833,28 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                         };
                                         const bool whole = outer(-.375, -.375) && outer(.375, -.375) &&
                                                            outer(-.375, .375) && outer(.375, .375);
-                                        if (!whole) fill_coverage = coverage(inside);
+                                        if (!whole) fill_coverage = beneath(coverage(inside), inside);
                                         if (fill_coverage == 0) continue;
                                     } else if (!fill_contains(lx, ly, cmd.rect.size.width, cmd.rect.size.height,
                                                               cmd.corner_radius, cmd.shape))
                                         continue;
-                                } else if (!rounded(lx, ly, cmd.rect.size.width, cmd.rect.size.height,
-                                                    cmd.corner_radius))
-                                    continue;
+                                }
                                 if constexpr (std::is_same_v<T, DrawBorder>) {
-                                    const auto& w = cmd.widths;
-                                    const double iw = double(cmd.rect.size.width) - w.left - w.right,
-                                                 ih = double(cmd.rect.size.height) - w.top - w.bottom;
-                                    const double radius = std::max(
-                                        0.0, double(cmd.corner_radius) - std::max({w.top, w.right, w.bottom, w.left}));
-                                    const double ix = lx - w.left, iy = ly - w.top;
-                                    if (iw > 0 && ih > 0 && ix >= 0 && iy >= 0 && ix < iw && iy < ih &&
-                                        rounded(ix, iy, iw, ih, radius))
-                                        continue;
+                                    if (!smooth) {
+                                        if (!border_contains(lx, ly, box_width, box_height, cmd.corner_radius,
+                                                             cmd.widths))
+                                            continue;
+                                    } else {
+                                        if (border_clears(lx, ly, box_width, box_height, cmd.corner_radius, cmd.widths,
+                                                          reach))
+                                            continue;
+                                        fill_coverage = coverage([&](double sx, double sy) {
+                                            return sx >= 0 && sy >= 0 && sx < box_width && sy < box_height &&
+                                                   border_contains(sx, sy, box_width, box_height, cmd.corner_radius,
+                                                                   cmd.widths);
+                                        });
+                                        if (fill_coverage == 0) continue;
+                                    }
                                 }
                                 if constexpr (std::is_same_v<T, DrawRect>) {
                                     if (cmd.gradient) {
@@ -813,6 +893,7 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                     }
                                 } else {
                                     color = linear(cmd.color);
+                                    color[3] *= fill_coverage;
                                 }
                             }
                             paint(x, y, color, premultiplied);

@@ -22,7 +22,17 @@ namespace kumihimo {
 // Premultiplied images are blended as premultiplied, without unpremultiplication.
 enum class ImageAlpha : std::uint8_t { straight, premultiplied };
 
-// Geometry is in the current transform's logical coordinates.
+// Geometry is in the current transform's logical coordinates. Under an upright transform, renderers paint the
+// straight edges of antialiased rounded rectangles, borders, inset and hard shadows, and layer masks on whole device
+// pixels; the geometry here, like layout and hit testing, stays continuous.
+
+// The border a later DrawBorder paints over the same rect and corner radius: an antialiased command beneath it leaves
+// it the pixels they share, so that they cover the box's edge once.
+struct BorderOver {
+    Edges widths;
+    float alpha = 1; // The border color's.
+    bool operator==(const BorderOver&) const = default;
+};
 struct DrawRect {
     Rect rect;
     Color color;
@@ -39,14 +49,16 @@ struct DrawRect {
     // extend past the box on backends that execute the shape.
     std::optional<CustomShape> custom_shape;
     bool parameter_animation_active = false; // Paint requests further frames for sampled parameters.
+    std::optional<BorderOver> border;        // Applies to an antialiased rectangle without a custom shape.
     bool operator==(const DrawRect&) const = default;
 };
-// Border painted inside rect.
+// Border painted inside rect. On device pixels a side is its width rounded down, but at least one pixel.
 struct DrawBorder {
     Rect rect;
     Edges widths;
     Color color;
     float corner_radius = 0;
+    bool antialias = false; // 4x4 pixel coverage on both edges; otherwise the pixel center decides.
     bool operator==(const DrawBorder&) const = default;
 };
 struct DrawImage {
@@ -84,12 +96,14 @@ struct DrawShadow {
     float corner_radius = 0;
     float softness = 0;
     bool inset = false;
-    Point offset{};   // Inset cutout translation; must be zero for outer shadows.
-    float blur = 0;   // Gaussian standard deviation blur / 2; zero, or softness zero.
-    float spread = 0; // Grows the outer caster or shrinks the inset cutout, with its corner radius.
+    Point offset{};         // Inset cutout translation; must be zero for outer shadows.
+    float blur = 0;         // Gaussian standard deviation blur / 2; zero, or softness zero.
+    float spread = 0;       // Grows the outer caster or shrinks the inset cutout, with its corner radius.
+    bool antialias = false; // 4x4 pixel coverage on an inset shadow's box and on edges without softness and blur.
+    std::optional<BorderOver> border; // Applies to an antialiased inset shadow.
     bool operator==(const DrawShadow&) const = default;
 };
-// Uniform inside stroke with 4x4 pixel coverage; existing DrawBorder stays hard-edged.
+// Uniform inside stroke with 4x4 pixel coverage; its edges stay continuous.
 struct DrawStroke {
     Rect rect;
     Color color;

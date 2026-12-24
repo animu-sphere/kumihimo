@@ -303,6 +303,16 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                    (style.box_shadow && i == 0 ? std::string("/box_shadow")
                                                : "/extra_shadows/" + std::to_string(i - (style.box_shadow ? 1 : 0)));
         };
+        // An upright square box has no edge to smooth: its straight edges lie on whole pixels and stay crisp.
+        const bool curved = style.corner_radius > 0 || style.background_shape != FillShape::rectangle ||
+                            style.background_custom_shape || !box.transform.upright();
+        const bool antialias = style.background_antialias && curved;
+        const auto border = faded(style.border_color, opacity);
+        const bool bordered = border.a > 0 && has_border(box.border);
+        // The border and what lies beneath it share the box's edge, unless the background has another shape.
+        std::optional<BorderOver> border_over;
+        if (bordered && antialias && style.background_shape == FillShape::rectangle && !style.background_custom_shape)
+            border_over = BorderOver{box.border, border.a};
         for (std::size_t i = shadow_count; i-- > 0;) {
             const auto& shadow = shadow_at(i);
             if (shadow.inset || shadow.color.a <= 0) continue;
@@ -322,17 +332,14 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                                                        false,
                                                        {},
                                                        shadow.blur,
-                                                       shadow.spread});
+                                                       shadow.spread,
+                                                       style.background_antialias});
             }
         }
         const auto background = faded(style.background, opacity);
         // Background/gradient are the declared fallback of a procedural fill, faded the same way.
-        // An upright square box has no edge to smooth: its straight edges keep the pixel-center rule and stay crisp.
-        const bool curved = style.corner_radius > 0 || style.background_shape != FillShape::rectangle ||
-                            style.background_custom_shape || !box.transform.upright();
-        DrawRect fill{box.border_box,         background,
-                      style.corner_radius,    {},
-                      style.background_shape, style.background_antialias && curved};
+        DrawRect fill{box.border_box, background, style.corner_radius, {}, style.background_shape, antialias};
+        fill.border = border_over;
         bool fill_visible = background.a > 0;
         if (style.background_gradient) {
             auto gradient = *style.background_gradient;
@@ -424,11 +431,11 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
             const auto& shadow = shadow_at(i);
             if (!shadow.inset || shadow.color.a <= 0) continue;
             commands.commands.push_back(DrawShadow{box.border_box, faded(shadow.color, opacity), style.corner_radius,
-                                                   shadow.softness, true, shadow.offset, shadow.blur, shadow.spread});
+                                                   shadow.softness, true, shadow.offset, shadow.blur, shadow.spread,
+                                                   style.background_antialias, border_over});
         }
-        const auto border = faded(style.border_color, opacity);
-        if (border.a > 0 && has_border(box.border))
-            commands.commands.push_back(DrawBorder{box.border_box, box.border, border, style.corner_radius});
+        if (bordered)
+            commands.commands.push_back(DrawBorder{box.border_box, box.border, border, style.corner_radius, antialias});
         if (style.outline && style.outline->width > 0 && style.outline->color.a > 0 && box.border_box.size.width > 0 &&
             box.border_box.size.height > 0) {
             const auto& outline = *style.outline;

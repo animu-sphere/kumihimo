@@ -1,7 +1,7 @@
 #pragma once
 struct Primitive {
     float4 transform0; // a, c, tx, device scale
-    float4 transform1; // b, d, ty, fill flags (1 ellipse, 2 smooth)
+    float4 transform1; // b, d, ty, flags (1 ellipse, 2 smooth) plus four times one more than the fill-data record of the border drawn over a fill or inset shadow
     float4 rect;
     float4 color; // Linear RGB, straight alpha.
     float4 widths; // Border edges, bitmap rows, gradient color/stops, stroke width/dash/gap/phase, procedural parameter base/count/time/opacity, or path edge base/count/rule.
@@ -37,8 +37,9 @@ VertexOutput makeVertex(uint id, Primitive data) {
     if (data.params.y == 11)
         output.local = corners[id] * (data.rect.zw + 2 * data.source.xy) - data.source.xy;
     // Shape effects extend in local units; the pixel fringe is applied after that expansion.
-    float outset = data.params.y == 13 ? data.widths.w : data.params.y == 14 ? data.source.x : 0;
-    if ((uint(data.transform1.w) & 2u) != 0 || outset > 0) {
+    float outset = data.params.y == 13 ? data.widths.w : data.params.y == 14 ? data.source.x
+                 : data.params.y == 9 ? max(0, data.widths.y) : 0; // Only a hard outer shadow is smooth.
+    if ((uint(data.transform1.w) & 2u) != 0 || (outset > 0 && data.params.y != 9)) {
         float det = (data.transform0.x * data.transform1.y - data.transform0.y * data.transform1.x) * data.transform0.w;
         float2 fringe = float2(abs(data.transform1.y) + abs(data.transform0.y),
                                abs(data.transform1.x) + abs(data.transform0.x)) / abs(det) * .5;
@@ -107,6 +108,27 @@ bool fillSample(VertexOutput input, float2 offset, bool ellipse) {
     return all(local >= 0) && all(local < input.rect.zw) &&
            fillContains(local, input.rect.zw, input.params.x, ellipse);
 }
+// Whether a point of the box lies in the hole its border (top, right, bottom, left) leaves, or, with `reach`, whether
+// every point that near does. A border that fills the box leaves none.
+bool borderClears(float2 p, float2 size, float radius, float4 widths, float reach) {
+    float2 inner = size - widths.wx - widths.yz;
+    p -= widths.wx + reach;
+    float r = max(0, radius - max(max(widths.x, widths.y), max(widths.z, widths.w)));
+    if (reach > 0) r = max(0, min(r, min(inner.x, inner.y) * .5) - reach);
+    inner -= 2 * reach;
+    return all(inner > 0) && all(p >= 0) && all(p < inner) && roundedContains(p, inner, r);
+}
+// The share of the pixel inside both the box and its border.
+float borderCoverage(VertexOutput input, float4 widths) {
+    float covered = 0;
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x) {
+            float2 offset = (float2(x,y) + .5) / 4 - .5;
+            covered += fillSample(input, offset, false) &&
+                       !borderClears(pixelLocal(input, offset), input.rect.zw, input.params.x, widths, 0) ? 1 : 0;
+        }
+    return covered / 16;
+}
 // Background fill coverage shared by built-in and procedural fills: hard or 4x4 sampled
 // rectangle/ellipse membership. Discards uncovered pixels and leaves input.local at the pixel center.
 float fillCoverage(inout VertexOutput input) {
@@ -122,6 +144,14 @@ float fillCoverage(inout VertexOutput input) {
                 for (int x = 0; x < 4; ++x)
                     coverage += fillSample(input, (float2(x,y) + .5) / 4 - .5, ellipse) ? 1 : 0;
             coverage /= 16;
+            // A border drawn over this command later takes its share of the edge first, so that source-over leaves
+            // what lies behind the box its uncovered share; see detail::coverage_beneath.
+            uint border = uint(input.transform1.w) >> 2;
+            if (border != 0 && coverage > 0 && coverage < 1) {
+                float ring = borderCoverage(input, kumihimoFillData[2 * (border - 1)]) *
+                             kumihimoFillData[2 * (border - 1) + 1].x;
+                coverage = max(0, (coverage - ring) / (1 - ring));
+            }
             if (coverage == 0) discard;
         }
         input.local = pixelLocal(input, float2(0,0));

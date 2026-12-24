@@ -154,6 +154,11 @@ std::vector<Diagnostic> validate(const UiDrawList& list) {
             stack.pop_back();
         }
     };
+    const auto border_over = [&](const std::optional<BorderOver>& border, const std::string& path) {
+        if (!border) return;
+        check.edges(border->widths, path + "/border/widths");
+        check.range(border->alpha, path + "/border/alpha", 0, 1, "an alpha in [0, 1]");
+    };
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
         const auto path = "/commands/" + std::to_string(i);
         std::visit(
@@ -166,6 +171,7 @@ std::vector<Diagnostic> validate(const UiDrawList& list) {
                     check.non_negative(command.corner_radius, path + "/corner_radius");
                     if constexpr (std::is_same_v<T, DrawRect>) {
                         check.enumeration(command.shape, FillShape::ellipse, path + "/shape");
+                        border_over(command.border, path);
                         if (command.gradient) check.gradient(*command.gradient, path + "/gradient");
                         if (command.procedural) check.procedural(*command.procedural, path + "/procedural", true);
                         if (command.custom_shape)
@@ -176,6 +182,7 @@ std::vector<Diagnostic> validate(const UiDrawList& list) {
                         check.stroke(command.width, command.dash_length, command.gap_length, command.dash_offset, path);
                     if constexpr (std::is_same_v<T, DrawShadow>) {
                         check.non_negative(command.softness, path + "/softness");
+                        border_over(command.border, path);
                         check.shadow_blur(command.softness, command.blur, command.spread, path);
                         check.point(command.offset, path + "/offset");
                         if (!command.inset && command.offset != Point{})

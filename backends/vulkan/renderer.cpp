@@ -2,6 +2,7 @@
 #include "placeholder_glyph.hpp"
 #include "../../src/detail/checks.hpp"
 #include "../../src/detail/path_geometry.hpp"
+#include "../../src/detail/pixel_snap.hpp"
 #include "../../src/detail/shadow.hpp"
 #include "../../src/detail/stroke.hpp"
 #include <algorithm>
@@ -1093,8 +1094,18 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
         const auto path = "/commands/" + std::to_string(i);
         std::visit(
-            [&](const auto& command) {
-                using T = std::decay_t<decltype(command)>;
+            [&](const auto& requested) {
+                using T = std::decay_t<decltype(requested)>;
+                // A registered distance shape has no known straight edge; its declared fallback snaps like any fill.
+                bool distance_shape = false;
+                if constexpr (std::is_same_v<T, DrawRect>)
+                    if (const auto& custom = requested.custom_shape)
+                        distance_shape = p.shapes.contains(custom->shader) ||
+                                         (requested.procedural &&
+                                          p.shaped.contains(shaped_key(custom->shader, requested.procedural->shader)));
+                std::optional<T> aligned;
+                if (!distance_shape) aligned = detail::snapped(requested, state.transform, frame.device_scale);
+                const T& command = aligned ? *aligned : requested;
                 if constexpr (std::is_same_v<T, PushLayer>) {
                     stack.push_back(state);
                     Pass pass;
@@ -1464,6 +1475,9 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                     [[maybe_unused]] float stroke_half_width = 0, glow_radius = 0;
                     float shape_outset = 0;
                     bool smooth = std::is_same_v<T, DrawStroke>;
+                    if constexpr (std::is_same_v<T, DrawBorder>) smooth = command.antialias;
+                    if constexpr (std::is_same_v<T, DrawShadow>) // A soft outer shadow has no edge to sample.
+                        smooth = command.antialias && (command.inset || (command.softness == 0 && command.blur == 0));
                     bool reconstruct = smooth;
                     // `shape` supplies custom coverage: a registered shape, or a shaped fill (`shaped`) that also
                     // supplies the procedural paint.
@@ -1533,7 +1547,10 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             return;
                         }
                     }
-                    if constexpr (std::is_same_v<T, DrawRect> || std::is_same_v<T, DrawStroke>) {
+                    if constexpr (std::is_same_v<T, DrawShadow>)
+                        rect =
+                            *detail::shadow_bounds(rect, command.softness, command.inset, command.blur, command.spread);
+                    if constexpr (!std::is_same_v<T, DrawImage>) {
                         if (reconstruct) {
                             const auto& t = state.transform;
                             const double det = (double(t.a) * t.d - double(t.b) * t.c) * frame.device_scale;
@@ -1575,8 +1592,6 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         }
                     }
                     if constexpr (std::is_same_v<T, DrawShadow>) {
-                        rect =
-                            *detail::shadow_bounds(rect, command.softness, command.inset, command.blur, command.spread);
                         // The shader divides by the Gaussian's deviation; keep it and its reciprocal normal binary32.
                         const double sigma = double(command.blur) * .5;
                         if (sigma > 0 && (sigma < std::numeric_limits<float>::min() || !representable(1 / sigma) ||
@@ -1720,9 +1735,30 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         }
                     }
                     data.color = {linear(color.r), linear(color.g), linear(color.b), color.a};
+                    // Flags for the fragment shader: 1 ellipse, 2 smooth, then the border's fill-data record plus one.
+                    std::size_t flags = 0;
+                    if constexpr (!std::is_same_v<T, DrawImage> && !std::is_same_v<T, DrawStroke>)
+                        flags = smooth ? 2 : 0;
+                    if constexpr (std::is_same_v<T, DrawRect>) flags += command.shape == FillShape::ellipse ? 1 : 0;
+                    if constexpr (std::is_same_v<T, DrawRect> || std::is_same_v<T, DrawShadow>) {
+                        bool over = smooth && command.border.has_value();
+                        if constexpr (std::is_same_v<T, DrawRect>) over = over && !shape;
+                        if (over) {
+                            const auto record = gradient_stops.size();
+                            if (record >= fill_capacity || 4 * (record + 1) + 3 > (std::size_t(1) << 24)) {
+                                errors.push_back(error("fill_data_limit", path + "/border",
+                                                       "Frame fill data exceeds the device storage-buffer or "
+                                                       "exact-index limit."));
+                                return;
+                            }
+                            const auto& widths = command.border->widths;
+                            gradient_stops.push_back({{widths.top, widths.right, widths.bottom, widths.left},
+                                                      {command.border->alpha, 0, 0, 0}});
+                            flags += 4 * (record + 1);
+                        }
+                    }
+                    data.transform1[3] = float(flags);
                     if constexpr (std::is_same_v<T, DrawRect>) {
-                        data.transform1[3] =
-                            float((command.shape == FillShape::ellipse ? 1 : 0) + (command.antialias ? 2 : 0));
                         const auto capacity =
                             std::min<VkDeviceSize>(p.limits.maxStorageBufferRange / sizeof(GradientStopData), 1u << 24);
                         const auto premultiply = [](Color c) {

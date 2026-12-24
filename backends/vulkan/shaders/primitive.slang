@@ -56,6 +56,15 @@ bool strokeContains(float2 p, float2 size, float radius, float4 stroke) {
     float at = fmod(fmod(fmod(position, perimeter), period) + stroke.w, period);
     return at < stroke.y;
 }
+// Whether a hard shadow paints the point `p` of its caster or box; `spread` grows the caster or shrinks the cutout.
+bool hardShadowContains(float2 p, float2 size, float radius, float spread, bool inset) {
+    float s = inset ? -spread : spread;
+    float r = max(0, min(radius, min(size.x, size.y) * .5) + s);
+    if (spread == 0) r = radius;
+    size += 2 * s;
+    if (any(size <= 0)) return inset;
+    return roundedContains(p + s, size, r) != inset;
+}
 // Vector path tile: widths.x addresses widths.y edge slots (x0, y0, x1, y1) relative to the tile's top left pixel
 // source.xy, and widths.z selects even-odd over nonzero. A sample is inside when the crossings at or left of it on
 // its sample row give a winding the rule accepts, decided without division as detail::tile_coverage does.
@@ -128,8 +137,22 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
         return float4(input.color.rgb, input.color.a * covered / 16);
     }
     if (input.params.y == 9 || input.params.y == 10) {
-        bool inset = input.params.y == 10;
-        if (inset && !roundedContains(input.local, input.rect.zw, input.params.x)) discard;
+        bool inset = input.params.y == 10, smooth = (uint(input.transform1.w) & 2u) != 0;
+        // The share of the pixel in the box that bounds an inset shadow.
+        float share = inset ? fillCoverage(input) : 1;
+        if (smooth && input.widths.x == 0 && input.source.x == 0) {
+            float box = 0, covered = 0;
+            for (int y = 0; y < 4; ++y)
+                for (int x = 0; x < 4; ++x) {
+                    float2 offset = (float2(x,y) + .5) / 4 - .5;
+                    bool inside = !inset || fillSample(input, offset, false);
+                    box += inside ? 1 : 0;
+                    covered += inside && hardShadowContains(pixelLocal(input, offset) - input.source.zw, input.rect.zw,
+                                                            input.params.x, input.widths.y, inset) ? 1 : 0;
+                }
+            if (covered == 0) discard;
+            return float4(input.color.rgb, input.color.a * share * covered / box);
+        }
         float2 local = input.local - input.source.zw;
         // widths: Gaussian standard deviation, spread. Spread grows the caster or shrinks the cutout.
         float2 size = input.rect.zw;
@@ -141,14 +164,14 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
             r = max(0, r + s);
             if (any(size <= 0)) {
                 if (!inset) discard;
-                return input.color;
+                return float4(input.color.rgb, input.color.a * share);
             }
         }
         if (input.widths.x > 0) {
             float covered = gaussianCoverage(local, size, r, input.widths.x);
             float coverage = inset ? 1 - covered : covered;
             if (coverage <= 0) discard;
-            return float4(input.color.rgb, input.color.a * coverage);
+            return float4(input.color.rgb, input.color.a * share * coverage);
         }
         if (input.source.x == 0) {
             if (roundedContains(local, size, r) == inset) discard;
@@ -161,13 +184,23 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
         float distance = (m > 0 ? m * length(positive / m) : 0) + min(max(q.x, q.y), 0) - r;
         float t = saturate((inset ? -distance : distance) * input.source.y);
         float coverage = 1 - t * t * (3 - 2 * t);
-        return float4(input.color.rgb, input.color.a * coverage);
+        return float4(input.color.rgb, input.color.a * share * coverage);
     }
     if (input.params.y == 3) {
         uint2 cell = min(uint2(input.local / input.rect.zw * float2(5,7)), uint2(4,6));
         uint row = cell.y < 4 ? uint(input.widths[cell.y]) : uint(input.source[cell.y - 4]);
         if ((row & (1u << (4u - cell.x))) == 0) discard;
         return input.color;
+    }
+    if (input.params.y == 1 && (uint(input.transform1.w) & 2u) != 0) {
+        // Most of a border's box is its hole: skip pixels no sample of which can leave it.
+        float4 t0 = input.transform0, t1 = input.transform1;
+        float reach = .377 * max(length(float2(t1.y - t0.y, t0.x - t1.x)), length(float2(t1.y + t0.y, t0.x + t1.x))) /
+                      (abs(t0.x * t1.y - t0.y * t1.x) * t0.w);
+        if (borderClears(pixelLocal(input, float2(0,0)), input.rect.zw, input.params.x, input.widths, reach)) discard;
+        float covered = borderCoverage(input, input.widths);
+        if (covered == 0) discard;
+        return float4(input.color.rgb, input.color.a * covered);
     }
     float coverage = fillCoverage(input);
     if ((input.params.y >= 5 && input.params.y <= 8) || input.params.y == 16 || input.params.y == 17) {
@@ -178,14 +211,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
             : gradientStops(uint(input.widths.x), uint(input.widths.y), t);
         return float4(color.a > 0 ? color.rgb / color.a : float3(0,0,0), color.a * coverage);
     }
-    if (input.params.y == 1) {
-        float2 offset = input.widths.wx;
-        float2 inner = input.rect.zw - offset - input.widths.yz;
-        float radius = max(0, input.params.x - max(max(input.widths.x, input.widths.y),
-                                                       max(input.widths.z, input.widths.w)));
-        float2 p = input.local - offset;
-        if (all(inner > 0) && all(p >= 0) && all(p < inner) && roundedContains(p, inner, radius)) discard;
-    }
+    if (input.params.y == 1 && borderClears(input.local, input.rect.zw, input.params.x, input.widths, 0)) discard;
     return float4(input.color.rgb, input.color.a * coverage);
 }
 // Backdrop blur: set 0 holds the layer's foreground, set 2 the horizontally filtered backdrop and set 3 the copied
