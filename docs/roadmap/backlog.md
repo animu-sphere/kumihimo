@@ -13,13 +13,12 @@ Unselected, unfinished candidates. [Current](current.md) owns selected work, the
 
 ## Order across areas
 
-The framework is built in this dependency order. A step says which candidates come first when several could be chosen; it is not a release plan, and identity, accessibility and input contracts are considered from the first step rather than left to a later one.
+The framework is built on [components and styles](../architecture/ui-model.md#implemented-kumihimo-views) in this dependency order. A step says which candidates come first when several could be chosen; it is not a release plan, and identity, accessibility and input contracts are considered from the first step rather than left to a later one.
 
-1. **Components and styles**: selected in [current](current.md#component-and-style-foundation).
-2. **Reactive updates and the design system**: [stage invalidation](#reactive-evaluation-and-presentation), [authored themes and tokens](#tokens-and-widget-looks) and [transactional reload](#authoring-and-tooling).
-3. **Interaction and meaning**: context under [reactive composition](#authoring-and-tooling), [overlays, focus, event routing and gestures](#p0--overlay-focus-and-interaction), and [commands and semantics](#p1--accessibility-and-os-integration) shared by people, programs and agents.
-4. **Scale and customization**: [virtual collections](#collections-and-containers), [control templates](#p1--custom-widgets-and-extensibility) and [motion](#p1--motion).
-5. **Tools and agents**: the [component catalog, observation and discovery](#p2--agent-experience).
+1. **Reactive updates and the design system**: [stage invalidation](#reactive-evaluation-and-presentation), [authored themes and tokens](#tokens-and-widget-looks) and [transactional reload](#authoring-and-tooling).
+2. **Interaction and meaning**: context under [reactive composition](#authoring-and-tooling), [overlays, focus, event routing and gestures](#p0--overlay-focus-and-interaction), and [commands and semantics](#p1--accessibility-and-os-integration) shared by people, programs and agents.
+3. **Scale and customization**: [virtual collections](#collections-and-containers), [control templates](#p1--custom-widgets-and-extensibility) and [motion](#p1--motion).
+4. **Tools and agents**: the [component catalog, observation and discovery](#p2--agent-experience).
 
 [Modifier rules](#authoring-and-tooling), [container queries](#p0--composition-and-layout) and further rendering optimization follow use and measurement.
 

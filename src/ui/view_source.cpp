@@ -313,6 +313,8 @@ struct detail::ViewLoader {
     std::vector<std::string> owners;
     // The key keyed() accepted for the element being composed, which a component invocation takes as its owner.
     std::optional<std::string> accepted_key;
+    // The ID a component invocation gives the root it is about to compose, which writes none itself.
+    std::optional<std::string> root_id;
     std::string qualified(std::string id) const {
         std::string path;
         for (const auto& owner : owners) path += owner + '/';
@@ -2997,7 +2999,9 @@ struct detail::ViewLoader {
 
     // A component invocation: its props evaluated where it stands, its children composed there for its Slot, and
     // its element composed with only its props as local names.
-    std::optional<Element> invoke(const Node& node, const Component& component) {
+    // `inherited` is the ID it takes, without one of its own, as the root of another component.
+    std::optional<Element> invoke(const Node& node, const Component& component,
+                                  const std::optional<std::string>& inherited) {
         if (std::find(active.begin(), active.end(), &component) != active.end()) {
             report("view_kind", node.span, "Component '" + component.name + "' uses itself.");
             return std::nullopt;
@@ -3076,14 +3080,16 @@ struct detail::ViewLoader {
         active.push_back(&component);
         modules.push_back(component.module);
         const bool stated = local_states(node, component, owner);
-        const auto root_id = named ? qualified(*owner) : std::string();
-        if (owner) owners.push_back(*owner);
-        auto made = stated ? element(component.root) : std::nullopt;
-        if (owner) owners.pop_back();
+        const auto given = named ? std::optional(qualified(*owner)) : inherited;
         const bool root_named =
             std::any_of(component.root.properties.begin(), component.root.properties.end(),
                         [](const Property& property) { return !property.event && property.name == "id"; });
-        if (made && named && !root_named) made = made->id(root_id);
+        if (owner) owners.push_back(*owner);
+        // The root takes the ID as if it wrote it, so a ComboBox names its parts by it.
+        if (stated && !root_named) root_id = given;
+        auto made = stated ? element(component.root) : std::nullopt;
+        if (owner) owners.pop_back();
+        if (made && inherited && !named && root_named) made = made->id(*inherited);
         modules.pop_back();
         active.pop_back();
         const bool placed = slots.back().placed;
@@ -3845,6 +3851,7 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
 }
 
 std::optional<Element> detail::ViewLoader::compose(const Node& node, bool root) {
+    const auto given_id = std::exchange(root_id, std::nullopt);
     if (++expanded > max_document_nodes) {
         if (expanded == max_document_nodes + 1)
             report("view_size", node.span,
@@ -3860,7 +3867,8 @@ std::optional<Element> detail::ViewLoader::compose(const Node& node, bool root) 
     const auto* widget = widget_table::find(node.kind);
     if (!widget) {
         const auto& visible = tree.visible[modules.back()];
-        if (const auto found = visible.find(node.kind); found != visible.end()) return invoke(node, *found->second);
+        if (const auto found = visible.find(node.kind); found != visible.end())
+            return invoke(node, *found->second, given_id);
         const auto& hidden = tree.hidden[modules.back()];
         std::string message;
         if (const auto reason = hidden.find(node.kind); reason != hidden.end())
@@ -3887,6 +3895,7 @@ std::optional<Element> detail::ViewLoader::compose(const Node& node, bool root) 
     }
     Props props;
     props.source = SourceLocation{file(), node.span};
+    props.id = given_id;
     std::map<std::string, const Property*, std::less<>> own; // Kind-specific properties and events.
     std::set<std::string, std::less<>> seen;
     const Style* styled = nullptr;           // The style `style:` names, whose class follows `classes`.

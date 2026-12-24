@@ -61,6 +61,8 @@ struct Section {
     std::string id, label;
 };
 const std::vector<Section> sections{{"account", "Account"}, {"feature", "Feature"}, {"about", "About"}};
+// The ID of a category's Button, as its instance qualifies it.
+std::string category_button(std::string_view section) { return "categories/" + std::string(section) + "/select"; }
 // The categories as the records settings.kumihimo repeats over, with the same `id` and `label` fields.
 std::vector<ui::ViewRecord> section_records() {
     std::vector<ui::ViewRecord> records;
@@ -84,16 +86,21 @@ struct SettingsCommands {
     ui::CommandHandle select; // Takes the chosen section's `id`.
 };
 // Constructor arguments say what each control means and does; modifiers give it an ID, classes and layout.
-ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> username, ui::Binding<bool> enabled,
-                     ui::Value<std::string> summary, ui::Value<std::string> saved, ui::Binding<std::string> theme,
-                     ui::Binding<bool> theme_open, ui::Binding<int> volume, ui::Binding<float> scale,
-                     ui::Binding<float> sidebar, ui::Binding<std::string> about, ui::Binding<std::string> density,
-                     ui::Binding<bool> density_open, const ScrollbarView& scrollbar, const SettingsCommands& commands) {
-    std::vector<ui::Element> choices;
-    for (const auto& [id, label] : sections)
-        choices.push_back(ui::Button((selected == id ? "* " : "") + label, commands.select.with({{"id", id}}))
-                              .id("section-" + id)
-                              .classes({"control"}));
+ui::Element Settings(const ui::Scope& scope, const std::string& selected, ui::Binding<TextEditState> username,
+                     ui::Binding<bool> enabled, ui::Value<std::string> summary, ui::Value<std::string> saved,
+                     ui::Binding<std::string> theme, ui::Binding<bool> theme_open, ui::Binding<int> volume,
+                     ui::Binding<float> scale, ui::Binding<float> sidebar, ui::Binding<std::string> about,
+                     ui::Binding<std::string> density, const ScrollbarView& scrollbar,
+                     const SettingsCommands& commands) {
+    // Each category is an instance of its section's key, so its Button is `categories/<section>/select`.
+    auto choices = ui::ForEach(
+        scope.child("categories"), sections, [](const Section& section) { return section.id; },
+        [&](const ui::Scope& row, const Section& section) {
+            return ui::Button((selected == section.id ? "* " : "") + section.label,
+                              commands.select.with({{"id", section.id}}))
+                .id(row.id("select"))
+                .classes({"control"});
+        });
     std::vector<ui::Element> rows{ui::Text("Section " + selected).id("selected-section").classes({"status"})};
     if (selected == "account")
         rows.push_back(Field({"Account"}, {ui::TextInput("Username", username).id("username").classes({"control"})}));
@@ -120,8 +127,10 @@ ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> use
     rows.push_back(StackedField("Levels", {ui::Slider("Volume", volume, volume_range).id("volume").classes({"control"}),
                                            ui::Slider("Scale", scale, scale_range).id("scale").classes({"control"})}));
     // The ComboBox's field sits in the form; its list is composed under the root after ordinary content.
-    auto density_parts =
-        ui::ComboBox("Density", density, densities, density_open, {.node = {.id = "density", .classes = {"control"}}});
+    // Whether the list is open is state of the ComboBox's own instance, not of the application.
+    const auto density_scope = scope.child("density");
+    auto density_parts = ui::ComboBox("Density", density, densities, ui::bind(density_scope.state("open", false)),
+                                      {.node = {.id = density_scope.path(), .classes = {"control"}}});
     rows.push_back(std::move(density_parts.field));
     return ui::Column(
                {ui::Text("Settings"),
@@ -220,7 +229,6 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     const auto saved = app.state("save-result", std::string("Not saved"));
     const auto selected = app.state("selected", std::string("account"));
     const auto theme_open = app.state("theme_open", false);
-    const auto density_open = app.state("density_open", false);
     const auto sidebar = app.state("sidebar", 140.f);
     const auto bar_hovered = app.state("scrollbar-hovered", false);
     const auto bar_focused = app.state("scrollbar-focused", false);
@@ -303,16 +311,16 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     if (options.view)
         take(app.mount(bound(*options.view)));
     else
-        take(app.mount([&] {
+        take(app.mount([&](const ui::Scope& root) {
             // Bound controls request generated commands that stage each change without a hand-written command:
             // state.username edits, state.enabled toggles, state.volume, state.scale and state.sidebar take the
             // Sliders' stops and the handle's size, state.theme_open opens the theme choices, state.theme.<key>
-            // chooses one, state.about.<key> shows an About tab, state.density_open opens the density list and
+            // chooses one, state.about.<key> shows an About tab, local.density.open opens the density list and
             // state.density.<key> chooses a density. The runtime routes the density list's keys and presses.
             return Settings(
-                selected.read(), ui::bind(username), ui::bind(enabled), summary, saved, ui::bind(theme),
+                root, selected.read(), ui::bind(username), ui::bind(enabled), summary, saved, ui::bind(theme),
                 ui::bind(theme_open), ui::bind(volume), ui::bind(scale), ui::bind(sidebar), ui::bind(about_tab),
-                ui::bind(density), ui::bind(density_open),
+                ui::bind(density),
                 {app.scroll("settings-form").value_or(ui::ScrollBox{}), bar_hovered.read(), bar_focused.read()},
                 registered);
         }));
@@ -324,6 +332,8 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
         if (!target) return std::nullopt;
         return app.inspection().elements[target.value->index].id;
     };
+    // Whether the density list is open, which only its own instance and the presentation know.
+    const auto density_open = [&] { return take(app.semantic("density")).expanded == true; };
     // Brings what the form is composed from in line with the accepted presentation. Layout can clamp the
     // sidebar, for example in a narrower window; keeping the clamped width as the application's makes the
     // handle's label name the width shown, and a wider window keeps it. The thumb's colors follow hover and
@@ -498,15 +508,15 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
             compose(L"か", 1);
             // The first category a press reaches in the scrolled sidebar.
             const auto category = std::find_if(sections.begin(), sections.end(), [&](const Section& section) {
-                return app.press_target(center(geometry("section-" + section.id).border_box)) ==
-                       "section-" + section.id;
+                return app.press_target(center(geometry(category_button(section.id)).border_box)) ==
+                       category_button(section.id);
             });
             require(category != sections.end(), "No category takes a press");
-            click(("section-" + category->id).c_str());
+            click(category_button(category->id).c_str());
             require(notifications.back() == CPS_CANCEL && !app.composing() && !username.read().composition &&
                         username.read().text == "Ada 本😀日本" && !window.editing() && !native_window.ime_attached(),
                     "Moving focus did not cancel the composition and detach the IME");
-            seek("section-account");
+            seek("categories/account/select");
             key(VK_RETURN);
             seek("username");
             require(native_window.ime_attached(), "Returning to the username did not reattach the IME");
@@ -514,7 +524,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
             native_window.ime_cursor = {};
             native_window.ime_notify = {};
             const auto edited = username.read();
-            seek("section-feature");
+            seek("categories/feature/select");
             key(VK_RETURN);
             seek("toggle");
             click("toggle");
@@ -589,7 +599,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
             // Repeated activation must not append another save.
             native_window.message(WM_KEYDOWN, VK_RETURN, 1 | (LPARAM{1} << 30));
             require(saves.size() == 1, "Native activation auto-repeat saved twice");
-            seek("section-account");
+            seek("categories/account/select");
             key(VK_RETURN);
             seek("username");
             native_window.message(WM_CHAR, '!');
@@ -600,7 +610,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
             require(draft() == saved_draft && selected.read() == "account" && saves.size() == 1,
                     "Native Cancel lost applied values, category or saves");
             wheel("categories", -WHEEL_DELTA * 10);
-            click("section-about");
+            click("categories/about/select");
             require(selected.read() == "about" && draft() == saved_draft, "Native wheel/pointer did not reach About");
             wheel("settings-form", -WHEEL_DELTA * 10);
             require(offset("settings-form").y > 0, "Native wheel did not scroll the form");
@@ -615,7 +625,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
             require(actual_rect.right == dpi_rect.right && draft() == saved_draft,
                     "Native DPI resize lost bounds or draft");
             wheel("categories", WHEEL_DELTA * 10);
-            click("section-account");
+            click("categories/account/select");
             require(selected.read() == "account" && draft() == saved_draft,
                     "Resized pointer coordinates differ from presentation");
             seek("username");
@@ -699,7 +709,8 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                 "Slider value differs");
         require(name("selected-section") == "Section " + selected.read(), "Section name differs");
         for (const auto& [id, label] : sections)
-            require(name("section-" + id) == (selected.read() == id ? "* " : "") + label, "Selected marker differs");
+            require(name(category_button(id)) == (selected.read() == id ? "* " : "") + label,
+                    "Selected marker differs");
         require(present("username") == (selected.read() == "account") &&
                     present("toggle") == (selected.read() == "feature") &&
                     present("about") == (selected.read() == "about") &&
@@ -731,9 +742,14 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
         require(present("theme-option-system") == theme_open.read(), "Collapsed Dropdown retained options");
         const auto& chosen = *std::find_if(densities.begin(), densities.end(),
                                            [&](const auto& option) { return option.key == density.read(); });
+        // A closed list keeps its options without geometry.
+        const auto density_listed = [&] {
+            const auto target = take(resolve_target(app.inspection(), AuthorIdTarget{"density-option-compact"}));
+            return app.inspection().elements[target.index].geometry.has_value();
+        };
         require(name("density") == "Density" && take(app.semantic("density")).value == chosen.label &&
-                    take(app.semantic("density")).expanded == density_open.read() &&
-                    (!density_open.read() || take(app.semantic("density-option-" + density.read())).selected),
+                    density_listed() == density_open() &&
+                    (!density_open() || take(app.semantic("density-option-" + density.read())).selected),
                 "ComboBox observation differs");
         require(name("settings-panes-handle") == handle_label() && app.split("settings-panes") == sidebar.read(),
                 "The handle does not name the presented sidebar width");
@@ -800,8 +816,8 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     };
     // Before the first Apply, Cancel restores initial values even with Account absent.
     const auto initial_edit = username.read();
-    for (const auto* id :
-         {"section-account", "section-feature", "section-about", "settings-panes-handle", "username"}) {
+    for (const auto* id : {"categories/account/select", "categories/feature/select", "categories/about/select",
+                           "settings-panes-handle", "username"}) {
         send(FocusNext{});
         focused(id);
     }
@@ -809,7 +825,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     send(FocusPrevious{});
     send(FocusPrevious{});
     send(FocusPrevious{});
-    focused("section-feature");
+    focused("categories/feature/select");
     send(Activate{});
     send(FocusNext{});
     send(FocusNext{});
@@ -833,9 +849,9 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                 username.read().anchor == 3 && username.read().caret == 3 && commands == 4,
             "Initial Cancel changed selection, saved values or edit lifetime");
     (void)observe();
-    seek("section-account");
+    seek("categories/account/select");
     send(Activate{});
-    focused("section-account");
+    focused("categories/account/select");
     const auto command_start = commands;
     const auto edit_start = username.read().revision;
     const auto initial = observe();
@@ -843,7 +859,8 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     const auto unfocused = observations();
     send(KeyDown{Key::a, {.control = true}});
     require(observations() == unfocused, "Select All outside the username changed observations");
-    for (const auto* id : {"section-feature", "section-about", "settings-panes-handle", "username"}) {
+    for (const auto* id :
+         {"categories/feature/select", "categories/about/select", "settings-panes-handle", "username"}) {
         send(FocusNext{});
         focused(id);
     }
@@ -858,18 +875,18 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     send(FocusPrevious{});
     focused("settings-panes-handle");
     send(FocusPrevious{});
-    focused("section-about");
+    focused("categories/about/select");
     send(FocusPrevious{});
-    focused("section-feature");
+    focused("categories/feature/select");
     send(Activate{});
-    focused("section-feature");
+    focused("categories/feature/select");
     require(selected.read() == "feature" && username.read() == retained_edit &&
                 draft() == SettingsData{"Ada本", false} && saves.empty(),
             "Feature selection changed the draft or saved");
     require(observe() != edited_account, "Branch selection did not change pixels");
     ignore_editing(); // Absent username while a section choice holds focus.
     send(FocusNext{});
-    focused("section-about");
+    focused("categories/about/select");
     send(FocusNext{});
     focused("settings-panes-handle");
     send(FocusNext{});
@@ -893,18 +910,18 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     send(FocusPrevious{});
     focused("settings-panes-handle");
     send(FocusPrevious{});
-    focused("section-about");
+    focused("categories/about/select");
     send(Activate{}, CommandSource::gamepad);
-    focused("section-about");
+    focused("categories/about/select");
     require(selected.read() == "about", "About selection differs");
     const auto about = observe();
     require(about != first_saved, "About branch did not change pixels");
     ignore_editing(); // Absent username while About holds focus.
     send(FocusPrevious{});
     send(FocusPrevious{});
-    focused("section-account");
+    focused("categories/account/select");
     send(Activate{});
-    focused("section-account");
+    focused("categories/account/select");
     require(selected.read() == "account" && username.read() == retained_edit &&
                 draft() == SettingsData{"Ada本", true} && saves == std::vector<SettingsData>{{"Ada本", true}} &&
                 saved.read() == "Saved 1: Ada本; feature enabled; theme system; volume 50",
@@ -912,9 +929,9 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     const auto returned_account = observe();
     require(returned_account != about, "Account return did not change pixels");
     send(FocusNext{});
-    focused("section-feature");
+    focused("categories/feature/select");
     send(FocusNext{});
-    focused("section-about");
+    focused("categories/about/select");
     send(FocusNext{});
     focused("settings-panes-handle");
     send(FocusNext{});
@@ -988,7 +1005,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     send(FocusPrevious{});
     send(FocusPrevious{});
     send(FocusPrevious{});
-    focused("section-feature");
+    focused("categories/feature/select");
     send(Activate{});
     send(FocusNext{});
     send(FocusNext{});
@@ -1011,9 +1028,9 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                 username.read().anchor == 7 && username.read().caret == 7 && commands == command_start + 16,
             "Cancel did not restore the latest Apply or changed unrelated state");
     (void)observe();
-    seek("section-account");
+    seek("categories/account/select");
     send(Activate{});
-    focused("section-account");
+    focused("categories/account/select");
     require(draft() == applied && saves == saved_copies && saved.read() == saved_result,
             "Returning to Account lost cancelled values");
     (void)observe();
@@ -1030,7 +1047,8 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
         send(Scroll{center(geometry(pane).padding_box), {0, 4096}}, CommandSource::pointer);
         require(offset(pane) == limit(pane) && offset(pane).y > 0 && offset(other) == other_offset,
                 "Wheel did not clamp the intended pane independently");
-        require(app.focused() == "section-account", "Wheel changed logical focus"); // Wheel does not reveal focus.
+        require(app.focused() == "categories/account/select",
+                "Wheel changed logical focus"); // Wheel does not reveal focus.
         send(Scroll{center(geometry(pane).padding_box), {0, -4096}}, CommandSource::pointer);
         require(offset(pane) == Point{} && offset(other) == other_offset, "Wheel did not return the pane to zero");
     }
@@ -1052,14 +1070,14 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
         send(PointerUp{{1}, position}, CommandSource::pointer);
         require(commands == before + 1, "Pointer release must execute one command");
     };
-    click("section-about");
+    click("categories/about/select");
     require(selected.read() == "about" && username.read().text == "日😀" && saves == saved_copies,
             "Pointer category selection changed retained state");
     require(offset("settings-form").y < account_bottom.y && offset("settings-form") == limit("settings-form"),
             "Shorter branch did not clamp the retained form offset");
-    focused("section-about");
+    focused("categories/about/select");
     send(Scroll{center(geometry("categories").padding_box), {0, -4096}}, CommandSource::pointer);
-    click("section-account");
+    click("categories/account/select");
     require(selected.read() == "account" && draft() == applied && saves == saved_copies && saved.read() == saved_result,
             "Pointer category return lost retained state");
     (void)observe();
@@ -1097,7 +1115,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                 saves == saved_copies && saved.read() == saved_result,
             "Theme selection changed independent observations");
     (void)observe();
-    seek("section-about");
+    seek("categories/about/select");
     send(Activate{});
     require(theme.read() == "dark" && username.read() == pending_username, "Category replacement lost the theme draft");
     seek("theme-trigger");
@@ -1207,11 +1225,11 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
             "Apply did not copy volume once");
     seek("volume");
     send(KeyDown{Key::left});
-    seek("section-account");
+    seek("categories/account/select");
     send(Activate{});
     seek("username");
     send(kumihimo::TextInput{"^"});
-    seek("section-feature");
+    seek("categories/feature/select");
     send(Activate{});
     require(volume.read() == 70 && draft().username != volume_applied.username,
             "Category replacement lost pending numeric/text edits");
@@ -1221,7 +1239,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                 saved.read() == volume_result && username.read().text == volume_applied.username,
             "Cancel did not restore volume and text while retaining category and saves");
     (void)observe();
-    seek("section-account");
+    seek("categories/account/select");
     send(Activate{});
     seek("username");
     send(kumihimo::TextInput{"split"});
@@ -1315,7 +1333,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     send(Activate{});
     require(scale.read() == 1.f && draft() == applied, "Cancel did not restore the scale");
     // The bound About tabs select through state.about.<key>: a focus move along the list, then a click.
-    seek("section-about");
+    seek("categories/about/select");
     send(Activate{});
     seek("about-tab-help");
     send(Navigate{Direction::right, false}, CommandSource::gamepad);
@@ -1326,30 +1344,30 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     require(about_tab.read() == "help" && draft() == applied, "A click on the Help tab did not select it");
     (void)observe();
     // The bound Density ComboBox opens on its selected option, chooses through state.density.<key> and closes
-    // to its trigger; the runtime routes Escape and an outside press through state.density_open.
+    // to its trigger; the runtime routes Escape and an outside press through local.density.open.
     seek("density");
     send(Activate{});
-    require(density_open.read() && app.focused() == "density-option-comfortable",
+    require(density_open() && app.focused() == "density-option-comfortable",
             "The density list did not open on the selected option");
     (void)observe();
     send(Navigate{Direction::down, false}, CommandSource::gamepad);
     send(Activate{}, CommandSource::gamepad);
-    require(density.read() == "spacious" && !density_open.read() && app.focused() == "density" &&
+    require(density.read() == "spacious" && !density_open() && app.focused() == "density" &&
                 draft().density == "spacious" && saves == limited_saves,
             "A gamepad choice did not select Spacious");
     (void)observe();
     const auto density_commands = commands;
     send(KeyDown{Key::down, {.alt = true}});
-    require(density_open.read() && app.focused() == "density-option-spacious", "Alt+Down did not open the list");
+    require(density_open() && app.focused() == "density-option-spacious", "Alt+Down did not open the list");
     send(KeyDown{Key::escape});
-    require(!density_open.read() && density.read() == "spacious" && app.focused() == "density" &&
+    require(!density_open() && density.read() == "spacious" && app.focused() == "density" &&
                 commands == density_commands + 2,
             "Escape did not close the density list through its command");
     click("density");
-    require(density_open.read(), "A click did not open the density list");
+    require(density_open(), "A click did not open the density list");
     (void)observe();
     click("density-option-compact");
-    require(density.read() == "compact" && !density_open.read() && app.focused() == "density",
+    require(density.read() == "compact" && !density_open() && app.focused() == "density",
             "A click on Compact did not choose it");
     click("density");
     // The press itself closes the list, and its release reaches nothing.
@@ -1357,8 +1375,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     const auto summary_point = center(geometry("summary").border_box);
     send(PointerDown{{1}, summary_point}, CommandSource::pointer);
     send(PointerUp{{1}, summary_point}, CommandSource::pointer);
-    require(!density_open.read() && density.read() == "compact" && app.focused() == "density" &&
-                commands == outside + 1,
+    require(!density_open() && density.read() == "compact" && app.focused() == "density" && commands == outside + 1,
             "A press outside did not close the density list alone");
     (void)observe();
     seek("cancel");
@@ -1367,7 +1384,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     (void)observe();
     // A press in the username's value places the caret and moving the pressed pointer selects; Control+C copies
     // the selection to the clipboard and Control+V pastes it at the caret, through the field's command.
-    seek("section-account");
+    seek("categories/account/select");
     send(Activate{});
     seek("username");
     send(KeyDown{Key::home});
