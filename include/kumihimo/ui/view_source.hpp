@@ -20,8 +20,11 @@ namespace detail {
 struct ViewLoader;
 struct ViewTree;
 // Composes the view as LoadedView::compose does, without what lowering drops: the content of a collapsed Accordion
-// Section and of a Tab that is not selected, whose problems go unreported until it shows.
-Result<Element> compose_presented(const LoadedView& view, const ViewScope& fallback);
+// Section and of a Tab that is not selected, whose problems go unreported until it shows. An element whose names all
+// hold what they held when `memo` kept it is returned again instead of composed. Use one memo per view and fallback.
+struct ViewMemo;
+std::shared_ptr<ViewMemo> view_memo();
+Result<Element> compose_presented(const LoadedView& view, const ViewScope& fallback, ViewMemo& memo);
 } // namespace detail
 
 // A field of a record a view repeats over: a string, a number or a bool, read as a property or expression reads one.
@@ -67,29 +70,35 @@ public:
     // A text a property such as a Text's `text` or a control's `label` reads, such as a computed summary.
     ViewScope& value(std::string name, Value<std::string> value) {
         values_.insert_or_assign(std::move(name), std::move(value));
+        ++changes_;
         return *this;
     }
     // A state a control binds with `bind(name)`. A string state can also be read where a text is expected.
     template<BindableState T> ViewScope& state(std::string name, Signal<T> state) {
         states_.insert_or_assign(std::move(name), State(std::move(state)));
+        ++changes_;
         return *this;
     }
     // A list of distinct strings `for <item> in <name>` repeats over, such as section keys.
     ViewScope& list(std::string name, Value<std::vector<std::string>> items) {
         lists_.insert_or_assign(std::move(name), List(std::move(items)));
+        ++changes_;
         return *this;
     }
     // A list of records `for <item> in <name>` repeats over, such as rows of host data. Each element it repeats
     // takes a `key` that tells the items apart.
     ViewScope& list(std::string name, Value<std::vector<ViewRecord>> items) {
         lists_.insert_or_assign(std::move(name), List(std::move(items)));
+        ++changes_;
         return *this;
     }
     // Host data of the C++ type a widget property reads, such as the std::vector<PlotSeries> a LinePlot's `series`
     // names; view_widgets() lists each property's type. The property reads the value when the view is composed.
     template<class T> ViewScope& data(std::string name, Value<T> value) {
         data_.insert_or_assign(std::move(name),
-                               Data{std::type_index(typeid(T)), std::make_shared<const Value<T>>(std::move(value))});
+                               Data{std::type_index(typeid(T)), std::make_shared<const Value<T>>(std::move(value)),
+                                    [](const void* held) { return static_cast<const Value<T>*>(held)->revision(); }});
+        ++changes_;
         return *this;
     }
     // A registered command, which `on activate: <command ID>` requests.
@@ -97,6 +106,7 @@ public:
     // A registered command under a name of the view's own, which `on activate: <name>` requests.
     ViewScope& command(std::string name, const CommandHandle& command) {
         commands_.insert_or_assign(std::move(name), command);
+        ++changes_;
         return *this;
     }
     // A font `font: <name>` selects for an element's text, as the host registered it with its text service, such as
@@ -104,12 +114,14 @@ public:
     // a view never sees a FontId.
     ViewScope& font(std::string name, FontId font) {
         fonts_.insert_or_assign(std::move(name), font);
+        ++changes_;
         return *this;
     }
     // What each `import shader` of the view names. A view that gives an element a shader fill needs one; without it,
     // composing reports view_import at the import.
     ViewScope& shaders(ViewShaders shaders) {
         shaders_ = std::move(shaders);
+        ++changes_;
         return *this;
     }
     // The shaped fills the host registered, which check a `shape` and a shader `background` given together in one
@@ -117,18 +129,21 @@ public:
     // instance is checked against its own shader's declaration. Runtime supplies its ShaderCatalog's.
     ViewScope& shaped_fills(ViewShapedFills shaped_fills) {
         shaped_fills_ = std::move(shaped_fills);
+        ++changes_;
         return *this;
     }
     // What each `import image` of the view names. A view whose texture parameter names an imported image needs one;
     // without it, composing reports view_import at the import.
     ViewScope& images(ViewImages images) {
         images_ = std::move(images);
+        ++changes_;
         return *this;
     }
     // What each `import font` of the view names, which `font: <Alias>` selects ahead of a font registered under the
     // same name. A view that selects an imported font needs one; without it, composing reports view_import.
     ViewScope& fonts(ViewFonts fonts) {
         fonts_by_file_ = std::move(fonts);
+        ++changes_;
         return *this;
     }
     // Whether the scope holds anything under this name.
@@ -140,6 +155,7 @@ public:
     // is composed from an empty box. Runtime::mount supplies the runtime's scroll().
     ViewScope& scroll_boxes(std::function<std::optional<ScrollBox>(std::string_view)> find) {
         scroll_boxes_ = std::move(find);
+        ++changes_;
         return *this;
     }
 
@@ -154,6 +170,7 @@ private:
     struct Data {
         std::type_index type;
         std::shared_ptr<const void> value; // The Value<T> of that type.
+        std::uint64_t (*revision)(const void* value);
     };
     std::map<std::string, Data, std::less<>> data_;
     std::map<std::string, FontId, std::less<>> fonts_;
@@ -162,7 +179,11 @@ private:
     ViewImages images_;
     ViewFonts fonts_by_file_;
     std::function<std::optional<ScrollBox>(std::string_view)> scroll_boxes_;
+    std::uint64_t changes_ = 0; // Entries added or replaced so far.
+    // Appends the revision of each value the scope holds under this name. Throws ReactiveError as reading one does.
+    void revisions(std::string_view name, std::vector<std::uint64_t>& out) const;
     friend struct detail::ViewLoader;
+    friend struct detail::ViewMemo;
 };
 
 // The source of a file a view imports, by its identity relative to the host's asset root, such as
@@ -315,8 +336,8 @@ public:
 private:
     explicit LoadedView(std::shared_ptr<const detail::ViewTree> tree) : tree_(std::move(tree)) {}
     friend std::vector<Diagnostic> check_view(const LoadedView&, const ViewShaders&, const ViewShapedFills&);
-    friend Result<Element> detail::compose_presented(const LoadedView&, const ViewScope&);
-    Result<Element> compose(const ViewScope& fallback, bool presented_only) const;
+    friend Result<Element> detail::compose_presented(const LoadedView&, const ViewScope&, detail::ViewMemo&);
+    Result<Element> compose(const ViewScope& fallback, detail::ViewMemo* memo) const;
     std::shared_ptr<const detail::ViewTree> tree_;
     ViewScope scope_;
 };

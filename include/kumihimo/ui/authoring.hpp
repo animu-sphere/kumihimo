@@ -22,8 +22,11 @@ namespace kumihimo::authoring {
 namespace detail {
 struct ElementData;
 struct Lowerer;
-}
+struct Lowered;
+} // namespace detail
+class Element;
 class Runtime;
+class ViewScope;
 
 // Owned literals or weak references to the ordinary reactive graph.
 template<class T> class Value final {
@@ -57,9 +60,21 @@ private:
             },
             value_);
     }
+    // Changes whenever the value does; 0 for a literal.
+    std::uint64_t revision() const {
+        return std::visit(
+            [](const auto& value) -> std::uint64_t {
+                if constexpr (std::is_same_v<std::decay_t<decltype(value)>, T>)
+                    return 0;
+                else
+                    return value.revision();
+            },
+            value_);
+    }
     std::variant<T, Signal<T>, Computed<T>> value_;
     friend struct detail::Lowerer;
     friend class Runtime;
+    friend class ViewScope;
 };
 
 // The states a control can be bound to: a Checkbox's or Switch's checked value or a Dropdown's open state, a text
@@ -854,6 +869,9 @@ Element Document(UiDocument);
 namespace detail {
 // An element whose lowering reports these diagnostics, for a composition that could not be made.
 Element rejected_element(std::vector<Diagnostic> errors);
+// This element, marked as one a later composition returns again only while everything it was composed from is
+// unchanged, so that lowering can reuse what it lowered to.
+Element reusable_element(Element element);
 } // namespace detail
 Element Text(Value<std::string>, Props = {});
 // A read-only paragraph whose text mixes styles, links and inline elements and wraps as one flow. Text breaks
@@ -1583,6 +1601,20 @@ struct Presentation {
     std::map<std::string, BoundCommand, std::less<>> bindings;
 };
 
+namespace detail {
+// What an accepted lowering made, in preorder, for the next one to reuse. Lowering fills the elements; its caller moves
+// the rest of the Presentation in once nothing else changes it.
+struct Lowered {
+    std::vector<std::shared_ptr<const ElementData>> elements; // What each node was lowered from,
+    std::vector<std::shared_ptr<const ElementData>> authored; // and the element its composition holds there.
+    std::vector<bool> independent; // Whether the node takes nothing from an element above it.
+    UiDocument document;
+    std::vector<StyleDeclarations> styles;
+    std::vector<WidgetDefault> defaults;
+    DocumentSourceMap sources;
+};
+} // namespace detail
+
 // One host-owned form lifetime on its creating UI thread. Compose once using
 // ordinary typed C++ functions/props/children; no call-order state or remounting.
 // All returned state/derived references expire with this session.
@@ -1604,6 +1636,10 @@ public:
     void publish() { (void)runtime_.publish(); }
 
 private:
+    // Lowers as lower() does, taking what the reusable elements at the same place of `previous` lowered to instead of
+    // lowering them again, and fills `lowered` for the next lowering to take from.
+    Result<Presentation> lower(const Element&, const ValidationContext&, const detail::Lowered* previous,
+                               detail::Lowered* lowered);
     ReactiveRuntime runtime_;
     friend class Runtime;
 };

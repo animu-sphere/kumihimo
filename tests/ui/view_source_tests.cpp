@@ -4894,6 +4894,129 @@ view Workspace {
 // A replacement composes only what an Accordion and Tabs show: a problem host data brings to hidden content rejects the
 // change that shows it, not the ones before, while mount and reload check the whole view. A component's Slot inside
 // hidden content is placed all the same.
+// A mounted view reuses what did not change between updates, and presents what a fresh mount of the same states
+// presents, whatever changes, in any order, and after an update it rejects.
+void reused_content() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(
+import shader "sky.slang" as Sky
+component Field {
+    prop caption: string
+    prop amount: binding<int>
+    Row {
+        id: field
+        Text { text: caption + "!" }
+        Slider { id: level  label: caption  value: bind(amount)  min: 0  max: 10 }
+        Slot { }
+    }
+}
+view V {
+    Column {
+        id: root
+        Text { id: tick  text: "Tick " + tick }
+        Text { id: name  text: name }
+        Box { id: sky  width: 40  height: 10  background: Sky { fallback: #203040 } }
+        Accordion {
+            id: sections
+            Section { key: list  label: "List"  expanded: bind(open)
+                for row in rows { Text { key: row.name  text: row.name + tick } }
+            }
+            Section { key: fields  label: "Fields"  expanded: bind(more)
+                Field { id: "one"  caption: name  amount: bind(count)  Text { text: "In " + tick } }
+                Field { id: "two"  caption: "Two"  amount: bind(other)  Checkbox { id: flag  label: "Flag"  checked: bind(more) } }
+            }
+        }
+        if more { Text { id: extra  text: "Extra" } } else { TextInput { id: draft  label: "Draft"  value: bind(draft) } }
+        ComboBox { id: page  label: "Page"  selected: bind(page)  open: bind(listed)
+            Option { key: one  label: "One" }
+            Option { key: two  label: "Two" }
+        }
+        ColorPicker { id: tint  label: "Tint"  value: bind(tint)  open: bind(picking) }
+        Row { id: colored  Slider { id: last  label: "Last"  value: bind(other)  min: 0  max: 10 } }
+    }
+}
+)view";
+    struct Values {
+        std::string tick = "0", name = "Mesh", page = "one";
+        bool open = true, more = true, listed = false, picking = false;
+        int count = 3, other = 5;
+        HsvColor tint{.2, .5, .5};
+        TextEditState draft = take(make_text_edit_state(1, "Text"));
+        std::vector<ViewRecord> rows{{{"name", std::string("A")}}, {{"name", std::string("B")}}};
+    };
+    struct Run {
+        Runtime app;
+        bool shaders = true;
+        Signal<std::string> tick, name, page;
+        Signal<bool> open, more, listed, picking;
+        Signal<int> count, other;
+        Signal<HsvColor> tint;
+        Signal<TextEditState> draft;
+        Signal<std::vector<ViewRecord>> rows;
+        Run(PlaceholderTextShaper& text, const Values& from)
+            : app({.viewport = {400, 900}, .text = &text}), tick(app.state("tick", from.tick)),
+              name(app.state("name", from.name)), page(app.state("page", from.page)),
+              open(app.state("open", from.open)), more(app.state("more", from.more)),
+              listed(app.state("listed", from.listed)), picking(app.state("picking", from.picking)),
+              count(app.state("count", from.count)), other(app.state("other", from.other)),
+              tint(app.state("tint", from.tint)), draft(app.state("draft", from.draft)),
+              rows(app.state("rows", from.rows)) {
+            app.view_shaders([this](std::string_view file) -> std::optional<ViewShader> {
+                if (!shaders) return std::nullopt;
+                return ViewShader{std::string(file), {}};
+            });
+        }
+        Values values() const {
+            return {tick.read(),    name.read(),  page.read(),  open.read(), more.read(),  listed.read(),
+                    picking.read(), count.read(), other.read(), tint.read(), draft.read(), rows.read()};
+        }
+    };
+    const auto view = take(Runtime::load_view(source, "reused.kumihimo"));
+    Run run(text, Values{});
+    take(run.app.mount(view));
+    const auto matches = [&](const std::string& what) {
+        Run fresh(text, run.values());
+        take(fresh.app.mount(view));
+        check(run.app.presentation().tree.document() == fresh.app.presentation().tree.document() &&
+                  run.app.inspection().elements == fresh.app.inspection().elements,
+              "An update must present what a fresh mount presents after " + what);
+    };
+    const auto set = [&](const std::string& what, auto& state, auto value) {
+        take(run.app.update([&](Change& change) { change.set(state, value); }));
+        matches(what);
+    };
+    const std::vector<ViewRecord> longer{{{"name", std::string("C")}}, {{"name", std::string("A")}}};
+    const std::vector<ViewRecord> bad{{{"title", std::string("C")}}};
+    matches("mounting");
+    for (int round = 0; round < 2; ++round) {
+        const auto at = std::to_string(round);
+        set("a text changes", run.tick, "1" + at);
+        set("a bound text and a prop change", run.name, "Cube" + at);
+        set("a Slider's state changes", run.count, 4 + round);
+        set("a state two controls bind changes", run.other, 6 + round);
+        check(!run.app.update([&](Change& change) {
+            change.set(run.rows, bad);
+            change.set(run.other, 1);
+        }) && run.other.read() == 6 + round,
+              "A wrong record must reject the update");
+        matches("an update is rejected");
+        set("the list changes", run.rows, longer);
+        set("a section closes", run.open, false);
+        set("a list changes in a closed section", run.rows, std::vector<ViewRecord>{{{"name", std::string("D")}}});
+        set("a section opens", run.open, true);
+        set("a branch changes and elements move", run.more, round == 1);
+        set("a color changes", run.tint, HsvColor{.1f * static_cast<float>(round + 1), .5f, .5f});
+        set("a draft changes", run.draft, take(make_text_edit_state(1, "Draft" + at)));
+        set("a choice changes", run.page, std::string(round ? "one" : "two"));
+        set("a later text changes", run.tick, "2" + at);
+    }
+    run.shaders = false;
+    check(!run.app.update([&](Change& change) { change.set(run.tick, std::string("3")); }),
+          "What the host's shaders answer must be asked in every update");
+    run.shaders = true;
+    set("the host's shaders return", run.tick, std::string("4"));
+}
+
 void hidden_content() {
     PlaceholderTextShaper text;
     const std::vector<ViewRecord> good{{{"name", std::string("Mesh")}}}, bad{{{"title", std::string("Mesh")}}};
@@ -6171,6 +6294,7 @@ int main() {
         continuous_sliders();
         narrow_vector_input();
         accordion_parity();
+        reused_content();
         hidden_content();
         number_input_parity();
         vector_input_parity();

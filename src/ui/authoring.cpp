@@ -30,6 +30,16 @@ struct AgainSlot {
         return *this;
     }
 };
+// Whether the element is a reusable_element; a copied and changed element is not.
+struct ReusableSlot {
+    bool value = false;
+    ReusableSlot() = default;
+    ReusableSlot(const ReusableSlot&) noexcept {}
+    ReusableSlot& operator=(const ReusableSlot&) noexcept {
+        value = false;
+        return *this;
+    }
+};
 Again again(const Props& props, std::function<Element(Props)> compose) { return {props, std::move(compose)}; }
 template<class NodeProps, class Compose>
     requires std::is_same_v<decltype(NodeProps::node), Props>
@@ -79,6 +89,7 @@ struct ElementData {
     // The look the widget shares among every node of this kind, such as each Button's, after `defaults`.
     std::shared_ptr<const WidgetLook> look;
     AgainSlot again;
+    ReusableSlot reusable;
     // A control whose pointer capture the runtime facade keeps, recorded under the element's author ID.
     std::optional<SliderControl> slider;
     std::optional<ScrollbarControl> scrollbar;
@@ -163,6 +174,12 @@ struct Lowerer {
         auto data = element.data_.use_count() == 1 ? std::const_pointer_cast<ElementData>(element.data_)
                                                    : std::make_shared<ElementData>(*element.data_);
         data->part = std::move(name);
+        return Element(std::move(data));
+    }
+    static Element reusable(Element element) {
+        auto data = element.data_.use_count() == 1 ? std::const_pointer_cast<ElementData>(element.data_)
+                                                   : std::make_shared<ElementData>(*element.data_);
+        data->reusable.value = true;
         return Element(std::move(data));
     }
     // Gives this generated element the look its widget shares among every node of its kind.
@@ -399,10 +416,82 @@ struct Lowerer {
         return Element(std::move(data));
     }
     Presentation result;
-    std::vector<const ElementData*> elements;
+    // The elements, which this keeps alive, and what the next lowering needs to reuse them; see Lowered.
+    std::vector<std::shared_ptr<const ElementData>> elements, authored;
+    std::vector<bool> independent;
     std::vector<Diagnostic> errors;
     const ReactiveRuntime* presenting = nullptr; // The presentation runtime deferred bound controls read.
-    std::vector<Element> composed;               // Keeps the elements deferred controls composed alive.
+    const Lowered* previous = nullptr;
+    std::vector<const UiNode*> previous_nodes; // The previous document's nodes,
+    std::vector<std::size_t> previous_ends;    // and the index after each one's subtree.
+
+    void reuse(const Lowered& lowered) {
+        previous = &lowered;
+        const auto count = lowered.elements.size();
+        previous_nodes.reserve(count);
+        previous_ends.resize(count);
+        const auto visit = [&](const auto& self, const UiNode& node) -> void {
+            const auto index = previous_nodes.size();
+            previous_nodes.push_back(&node);
+            for (const auto& child : node.children) self(self, child);
+            previous_ends[index] = previous_nodes.size();
+        };
+        visit(visit, lowered.document.root);
+        elements.reserve(count);
+        authored.reserve(count);
+        result.styles.reserve(count);
+        result.defaults.reserve(count);
+        result.sources.nodes.reserve(count);
+    }
+    // Takes what this reusable element lowered to in the previous lowering when it stood at the same place there. Its
+    // values are bound again after the whole document is lowered, as every element's are.
+    bool reused(const std::shared_ptr<const ElementData>& element, UiNode& node, const std::string& path) {
+        const auto index = elements.size();
+        if (!previous || !element->reusable.value || index >= previous->elements.size() ||
+            previous->authored[index] != element || !previous->independent[index] ||
+            previous->sources.nodes[index].pointer != path)
+            return false;
+        const auto end = previous_ends[index];
+        if (end > max_document_nodes) return false;
+        node = *previous_nodes[index];
+        const auto take = [&](auto& to, const auto& from) {
+            to.insert(to.end(), from.begin() + static_cast<std::ptrdiff_t>(index),
+                      from.begin() + static_cast<std::ptrdiff_t>(end));
+        };
+        take(elements, previous->elements);
+        take(authored, previous->authored);
+        take(independent, previous->independent);
+        take(result.styles, previous->styles);
+        take(result.defaults, previous->defaults);
+        take(result.sources.nodes, previous->sources.nodes);
+        for (auto i = index; i < end; ++i) record(*elements[i], result.sources.nodes[i].pointer);
+        return true;
+    }
+    // Records what the element registers beside its node: its bindings and the controls the runtime facade routes.
+    void record(const ElementData& data, const std::string& path) {
+        for (const auto& [action, command] : data.bindings) {
+            const auto [bound, added] = result.bindings.emplace(action, command);
+            if (!added && !same_binding(bound->second, command))
+                errors.push_back({"binding_conflict", Severity::error, path,
+                                  "Controls request '" + action +
+                                      "' for different work, such as Sliders with different ranges or Dropdowns "
+                                      "with different open states or IDs; bind them to separate state."});
+        }
+        if (data.props.id) {
+            if (data.slider) result.sliders[*data.props.id] = *data.slider;
+            if (data.scrollbar) result.scrollbars[*data.props.id] = *data.scrollbar;
+            if (data.split) result.splits.insert(*data.props.id);
+            if (data.combobox) result.comboboxes.insert(*data.props.id);
+            if (!data.searchable.empty()) result.searchable_comboboxes[*data.props.id] = data.searchable;
+            if (data.menu) result.menus[*data.props.id] = *data.menu;
+            if (data.menu_bar) result.menu_bars.insert(*data.props.id);
+            if (data.palette) result.palettes[*data.props.id] = *data.palette;
+            if (data.color_picker) result.color_pickers[*data.props.id] = *data.color_picker;
+            if (data.reorder) result.reorders.emplace(*data.props.id, *data.reorder);
+            if (data.dock) result.docks.emplace(*data.props.id, *data.dock);
+            if (!data.arguments.empty()) result.arguments.emplace(*data.props.id, data.arguments);
+        }
+    }
 
     // Whether a presence part shows its [empty, not empty] style; an invalid state, which the
     // generated value Text reports, presents as empty.
@@ -461,14 +550,19 @@ struct Lowerer {
                 {"authoring_limit", Severity::error, path, "Keep the form within document depth and node bounds."});
             return false;
         }
+        const bool takes_nothing = !checked && !owner && !owner_index;
+        if (takes_nothing && reused(element.data_, node, path)) return true;
+        if (authored.size() == elements.size()) {
+            authored.push_back(element.data_);
+            independent.push_back(takes_nothing);
+        }
         if (element.data_->deferred) {
             // A deferred part that cannot be composed again carries the modifier's diagnostic itself.
             for (auto error : element.data_->diagnostics) {
                 error.path = path;
                 errors.push_back(std::move(error));
             }
-            composed.push_back(element.data_->deferred(*presenting));
-            return describe(composed.back(), node, path, depth, checked, owner, owner_index);
+            return describe(element.data_->deferred(*presenting), node, path, depth, checked, owner, owner_index);
         }
         const auto& data = *element.data_;
         for (auto error : data.diagnostics) {
@@ -477,29 +571,8 @@ struct Lowerer {
             errors.push_back(std::move(error));
         }
         const auto index = static_cast<std::uint32_t>(elements.size());
-        elements.push_back(&data);
-        for (const auto& [action, command] : data.bindings) {
-            const auto [bound, added] = result.bindings.emplace(action, command);
-            if (!added && !same_binding(bound->second, command))
-                errors.push_back({"binding_conflict", Severity::error, path,
-                                  "Controls request '" + action +
-                                      "' for different work, such as Sliders with different ranges or Dropdowns "
-                                      "with different open states or IDs; bind them to separate state."});
-        }
-        if (data.props.id) {
-            if (data.slider) result.sliders[*data.props.id] = *data.slider;
-            if (data.scrollbar) result.scrollbars[*data.props.id] = *data.scrollbar;
-            if (data.split) result.splits.insert(*data.props.id);
-            if (data.combobox) result.comboboxes.insert(*data.props.id);
-            if (!data.searchable.empty()) result.searchable_comboboxes[*data.props.id] = data.searchable;
-            if (data.menu) result.menus[*data.props.id] = *data.menu;
-            if (data.menu_bar) result.menu_bars.insert(*data.props.id);
-            if (data.palette) result.palettes[*data.props.id] = *data.palette;
-            if (data.color_picker) result.color_pickers[*data.props.id] = *data.color_picker;
-            if (data.reorder) result.reorders.emplace(*data.props.id, *data.reorder);
-            if (data.dock) result.docks.emplace(*data.props.id, *data.dock);
-            if (!data.arguments.empty()) result.arguments.emplace(*data.props.id, data.arguments);
-        }
+        elements.push_back(element.data_);
+        record(data, path);
         node.kind = data.kind;
         node.id = data.props.id;
         node.classes = data.props.classes;
@@ -2925,6 +2998,7 @@ Element Tabs(std::string label, Binding<std::string> selected, std::vector<TabOp
         });
 }
 
+Element detail::reusable_element(Element element) { return Lowerer::reusable(std::move(element)); }
 Element detail::rejected_element(std::vector<Diagnostic> errors) { return Lowerer::rejected(std::move(errors), {}); }
 
 Element Tabs(std::string label, Binding<std::string> selected, std::vector<TabPanel> tabs, CollectionProps props) {
@@ -5786,8 +5860,14 @@ Element DockSpace(std::string label, const DockLayout& layout, std::vector<DockP
 }
 
 Result<Presentation> Session::lower(const Element& element, const ValidationContext& context) {
+    return lower(element, context, nullptr, nullptr);
+}
+
+Result<Presentation> Session::lower(const Element& element, const ValidationContext& context,
+                                    const detail::Lowered* previous, detail::Lowered* lowered) {
     detail::Lowerer lowering;
     lowering.presenting = &runtime_;
+    if (previous) lowering.reuse(*previous);
     if (!lowering.describe(element, lowering.result.document.root, "/root", 1))
         return {std::nullopt, std::move(lowering.errors)};
     auto& result = lowering.result;
@@ -5824,6 +5904,11 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
     }
     // Binding checked the bound text; the document was validated with every other property it now has.
     if (!lowering.errors.empty()) return finish_errors();
+    if (lowered) {
+        lowered->elements = std::move(lowering.elements);
+        lowered->authored = std::move(lowering.authored);
+        lowered->independent = std::move(lowering.independent);
+    }
     return {std::move(result), {}};
 }
 } // namespace kumihimo::authoring

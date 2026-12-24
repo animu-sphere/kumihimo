@@ -98,6 +98,75 @@ struct detail::ViewTree {
     }
 };
 
+// The elements a mounted view composed, each kept with the names it read, by its node. Only an element that its node
+// and those names determine is kept: one inside a component or a `for` also depends on what surrounds it.
+struct detail::ViewMemo {
+    struct Name {
+        std::string_view text; // Its key in `names`.
+        std::vector<std::uint64_t> revisions;
+        std::uint64_t checked = 0,
+                      changed = 0; // The compositions that last compared the revisions and saw them differ.
+    };
+    struct Kept {
+        Element element;
+        std::vector<Name*> names;
+        std::uint64_t composition;
+        std::size_t expanded; // Elements composed, itself included.
+    };
+    std::map<std::string, Name, std::less<>> names;
+    std::map<const Node*, Kept> kept;
+    std::uint64_t composition = 0;
+    std::pair<std::uint64_t, std::uint64_t> scopes; // The entries the scopes held.
+    std::vector<Name*> read;                        // The names this composition read, in order.
+    // Stands for what a host function answers, such as the shaders it registered, which can change unseen.
+    static constexpr std::string_view host = "";
+
+    void begin(const ViewScope& bound, const ViewScope& fallback) {
+        const std::pair now{bound.changes_, fallback.changes_};
+        if (now != scopes) {
+            kept.clear();
+            names.clear();
+            scopes = now;
+        }
+        ++composition;
+        read.clear();
+    }
+    void refresh(Name& name, const ViewScope& bound, const ViewScope& fallback) {
+        if (name.checked == composition) return;
+        name.checked = composition;
+        std::vector<std::uint64_t> now;
+        bool known = name.text != host;
+        try {
+            (bound.contains(name.text) ? bound : fallback).revisions(name.text, now);
+        } catch (const ReactiveError&) {
+            known = false;
+        }
+        if (known && now == name.revisions) return;
+        name.revisions = std::move(now);
+        name.changed = composition;
+    }
+    void note(std::string_view text, const ViewScope& bound, const ViewScope& fallback) {
+        auto found = names.find(text);
+        if (found == names.end()) {
+            found = names.try_emplace(std::string(text)).first;
+            found->second.text = found->first;
+        }
+        refresh(found->second, bound, fallback);
+        read.push_back(&found->second);
+    }
+};
+std::shared_ptr<detail::ViewMemo> detail::view_memo() { return std::make_shared<ViewMemo>(); }
+
+void ViewScope::revisions(std::string_view name, std::vector<std::uint64_t>& out) const {
+    if (const auto found = values_.find(name); found != values_.end()) out.push_back(found->second.revision());
+    if (const auto found = states_.find(name); found != states_.end())
+        out.push_back(std::visit([](const auto& state) { return state.revision(); }, found->second));
+    if (const auto found = lists_.find(name); found != lists_.end())
+        out.push_back(std::visit([](const auto& list) { return list.revision(); }, found->second));
+    if (const auto found = data_.find(name); found != data_.end())
+        out.push_back(found->second.revision(found->second.value.get()));
+}
+
 // Composes parsed elements with the C++ form functions, reporting every problem it finds. A name resolves to a
 // prop of the component being composed or an item of an enclosing `for`, then to what the view binds, then to the
 // fallback's entry of that name. Expressions, conditions and lists are read when the view is composed.
@@ -105,6 +174,7 @@ struct detail::ViewLoader {
     const ViewScope& bound; // What the view binds itself.
     const ViewScope& fallback;
     const ViewTree& tree;
+    ViewMemo* memo = nullptr; // Keeps the elements of a mounted view between compositions.
     std::vector<Diagnostic> errors;
     // The children of the element being lowered, whose `width_layout` blocks are its own.
     const std::vector<Node>* element_children = nullptr;
@@ -193,7 +263,15 @@ struct detail::ViewLoader {
         errors.push_back(view_error(code, file(), span, std::move(message)));
     }
     // The scope that answers for this name.
-    const ViewScope& scope(std::string_view name) const { return bound.contains(name) ? bound : fallback; }
+    // The scope that holds this name; what is read of it, or that nothing is, belongs to the element being composed.
+    const ViewScope& scope(std::string_view name) const {
+        if (memo) memo->note(name, bound, fallback);
+        return bound.contains(name) ? bound : fallback;
+    }
+    // Call before asking a function the host supplied.
+    void ask_host() const {
+        if (memo) memo->note(ViewMemo::host, bound, fallback);
+    }
     const Local* local_entry(std::string_view name) const {
         for (auto it = locals.rbegin(); it != locals.rend(); ++it)
             if (it->name == name) return &*it;
@@ -507,6 +585,7 @@ struct detail::ViewLoader {
         // A font the file imports, which the host's fonts resolve to the FontId its text service has the face of.
         const auto& imports = tree.fonts[modules.back()];
         if (const auto import = imports.find(name); import != imports.end()) {
+            ask_host();
             const auto& resolve = bound.fonts_by_file_ ? bound.fonts_by_file_ : fallback.fonts_by_file_;
             if (!resolve) {
                 if (!checking)
@@ -1218,6 +1297,7 @@ struct detail::ViewLoader {
         }
         const auto& imports = tree.images[modules.back()];
         if (const auto import = imports.find(written.text); import != imports.end()) {
+            ask_host();
             const auto& resolve = bound.images_ ? bound.images_ : fallback.images_;
             if (!resolve) {
                 if (!checking)
@@ -1419,6 +1499,7 @@ struct detail::ViewLoader {
         std::string partner;
     };
     std::optional<Pair> pair_of(const Instance& kind, const Property& property, const ViewShaders& resolve) {
+        ask_host();
         const auto& pairs = bound.shaped_fills_ ? bound.shaped_fills_ : fallback.shaped_fills_;
         if (!pairs || !together) return std::nullopt;
         const bool shape = kind.profile_wanted == ShaderProfile::sdf_v1;
@@ -1452,6 +1533,7 @@ struct detail::ViewLoader {
                        "'; import one with `import shader \"<file>.slang\" as " + written.text + "`.");
             return std::nullopt;
         }
+        ask_host();
         const auto& resolve = bound.shaders_ ? bound.shaders_ : fallback.shaders_;
         if (!resolve) {
             if (!checking)
@@ -3044,6 +3126,7 @@ struct detail::ViewLoader {
     // Composes an element: a component invocation, or a built-in kind validated through its descriptor and lowered
     // by its lowering.
     std::optional<Element> element(const Node& node, bool root = false);
+    std::optional<Element> compose(const Node& node, bool root);
 
     using Lower = std::optional<Element> (ViewLoader::*)(const Node&, Props&&, Arguments&, bool root);
     std::optional<Element> lower_container(const Node& node, Props&& props, Arguments&, bool) {
@@ -3317,6 +3400,7 @@ struct detail::ViewLoader {
         if (!arguments.valid) return std::nullopt;
         // A target written in a component's body names the scroll box its body writes.
         const auto box_id = qualified(*arguments.get<std::string>("target"));
+        ask_host();
         const auto& find = bound.scroll_boxes_ ? bound.scroll_boxes_ : fallback.scroll_boxes_;
         const auto box = find ? find(box_id).value_or(ScrollBox{}) : ScrollBox{};
         const auto* hovered = arguments.get<bool>("hovered");
@@ -3451,6 +3535,35 @@ static_assert(lowerings_match(), "Every built-in kind needs one lowering, in its
 } // namespace
 
 std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) {
+    if (!memo || !locals.empty() || !active.empty() || !slots.empty() || !repetitions.empty())
+        return compose(node, root);
+    if (const auto found = memo->kept.find(&node); found != memo->kept.end()) {
+        const auto& kept = found->second;
+        for (auto* name : kept.names) memo->refresh(*name, bound, fallback);
+        if (expanded + kept.expanded <= max_document_nodes &&
+            std::all_of(kept.names.begin(), kept.names.end(),
+                        [&](const auto* name) { return name->changed <= kept.composition; })) {
+            expanded += kept.expanded;
+            memo->read.insert(memo->read.end(), kept.names.begin(), kept.names.end());
+            return kept.element;
+        }
+        memo->kept.erase(found);
+    }
+    const auto first = static_cast<std::ptrdiff_t>(memo->read.size());
+    const auto before = expanded;
+    const auto reported = errors.size(), layers = lists.size();
+    auto made = compose(node, root);
+    // A ComboBox's list or a ColorPicker's panel stands beside its field, so its container is kept instead.
+    if (!made || errors.size() != reported || lists.size() != layers) return made;
+    std::vector<ViewMemo::Name*> names(memo->read.begin() + first, memo->read.end());
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    made = reusable_element(std::move(*made));
+    memo->kept.insert_or_assign(&node, ViewMemo::Kept{*made, std::move(names), memo->composition, expanded - before});
+    return made;
+}
+
+std::optional<Element> detail::ViewLoader::compose(const Node& node, bool root) {
     if (++expanded > max_document_nodes) {
         if (expanded == max_document_nodes + 1)
             report("view_size", node.span,
@@ -3807,15 +3920,17 @@ const std::vector<std::string>& LoadedView::image_files() const noexcept { retur
 const std::vector<std::string>& LoadedView::font_files() const noexcept { return tree_->font_files; }
 bool LoadedView::declares_interface() const noexcept { return !tree_->interface.empty(); }
 
-Result<Element> LoadedView::compose(const ViewScope& fallback) const { return compose(fallback, false); }
+Result<Element> LoadedView::compose(const ViewScope& fallback) const { return compose(fallback, nullptr); }
 
-Result<Element> detail::compose_presented(const LoadedView& view, const ViewScope& fallback) {
-    return view.compose(fallback, true);
+Result<Element> detail::compose_presented(const LoadedView& view, const ViewScope& fallback, ViewMemo& memo) {
+    return view.compose(fallback, &memo);
 }
 
-Result<Element> LoadedView::compose(const ViewScope& fallback, bool presented_only) const {
+Result<Element> LoadedView::compose(const ViewScope& fallback, detail::ViewMemo* memo) const {
     detail::ViewLoader loader{scope_, fallback, *tree_};
-    loader.presented_only = presented_only;
+    loader.presented_only = memo != nullptr;
+    loader.memo = memo;
+    if (memo) memo->begin(scope_, fallback);
     // A host that does not supply what the view's interface declares is rejected before anything is composed.
     loader.check_interface();
     if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
