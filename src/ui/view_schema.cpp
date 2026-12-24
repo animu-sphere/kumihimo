@@ -23,7 +23,7 @@ std::string save_view_schema() {
     std::ostringstream result;
     const char* const types[] = {"text", "string",  "identifier", "number",  "whole", "boolean", "color",
                                  "size", "keyword", "numbers",    "strings", "range", "state",   "command",
-                                 "data", "tracks",  "track",      "records", "fill",  "shape"};
+                                 "data", "tracks",  "track",      "records", "fill",  "shape",   "shadow"};
     const char* const children[] = {"none", "elements",   "two_panes", "options",
                                     "tabs", "components", "sections",  "columns"};
     const std::pair<ViewStateTypes, const char*> states[] = {

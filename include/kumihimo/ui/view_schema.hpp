@@ -29,6 +29,7 @@ enum class ViewValueType {
     records,    // A list of records the view names, such as an `input <name>: list<record>`.
     fill,       // A color, a gradient, or an imported shader's procedural fill: `<Alias> { <parameter>: <value> ... }`.
     shape,      // An imported shape shader's custom shape: `<Alias> { <parameter>: <value> ... }`.
+    shadow,     // `shadow(<x> <y>, <softness>, <color>)`, or `none`.
 };
 
 // The state types a `bind(<state>)` property accepts.

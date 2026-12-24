@@ -522,6 +522,49 @@ void authored_themes() {
                   root(cpp).padding == Edges{padding, padding, padding, padding},
               "Switching authored themes must restyle a view and a C++ UI alike, a token left out keeping its default");
     }
+    // A shadow token, declared or a widget's, and `box_shadow` take a written shadow, a token or none.
+    const std::string shadowed = "token lift: shadow = shadow(0 2, 6, #00000080)\n"
+                                 "style Up { box_shadow: token(lift)  hover { box_shadow: none } }\n"
+                                 "theme Flat { lift: none  elevation_floating: none }\n"
+                                 "theme Deep { elevation_raised: shadow(1 -2, 8, rgba(0, 0, 0, 0.25))  "
+                                 "elevation_floating: token(elevation_raised) }\n";
+    const auto shadows = take(LoadedStyles::parse(shadowed, "shadows.kumihimo"));
+    const auto rules = take(shadows.sheet()).rules;
+    const std::optional<BoxShadow> lift = BoxShadow{{0, 2}, 6, {0, 0, 0, 0x80 / 255.f}}, none;
+    check(rules.size() == 2 && rules[0].variables.size() == 1 && rules[0].variables[0].property == "box_shadow" &&
+              rules[0].variables[0].variable == ThemeReference{"lift", ThemeValue{lift}} &&
+              rules[1].declarations.box_shadow && !*rules[1].declarations.box_shadow,
+          "`box_shadow` must bind a shadow token and take none");
+    const auto flat = take(shadows.theme("Flat")), deep = take(shadows.theme("Deep"));
+    check(literal(flat, "lift") == ThemeValue{none} && literal(flat, "elevation_floating") == ThemeValue{none} &&
+              literal(deep, "elevation_raised") ==
+                  ThemeValue{std::optional<BoxShadow>{BoxShadow{{1, -2}, 8, {0, 0, 0, .25f}}}},
+          "A theme must give shadow tokens a shadow or none");
+    // A Popup takes its shadow from the theme alone, whatever the palette, and no box moves.
+    const auto popup_shadow = [&](const Theme* theme) {
+        Runtime app({.viewport = {200, 100}, .text = &text, .theme = theme});
+        take(app.mount([] {
+            return Column(
+                       {Text("B").id("anchor"), Popup("anchor", {Text("A")}, {.node = {.id = "popup"}, .open = true})})
+                .id("root");
+        }));
+        const auto inspection = app.inspection();
+        for (const auto& element : inspection.elements)
+            if (element.id == "popup") return std::pair{element.style.box_shadow, element.geometry->border_box};
+        throw std::runtime_error("The popup is missing");
+    };
+    const auto dark = dark_theme();
+    const auto plain = popup_shadow(nullptr), under_dark = popup_shadow(&dark), under_flat = popup_shadow(&flat),
+               under_deep = popup_shadow(&deep);
+    check(plain.first && ThemeValue{plain.first} == default_token_value(WidgetToken::elevation_floating) &&
+              ThemeValue{under_dark.first} == dark_token_value(WidgetToken::elevation_floating) &&
+              under_dark.first != plain.first && !under_flat.first && under_deep.first->softness == 8 &&
+              plain.second == under_dark.second && plain.second == under_flat.second,
+          "A theme must change a floating card's shadow through its token without moving it");
+    check(take(format_view("style S{box_shadow:shadow( 0 -2 ,6,rgba(0,0,0,0.5) )}", "s.kumihimo")) ==
+              "style S {\n    box_shadow: shadow(0 -2, 6, rgba(0, 0, 0, 0.5))\n}\n",
+          "format_view must write a shadow as one call");
+
     // Aliases resolve through each other: a rule reading `accent` shows the brand color.
     const StyleSheet reads{{{StyleSelector::of_class("probe"), {}, {{"color", {"accent", std::nullopt}}}}}};
     Runtime aliased({.viewport = {200, 100}, .text = &text, .sheet = &reads, .theme = &night});
@@ -546,6 +589,10 @@ void authored_themes() {
     rejects("theme T { accent: 4 }", "view_value", "4 }", "A theme must report a value of another type");
     rejects("theme T { accent: token(inset) }", "view_value", "token(inset)", "A theme must report an alias's type");
     rejects("theme T { control_radius: -1 }", "view_value", "-1", "A theme must report a value no field takes");
+    rejects("theme T { elevation_raised: #000000 }", "view_value", "#000000",
+            "A theme must report a color as a shadow");
+    rejects("theme T { elevation_raised: token(accent) }", "view_value", "token(accent)",
+            "A theme must report a color token as a shadow");
     rejects("theme T { gap: 4 }", "view_value", "gap: 4",
             "A theme must report a declaration that retypes a widget token");
     rejects("theme T { brand: #FFFFFF  brand: #000000 }", "view_property", "brand: #000000",
@@ -559,6 +606,9 @@ void authored_themes() {
         check(!loaded && loaded.diagnostics.front().code == code && loaded.diagnostics.front().byte_offset == at,
               message);
     };
+    syntax("theme T { elevation_raised: shadow(0 1, -3, #000000) }", "view_value", 40,
+           "A softness must not be negative");
+    syntax("theme T { elevation_raised: shadow(0 1, 3) }", "view_syntax", 41, "A shadow must have a color");
     syntax("theme T from dusk { }", "view_syntax", 13, "A theme must start from a known palette");
     syntax("theme T { }\ntheme T { }", "view_syntax", 18, "A file must declare a theme once");
     syntax("import \"themes.kumihimo\"\ntheme Day { }", "view_import", 31, "Two files must not declare one theme");
@@ -2478,6 +2528,7 @@ void schema() {
                              : property.type == ViewValueType::keyword
                                  ? std::string(property.accepts.substr(0, property.accepts.find(',')))
                              : property.type == ViewValueType::shape   ? "S { }"
+                             : property.type == ViewValueType::shadow  ? "shadow(0 1, 2, #102030)"
                              : property.type == ViewValueType::boolean ? "true"
                              : property.name.ends_with("span")         ? "2"
                                                                        : "1";

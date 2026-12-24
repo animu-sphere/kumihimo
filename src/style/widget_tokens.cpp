@@ -4,12 +4,33 @@
 
 namespace kumihimo {
 namespace {
-constexpr std::array<std::string_view, widget_token_count> names{
-    "canvas",         "surface",     "control",        "control_hover", "control_pressed", "border",
-    "border_strong",  "text",        "text_secondary", "text_muted",    "text_disabled",   "accent",
-    "on_accent",      "focus",       "selection",      "knob",          "control_radius",  "control_padding",
-    "control_height", "control_gap", "gap_small",      "gap",           "gap_large",       "surface_radius",
-    "surface_padding"};
+constexpr std::array<std::string_view, widget_token_count> names{"canvas",
+                                                                 "surface",
+                                                                 "control",
+                                                                 "control_hover",
+                                                                 "control_pressed",
+                                                                 "border",
+                                                                 "border_strong",
+                                                                 "text",
+                                                                 "text_secondary",
+                                                                 "text_muted",
+                                                                 "text_disabled",
+                                                                 "accent",
+                                                                 "on_accent",
+                                                                 "focus",
+                                                                 "selection",
+                                                                 "knob",
+                                                                 "control_radius",
+                                                                 "control_padding",
+                                                                 "control_height",
+                                                                 "control_gap",
+                                                                 "gap_small",
+                                                                 "gap",
+                                                                 "gap_large",
+                                                                 "surface_radius",
+                                                                 "surface_padding",
+                                                                 "elevation_raised",
+                                                                 "elevation_floating"};
 
 // An opaque sRGB color from 0xRRGGBB.
 constexpr Color hex(std::uint32_t rgb) {
@@ -62,6 +83,12 @@ ThemeValue value(WidgetToken token, bool dark) {
             return 8.f;
         case WidgetToken::surface_padding:
             return Edges{16, 16, 16, 16};
+        // A shadow under a dark surface needs more depth to show.
+        case WidgetToken::elevation_raised:
+            return std::optional<BoxShadow>{BoxShadow{{0, 1}, 3, {0, 0, 0, dark ? .5f : .3f}}};
+        case WidgetToken::elevation_floating:
+            return std::optional<BoxShadow>{dark ? BoxShadow{{0, 6}, 16, {0, 0, 0, .5f}}
+                                                 : BoxShadow{{0, 4}, 12, {.1f, .14f, .25f, .2f}}};
         default: {
             const auto& pair = colors[static_cast<std::size_t>(token)];
             return hex(dark ? pair.dark : pair.light);

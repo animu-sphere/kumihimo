@@ -1703,10 +1703,9 @@ std::shared_ptr<const WidgetLook> edit_column_look() {
 // A card that floats over the content: a surface fill inside a 1-unit border with surface_radius corners, body text
 // and a soft shadow.
 WidgetLook floating_card(Edges padding, WidgetToken radius) {
-    return WidgetLook{.declarations = {.border = Edges{1, 1, 1, 1},
-                                       .padding = padding,
-                                       .box_shadow = BoxShadow{{0, 4}, 12, {.1f, .14f, .25f, .2f}}},
+    return WidgetLook{.declarations = {.border = Edges{1, 1, 1, 1}, .padding = padding},
                       .variables = {token_binding("background", WidgetToken::surface),
+                                    token_binding("box_shadow", WidgetToken::elevation_floating),
                                     token_binding("border_color", WidgetToken::border),
                                     token_binding("corner_radius", radius), token_binding("color", WidgetToken::text)}};
 }
@@ -4252,10 +4251,9 @@ const SliderLooks& slider_looks() {
                         .states = {muted("background")}}),
         .rail = shared({.declarations = {.corner_radius = 3.f},
                         .variables = {token_binding("background", WidgetToken::control_pressed)}}),
-        .thumb = shared({.declarations = {.border = Edges{1, 1, 1, 1},
-                                          .corner_radius = 8.f,
-                                          .box_shadow = BoxShadow{{0, 1}, 3, {0, 0, 0, .3f}}},
+        .thumb = shared({.declarations = {.border = Edges{1, 1, 1, 1}, .corner_radius = 8.f},
                          .variables = {token_binding("background", WidgetToken::knob),
+                                       token_binding("box_shadow", WidgetToken::elevation_raised),
                                        token_binding("border_color", WidgetToken::border)},
                          .states = {focus_ring(2, StateSubject::owner), muted("border_color")}})};
     return looks;
@@ -4932,11 +4930,13 @@ namespace {
 // The look every toast card shares: a surface card inside a 1-unit border with the surface radius, body text and a
 // soft shadow.
 std::shared_ptr<const WidgetLook> toast_look() {
-    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{
-        .declarations = {.border = Edges{1, 1, 1, 1}, .box_shadow = BoxShadow{{0, 4}, 12, {.1f, .14f, .25f, .2f}}},
-        .variables = {
-            token_binding("background", WidgetToken::surface), token_binding("border_color", WidgetToken::border),
-            token_binding("corner_radius", WidgetToken::surface_radius), token_binding("color", WidgetToken::text)}});
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.declarations = {.border = Edges{1, 1, 1, 1}},
+                   .variables = {token_binding("background", WidgetToken::surface),
+                                 token_binding("box_shadow", WidgetToken::elevation_floating),
+                                 token_binding("border_color", WidgetToken::border),
+                                 token_binding("corner_radius", WidgetToken::surface_radius),
+                                 token_binding("color", WidgetToken::text)}});
     return look;
 }
 // The look a toast's action and Dismiss buttons share, with `text` as the label color: a borderless fill that the
