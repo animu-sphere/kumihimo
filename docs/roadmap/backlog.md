@@ -18,7 +18,7 @@ The framework is built on [components and styles](../architecture/ui-model.md#im
 1. **Reactive updates and the design system**: [stage invalidation](#reactive-evaluation-and-presentation), [authored themes and tokens](#tokens-and-widget-looks) and [transactional reload](#authoring-and-tooling).
 2. **Interaction and meaning**: context under [reactive composition](#authoring-and-tooling), [overlays, focus, event routing and gestures](#p0--overlay-focus-and-interaction), and [commands and semantics](#p1--accessibility-and-os-integration) shared by people, programs and agents.
 3. **Scale and customization**: [virtual collections](#collections-and-containers), [control templates](#p1--custom-widgets-and-extensibility) and [motion](#p1--motion).
-4. **Tools and agents**: the [component catalog, observation and discovery](#p2--agent-experience).
+4. **Tools and agents**: the [component catalog, observation and external access](#p2--agent-experience) beyond the [agent operation](current.md#agent-operation) that current selects ahead of this order.
 
 [Modifier rules](#authoring-and-tooling), [container queries](#p0--composition-and-layout) and further rendering optimization follow use and measurement.
 
@@ -244,14 +244,19 @@ Specialized, GPU-native and developer-tool widgets on the shared UI model. Write
 
 ## P2 — Agent experience
 
-Operation and verification by meaning, on the same state-transition contract as human input.
+Operation and verification by meaning, on the same state-transition contract as human input. Current selects the [agent API and JSON-RPC over stdio](current.md#agent-operation); the external access rows below build on it under the [agent API proposal](../proposals/agent-api.md), in this order: local IPC and subscriptions, MCP, verification, then verified edits. [Source maps](#kumihimo-language-candidates) and the [shared widget schema](#p1--custom-widgets-and-extensibility) stay in their own areas.
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
 | Observation | Selection, focus, layout and command results easier to trace through existing [inspection](../architecture/inspection.md); the rule, token or default each style value came from, component boundaries, and why a node updated | A failed operation, an unexpected style value and an unexpected update are each attributed to their cause from inspection records alone |
 | Component catalog and previews | An application's own components with their props, commands, slots, parts, descriptions and dependencies as data, beside the built-in kinds `kumihimo_view schema` prints; previews of one component with chosen props, theme and interaction state, captured as [snapshot bundles](../architecture/inspection.md#implemented-snapshot-bundle-tooling) | A tool lists a project's components without parsing sources, and a component change is reviewed as a snapshot diff in both themes without writing an example |
 | Snapshot bundle artifacts | Invariant declarations, source maps, inspection property records, perceptual and GPU-tolerance comparison, font-profile or GPU capture through the CLI, under the [snapshot proposal](../proposals/snapshot-bundles.md) | An agent verifies a change from the bundle without the live process |
-| Discovery and automation | A [capability manifest](../proposals/agent-capability-manifest.md) reader, transport and further adapters; external semantic invocation through the input validation path; [generation history](../proposals/generation-history.md); bounded JSON-RPC, semantic queries by stable ID, role and state, bounded subscriptions with revisions, or MCP for a concrete consumer; recording tools; edit-to-verification measurements | Agent and human operations follow the same eligibility and produce identical accepted state; the host decides what is [exposed and permitted](../proposals/agent-capability-manifest.md#exposure-and-permission); semantic IDs stay stable across reloads |
+| Local IPC and subscriptions | [Local transports](../proposals/agent-api.md#transports) to a GUI already running; [change subscriptions and condition waits](../proposals/agent-api.md#subscriptions-and-waiting) | A client connects to a running window, waits for a state without polling, and recovers after falling behind or disconnecting; another user cannot connect |
+| MCP adapter | An optional [MCP server](../proposals/agent-api.md#mcp-adapter) over stdio, pinned to one specification version | An MCP client discovers the tools it may use, operates a reference application and reads the result |
+| Verification from outside | Capture, invariants and replay through the agent API, on the existing window-free runners; edit-to-verification measurements | A client checks a declared set of invariants before and after a change without a window, in CI |
+| Verified edits | [Candidate UI edits](../proposals/agent-api.md#verified-edits) validated, previewed, verified and committed or rejected, once live reload and [source-aware editing](#kumihimo-language-candidates) can carry them | An agent's failing candidate leaves the accepted UI in place, and a passing one is committed |
+| Remote Inspector | The Inspector's views on another process through the agent API; semantic entries matched to the drawn regions of a capture | A developer inspects a running application from a separate window |
+| Discovery and history | A [capability manifest](../proposals/agent-capability-manifest.md) reader and further adapters; [generation history](../proposals/generation-history.md); recording tools | A tool reads a saved manifest and steps through retained generations |
 | Developer views | SemanticTreeViewer and ReplayTimeline on the existing inspection and replay records | A developer steps a recording and sees semantic changes per generation |
 
 ## Foundations
