@@ -14,6 +14,7 @@ The tools, versions and errors of `kumihimo::agent_rpc::mcp`, which offers the [
 | `ui_capture` | `ui.capture` | Listed only while the host lets the session take pictures. The picture is an image item after the text, and `structuredContent` leaves out its `data` |
 | `ui_wait` | `ui.wait` | Ends without an answer when the client cancels it |
 
+- **Not offered.** `ui.record` and `ui.replay`: a recording is too large to pass through a model.
 - **Input.** `tools/list` gives each tool a JSON Schema with the roles and actions of this build. An unknown argument is refused.
 - **Result.** `structuredContent` holds the method's result, and one text item the same as JSON. There is no `outputSchema`.
 - **Hints.** Every tool but `ui_act` is marked `readOnlyHint`. A client treats hints as unverified; the host's [exposure](../architecture/agent-api.md#implemented-exposure) is what decides.

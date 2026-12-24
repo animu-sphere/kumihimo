@@ -15,7 +15,7 @@ namespace kumihimo::agent_rpc {
 inline constexpr std::uint32_t api_version = 1;
 
 struct Limits {
-    std::size_t max_message_bytes = std::size_t(1) << 20;  // One line, without its end.
+    std::size_t max_message_bytes = std::size_t(8) << 20;  // One line, without its end; a recording is one.
     std::size_t max_response_bytes = std::size_t(8) << 20; // One response line, a batch's included.
     std::size_t max_batch = 32;                            // Requests in one batch.
     // How long a message may wait for the host to drain its queue before it is dropped unrun.

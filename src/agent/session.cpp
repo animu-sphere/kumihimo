@@ -163,6 +163,15 @@ bool takes_object(const std::vector<CommandParameter>& parameters) {
     });
 }
 
+// Whether these rules keep anything from the caller, in the present UI or a later one.
+bool withholds(const Exposure& exposure) {
+    const auto hides = [](const auto& named) {
+        return std::any_of(named.begin(), named.end(), [](const auto& item) { return item.second == Access::none; });
+    };
+    return exposure.access == Access::none || !exposure.sensitive.empty() || hides(exposure.elements) ||
+           hides(exposure.commands);
+}
+
 std::size_t bytes(const SemanticSnapshot& snapshot) {
     auto result = sizeof(SemanticSnapshot);
     for (const auto& record : snapshot.nodes) {
@@ -203,6 +212,8 @@ void Session::expose(Exposure exposure) {
     options_.exposure = std::move(exposure);
     revisions_.clear();
     bytes_ = 0;
+    // What the UI showed under these rules must not leave with a recording begun before them.
+    if (recording_ && withholds(options_.exposure)) (void)stop_recording();
 }
 
 std::vector<Diagnostic> Session::observe() {
@@ -391,23 +402,79 @@ Result<Picture> Session::capture() {
     }
     const auto generation = presentation.commands.generation();
     const auto viewport = runtime_->viewport();
-    const auto extent = capture_extent(viewport, 1);
-    if (!extent) return fail(extent.diagnostics);
-    if (std::uint64_t(extent.value->width) * extent.value->height > max_capture_bytes / 4)
-        return fail({error("out_of_range", "/viewport", "The frame has more pixels than one capture may hold.")});
     const auto time = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::duration<double>(std::max(0., runtime_->time())));
-    auto image = options_.frames->capture({static_cast<std::size_t>(generation), viewport, 1, *extent.value,
-                                           partial ? &*partial : &runtime_->frame(), time});
+    auto image = render(partial ? *partial : runtime_->frame(), generation, viewport, 1, time);
+    if (!image) return fail(std::move(image.diagnostics));
+    return {Picture{revisions_.back().number, generation, viewport, std::move(*image.value)}, {}};
+}
+
+Result<CapturedImage> Session::render(const UiDrawList& paint, std::uint64_t generation, Size viewport, float scale,
+                                      std::chrono::microseconds time) {
+    const auto fail = [](std::string code, std::string path, std::string message) {
+        return Result<CapturedImage>{std::nullopt, {error(std::move(code), std::move(path), std::move(message))}};
+    };
+    const auto extent = capture_extent(viewport, scale);
+    if (!extent) return {std::nullopt, extent.diagnostics};
+    if (std::uint64_t(extent.value->width) * extent.value->height > max_capture_bytes / 4)
+        return fail("out_of_range", "/viewport", "The frame has more pixels than one capture may hold.");
+    auto image =
+        options_.frames->capture({static_cast<std::size_t>(generation), viewport, scale, *extent.value, &paint, time});
     if (!image) {
-        if (image.diagnostics.empty())
-            image.diagnostics.push_back(error("capture_failed", {}, "The host's renderer gave no frame."));
-        return fail(std::move(image.diagnostics));
+        if (!image.diagnostics.empty()) return {std::nullopt, std::move(image.diagnostics)};
+        return fail("capture_failed", {}, "The host's renderer gave no frame.");
     }
     if (image.value->extent != *extent.value || image.value->format != CaptureFormat::rgba8_srgb ||
         image.value->pixels.size() != std::size_t(extent.value->width) * extent.value->height * 4)
-        return fail({error("capture_mismatch", {}, "The host's renderer gave a frame of another size or format.")});
-    return {Picture{revisions_.back().number, generation, viewport, std::move(*image.value)}, {}};
+        return fail("capture_mismatch", {}, "The host's renderer gave a frame of another size or format.");
+    return image;
+}
+
+std::vector<Diagnostic> Session::record() {
+    if (!records()) return {error("recording_unavailable", {}, "The host lets this session record nothing.")};
+    if (withholds(options_.exposure))
+        return {error("recording_withheld", {},
+                      "A recording holds the whole UI, and the host keeps some of it from this session.")};
+    if (!runtime_->mounted()) return {unmounted()};
+    const auto present = runtime_->recording();
+    if (present || present.diagnostics.front().code != "runtime_replay_inactive") {
+        // A recording of this session that failed is replaced; any other is the host's to end.
+        if (present || !recording_) return {error("recording_active", {}, "The UI is being recorded already.")};
+    }
+    auto errors = runtime_->record(options_.recording->environment);
+    recording_ = errors.empty();
+    return errors;
+}
+
+Result<ReplayRecording> Session::stop_recording() {
+    if (!recording_)
+        return {std::nullopt, {error("recording_inactive", {}, "Begin a recording with this session first.")}};
+    recording_ = false;
+    return runtime_->stop_recording();
+}
+
+Session::~Session() {
+    if (recording_) (void)runtime_->stop_recording();
+}
+
+Result<Playback> Session::replay(const ReplayRecording& recording) {
+    if (!records())
+        return {std::nullopt, {error("recording_unavailable", {}, "The host lets this session play nothing back.")}};
+    if (recording.environment.text != options_.recording->environment.text)
+        return {std::nullopt,
+                {error("text_service_unavailable", "/environment/text",
+                       "The recording was made with another text service than this host's.")}};
+    const auto output = play_replay(recording, *options_.recording->text);
+    if (!output) return {std::nullopt, output.diagnostics};
+    const auto& last = output.value->generations.back();
+    Playback result{recording.steps.size(), output.value->generations.size(), last.viewport, {}};
+    if (options_.frames) {
+        auto image = render(last.paint, output.value->generations.size() - 1, last.viewport, last.device_scale,
+                            last.animation_time);
+        if (!image) return {std::nullopt, std::move(image.diagnostics)};
+        result.image = std::move(*image.value);
+    }
+    return {std::move(result), {}};
 }
 
 // Whether the host lets this session make the entry do this; the runtime decides whether it can now.

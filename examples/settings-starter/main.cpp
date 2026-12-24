@@ -211,19 +211,21 @@ struct RunOptions {
 };
 #ifdef SETTINGS_STARTER_AGENT_RPC
 // The host decides what a caller may do: here everything but scrolling, which the runtime does as needed. `frames`
-// renders the pictures a caller takes.
-agent::SessionOptions agent_options(FrameCapture& frames) {
+// renders the pictures a caller takes, and `text` is the runtime's own service, for playing recordings back.
+agent::SessionOptions agent_options(FrameCapture& frames, TextShaper& text) {
     return {.exposure = {.access = agent::Access::operate, .commands = {{"settings.scroll", agent::Access::read}}},
-            .frames = &frames};
+            .frames = &frames,
+            .recording = agent::RecordingOptions{.environment = {}, .text = &text}};
 }
 // Serves the form without a window until standard input closes: to the process that started this one, or by name.
 // `settle` runs after each request, as it does after a person's input.
-void serve_agent(ui::Runtime& app, bool mcp, std::string_view name, const std::function<void()>& settle) {
+void serve_agent(ui::Runtime& app, TextShaper& text, bool mcp, std::string_view name,
+                 const std::function<void()>& settle) {
     // Without a window its pictures show the placeholder glyph marks the scripted sequence captures too.
     SyntheticGlyphs raster;
     GlyphCache cache(raster);
     CpuFrameCapture frames(&cache);
-    agent::Session session(app, agent_options(frames));
+    agent::Session session(app, agent_options(frames, text));
     std::mutex mutex;
     std::condition_variable changed;
     bool posted = false, ended = false;
@@ -461,7 +463,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
 
 #ifdef SETTINGS_STARTER_AGENT_RPC
     if (!options.agent.empty() || (!options.agent_name.empty() && !native)) {
-        serve_agent(app, options.agent == "--agent-mcp", options.agent_name, settle);
+        serve_agent(app, text, options.agent == "--agent-mcp", options.agent_name, settle);
         return 0;
     }
 #endif
@@ -754,7 +756,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
             };
 #ifdef SETTINGS_STARTER_AGENT_RPC
         // Processes that connect by name operate the form in the open window, on this thread like a person's input.
-        agent::Session session(app, agent_options(native_frames));
+        agent::Session session(app, agent_options(native_frames, text));
         agent::RequestQueue queue(8, [&] { window.wake(); });
         std::unique_ptr<agent_rpc::LocalServer> server; // Listens once the window it wakes is open.
         if (!options.agent_name.empty())

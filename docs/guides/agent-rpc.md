@@ -142,6 +142,25 @@ pathlib.Path("form.png").write_bytes(base64.b64decode(picture["data"]))
 
 Two pictures of one state are the same bytes, so comparing them shows whether a change is visible. Without a window the Settings starter draws placeholder marks for letters; with `--native` it draws the window's own. Read text with `ui.query`, not from a picture.
 
+## Record and play back
+
+Record what you do, and keep the picture it ended with:
+
+```python
+call("ui.record", active=True)
+call("ui.act", target={"id": "username"}, action="set_value", value="Grace")
+call("ui.act", command="settings.apply")
+recording = call("ui.record", active=False)["recording"]
+picture = call("ui.capture")["image"]
+pathlib.Path("edit.json").write_text(recording, encoding="utf-8", newline="")
+
+assert call("ui.replay", recording=recording)["image"] == picture
+```
+
+Playback leaves the running form alone. To check a change to Kumihimo in CI, keep the recording and the picture, start the new build and play the recording there. It holds the documents and styles the application had presented, so to check a change to the application itself, send its actions again and compare pictures or [declared invariants](#verify-a-change).
+
+`edit.json` is Replay JSON, so `kumihimo_snapshot capture edit.json --out <directory>` also writes it as a [snapshot bundle](inspector-hierarchy.md#snapshot-bundles) when the host uses the placeholder text service, as this form does.
+
 ## Give the tools to a model
 
 `--agent-mcp` serves the same form as [MCP tools](../reference/agent-mcp.md), so a client that hosts an AI model can use it without code of its own. Such a client starts the program itself. Many read an entry like this one:
@@ -231,6 +250,7 @@ queue.drain(session);
 - Standard output belongs to the protocol from then on. Write logs to standard error.
 - A session reads only, unless its host says more. Acting on a control needs `operate` on both the element and the command it requests. List fields such as passwords as `sensitive`.
 - A session takes no pictures until `SessionOptions::frames` lends it a renderer, such as a [`CpuFrameCapture`](../../include/kumihimo/render/cpu_renderer.hpp) with the glyph cache of your frames. Hidden and sensitive elements are left out of them.
+- `SessionOptions::recording` lets a session record and play back; give it the runtime's own text service. A recording holds everything the UI shows, so it is refused while the exposure hides or withholds anything.
 - Close the queue when the application ends first. The reader returns once its blocked read ends, when the parent closes the input.
 
 [`serve_agent`](../../examples/settings-starter/main.cpp) in the Settings starter is the whole loop for a host without a window. To accept connections by name instead, listen once the UI thread can be woken:

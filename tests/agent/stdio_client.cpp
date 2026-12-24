@@ -244,6 +244,22 @@ void operate(const std::string& path) {
     (void)client.call("ui.act", R"({"target":{"id":"username"},"action":"set_value","value":"Linus"})");
     check(shown != picture(), "An edit does not show in a picture");
 
+    // What was done plays back to what was seen, here and in a host started later, without a window.
+    check(client.call("ui.record", R"({"active":true})").at("active") == JsonValue{true}, "Recording did not start");
+    (void)client.call("ui.act", R"({"target":{"id":"username"},"action":"set_value","value":"Mary"})");
+    (void)client.call("ui.act", R"({"command":"settings.apply"})");
+    const auto recorded = client.call("ui.record", R"({"active":false})");
+    const auto again = detail::write_json_value({JsonValue::Object{{"recording", recorded.at("recording")}}});
+    const auto last = picture();
+    check(client.call("ui.replay", again).at("image") == last, "Playback does not end at the picture taken");
+    {
+        Client later(path);
+        check(later.call("ui.capture").at("image") != last && later.call("ui.replay", again).at("image") == last,
+              "Playback in another host does not end at the picture taken");
+    }
+    const auto damaged = client.call("ui.replay", R"({"recording":"{}"})");
+    check(damaged.contains("code"), "A damaged recording must be refused");
+
     // The comparison names what changed since the first read.
     const auto changes = client.call("ui.diff", "{\"revision\":\"" + before + "\"}");
     const auto written = detail::write_json_value(changes.at("diff"));

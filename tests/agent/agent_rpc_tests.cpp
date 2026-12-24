@@ -115,7 +115,7 @@ void discover_query_act_diff() {
     Host host;
     const auto capabilities = host.call("agent.capabilities");
     check(at(capabilities, {"result", "api_version"}) == number(1) &&
-              size(at(capabilities, {"result", "methods"})) == 9 &&
+              size(at(capabilities, {"result", "methods"})) == 11 &&
               at(capabilities, {"result", "operate"}) == JsonValue{true} &&
               at(capabilities, {"result", "limits", "batch"}) == number(32),
           "Capabilities differ");
@@ -272,7 +272,7 @@ void messages() {
         const auto reply = agent_rpc::handle(
             host.session, std::string(R"({"jsonrpc":"2.0","method":"agent.capabilities","id":)") + id + "}");
         check(reply.text.find("\"id\":" + std::string(id) + ",") != std::string::npos &&
-                  reply.text.find("\"message_bytes\":1048576,") != std::string::npos,
+                  reply.text.find("\"message_bytes\":8388608,") != std::string::npos,
               "An id or a whole number is written differently: " + reply.text);
     }
     check(agent_rpc::handle(
@@ -361,6 +361,13 @@ void pictures() {
               string(at(taken, {"result", "image", "mime_type"})) == "image/png" && data.size() % 4 == 0 &&
               data.starts_with("iVBORw0KGgoAAAANSUhEUgAAAUAAAAFA"),
           "The picture differs: " + data.substr(0, 60));
+
+    check(at(host.call("agent.capabilities"), {"result", "record"}) == JsonValue{false}, "Recording is not offered");
+    expect_error(host.call("ui.record", R"({"active":true})"), -32003, "recording_unavailable");
+    expect_error(host.call("ui.replay", R"({"recording":"not read"})"), -32003, "recording_unavailable");
+    expect_error(host.call("ui.record"), -32602, "invalid_params");
+    expect_error(host.call("ui.replay"), -32602, "invalid_params");
+
     Limits small;
     small.max_response_bytes = 400;
     expect_error(ask("ui.capture", "{}", small), -32006, "response_too_large");
