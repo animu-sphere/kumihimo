@@ -87,6 +87,15 @@ void same(const Runtime& a, const Runtime& b, const char* message) {
     check(equal, message);
 }
 
+// The rules a file's styles lower to where a host's sheet gives plain classes the same declarations.
+StyleSheet owned_by(const std::string& file, StyleSheet sheet) {
+    for (auto& rule : sheet.rules) {
+        rule.selector.name = file + "#" + rule.selector.name;
+        rule.scoped = true;
+    }
+    return sheet;
+}
+
 void first_app_parity() {
     FirstAppRun cpp(false), view(true);
     same(cpp.app, view.app, "The first app's view must present what its C++ composition presents");
@@ -405,7 +414,9 @@ void style_modules() {
     Runtime from_view({.viewport = {200, 100}, .text = &text}),
         cpp({.viewport = {200, 100}, .text = &text, .sheet = &sheet});
     take(from_view.mount(view));
-    take(cpp.mount(Column({Text("A")}).id("root").classes({"Primary", "Primary.quiet"})));
+    take(cpp.mount(Column({Text("A")})
+                       .id("root")
+                       .classes({take(styles.style_class("Primary")), take(styles.style_class("Primary", "quiet"))})));
     const auto same = [&] {
         const auto left = from_view.presentation(), right = cpp.presentation();
         return std::equal(left.styles.begin(), left.styles.end(), right.styles.begin(), right.styles.end());
@@ -413,6 +424,10 @@ void style_modules() {
     check(same() && cpp.presentation().styles.front().background == Color{0x44 / 255.f, 0x66 / 255.f, 1, 1} &&
               cpp.presentation().styles.front().padding == Edges{4, 8, 4, 8},
           "A C++ element with a style module's classes must take what a view's element does");
+    check(take(view.style_class("Primary")) == take(styles.style_class("Primary")) &&
+              styles.style_class("Missing").diagnostics.front().code == "view_name" &&
+              styles.style_class("Primary", "loud").diagnostics.front().code == "view_name",
+          "A view must name an imported style's class alike, and an unknown style or variant must be reported");
     // A theme's variable replaces the token's default in both.
     const Theme theme{{{"accent", Color{1, 0, 0, 1}}}, {}};
     take(from_view.update([&](Change& change) { change.theme(theme); }));
@@ -437,8 +452,8 @@ void style_modules() {
             "A style module must reject an imported component");
     rejects("import \"missing.kumihimo\"", "view_import", "import", "app.style.kumihimo",
             "A style module must report a missing import");
-    rejects("import \"tokens.kumihimo\"\nstyle Plain { gap: 1 }", "view_import", "Plain", "app.style.kumihimo",
-            "A style module must report a name two files declare");
+    rejects("import { Plain } from \"tokens.kumihimo\"\nstyle Plain { gap: 1 }", "view_import", "Plain { gap",
+            "app.style.kumihimo", "A style module must report a style it declares and lists under one name");
     files["loop.kumihimo"] = "import \"cycle.kumihimo\"\n";
     rejects("import \"loop.kumihimo\"", "view_import", "import", "cycle.kumihimo",
             "A style module must report an import cycle");
@@ -2387,14 +2402,14 @@ void schema() {
     }
 }
 
-// `style` declarations lower to rules for the class of their names, resolved after the host's sheet: a view whose
-// Button takes a style presents what a C++ Button with the same rules in the host's sheet presents, hovered and
-// pressed, and a reload applies an edited style.
+// `style` declarations lower to scoped rules for the classes of their file and names, resolved after the host's sheet:
+// a view whose Button takes a style presents what a C++ Button with the same scoped rules in the host's sheet presents,
+// hovered and pressed, and a reload applies an edited style.
 void styles() {
     PlaceholderTextShaper text;
     const Color red{1, 0, 0, 1}, blue{0, 0, 1, 1}, primary{0x44 / 255.0f, 0x66 / 255.0f, 1, 1},
         lighter{0x55 / 255.0f, 0x77 / 255.0f, 1, 1}, darker{0x33 / 255.0f, 0x55 / 255.0f, 0xdd / 255.0f, 1};
-    // The host's rules: a base rule the view's style replaces, and a focus rule that outranks the view's base rule.
+    // The host's rules for a class of its own: a base rule and a focus rule, both of which the view's style replaces.
     const std::vector<StyleRule> host_rules{
         {StyleSelector::of_class("Primary"), {.background = red, .corner_radius = 3.0f}, {}},
         {StyleSelector::of_class("Primary", {.focus = true}), {.background = blue}, {}},
@@ -2405,9 +2420,10 @@ void styles() {
     auto base = Solid(primary).declarations();
     base.padding = Edges{8, 16, 8, 16};
     base.text.font = FontId{4};
-    rules.push_back({StyleSelector::of_class("Primary"), base, {}});
-    rules.push_back({StyleSelector::of_class("Primary", {.hover = true}), Solid(lighter).declarations(), {}});
-    rules.push_back({StyleSelector::of_class("Primary", {.active = true}), Solid(darker).declarations(), {}});
+    const std::string scoped = "styled.kumihimo#Primary";
+    rules.push_back({StyleSelector::of_class(scoped), base, {}, true});
+    rules.push_back({StyleSelector::of_class(scoped, {.hover = true}), Solid(lighter).declarations(), {}, true});
+    rules.push_back({StyleSelector::of_class(scoped, {.active = true}), Solid(darker).declarations(), {}, true});
     const StyleSheet host{host_rules}, combined{rules};
     Runtime cpp({.viewport = {320, 120}, .text = &text, .sheet = &combined}),
         view({.viewport = {320, 120}, .text = &text, .sheet = &host});
@@ -2418,7 +2434,7 @@ void styles() {
     const auto cpp_apply = apply(cpp);
     (void)apply(view);
     view.font("mono", FontId{4});
-    take(cpp.mount(Column({Button("Apply", cpp_apply).id("apply").classes({"wide", "Primary"}),
+    take(cpp.mount(Column({Button("Apply", cpp_apply).id("apply").classes({"wide", "Primary", scoped}),
                            Button("Other", cpp_apply).id("other")})
                        .id("root")
                        .gap(4)));
@@ -2434,7 +2450,7 @@ view Styled {
     Column {
         id: root
         gap: 4
-        Button { id: apply  style: Primary  classes: "wide"  label: "Apply"  on activate: app.apply }
+        Button { id: apply  style: Primary  classes: "wide" "Primary"  label: "Apply"  on activate: app.apply }
         Button { id: other  label: "Other"  on activate: app.apply }
     }
 }
@@ -2469,13 +2485,13 @@ view Styled {
     check(element(view, "apply").style.background == darker, "A style's active block must apply while pressed");
     for (auto* app : {&cpp, &view}) send(*app, PointerUp{{1}, center(*app, "apply")});
     check(applied == 2, "A styled Button must request its command");
-    // The host's focus rule, a state rule, outranks the view's base rule.
+    // The host's focus rule, though a state rule, precedes the view's base rule.
     for (auto* app : {&cpp, &view}) {
         send(*app, PointerMove{{1}, {300, 110}});
         (void)take(app->update([](Change& change) { change.focus("apply"); }));
     }
     same(cpp, view, "A focused view style must present what the focused host rules present");
-    check(element(view, "apply").style.background == blue, "A host state rule must outrank a view's base rule");
+    check(element(view, "apply").style.background == primary, "A view's base rule must outrank a host's state rule");
 
     // A sheet the host gives later keeps the view's styles after it; the old sheet's radius gives way to the Button look's.
     (void)take(view.update([&](Change& change) {
@@ -2539,13 +2555,12 @@ view Styled {
     const auto problems = check_view(checked);
     check(problems.size() == 1 && problems[0].code == "view_property", "check_view must report a style's problems");
 
-    // A file uses its own styles and those of the files it imports; two files must not declare one style.
+    // A file uses its own styles and those of the files it imports.
     std::map<std::string, std::string, std::less<>> files{
         {"theme.kumihimo", "style Muted { color: #808080 }\n"},
         {"label.kumihimo", "component Label {\n    Text { text: \"A\"  style: Muted }\n}\n"},
         {"themed.kumihimo",
          "import \"theme.kumihimo\"\ncomponent Label {\n    Text { text: \"A\"  style: Muted }\n}\n"},
-        {"again.kumihimo", "style Muted { color: #000000 }\n"},
     };
     const ViewSources sources = [&](std::string_view file) -> std::optional<std::string> {
         const auto found = files.find(file);
@@ -2565,11 +2580,6 @@ view Styled {
                                  error.source->location.file == "label.kumihimo";
                       }),
           "A file must not use a style of a file it does not import");
-    const std::string twice = "import \"theme.kumihimo\"\nimport \"again.kumihimo\"\nview V { Text { text: \"A\" } }";
-    const auto repeated = LoadedView::parse(twice, "test.kumihimo", sources);
-    check(!repeated && repeated.diagnostics.front().code == "view_import" &&
-              repeated.diagnostics.front().source->location.file == "again.kumihimo",
-          "Two files of a view must not declare one style");
 }
 
 // Margins, borders, corner radii, overflow and absolute placement written in a view, on an element and in a style,
@@ -2675,7 +2685,7 @@ style MenuButton {
         }
     };
     Run view(text, nullptr, styled), cpp(text, &host, classed);
-    check(take(take(Runtime::load_view(styled, "menu.kumihimo")).sheet()) == host,
+    check(take(take(Runtime::load_view(styled, "menu.kumihimo")).sheet()) == owned_by("menu.kumihimo", host),
           "A Button's part block must lower to a rule for the class `<style>::label`");
     same(cpp.app, view.app, "A view's Button label part must present what the same rules in the host's sheet present");
     const auto& inspection = view.app.inspection();
@@ -2747,7 +2757,8 @@ style Value {
     Run view(text, nullptr, styled), cpp(text, &host, classed);
     const auto sheet =
         take(take(Runtime::load_view(styled, "parts.kumihimo")).sheet(ViewScope().font("mono", FontId{4})));
-    check(sheet == host, "Part blocks must lower to rules for the classes `<style>::<part>`, after the style's own");
+    check(sheet == owned_by("parts.kumihimo", host),
+          "Part blocks must lower to rules for the classes `<style>::<part>`, after the style's own");
     same(cpp.app, view.app, "A view's parts must present what the same rules in the host's sheet present");
     const auto& inspection = view.app.inspection();
     const auto trigger = take(resolve_target(inspection, AuthorIdTarget{"quality-trigger"})).index;
@@ -2848,7 +2859,7 @@ view Chips {
         }
     };
     const auto sheet = take(take(Runtime::load_view(styled, "chips.kumihimo")).sheet());
-    check(sheet == host,
+    check(sheet == owned_by("chips.kumihimo", host),
           "Variant blocks must lower to rules for the classes `<style>.<variant>`, after the style's own");
     Run view(text, nullptr, styled), cpp(text, &host, classed);
     same(cpp.app, view.app, "A view's variants must present what the same classes and rules in C++ present");
@@ -4768,7 +4779,8 @@ style Setting {
         }
     };
     Run view(text, nullptr, styled), cpp(text, &host, classed), plain(text, nullptr, classed);
-    check(take(take(Runtime::load_view(styled, "vector.kumihimo")).sheet(ViewScope())) == host,
+    check(take(take(Runtime::load_view(styled, "vector.kumihimo")).sheet(ViewScope())) ==
+              owned_by("vector.kumihimo", host),
           "A nested part block must lower to a rule for the class `<style>::<part>::<part>`");
     same(cpp.app, view.app, "A view's nested parts must present what the same rules in the host's sheet present");
     const auto label = view.box("key-label"), fields = view.box("key-fields");
@@ -6022,6 +6034,111 @@ void imports() {
           "A view must load at most max_view_files files");
 }
 
+// A style belongs to its file: files that use one style name style only their own elements, a host class of that name
+// takes none of them, and a file shares, selects and renames styles as it does components.
+void scoped_styles() {
+    std::map<std::string, std::string, std::less<>> files{
+        {"a.kumihimo", "style Card { gap: 1  variant wide { gap: 11 } }\n"
+                       "component A { Column { id: a  style: Card  variant: wide  Slot { } } }\n"},
+        {"b.kumihimo", "style Card { gap: 2 }\ncomponent B { Column { id: b  style: Card } }\n"},
+        {"shared.kumihimo", "export style Panel { gap: 5 }\nstyle Inner { gap: 6 }\n"
+                            "component P { Column { style: Inner } }\n"},
+        {"both.kumihimo", "style Badge { gap: 7 }\ncomponent Badge { Column { id: badge  style: Badge } }\n"},
+    };
+    const ViewSources sources = [&](std::string_view file) -> std::optional<std::string> {
+        const auto found = files.find(file);
+        return found == files.end() ? std::nullopt : std::optional(found->second);
+    };
+    PlaceholderTextShaper text;
+    // The gap each element resolves to, with a host rule for the plain class of the same name.
+    const StyleSheet host{{{StyleSelector::of_class("Card"), {.gap = 99.f}, {}}}};
+    const auto gap = [&](const std::string& source, std::string_view id) {
+        Runtime app({.viewport = {200, 200}, .text = &text, .sheet = &host});
+        take(app.mount(take(Runtime::load_view(source, "main.kumihimo", sources))));
+        const auto& inspection = app.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index].style.gap;
+    };
+    const std::string every =
+        "import { A } from \"a.kumihimo\"\nimport { B } from \"b.kumihimo\"\n"
+        "style Card { gap: 3 }\n"
+        "view V { Column { A { Column { id: slotted  style: Card } }  B { }\n"
+        "    Column { id: own  style: Card }  Column { id: plain  classes: \"Card\"  gap: 4 } } }";
+    check(gap(every, "a") == 11 && gap(every, "b") == 2 && gap(every, "own") == 3 && gap(every, "plain") == 4,
+          "Files that declare one style name must style only their own elements");
+    check(gap(every, "slotted") == 3, "Slot content must take the styles of the file that writes it");
+
+    // The order of the values: host rule, scoped base, scoped state, instance.
+    const auto order = [&](std::string_view style, std::string_view element) {
+        return "style S { " + std::string(style) + " } view V { Column { id: root  classes: \"Host\"  style: S  " +
+               std::string(element) + " } }";
+    };
+    const StyleSheet disabled{{{StyleSelector::of_class("Host"), {.gap = 1.f}, {}},
+                               {StyleSelector::of_class("Host", {.hover = true}), {.gap = 2.f}, {}}}};
+    const auto hovered = [&](const std::string& source) {
+        Runtime app({.viewport = {200, 200}, .text = &text, .sheet = &disabled});
+        take(app.mount(take(Runtime::load_view(source, "main.kumihimo"))));
+        (void)take(app.dispatch({std::chrono::microseconds(1), PointerMove{{1}, {1, 1}}}, CommandSource::pointer));
+        return app.inspection().elements.front().style.gap;
+    };
+    const std::string sized = "width: 50 height: 50";
+    check(hovered(order("", sized)) == 2 && hovered(order("gap: 3", sized)) == 3 &&
+              hovered(order("gap: 3 hover { gap: 4 }", sized)) == 4 &&
+              hovered(order("gap: 3 hover { gap: 4 }", sized + " gap: 5")) == 5,
+          "A host's rules, a scoped style, its states and an instance's values must apply in that order");
+
+    // Exports, lists and aliases.
+    const auto problem = [&](std::string source, std::string_view code, std::string_view covered, std::string_view says,
+                             const char* message) {
+        const auto result = load_view(source, "main.kumihimo", {}, sources);
+        bool found = false;
+        for (const auto& error : result.diagnostics)
+            found = found ||
+                    (error.code == code && error.source && error.source->location.file == "main.kumihimo" &&
+                     source.substr(error.source->location.span.begin,
+                                   error.source->location.span.end - error.source->location.span.begin) == covered &&
+                     error.message.find(says) != std::string::npos);
+        check(found, message);
+    };
+    const auto uses = [](std::string_view style) {
+        return "view V { Column { id: root  style: " + std::string(style) + " } }";
+    };
+    check(gap("import \"shared.kumihimo\"\n" + uses("Panel"), "root") == 5 &&
+              gap("import { Panel as Frame } from \"shared.kumihimo\"\n" + uses("Frame"), "root") == 5,
+          "A file must use the styles another exports, under their names or an alias");
+    check(load_view("import { P } from \"shared.kumihimo\"\nview V { P { } }", "main.kumihimo", {}, sources)
+              .diagnostics.empty(),
+          "A file that marks only styles must still export every component");
+    problem("import \"shared.kumihimo\"\n" + uses("Inner"), "view_name", "Inner", "does not export style 'Inner'",
+            "An unexported style must be reported where it is used");
+    problem("import { Inner } from \"shared.kumihimo\"\n" + uses("Panel"), "view_import", "Inner",
+            "does not export style 'Inner'", "An import list must not name an unexported style");
+    problem("import { Panel as Frame } from \"shared.kumihimo\"\n" + uses("Panel"), "view_name", "Panel",
+            "is imported as 'Frame' here", "A style used by its name instead of its alias must be reported");
+    const std::string two = "import \"a.kumihimo\"\nimport \"b.kumihimo\"\n";
+    check(load_view(two + "view V { Column { A { }  B { } } }", "main.kumihimo", {}, sources).diagnostics.empty(),
+          "Two imported styles of one name must not collide where neither is used");
+    problem(two + uses("Card"), "view_name", "Card", "import one under another name",
+            "A style name two imported files share must be reported where it is used");
+    const std::string renamed = "import { Card } from \"a.kumihimo\"\nimport { Card as Other } from \"b.kumihimo\"\n";
+    check(gap(renamed + uses("Card"), "root") == 1 && gap(renamed + uses("Other"), "root") == 2,
+          "An import list must tell two styles of one name apart");
+    problem("import { Card } from \"a.kumihimo\"\nimport { Card } from \"b.kumihimo\"\n" + uses("Card"), "view_import",
+            "Card", "names styles of both", "Two import lists must not give one name to two styles");
+    problem("import { Card } from \"a.kumihimo\"\nstyle Card { }\n" + uses("Card"), "view_import", "Card",
+            "declared here and imported", "A style must not take a name an import list gives");
+    check(
+        gap("import { Badge } from \"both.kumihimo\"\nview V { Column { Badge { }  Column { id: root  style: Badge } } }",
+            "root") == 7,
+        "A listed name must import the component and the style that share it");
+    problem("export style S { }\n" + uses("S"), "view_import", "export", "export components and styles",
+            "A view's file must not export a style");
+
+    const auto formatted = take(format_view("export  style S{gap:1}\nexport style T{}", "y.kumihimo"));
+    check(formatted.starts_with("export style S {") && formatted.find("export style T {") != std::string::npos &&
+              take(format_view(formatted, "y.kumihimo")) == formatted,
+          "format_view must keep a style's export");
+}
+
 // Import lists, aliases and exports: two components of one name are used together, and an unexported, unselected or
 // ambiguous name is reported where it stands.
 void aliases_and_exports() {
@@ -6076,7 +6193,7 @@ void aliases_and_exports() {
     expect("import { Caption } from \"stacked/field.kumihimo\"\nview V { Column { } }", "view_import", "Caption",
            "does not export component 'Caption'", "An import list must not name an unexported component");
     expect("import { Missing } from \"kit.kumihimo\"\nview V { Column { } }", "view_import", "Missing",
-           "defines no component 'Missing'", "An import list must not name a component the file lacks");
+           "defines no component or style 'Missing'", "An import list must not name a component the file lacks");
     // A file that exports nothing exports every component; an import list takes only those it names.
     check(load_view("import \"kit.kumihimo\"\nview V { Column { A { }  B { } } }", "main.kumihimo", {}, sources)
               .diagnostics.empty(),
@@ -6097,7 +6214,7 @@ void aliases_and_exports() {
     expect("import { A as X, B as X } from \"kit.kumihimo\"\nview V { Column { } }", "view_import", "B as X",
            "Import one component as 'X'", "An import list must not give one name twice");
     expect("export component C { Column { } }\nview V { Column { C { } } }", "view_import", "export",
-           "export components from a file without a view", "A view's file must not export");
+           "export components and styles from a file without a view", "A view's file must not export");
     expect("import { } from \"kit.kumihimo\"\nview V { Column { } }", "view_syntax", "}", "Name a component",
            "An empty import list must be a syntax error");
     expect("import { A } \"kit.kumihimo\"\nview V { Column { } }", "view_syntax", "\"kit.kumihimo\"", "from",
@@ -6380,6 +6497,7 @@ int main() {
         checking();
         style_modules();
         imports();
+        scoped_styles();
         aliases_and_exports();
         formatting();
         std::cout

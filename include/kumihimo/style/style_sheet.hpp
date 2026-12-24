@@ -162,11 +162,14 @@ struct StyleRule {
     StyleDeclarations declarations;
     // Literal declarations apply first; each variable then replaces its field.
     std::vector<ThemeBinding> variables;
+    // A rule of a `.kumihimo` file's own style: applied after every rule of the sheet that is not scoped.
+    bool scoped = false;
     bool operator==(const StyleRule&) const = default;
 };
 
 // Rules in source order. Base rules (no states) apply first in source order, then state rules in
-// source order; later rules replace earlier values. Class-list order on nodes has no effect.
+// source order; the scoped rules follow in the same two passes. Later rules replace earlier values.
+// Class-list order on nodes has no effect.
 struct StyleSheet {
     std::vector<StyleRule> rules;
     bool operator==(const StyleSheet&) const = default;

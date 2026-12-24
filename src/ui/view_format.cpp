@@ -41,7 +41,7 @@ public:
                                  [&](const RecordDeclaration& record) { return record.name == declaration.name; });
                 for (const auto& field : record->fields) items.push_back({field.span, nullptr});
             } else if (declaration.kind == Declaration::Kind::style) {
-                keyword = "style ";
+                keyword = declaration.exported ? "export style " : "style ";
                 const auto style = std::find_if(parsed.styles.begin(), parsed.styles.end(),
                                                 [&](const Style& style) { return style.name == declaration.name; });
                 items = members(style->body);

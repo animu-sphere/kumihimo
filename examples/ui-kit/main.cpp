@@ -192,12 +192,14 @@ private:
         state("upper", 44.f);
     }
 
+    // The class of one of the view's styles, which the C++ widgets share.
+    std::string style(std::string_view name) const { return take(view_.style_class(name)); }
     ui::Element card(std::string id, std::string heading, std::vector<ui::Element> children) const {
-        children.insert(children.begin(), ui::Text(std::move(heading)).classes({"Heading"}));
-        return ui::Column(std::move(children)).id(std::move(id)).classes({"Card"});
+        children.insert(children.begin(), ui::Text(std::move(heading)).classes({style("Heading")}));
+        return ui::Column(std::move(children)).id(std::move(id)).classes({style("Card")});
     }
-    static ui::Element lane(std::string id, std::vector<ui::Element> cards) {
-        return ui::Column(std::move(cards)).id(std::move(id)).classes({"Lane"});
+    ui::Element lane(std::string id, std::vector<ui::Element> cards) const {
+        return ui::Column(std::move(cards)).id(std::move(id)).classes({style("Lane")});
     }
 
     ui::Element compose() {
@@ -240,7 +242,7 @@ private:
                                          dock_stack("right", {"properties", "log"}, "properties"))};
 
         std::vector<ui::Element> cpp{
-            ui::Text("C++-only widgets: written with the C++ authoring API").classes({"Heading"}),
+            ui::Text("C++-only widgets: written with the C++ authoring API").classes({style("Heading")}),
             ui::Row(
                 {
                     lane(
@@ -253,7 +255,7 @@ private:
                                ui::HorizontalSeparator().id("horizontal-separator"),
                                ui::Row({ui::Text("Left"), ui::Spacer().id("spacer"),
                                         ui::VerticalSeparator().id("vertical-separator").height(20), ui::Text("Right")})
-                                   .classes({"Inline"})}),
+                                   .classes({style("Inline")})}),
                          card("card-editing", "Editing",
                               {ui::TextEditor("Notes", ui::bind(notes_), {.node = {.id = "text-editor"}}),
                                ui::SearchBox("Search", ui::bind(search_),
@@ -318,11 +320,12 @@ private:
                                                 {.node = {.id = "progress-bar-indeterminate"}}),
                                 ui::Spinner("Loading", 3, {.node = {.id = "spinner"}})})}),
                 })
-                .classes({"Lanes"}),
+                .classes({style("Lanes")}),
         };
 
-        std::vector<ui::Element> root{
-            std::move(menus.bar), ui::Text("Kumihimo UI Kit: the default look").classes({"Heading"}), std::move(view)};
+        std::vector<ui::Element> root{std::move(menus.bar),
+                                      ui::Text("Kumihimo UI Kit: the default look").classes({style("Heading")}),
+                                      std::move(view)};
         for (auto& element : cpp) root.push_back(std::move(element));
         root.push_back(ui::StatusBar("Status",
                                      {{"widgets", "Default look"}, {"theme", "Light", ui::StatusPlacement::trailing}},
@@ -333,7 +336,7 @@ private:
         for (auto& menu : menus.menus) root.push_back(std::move(menu));
         root.push_back(std::move(searchable.list));
         for (auto& overlay : overlays(shown)) root.push_back(std::move(overlay));
-        return ui::Column(std::move(root)).id("ui-kit").classes({"Kit"});
+        return ui::Column(std::move(root)).id("ui-kit").classes({style("Kit")});
     }
 
     // The overlays `shown` opens, composed only while open: a document holds at most one Modal, so the Modal, the
@@ -356,28 +359,29 @@ private:
                                 {{"focus", "Focus", act}, {"hide", "Hide", act}, {"isolate", "Isolate", act}},
                                 {.node = {.id = "context-menu"}, .open = true}));
             layers.push_back(ui::DragPreview(drag_.read(), {ui::Text("Cube")},
-                                             {.node = {.id = "drag-preview", .classes = {"Card"}}}));
+                                             {.node = {.id = "drag-preview", .classes = {style("Card")}}}));
             layers.push_back(
                 ui::Portal({ui::Text("Portal: content in the overlay layer")},
                            {.id = "portal",
-                            .classes = {"Card"},
+                            .classes = {style("Card")},
                             .style = {.top = std::optional<float>{48.f}, .right = std::optional<float>{24.f}}}));
         } else if (shown == "modal") {
-            layers.push_back(ui::Modal({ui::Column({ui::Text("Exporting frames").classes({"Heading"}),
+            layers.push_back(ui::Modal({ui::Column({ui::Text("Exporting frames").classes({style("Heading")}),
                                                     ui::ProgressBar("Frames", .4, {.node = {.id = "modal-progress"}})})
                                             .id("modal-card")
-                                            .classes({"Card"})
+                                            .classes({style("Card")})
                                             .style({.width = Dimension::points(320),
                                                     .stack_horizontal = Align::center,
                                                     .stack_vertical = Align::center})},
                                        {.node = {.id = "modal"}, .open = true}));
         } else if (shown == "dialog") {
-            layers.push_back(ui::Dialog("Save changes?",
-                                        {ui::Text("Save the changes to theme.kumihimo before closing?"),
-                                         ui::Row({ui::Spacer(), ui::Button("Discard", act).id("dialog-discard"),
-                                                  ui::Button("Save", act).id("dialog-save").classes({"Primary"})})
-                                             .classes({"Inline"})},
-                                        {.node = {.id = "dialog"}, .open = true}));
+            layers.push_back(
+                ui::Dialog("Save changes?",
+                           {ui::Text("Save the changes to theme.kumihimo before closing?"),
+                            ui::Row({ui::Spacer(), ui::Button("Discard", act).id("dialog-discard"),
+                                     ui::Button("Save", act).id("dialog-save").classes({style("Primary")})})
+                                .classes({style("Inline")})},
+                           {.node = {.id = "dialog"}, .open = true}));
         } else if (shown == "palette") {
             layers.push_back(ui::CommandPalette(
                 "Commands", take(app_.text_edit_state("")), act,
@@ -409,7 +413,8 @@ public:
     enum class Source { view, cpp };
     AppScreen(Size viewport, Source source)
         : view_(take(ui::LoadedView::parse(read_file(UI_KIT_APP_VIEW), "app-screen.kumihimo", app_sources))),
-          sheet_(take(source == Source::view ? view_.sheet() : load_styles().sheet())),
+          styles_(take(ui::LoadedStyles::parse(read_file(UI_KIT_APP_STYLES), app_styles))),
+          sheet_(take(source == Source::view ? view_.sheet() : styles_.sheet())),
           app_({.viewport = viewport, .text = &text_, .sheet = &sheet_}),
           activate_(take(app_.command(ui::Command("ui_kit.activate", "Activate").run([](ui::Change&) {})))) {
         names_.command(activate_);
@@ -427,9 +432,7 @@ private:
         if (file != app_styles) return std::nullopt;
         return read_file(UI_KIT_APP_STYLES);
     }
-    static ui::LoadedStyles load_styles() {
-        return take(ui::LoadedStyles::parse(read_file(UI_KIT_APP_STYLES), app_styles));
-    }
+    std::string style(std::string_view name) const { return take(styles_.style_class(name)); }
     static constexpr const char* app_styles = "app-screen.style.kumihimo";
 
     ui::Element compose_cpp() const {
@@ -437,10 +440,10 @@ private:
         const auto button = [this](std::string id, std::string label) {
             return ui::Button(std::move(label), activate_, {.node = {.id = std::move(id)}});
         };
-        const auto text = [](std::string id, std::string value, std::string style) {
-            return ui::Text(std::move(value), {.id = std::move(id), .classes = {std::move(style)}});
+        const auto text = [this](std::string id, std::string value, std::string_view named) {
+            return ui::Text(std::move(value), {.id = std::move(id), .classes = {style(named)}});
         };
-        const auto muted = [](std::string value) { return ui::Text(std::move(value)).classes({"Muted"}); };
+        const auto muted = [this](std::string value) { return ui::Text(std::move(value)).classes({style("Muted")}); };
 
         std::vector<ui::Element> nav;
         for (const auto* link : {"Projects", "Activity", "Members", "Settings"})
@@ -458,7 +461,7 @@ private:
                 ui::Row({text("brand", "Atlas", "Brand"), spacer("header-spacer"), button("share", "Share"),
                          button("new-project", "New project")},
                         {.id = "header",
-                         .classes = {"Bar"},
+                         .classes = {style("Bar")},
                          .style = {.align = Align::center,
                                    .border = Edges{0, 0, 1, 0},
                                    .padding = Edges{12, 16, 12, 16},
@@ -468,7 +471,7 @@ private:
                         ui::Column(
                             std::move(nav),
                             {.id = "sidebar",
-                             .classes = {"Bar"},
+                             .classes = {style("Bar")},
                              .style = {.min_width = 200.f,
                                        .padding = Edges{12, 12, 12, 12},
                                        .gap = 4.f,
@@ -507,19 +510,20 @@ private:
                 ui::Row({text("synced", "Synced just now", "Muted"), spacer("footer-spacer"),
                          text("version", "v0.9", "Muted")},
                         {.id = "footer",
-                         .classes = {"Bar"},
+                         .classes = {style("Bar")},
                          .style = {.align = Align::center,
                                    .border = Edges{1, 0, 0, 0},
                                    .padding = Edges{8, 16, 8, 16},
                                    .gap = 8.f}}),
             },
             {.id = "app",
-             .classes = {"Screen"},
+             .classes = {style("Screen")},
              .style = {.width = Dimension::percent(100), .height = Dimension::percent(100)}});
     }
 
     PlaceholderTextShaper text_;
     ui::LoadedView view_;
+    ui::LoadedStyles styles_;
     StyleSheet sheet_;
     ui::Runtime app_;
     ui::ViewScope names_;
