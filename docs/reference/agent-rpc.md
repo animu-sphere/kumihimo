@@ -1,0 +1,58 @@
+# Agent RPC protocol
+
+The methods, errors and limits of `kumihimo::agent_rpc`, which carries the [agent API](../architecture/agent-api.md) to another process as [JSON-RPC 2.0](https://www.jsonrpc.org/specification). [Operate an application from another process](../guides/agent-rpc.md) shows a client and a host. What an operation means belongs to the agent API; this page owns its spelling.
+
+## Messages
+
+- **Framing.** UTF-8 without a byte order mark, one JSON value per line, ending with `\n` or `\r\n`. Empty lines are skipped. A last line without its end does not run.
+- **Order.** Messages are answered one at a time, in order. A client may send ahead, and must keep reading while it does.
+- **Request.** `jsonrpc` is `"2.0"`. `id` is a string, `null` or a whole number of at most 53 bits, and comes back as sent. `params` is an object; positional params are refused. An unknown member of `params` is refused rather than ignored.
+- **Notification.** A request without `id` gets no answer, as the specification says, and does nothing.
+- **Batch.** An array of requests gives one array of answers. It is not a transaction: each request succeeds or fails by itself.
+- **Numbers.** Revisions and generations are decimal strings, because JSON numbers lose 64-bit values in some readers.
+
+## Methods
+
+Every member of `params` is optional unless marked **required**.
+
+| Method | `params` | `result` |
+| --- | --- | --- |
+| `agent.capabilities` | None | `api_version`, `methods`, `actions`, `operate` (whether the host lets this session act on anything) and `limits` (`message_bytes`, `response_bytes`, `batch`) |
+| `ui.query` | `id`, `role`, `name`, `enabled`, `focused`, `selected`, `expanded`, `action`, `within` | `revision` and `nodes`, the matching entries in document order; without filters, the whole UI |
+| `ui.schema` | None | The `kumihimo-agent-schema` object: `revision`, `actions`, `commands` with their parameters, `objects` and `view` |
+| `ui.act` | Either `target` and `action`, with `value` for `set_value`, or `command`, with `arguments`; also `expected_revision` | `status` (`succeeded` or `failed`), `revision`, `changed`, `commands` that ran with their `results`, and `diagnostics` |
+| `ui.diff` | `revision` (**required**), `within` | `from`, `to` and `diff`, a [`kumihimo-semantic-diff`](../architecture/inspection.md#implemented-semantic-diff) object |
+
+- **Entry.** `key`, `role`, `name`, `enabled`, `focused` and `actions` are always present. `id`, `parent`, `selected`, `expanded`, `value`, `item_count`, `item_position` and `multiselectable` appear when the entry has them, and `withheld: true` when the host keeps the value back.
+- **Target.** Exactly one of `{"id": ...}`, `{"role": ..., "name": ...}` or `{"key": ...}`. A `key` is an object with `generation` and `node`, sent back as it was read, and lasts until the next replacement.
+- **Within.** In `ui.query` it names any element and keeps the entries below it; in `ui.diff` it names an entry and compares its subtree.
+- **Arguments.** An object ID is a string, a list an array and a record an object, as the schema's defaults show them.
+- **Ran or not.** An action that ran is a `result`, even when its command failed or its replacement was rejected. One that did not run is an `error`.
+
+## Errors
+
+`error.data` holds `reason`, a stable code to branch on, and `retryable`: whether the same intent can succeed after reading the UI again or waiting. It may hold `diagnostics`, each with `code`, `path` into `params` and `message`, and the present `revision`. Messages are for people and can change.
+
+| Code | `reason` | Meaning |
+| --- | --- | --- |
+| `-32700` | `parse_error` | Not JSON, not UTF-8, or too many values |
+| `-32600` | `invalid_request`, `batch_too_large` | Not a request, or an empty or oversized batch |
+| `-32601` | `method_not_found` | Not a method of `agent.capabilities` |
+| `-32602` | `invalid_params` | A missing, unknown or wrongly typed member |
+| `-32603` | `internal_error` | The application threw outside a command; its text is not returned. The request may have run in part |
+| `-32001` | `stale_revision` | The UI means something else than at `expected_revision` |
+| `-32002` | `resync_required` | The revision to compare from is no longer kept |
+| `-32003` | The first diagnostic's code, such as `target_not_found`, `ambiguous_target`, `stale_target`, `not_permitted`, `disabled_target`, `unsupported_action`, `unknown_command` or `unknown_revision` | The agent API refused the request |
+| `-32004` | `timed_out`, `busy`, `closed` | The host did not take the request; it did not run |
+| `-32005` | `message_too_large` | The line is over `message_bytes`; answered with a `null` ID |
+| `-32006` | `response_too_large` | The answer is over `response_bytes`; ask for less |
+
+A `ui.act` whose answer would be too large still tells its `status`, `revision` and `changed`, with `truncated: true` in place of its commands and diagnostics.
+
+## Limits
+
+[`Limits`](../../modules/agent_rpc/include/kumihimo/agent_rpc/server.hpp) sets them for a host: 1 MiB a message, 8 MiB an answer line, 32 requests a batch, and 10 seconds for the host to take a message from its queue. The time ends only a wait, never a request that has started.
+
+## Compatibility
+
+`api_version` is 1 and is separate from `jsonrpc`. Within a version, methods, members of results and `reason` codes may be added, so a client ignores what it does not know. Removing or changing one raises the version. The schema and diff objects carry versions of their own. Before 1.0, a release may raise `api_version` without supporting the earlier one.

@@ -348,4 +348,15 @@ Result<std::string> save_semantics(const SemanticSnapshot& snapshot) {
         return {std::nullopt, {{"size_limit", Severity::error, "", "Canonical semantics exceed 16 MiB.", {}}}};
     return {std::move(result), {}};
 }
+
+std::string_view semantic_role_name(SemanticRole role) noexcept {
+    const auto index = static_cast<std::size_t>(role);
+    return index < roles.size() ? roles[index] : std::string_view{};
+}
+std::optional<SemanticRole> find_semantic_role(std::string_view name) noexcept {
+    const auto found = std::find(roles.begin(), roles.end(), name);
+    if (found == roles.end()) return std::nullopt;
+    return static_cast<SemanticRole>(found - roles.begin());
+}
+
 } // namespace kumihimo

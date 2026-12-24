@@ -1,10 +1,10 @@
 # Agent API and external protocols
 
-> Partly implemented: queries, actions, revisions, the schema, exposure and the request queue are described under the [agent API](../architecture/agent-api.md). The rest is a proposed design. [Current work](../roadmap/current.md#agent-operation) selects its first slices, up to JSON-RPC over stdio; the [backlog](../roadmap/backlog.md#p2--agent-experience) owns the rest. Method names, fields and error codes here are illustrative until an owner test fixes them.
+> Partly implemented: the [agent API](../architecture/agent-api.md) and its [JSON-RPC adapter](../architecture/agent-api.md#implemented-json-rpc-adapter) over stdio. The rest is a proposed design, which the [backlog](../roadmap/backlog.md#p2--agent-experience) owns. Method names, fields and error codes here are illustrative until an owner test fixes them.
 
 ## Problem
 
-An agent, a test runner or an IDE can already read what a Kumihimo UI means and compare two of its states, but only from files that a tool writes after a scripted scenario. In process it can now find a control in a running UI and operate it. It can also ask what changed since it last looked, under permissions its host decides. It cannot yet do so from another process. The goal is one interface for that loop: discover, understand, operate, observe, verify and replay.
+An agent, a test runner or an IDE can already read what a Kumihimo UI means and compare two of its states, but only from files that a tool writes after a scripted scenario. In process it can now find a control in a running UI and operate it. It can also ask what changed since it last looked, under permissions its host decides, and do all of this from a process that started the application. It cannot yet connect to one already running, wait for a change or verify what it did. The goal is one interface for that loop: discover, understand, operate, observe, verify and replay.
 
 The interface is a C++ API first. JSON-RPC and MCP carry it to other processes and add no operation of their own, because a protocol defines messages, not what an operation means, who may run it or when it has finished.
 
@@ -13,8 +13,8 @@ The interface is a C++ API first. JSON-RPC and MCP carry it to other processes a
 | Need | Reuse | Missing |
 | --- | --- | --- |
 | Read the UI | [Semantic snapshots](../architecture/semantics.md#implemented-semantic-snapshot-contract) and [inspection](../architecture/inspection.md#implemented-prototype-capture-and-target-resolution) | Reading layout and properties through a session |
-| Find and operate a control | [Queries, actions and outcomes](../architecture/agent-api.md#implemented-queries-and-actions) | Calling them from another process |
-| See what changed and what is possible | [Revisions, changes and the schema](../architecture/agent-api.md#implemented-revisions-and-schema) | Calling them from another process; application components in the schema, from the [shared widget schema](../roadmap/backlog.md#p1--custom-widgets-and-extensibility) |
+| Find and operate a control | [Queries, actions and outcomes](../architecture/agent-api.md#implemented-queries-and-actions) | Connecting to an application already running |
+| See what changed and what is possible | [Revisions, changes and the schema](../architecture/agent-api.md#implemented-revisions-and-schema) | Being told of changes; application components in the schema, from the [shared widget schema](../roadmap/backlog.md#p1--custom-widgets-and-extensibility) |
 | Verify | [Invariants](../architecture/inspection.md#implemented-in-process-ui-invariant-boundary), [snapshot bundles](../architecture/inspection.md#implemented-snapshot-bundle-tooling) and [Replay](../architecture/replay.md), all without a window | Reaching them from another process |
 
 ## Layers
@@ -44,7 +44,7 @@ The [implemented](../architecture/agent-api.md#implemented-queries-and-actions) 
 
 ## Sessions and dispatch
 
-[Exposure and the request queue](../architecture/agent-api.md#implemented-exposure) are implemented. For a transport, message and response sizes are bounded as well. A client does not resend an action whose response was lost without reading first, since neither a timeout nor a lost connection undoes anything. Closing a session drops its queued requests and subscriptions.
+[Exposure and the request queue](../architecture/agent-api.md#implemented-exposure) are implemented. A client does not resend an action whose response was lost without reading first, since neither a timeout nor a lost connection undoes anything. Closing a session drops its queued requests and subscriptions.
 
 ## Exposure and permission
 
@@ -61,36 +61,19 @@ Beyond the [implemented exposure](../architecture/agent-api.md#implemented-expos
 
 ## JSON-RPC adapter
 
-[JSON-RPC 2.0](https://www.jsonrpc.org/specification) requests, responses, errors, notifications and batches behave as the specification says. The agent API's version is separate from `"jsonrpc": "2.0"`.
+The [protocol reference](../reference/agent-rpc.md) owns the implemented methods. Still proposed:
 
-| Method | Purpose | Stage |
-| --- | --- | --- |
-| `agent.capabilities` | API version, supported operations and what this session may do | First |
-| `ui.inspect`, `ui.query` | Read the meaning of the UI, whole or filtered | First |
-| `ui.schema` | Widget, action and command schemas | First |
-| `ui.act` | Run one action or command | First |
-| `ui.diff` | Changes since a revision | First |
-| `ui.subscribe`, `ui.unsubscribe`, `ui.wait` | Change notifications; waiting for a condition | Later |
-| `ui.capture`, `ui.verify`, `ui.replay` | Snapshot bundles, invariants and replay | Later |
-| `ui.source`, `ui.reload` | Source locations and [live reload](live-reload.md#development-connection) | Later |
+| Method | Purpose |
+| --- | --- |
+| `ui.subscribe`, `ui.unsubscribe`, `ui.wait` | Change notifications; waiting for a condition |
+| `ui.capture`, `ui.verify`, `ui.replay` | Snapshot bundles, invariants and replay |
+| `ui.source`, `ui.reload` | Source locations and [live reload](live-reload.md#development-connection) |
 
-```json
-{"jsonrpc":"2.0","id":1,"method":"ui.query","params":{"role":"button","name":"Apply"}}
-{"jsonrpc":"2.0","id":1,"result":{"revision":"42","nodes":[{"id":"settings.apply","role":"button","name":"Apply","enabled":true,"actions":["activate"]}]}}
-{"jsonrpc":"2.0","id":2,"method":"ui.act","params":{"target":{"id":"settings.apply"},"action":"activate","expected_revision":"42"}}
-{"jsonrpc":"2.0","id":2,"error":{"code":-32001,"message":"Stale revision","data":{"reason":"stale_revision","expected":"42","actual":"43","retryable":true}}}
-```
-
-- Revisions are decimal strings, as generations are in the existing formats, because JSON numbers lose 64-bit values in some readers.
-- The standard codes cover malformed messages, unknown methods and wrong parameters. Kumihimo's own errors use a documented range, with a stable `reason` and whether asking again after a new read can succeed. Internal exceptions and sensitive values are not returned.
-- `ui.act` needs an `id`. Sent as a notification it runs nothing, since its outcome could not be reported.
-- A batch is not a transaction: its requests succeed or fail one by one, and callers cannot rely on their order.
-- No method calls an arbitrary function or runs code.
+No method calls an arbitrary function or runs code.
 
 ## Transports
 
-- **stdio** comes first, for an agent or test that starts the host as a child process: UTF-8, one JSON message per line, stdout for the protocol alone and logs on stderr.
-- **Local IPC** follows, for connecting to a GUI already running: a named pipe on Windows and a Unix domain socket elsewhere, open to the same user only, with the message boundary, ownership and shutdown written down.
+- **Local IPC** comes next, beside the implemented stdio, for connecting to a GUI already running: a named pipe on Windows and a Unix domain socket elsewhere, open to the same user only, with the message boundary, ownership and shutdown written down.
 - **TCP, HTTP and WebSocket** stay out until a consumer needs them and authentication, encryption and auditing are designed.
 
 ## Subscriptions and waiting
@@ -107,7 +90,6 @@ An agent's edit to UI sources is a candidate that is validated, previewed, verif
 
 ## Open decisions
 
-- Default message and time bounds.
 - How a request that needs a person's confirmation is reported while it waits.
 
 ## Promotion criteria

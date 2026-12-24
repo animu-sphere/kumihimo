@@ -1,6 +1,15 @@
 # The examples suite: smokes of every example application except the Inspector.
 kumihimo_add_check(first_app kumihimo_first_app smoke examples)
 kumihimo_add_check(settings_starter kumihimo_settings_starter smoke examples)
+if(TARGET kumihimo_agent_rpc)
+    # A client in another process: starts the Settings starter and operates its form over standard input and output.
+    add_executable(kumihimo_agent_stdio_client tests/agent/stdio_client.cpp)
+    target_link_libraries(kumihimo_agent_stdio_client PRIVATE kumihimo::core)
+    add_dependencies(kumihimo_agent_stdio_client kumihimo_settings_starter)
+    kumihimo_add_check(settings_starter_agent kumihimo_agent_stdio_client smoke examples
+        $<TARGET_FILE:kumihimo_settings_starter>)
+    set_tests_properties(settings_starter_agent PROPERTIES TIMEOUT 60)
+endif()
 kumihimo_add_check(renderer_diagnostics kumihimo_renderer_diagnostics smoke examples)
 kumihimo_add_check(external_texture_host kumihimo_external_texture smoke examples)
 kumihimo_add_check(tool_panel kumihimo_tool_panel smoke examples)

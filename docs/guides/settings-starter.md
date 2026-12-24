@@ -19,7 +19,7 @@ cmake --build build-settings-starter --config Release --parallel 4 -- /nodeReuse
 ctest --test-dir build-settings-starter -C Release --output-on-failure --no-tests=error
 ```
 
-Replace `C:/dev/kumihimo` with the absolute checkout path. The copied files are self-contained application sources; they may live outside the checkout. The project consumes only the public `kumihimo::core` target, inherits C++20 and public includes, and disables optional fonts/Vulkan. On Windows the application also links the Windows SDK's `user32` and `gdi32`. Embedded Kumihimo defaults exclude its tests/examples; the copied project's own default CTest runs the window-free `settings_starter` sequence.
+Replace `C:/dev/kumihimo` with the absolute checkout path. The copied files are self-contained application sources; they may live outside the checkout. The project consumes only the public `kumihimo::core` target, and `kumihimo::agent_rpc` for `--agent-stdio` when the build has it, inherits C++20 and public includes, and disables optional fonts/Vulkan. On Windows the application also links the Windows SDK's `user32` and `gdi32`. Embedded Kumihimo defaults exclude its tests/examples; the copied project's own default CTest runs the window-free `settings_starter` sequence.
 
 For local-source FetchContent, configure a separate directory with the same source:
 
@@ -103,6 +103,10 @@ settings.kumihimo presents the same 337 frames, then reloads an edit and rejects
 The runtime [records](../architecture/ui-model.md#implemented-c-runtime-facade) the sequence from the first presentation on with `app.record()`. At the end the starter plays `app.recording()` back and requires every frame the sequence left accepted to appear in order, ending at the final one. `--record <file>` runs the same sequence and also saves the recording as [Replay JSON](../architecture/replay.md#implemented-replay-json-v1), which `kumihimo_snapshot capture` [turns into a snapshot bundle](../architecture/inspection.md#implemented-snapshot-bundle-tooling).
 
 The process exits nonzero with diagnostics on failure. Running without arguments is window-free and uses placeholder text and synthetic glyph marks; the Windows modes above supply the window, physical input normalization and display services.
+
+## Operate it from another process
+
+`--agent-stdio` serves the form over standard input and output instead of running the script, so a program can fill it in, save it and see what changed. [Operate an application from another process](agent-rpc.md) has a client to copy.
 
 ## Write the form as a view
 

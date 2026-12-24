@@ -14,6 +14,12 @@
 #include <type_traits>
 #include <variant>
 #include "view_watch.hpp"
+#ifdef SETTINGS_STARTER_AGENT_RPC
+#include <kumihimo/agent_rpc/server.hpp>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#endif
 #ifdef _WIN32
 #include "native_win32.hpp"
 #endif
@@ -197,8 +203,45 @@ struct RunOptions {
     std::string_view native;              // "--native" or "--native-smoke" opens a window instead of the script.
     const char* record = nullptr;         // Where the scripted sequence's Replay JSON recording is saved.
     std::function<void(std::string_view, Size, const UiDrawList&)> frame_observer = [](auto, auto, const auto&) {};
+    bool agent = false; // "--agent-stdio" serves the form to the parent process instead of the script.
     settings_watch::ViewWatch* watch = nullptr; // With a window: reloads the view when one of its files is saved.
 };
+#ifdef SETTINGS_STARTER_AGENT_RPC
+// Lets the process that started this one read and operate the form through standard input and output, until it closes
+// them. `settle` runs after each request, as it does after a person's input.
+void serve_agent(ui::Runtime& app, const std::function<void()>& settle) {
+    // The host decides what the caller may do: here everything but scrolling, which the runtime does as needed.
+    agent::Session session(
+        app, {.exposure = {.access = agent::Access::operate, .commands = {{"settings.scroll", agent::Access::read}}}});
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool posted = false, ended = false;
+    const auto signal = [&](bool& what) {
+        {
+            const std::lock_guard lock(mutex);
+            what = true;
+        }
+        changed.notify_one();
+    };
+    agent::RequestQueue queue(8, [&] { signal(posted); });
+    // Reading blocks, so it has a thread; the requests themselves run here, on the runtime's thread.
+    std::jthread reader([&] {
+        agent_rpc::serve_stdio(queue);
+        signal(ended);
+    });
+    for (;;) {
+        {
+            std::unique_lock lock(mutex);
+            changed.wait(lock, [&] { return posted || ended; });
+            if (!posted) return;
+            posted = false;
+        }
+        (void)queue.drain(session);
+        settle();
+    }
+}
+#endif
+
 // Runs the Settings session on one runtime, from the C++ composition or from a loaded view, and returns the native
 // window's exit status, or 0 with the frames the scripted sequence left accepted.
 int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
@@ -391,6 +434,12 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     auto offsets = [&] { return std::pair{offset("categories"), offset("settings-form")}; };
     auto handle_label = [&] { return "Resize sidebar: " + std::to_string(sidebar.read()) + " logical units"; };
 
+#ifdef SETTINGS_STARTER_AGENT_RPC
+    if (options.agent) {
+        serve_agent(app, settle);
+        return 0;
+    }
+#endif
 #ifdef _WIN32
     if (native) {
         settings_native::Glyphs glyphs;
@@ -1564,13 +1613,20 @@ int main(int argc, char** argv) {
         const bool watching = argc == 2 && std::string_view(argv[1]) == "--watch";
         // --record <file> saves the scripted sequence as a Replay JSON recording.
         const bool record = argc == 3 && std::string_view(argv[1]) == "--record";
-        require(argc == 1 || native || watching || record,
-                "Usage: settings_starter [--native | --native-smoke | --watch | --record <file>]");
+        // --agent-stdio serves the form as JSON-RPC to the process that started this one.
+        const bool agent = argc == 2 && std::string_view(argv[1]) == "--agent-stdio";
+        require(argc == 1 || native || watching || record || agent,
+                "Usage: settings_starter [--native | --native-smoke | --watch | --record <file> | --agent-stdio]");
+#ifndef SETTINGS_STARTER_AGENT_RPC
+        require(!agent, "This build has no kumihimo::agent_rpc");
+#endif
 #ifndef _WIN32
         require(!native && !watching, "The Settings native host currently requires Windows");
 #endif
         std::vector<UiDrawList> composed;
         if (native) return run({.out = &std::cout, .native = argv[1]}, composed);
+        // Standard output belongs to the protocol.
+        if (agent) return run({.out = &std::cerr, .agent = true}, composed);
         if (watching) {
             settings_watch::ViewWatch watch(std::filesystem::path(SETTINGS_STARTER_VIEW).parent_path(),
                                             "settings.kumihimo");

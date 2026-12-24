@@ -134,7 +134,7 @@ if(NOT CONSUMER STREQUAL "core")
     set(copy_from "${kumihimo_source}/examples/${CONSUMER}")
     if(CONSUMER STREQUAL "installed")
         set(copy_from "${kumihimo_source}/tests/cmake/installed-consumer")
-        list(APPEND copy_files vulkan.cpp consumer_fill.slang consumer_fill.editor.json consumer_shape.slang fonts.cpp fonts_builtin.cpp default_fonts.cpp tools.cpp
+        list(APPEND copy_files vulkan.cpp consumer_fill.slang consumer_fill.editor.json consumer_shape.slang fonts.cpp fonts_builtin.cpp default_fonts.cpp agent_rpc.cpp tools.cpp
             views/consumer.kumihimo views/caption.kumihimo)
     elseif(CONSUMER STREQUAL "first-app")
         list(APPEND copy_files first-app.kumihimo)
@@ -214,8 +214,8 @@ if(CONSUMER STREQUAL "installed")
         -DCMAKE_FIND_USE_PACKAGE_REGISTRY:BOOL=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY:BOOL=OFF
         "-DKUMIHIMO_EXPECTED_VERSION:STRING=${kumihimo_version}")
     # Optional components, comma-separated so each list stays one argument.
-    # Every installed run includes the tools, fonts_builtin and default_fonts components.
-    set(installed_components tools fonts_builtin default_fonts)
+    # Every installed run includes the components that need no dependency.
+    set(installed_components tools fonts_builtin default_fonts agent_rpc)
     set(kumihimo_component_args "")
     if(WITH_VULKAN)
         list(APPEND installed_components vulkan)
