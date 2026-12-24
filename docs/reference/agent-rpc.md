@@ -6,7 +6,7 @@ The methods, errors and limits of `kumihimo::agent_rpc`, which carries the [agen
 
 - **Framing.** UTF-8 without a byte order mark, one JSON value per line, ending with `\n` or `\r\n`. Empty lines are skipped. A last line without its end does not run.
 - **Local address.** `\\.\pipe\kumihimo.<name>` on Windows; elsewhere `kumihimo.<name>.sock` in `$XDG_RUNTIME_DIR`, or in `/tmp/kumihimo-<user ID>` without one. A byte stream in both cases, framed as above. While another client is connected, opening the pipe fails with `ERROR_PIPE_BUSY`, and a socket connection waits.
-- **Order.** Messages are answered one at a time, in order. A client may send ahead, and must keep reading while it does.
+- **Order.** Messages are answered one at a time, in order, except that a `ui.wait` is answered when it ends; tell answers apart by `id`. A client may send ahead, and must keep reading while it does.
 - **Request.** `jsonrpc` is `"2.0"`. `id` is a string, `null` or a whole number of at most 53 bits, and comes back as sent. `params` is an object; positional params are refused. An unknown member of `params` is refused rather than ignored.
 - **Notification.** A request without `id` gets no answer, as the specification says, and does nothing.
 - **Batch.** An array of requests gives one array of answers. It is not a transaction: each request succeeds or fails by itself.
@@ -18,15 +18,18 @@ Every member of `params` is optional unless marked **required**.
 
 | Method | `params` | `result` |
 | --- | --- | --- |
-| `agent.capabilities` | None | `api_version`, `methods`, `actions`, `operate` (whether the host lets this session act on anything) and `limits` (`message_bytes`, `response_bytes`, `batch`) |
+| `agent.capabilities` | None | `api_version`, `methods`, `actions`, `operate` (whether the host lets this session act on anything) and `limits` (`message_bytes`, `response_bytes`, `batch`, `waits`, `wait_ms`) |
 | `ui.query` | `id`, `role`, `name`, `enabled`, `focused`, `selected`, `expanded`, `action`, `within` | `revision` and `nodes`, the matching entries in document order; without filters, the whole UI |
 | `ui.schema` | None | The `kumihimo-agent-schema` object: `revision`, `actions`, `commands` with their parameters, `objects` and `view` |
 | `ui.act` | Either `target` and `action`, with `value` for `set_value`, or `command`, with `arguments`; also `expected_revision` | `status` (`succeeded` or `failed`), `revision`, `changed`, `commands` that ran with their `results`, and `diagnostics` |
 | `ui.diff` | `revision` (**required**), `within` | `from`, `to` and `diff`, a [`kumihimo-semantic-diff`](../architecture/inspection.md#implemented-semantic-diff) object |
+| `ui.wait` | Either `query`, an object of `ui.query` filters, with `matches` (`"some"` by default, or `"none"`), or `revision`, with `within`; also `timeout_ms` (30000) | `met`; when `true`, the `ui.query` result for a query, or the `ui.diff` result for a revision |
 
 - **Entry.** `key`, `role`, `name`, `enabled`, `focused` and `actions` are always present. `id`, `parent`, `selected`, `expanded`, `value`, `item_count`, `item_position` and `multiselectable` appear when the entry has them, and `withheld: true` when the host keeps the value back.
 - **Target.** Exactly one of `{"id": ...}`, `{"role": ..., "name": ...}` or `{"key": ...}`. A `key` is an object with `generation` and `node`, sent back as it was read, and lasts until the next replacement.
 - **Within.** In `ui.query` it names any element and keeps the entries below it; in `ui.diff` it names an entry and compares its subtree.
+- **Waiting.** A wait ends at once when its state holds, and otherwise when a change of meaning makes it hold. With `query` it waits for a matching entry, or for none; with `revision`, for a change since it, within the scope if one is given. A wait whose time runs out gives `met: false`, which is not an error. A state that came and went between two updates of the host can be missed.
+- **Following changes.** Send `ui.wait` with the last revision read, then again with the `to` of each answer. Changes made in between are merged into the next answer, and nothing is stored for a client that is slow or gone. After `resync_required`, read the UI again and continue from its revision.
 - **Arguments.** An object ID is a string, a list an array and a record an object, as the schema's defaults show them.
 - **Ran or not.** An action that ran is a `result`, even when its command failed or its replacement was rejected. One that did not run is an `error`.
 
@@ -44,7 +47,8 @@ Every member of `params` is optional unless marked **required**.
 | `-32001` | `stale_revision` | The UI means something else than at `expected_revision` |
 | `-32002` | `resync_required` | The revision to compare from is no longer kept |
 | `-32003` | The first diagnostic's code, such as `target_not_found`, `ambiguous_target`, `stale_target`, `not_permitted`, `disabled_target`, `unsupported_action`, `unknown_command` or `unknown_revision` | The agent API refused the request |
-| `-32004` | `timed_out`, `busy`, `closed` | The host did not take the request; it did not run |
+| `-32003` | `wait_unavailable` | A `ui.wait` in a batch, or over a transport that cannot answer later |
+| `-32004` | `timed_out`, `busy`, `closed` | The host did not take the request; it did not run. `busy` also tells of too many waits, and `closed` ends a wait |
 | `-32005` | `message_too_large` | The line is over `message_bytes`; answered with a `null` ID |
 | `-32006` | `response_too_large` | The answer is over `response_bytes`; ask for less |
 
@@ -52,7 +56,7 @@ A `ui.act` whose answer would be too large still tells its `status`, `revision` 
 
 ## Limits
 
-[`Limits`](../../modules/agent_rpc/include/kumihimo/agent_rpc/server.hpp) sets them for a host: 1 MiB a message, 8 MiB an answer line, 32 requests a batch, and 10 seconds for the host to take a message from its queue. The time ends only a wait, never a request that has started.
+[`Limits`](../../modules/agent_rpc/include/kumihimo/agent_rpc/server.hpp) sets them for a host: 1 MiB a message, 8 MiB an answer line, 32 requests a batch, 10 seconds for the host to take a message from its queue, and 8 waits of at most 5 minutes at a time. The queue's time ends only a wait, never a request that has started.
 
 ## Compatibility
 

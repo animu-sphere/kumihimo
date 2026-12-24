@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <set>
 #include <utility>
 
@@ -223,24 +224,31 @@ JsonValue parsed(const std::string& json) {
 
 Object capabilities(agent::Session& session, const Object& params, const Limits& limits);
 
-Object query(agent::Session& session, const Object& params, const Limits&) {
-    Reader read(params, "");
+agent::Query filters(Reader& read, const std::string& path) {
     agent::Query query;
     query.id = read.string("id");
-    if (const auto role = read.string("role")) query.role = role_named(*role, "/role");
+    if (const auto role = read.string("role")) query.role = role_named(*role, path + "/role");
     query.name = read.string("name");
     query.enabled = read.boolean("enabled");
     query.focused = read.boolean("focused");
     query.selected = read.boolean("selected");
     query.expanded = read.boolean("expanded");
-    if (const auto action = read.string("action")) query.action = action_named(*action, "/action");
+    if (const auto action = read.string("action")) query.action = action_named(*action, path + "/action");
     query.within = read.string("within");
     read.done();
-    const auto found = session.query(query);
-    if (!found) throw from_diagnostics(found.diagnostics);
+    return query;
+}
+Object entries_json(const agent::Entries& found) {
     Array nodes;
-    for (const auto& entry : found.value->entries) nodes.push_back(entry_json(entry));
-    return {{"revision", revision_text(found.value->revision)}, {"nodes", JsonValue{std::move(nodes)}}};
+    for (const auto& entry : found.entries) nodes.push_back(entry_json(entry));
+    return {{"revision", revision_text(found.revision)}, {"nodes", JsonValue{std::move(nodes)}}};
+}
+
+Object query(agent::Session& session, const Object& params, const Limits&) {
+    Reader read(params, "");
+    const auto found = session.query(filters(read, ""));
+    if (!found) throw from_diagnostics(found.diagnostics);
+    return entries_json(*found.value);
 }
 
 Object schema(agent::Session& session, const Object& params, const Limits&) {
@@ -295,6 +303,12 @@ Object act(agent::Session& session, const Object& params, const Limits&) {
             {"diagnostics", diagnostics_json(outcome.diagnostics)}};
 }
 
+Object changes_json(std::uint64_t from, const agent::Changes& changes) {
+    const auto saved = save_semantic_diff(changes.diff);
+    if (!saved) throw from_diagnostics(saved.diagnostics);
+    return {{"from", revision_text(from)}, {"to", revision_text(changes.to)}, {"diff", parsed(*saved.value)}};
+}
+
 Object diff(agent::Session& session, const Object& params, const Limits&) {
     Reader read(params, "");
     const auto from = read.integer("revision");
@@ -304,11 +318,79 @@ Object diff(agent::Session& session, const Object& params, const Limits&) {
     if (!from) bad_params("/revision", "Give the revision to compare from.");
     const auto changes = session.changes_since(*from, options);
     if (!changes) throw from_diagnostics(changes.diagnostics);
-    const auto saved = save_semantic_diff(changes.value->diff);
-    if (!saved) throw from_diagnostics(saved.diagnostics);
-    return {{"from", revision_text(changes.value->from)},
-            {"to", revision_text(changes.value->to)},
-            {"diff", parsed(*saved.value)}};
+    return changes_json(*from, *changes.value);
+}
+
+// What one ui.wait waits for, read from its params.
+class Condition final {
+public:
+    Condition(const Object& params, const Limits& limits) {
+        Reader read(params, "");
+        const auto* entries = read.find("query");
+        const auto matches = read.string("matches");
+        from_ = read.integer("revision");
+        options_.scope = read.string("within");
+        const auto time = read.take<double>("timeout_ms", "a whole number");
+        read.done();
+        const auto most = static_cast<double>(limits.max_wait.count());
+        if (time && (*time < 0 || *time > most || std::floor(*time) != *time))
+            bad_params("/timeout_ms", "Expected a whole number of at most " + std::to_string(limits.max_wait.count()) +
+                                          " milliseconds.");
+        timeout = std::chrono::milliseconds(static_cast<std::int64_t>(time ? *time : std::min(30000., most)));
+        if (bool(entries) == from_.has_value())
+            bad_params("", "Wait for a query's entries or for changes since a revision.");
+        if (from_) {
+            if (matches) bad_params("/matches", "Only a query has matches.");
+            return;
+        }
+        if (options_.scope) bad_params("/within", "Give within as part of the query.");
+        const auto* object = std::get_if<Object>(&entries->value);
+        if (!object) bad_params("/query", "Expected an object.");
+        Reader filter(*object, "/query");
+        query_ = filters(filter, "/query");
+        if (matches && *matches != "some" && *matches != "none") bad_params("/matches", "Use some or none.");
+        some_ = !matches || *matches == "some";
+    }
+    // The result once it is met.
+    std::optional<Object> check(agent::Session& session) {
+        if (!from_) {
+            const auto found = session.query(query_);
+            if (!found) {
+                // An element that is not there yet, or no longer, contains nothing.
+                const bool absent = query_.within && found.diagnostics.front().code == "target_not_found";
+                if (!absent) throw from_diagnostics(found.diagnostics);
+                if (some_) return std::nullopt;
+                const auto revision = session.revision();
+                return entries_json({revision.value.value(), {}});
+            }
+            if (found.value->entries.empty() == some_) return std::nullopt;
+            return entries_json(*found.value);
+        }
+        if (!seen_) seen_ = from_;
+        const auto changes = session.changes_since(*seen_, options_);
+        if (!changes) throw from_diagnostics(changes.diagnostics);
+        if (!changes.value->diff.empty()) return changes_json(*from_, *changes.value);
+        // Nothing in scope differs, so comparing from here is the same, and no old revision needs keeping.
+        seen_ = changes.value->to;
+        return std::nullopt;
+    }
+    std::chrono::milliseconds timeout{};
+
+private:
+    agent::Query query_;
+    bool some_ = true;
+    std::optional<std::uint64_t> from_, seen_;
+    SemanticDiffOptions options_;
+};
+
+Object wait(agent::Session&, const Object& params, const Limits& limits) {
+    (void)Condition(params, limits);
+    throw Error{refused,
+                "wait_unavailable",
+                "A wait is a message of its own, over a connection that can answer later",
+                false,
+                {},
+                {}};
 }
 
 constexpr Method methods[]{
@@ -317,6 +399,7 @@ constexpr Method methods[]{
     {"ui.schema", schema},
     {"ui.act", act},
     {"ui.diff", diff},
+    {"ui.wait", wait},
 };
 
 Object capabilities(agent::Session& session, const Object& params, const Limits& limits) {
@@ -337,7 +420,9 @@ Object capabilities(agent::Session& session, const Object& params, const Limits&
                                   operates(exposure.commands)}},
             {"limits", JsonValue{Object{{"message_bytes", number(limits.max_message_bytes)},
                                         {"response_bytes", number(limits.max_response_bytes)},
-                                        {"batch", number(limits.max_batch)}}}}};
+                                        {"batch", number(limits.max_batch)},
+                                        {"waits", number(limits.max_waits)},
+                                        {"wait_ms", number(static_cast<std::uint64_t>(limits.max_wait.count()))}}}}};
 }
 
 // Like write_json_value, but with every whole number as digits alone, since a client may read an ID or a count into an
@@ -378,6 +463,18 @@ std::string response(const JsonValue& id, const Error& error) {
                     JsonValue{Object{{"code", JsonValue{static_cast<double>(error.code)}},
                                      {"message", text(error.message)},
                                      {"data", JsonValue{std::move(data)}}}});
+}
+
+Error failed() {
+    return {internal_error, "internal_error", "The application failed while it ran the request", false, {}, {}};
+}
+Error oversized() {
+    return {response_too_large,
+            "response_too_large",
+            "The response has more bytes than the host allows; ask for less",
+            false,
+            {},
+            {}};
 }
 
 Call read_call(JsonValue& value) {
@@ -508,12 +605,7 @@ Reply answer(agent::Session& session, const Message& message, const Limits& limi
             text_of_response = response(call.id, error);
         } catch (...) {
             if (!reply.thrown) reply.thrown = std::current_exception();
-            text_of_response = response(call.id, Error{internal_error,
-                                                       "internal_error",
-                                                       "The application failed while it ran the request",
-                                                       false,
-                                                       {},
-                                                       {}});
+            text_of_response = response(call.id, failed());
         }
         if (!line.fits(text_of_response)) {
             if (call.method == "ui.act" && result.contains("status")) {
@@ -523,18 +615,44 @@ Reply answer(agent::Session& session, const Message& message, const Limits& limi
                 result["truncated"] = JsonValue{true};
                 text_of_response = response(call.id, "result", JsonValue{std::move(result)});
             } else
-                text_of_response =
-                    response(call.id, Error{response_too_large,
-                                            "response_too_large",
-                                            "The response has more bytes than the host allows; ask for less",
-                                            false,
-                                            {},
-                                            {}});
+                text_of_response = response(call.id, oversized());
         }
         line.add(text_of_response);
     }
     reply.text = std::move(line).finish();
     return reply;
+}
+
+std::optional<Wait> read_wait(const Message& message, const Limits& limits) {
+    if (message.batch || message.calls.size() != 1) return std::nullopt;
+    const auto& call = message.calls.front();
+    if (call.error || call.notification || call.method != "ui.wait") return std::nullopt;
+    std::shared_ptr<Condition> condition;
+    try {
+        condition = std::make_shared<Condition>(call.params, limits);
+    } catch (const Error&) {
+        return std::nullopt;
+    }
+    Wait wait;
+    wait.timeout = condition->timeout;
+    wait.timed_out = response(call.id, "result", JsonValue{Object{{"met", JsonValue{false}}}});
+    wait.check = [condition, id = call.id, limits](agent::Session& session) -> std::optional<Reply> {
+        Reply reply;
+        try {
+            auto result = condition->check(session);
+            if (!result) return std::nullopt;
+            result->emplace("met", JsonValue{true});
+            reply.text = response(id, "result", JsonValue{std::move(*result)});
+            if (reply.text.size() > limits.max_response_bytes) throw oversized();
+        } catch (const Error& error) {
+            reply.text = response(id, error);
+        } catch (...) {
+            reply.thrown = std::current_exception();
+            reply.text = response(id, failed());
+        }
+        return reply;
+    };
+    return wait;
 }
 
 std::string refuse(const Message& message, const Error& error) {

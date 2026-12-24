@@ -2,6 +2,7 @@
 
 #include <kumihimo/agent_rpc/server.hpp>
 #include <kumihimo/ui/document.hpp>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -32,6 +33,15 @@ struct Message {
 // Reads a message without a session, so on any thread.
 Message parse(std::string_view, const Limits&);
 Reply answer(agent::Session&, const Message&, const Limits&);
+// A ui.wait on its own, which serve answers when it ends.
+struct Wait {
+    std::chrono::milliseconds timeout{};
+    // The answer once the wait is over. An exception from the application is kept in the reply.
+    std::function<std::optional<Reply>(agent::Session&)> check;
+    std::string timed_out; // The answer when the time runs out first.
+};
+// Nothing for any other message; an error for a wait that cannot begin is left to answer().
+std::optional<Wait> read_wait(const Message&, const Limits&);
 // Answers every request that would have run with one error.
 std::string refuse(const Message&, const Error&);
 // For a message whose bytes were not kept.

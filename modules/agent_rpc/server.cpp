@@ -2,10 +2,14 @@
 #include "protocol.hpp"
 #include <algorithm>
 #include <condition_variable>
+#include <deque>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <utility>
+#include <vector>
 #ifdef _WIN32
 #include <cstdio>
 #include <fcntl.h>
@@ -78,21 +82,84 @@ private:
     std::ostream& out_;
 };
 
-// What the reader waits for and the host's thread fills. Shared, because a dropped request can outlive neither.
-struct Pending {
-    std::mutex mutex;
-    std::condition_variable_any changed;
-    std::optional<std::string> text;
-    std::optional<agent::Dropped> dropped;
-    template<class Change> void end(Change&& change) {
+// One connection's answers, between the reader, the thread that writes them and the host's thread. Shared, because the
+// queue can keep a function of a request until just after the request ended.
+class Connection final {
+public:
+    using Clock = std::chrono::steady_clock;
+    // A wait that has begun, or room for one.
+    struct Waiting {
+        std::optional<agent::RequestQueue::Id> id;
+        Clock::time_point deadline;
+        std::string timed_out;
+        bool expired = false;
+    };
+
+    void answer(std::string text) {
+        change([&] { push(std::move(text)); });
+    }
+    template<class Change> void change(Change&& change) {
         {
             const std::lock_guard lock(mutex);
             change();
         }
         changed.notify_all();
     }
-    bool ended() const { return text || dropped; }
+    // With the lock held.
+    void push(std::string text) {
+        if (!text.empty()) answers.push_back(std::move(text));
+    }
+
+    std::mutex mutex;
+    std::condition_variable_any changed;
+    std::deque<std::string> answers; // Not yet written.
+    bool writing = false;
+    bool broken = false; // The output failed.
+    bool ended = false;  // The reader is done.
+    std::map<std::uint64_t, Waiting> waits;
 };
+
+// Writes the answers as they come, and ends the waits whose time ran out, even when the host does not drain.
+void write_answers(agent::RequestQueue& queue, detail::Channel& channel, Connection& connection) {
+    std::unique_lock lock(connection.mutex);
+    for (;;) {
+        std::optional<Connection::Clock::time_point> next;
+        std::optional<agent::RequestQueue::Id> expired;
+        for (auto& [key, wait] : connection.waits) {
+            if (!wait.id || wait.expired) continue;
+            if (wait.deadline <= Connection::Clock::now()) {
+                wait.expired = true;
+                expired = wait.id;
+                break;
+            }
+            if (!next || wait.deadline < *next) next = wait.deadline;
+        }
+        if (expired) {
+            lock.unlock();
+            queue.cancel(*expired); // Its answer comes from the dropped watch, unless it was met just now.
+            lock.lock();
+            continue;
+        }
+        if (!connection.answers.empty()) {
+            auto text = std::move(connection.answers.front());
+            connection.answers.pop_front();
+            connection.writing = true;
+            lock.unlock();
+            const bool written = channel.write(text += '\n');
+            lock.lock();
+            connection.writing = false;
+            if (!written) connection.broken = true;
+            connection.changed.notify_all();
+            if (!written) return;
+            continue;
+        }
+        if (connection.ended) return;
+        if (next)
+            connection.changed.wait_until(lock, *next);
+        else
+            connection.changed.wait(lock);
+    }
+}
 } // namespace
 
 Reply handle(agent::Session& session, std::string_view message, const Limits& limits) {
@@ -100,52 +167,127 @@ Reply handle(agent::Session& session, std::string_view message, const Limits& li
 }
 
 void detail::serve(agent::RequestQueue& queue, Channel& channel, const Limits& limits, const std::stop_token& stop) {
-    const auto write = [&](std::string text) { return text.empty() || channel.write(text += '\n'); };
-    Lines lines(channel);
-    while (auto line = lines.next(limits.max_message_bytes)) {
-        if (line->too_large) {
-            detail::Message message;
-            message.calls.emplace_back().error = detail::too_large(limits);
-            if (!write(detail::refuse(message, {}))) return;
-            continue;
+    const auto connection = std::make_shared<Connection>();
+    // Until everything answered so far is written; false when the connection is over.
+    const auto written = [&] {
+        std::unique_lock lock(connection->mutex);
+        connection->changed.wait(
+            lock, stop, [&] { return connection->broken || (connection->answers.empty() && !connection->writing); });
+        return !connection->broken && !stop.stop_requested();
+    };
+    const auto answer = [&](std::string text) {
+        connection->answer(std::move(text));
+        return written();
+    };
+
+    // Begins a wait and leaves its answer to the end of it.
+    std::uint64_t last_wait = 0;
+    const auto begin = [&](const std::shared_ptr<const Message>& message, Wait wait) {
+        const auto key = ++last_wait;
+        bool room = false;
+        connection->change([&] {
+            room = connection->waits.size() < limits.max_waits;
+            if (room) connection->waits[key] = {{}, Connection::Clock::now() + wait.timeout, std::move(wait.timed_out)};
+        });
+        if (!room) return answer(refuse(*message, busy()));
+        const auto id = queue.watch({[connection, key, check = std::move(wait.check)](agent::Session& session) {
+                                         auto reply = check(session);
+                                         if (!reply) return false;
+                                         connection->change([&] {
+                                             if (connection->waits.erase(key)) connection->push(std::move(reply->text));
+                                         });
+                                         if (reply->thrown) std::rethrow_exception(reply->thrown);
+                                         return true;
+                                     },
+                                     [connection, key, message](agent::Dropped why) {
+                                         connection->change([&] {
+                                             const auto found = connection->waits.find(key);
+                                             if (found == connection->waits.end()) return;
+                                             auto text = found->second.expired ? std::move(found->second.timed_out)
+                                                         : why == agent::Dropped::closed ? refuse(*message, closed())
+                                                                                         : std::string();
+                                             connection->waits.erase(found);
+                                             connection->push(std::move(text));
+                                         });
+                                     },
+                                     {}});
+        if (id) {
+            connection->change([&] {
+                // It may have ended already.
+                if (const auto found = connection->waits.find(key); found != connection->waits.end())
+                    found->second.id = *id.value;
+            });
+            return true;
         }
-        if (line->text.empty()) continue;
-        const auto message = std::make_shared<const detail::Message>(detail::parse(line->text, limits));
-        const auto pending = std::make_shared<Pending>();
-        const auto deadline = std::chrono::steady_clock::now() + limits.timeout;
-        const auto id =
-            queue.post({[message, pending, limits](agent::Session& session) {
-                            auto reply = detail::answer(session, *message, limits);
-                            pending->end([&] { pending->text = std::move(reply.text); });
-                            if (reply.thrown) std::rethrow_exception(reply.thrown);
-                        },
-                        [pending](agent::Dropped why) { pending->end([&] { pending->dropped = why; }); }, deadline});
+        connection->change([&] { connection->waits.erase(key); });
+        const bool full = id.diagnostics.front().code == "queue_full";
+        return answer(refuse(*message, full ? busy() : closed())) && full;
+    };
+
+    // Runs a message on the host's thread and answers it before the next one is read.
+    const auto run = [&](const std::shared_ptr<const Message>& message) {
+        struct Ending {
+            std::optional<std::string> text;
+            std::optional<agent::Dropped> dropped;
+            bool over() const { return text || dropped; }
+        };
+        const auto ending = std::make_shared<Ending>(); // Guarded by the connection's lock.
+        const auto deadline = Connection::Clock::now() + limits.timeout;
+        const auto id = queue.post(
+            {[message, connection, ending, limits](agent::Session& session) {
+                 auto reply = detail::answer(session, *message, limits);
+                 connection->change([&] { ending->text = std::move(reply.text); });
+                 if (reply.thrown) std::rethrow_exception(reply.thrown);
+             },
+             [connection, ending](agent::Dropped why) { connection->change([&] { ending->dropped = why; }); },
+             deadline});
         if (!id) {
             const bool full = id.diagnostics.front().code == "queue_full";
-            if (!write(detail::refuse(*message, full ? detail::busy() : detail::closed())) || !full) return;
-            continue;
+            return answer(refuse(*message, full ? busy() : closed())) && full;
         }
-        std::unique_lock lock(pending->mutex);
-        const auto ended = [&] { return pending->ended(); };
-        if (!pending->changed.wait_until(lock, stop, deadline, ended)) {
-            // The host is not draining, or it ends the connection. A request it did not start is taken back; one it started is waited for.
+        std::unique_lock lock(connection->mutex);
+        const auto over = [&] { return ending->over(); };
+        if (!connection->changed.wait_until(lock, stop, deadline, over)) {
+            // The host is not draining, or it ends the connection. A request it did not start is taken back; one it
+            // started is waited for.
             lock.unlock();
             queue.cancel(*id.value);
             lock.lock();
-            pending->changed.wait(lock, ended);
+            connection->changed.wait(lock, over);
         }
-        const auto dropped = pending->dropped;
-        const auto text = std::move(pending->text);
+        const auto dropped = ending->dropped;
+        auto text = std::move(ending->text);
         lock.unlock();
-        if (stop.stop_requested()) return;
-        if (!dropped) {
-            if (!write(*text)) return;
-        } else if (*dropped == agent::Dropped::closed) {
-            write(detail::refuse(*message, detail::closed()));
-            return;
-        } else if (!write(detail::refuse(*message, detail::timed_out())))
-            return;
+        if (!dropped) return answer(std::move(*text));
+        if (*dropped != agent::Dropped::closed) return answer(refuse(*message, timed_out()));
+        answer(refuse(*message, closed()));
+        return false;
+    };
+
+    std::jthread writer([&] { write_answers(queue, channel, *connection); });
+    Lines lines(channel);
+    while (auto line = lines.next(limits.max_message_bytes)) {
+        bool open = true;
+        if (line->too_large) {
+            Message message;
+            message.calls.emplace_back().error = too_large(limits);
+            open = answer(refuse(message, {}));
+        } else if (!line->text.empty()) {
+            const auto message = std::make_shared<const Message>(parse(line->text, limits));
+            auto wait = read_wait(*message, limits);
+            open = wait ? begin(message, std::move(*wait)) : run(message);
+        }
+        if (!open) break;
     }
+    // Nobody is left to answer: forget the waits, so that nothing of this connection stays in the queue.
+    std::vector<agent::RequestQueue::Id> left;
+    connection->change([&] {
+        for (const auto& [key, wait] : connection->waits)
+            if (wait.id) left.push_back(*wait.id);
+        connection->waits.clear();
+        connection->ended = true;
+    });
+    for (const auto id : left) queue.cancel(id);
 }
 
 void serve(agent::RequestQueue& queue, std::istream& in, std::ostream& out, const Limits& limits) {

@@ -5,7 +5,9 @@
 #include <condition_variable>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <sstream>
+#include <streambuf>
 #include <thread>
 
 using namespace kumihimo;
@@ -112,7 +114,7 @@ void discover_query_act_diff() {
     Host host;
     const auto capabilities = host.call("agent.capabilities");
     check(at(capabilities, {"result", "api_version"}) == number(1) &&
-              size(at(capabilities, {"result", "methods"})) == 5 &&
+              size(at(capabilities, {"result", "methods"})) == 6 &&
               at(capabilities, {"result", "operate"}) == JsonValue{true} &&
               at(capabilities, {"result", "limits", "batch"}) == number(32),
           "Capabilities differ");
@@ -360,6 +362,216 @@ void framing() {
     }
 }
 
+// A client that keeps its connection while this thread is the host, so each step is seen on its own.
+class Talk final {
+public:
+    explicit Talk(Host& host, Limits limits = {})
+        : host_(host), reader_([this, limits] {
+              std::istream in(&in_);
+              std::ostream out(&out_);
+              agent_rpc::serve(queue, in, out, limits);
+          }) {}
+    ~Talk() { in_.close(); }
+    void send(std::string_view text) { in_.add(std::string(text) + "\n"); }
+    void hang_up() {
+        in_.close();
+        reader_.join();
+    }
+    // Drains until the next answer comes.
+    JsonValue next() {
+        for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);;) {
+            if (auto line = out_.line()) return json(*line);
+            check(std::chrono::steady_clock::now() < until, "No answer came");
+            (void)queue.drain(host_.session);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    // Drains until this many waits have begun, and says whether an answer came.
+    bool quiet(std::size_t waits) {
+        for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+             queue.watching() != waits;) {
+            check(std::chrono::steady_clock::now() < until, "A wait did not begin");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        for (int i = 0; i < 20; ++i) {
+            (void)queue.drain(host_.session);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return !out_.waiting();
+    }
+    agent::RequestQueue queue;
+
+private:
+    // One direction of a connection.
+    class Pipe final : public std::streambuf {
+    public:
+        void add(std::string_view text) {
+            const std::lock_guard lock(mutex_);
+            text_ += text;
+            changed_.notify_all();
+        }
+        void close() {
+            const std::lock_guard lock(mutex_);
+            closed_ = true;
+            changed_.notify_all();
+        }
+        std::optional<std::string> line() {
+            const std::lock_guard lock(mutex_);
+            const auto end = text_.find('\n');
+            if (end == std::string::npos) return std::nullopt;
+            auto result = text_.substr(0, end);
+            text_.erase(0, end + 1);
+            return result;
+        }
+        bool waiting() {
+            const std::lock_guard lock(mutex_);
+            return !text_.empty();
+        }
+
+    protected:
+        int_type underflow() override {
+            std::unique_lock lock(mutex_);
+            changed_.wait(lock, [&] { return closed_ || !text_.empty(); });
+            if (text_.empty()) return traits_type::eof();
+            byte_ = text_.front();
+            text_.erase(0, 1);
+            setg(&byte_, &byte_, &byte_ + 1);
+            return traits_type::to_int_type(byte_);
+        }
+        std::streamsize xsputn(const char* data, std::streamsize count) override {
+            add({data, static_cast<std::size_t>(count)});
+            return count;
+        }
+        int_type overflow(int_type byte) override {
+            const char one = traits_type::to_char_type(byte);
+            add({&one, 1});
+            return byte;
+        }
+
+    private:
+        std::mutex mutex_;
+        std::condition_variable changed_;
+        std::string text_;
+        bool closed_ = false;
+        char byte_ = 0;
+    };
+    Host& host_;
+    Pipe in_, out_;
+    std::jthread reader_;
+};
+std::string wait(int id, std::string_view params) {
+    return "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) +
+           ",\"method\":\"ui.wait\",\"params\":" + std::string(params) + "}";
+}
+
+void waits() {
+    Host host;
+    const auto toggle = [&] {
+        take(host.app.update([&](auto& change) { change.set(host.enabled, !host.enabled.read()); }));
+    };
+    const auto met = [](const JsonValue& answer, int id) {
+        return at(answer, {"id"}) == number(id) && at(answer, {"result", "met"}) == JsonValue{true};
+    };
+    Talk talk(host);
+    // A state that holds already ends the wait at once.
+    talk.send(wait(1, R"({"query":{"id":"enabled","selected":false}})"));
+    auto answer = talk.next();
+    check(met(answer, 1) && size(at(answer, {"result", "nodes"})) == 1 &&
+              string(at(answer, {"result", "revision"})) == "1",
+          "A state that holds must end the wait: " + detail::write_json_value(answer));
+    talk.send(wait(2, R"({"query":{"id":"absent"},"matches":"none"})"));
+    check(met(talk.next(), 2), "An entry that is not there must end the wait");
+
+    // A later one ends it when a person's change makes it so, while other requests go on.
+    talk.send(wait(3, R"({"query":{"id":"enabled","selected":true}})"));
+    talk.send(wait(4, R"({"revision":"1"})"));
+    talk.send(wait(5, R"({"query":{"within":"absent"}})"));
+    talk.send(request(6));
+    check(at(talk.next(), {"id"}) == number(6) && talk.quiet(3), "Requests must be answered while others wait");
+    toggle();
+    const auto first = talk.next(), second = talk.next();
+    check(met(first, 3) && met(second, 4) && string(at(second, {"result", "from"})) == "1" &&
+              string(at(second, {"result", "to"})) == "2" &&
+              string(at(second, {"result", "diff", "changes", "0", "target", "id"})) == "enabled",
+          "A change must end the waits it meets: " + detail::write_json_value(second));
+
+    // Following changes: what came between two waits is in the next answer, merged.
+    toggle();
+    talk.send(request(7, "ui.query"));
+    (void)talk.next();
+    toggle();
+    take(host.app.update([&](auto& change) { change.focus("fail"); }));
+    talk.send(wait(8, R"({"revision":"2"})"));
+    answer = talk.next();
+    const auto changes = detail::write_json_value(at(answer, {"result", "diff"}));
+    check(met(answer, 8) && changes.find("focus_changed") != std::string::npos &&
+              changes.find("checked_changed") == std::string::npos,
+          "Changes since the last answer must be merged: " + changes);
+
+    // A scope ignores what changes outside it, however much, and answers from the revision it was given.
+    const auto from = string(at(answer, {"result", "to"}));
+    talk.send(wait(9, "{\"revision\":\"" + from + "\",\"within\":\"password\"}"));
+    check(talk.quiet(2), "Nothing in scope changed");
+    for (int i = 0; i < 200; ++i) {
+        toggle();
+        (void)talk.queue.drain(host.session);
+    }
+    check(talk.quiet(2), "A change outside the scope must not end the wait");
+    // A subscriber that fell too far behind is told to read again.
+    talk.send(wait(10, "{\"revision\":\"" + from + "\"}"));
+    expect_error(talk.next(), -32002, "resync_required");
+
+    // Leaving takes everything back.
+    check(talk.queue.watching() == 2, "Two waits must be left");
+    talk.hang_up();
+    check(talk.queue.watching() == 0 && talk.queue.waiting() == 0, "A client that left must leave nothing behind");
+}
+
+void wait_limits() {
+    Host host;
+    {
+        Talk talk(host, {.max_waits = 2, .max_wait = std::chrono::milliseconds(60000)});
+        for (const auto params :
+             {R"({})", R"({"revision":"1","query":{}})", R"({"query":3})", R"({"query":{"role":"gadget"}})",
+              R"({"query":{},"matches":"all"})", R"({"revision":"1","matches":"some"})", R"({"query":{},"within":"a"})",
+              R"({"query":{},"timeout_ms":60001})", R"({"query":{},"timeout_ms":-1})", R"({"query":{},"more":1})"}) {
+            talk.send(wait(1, params));
+            expect_error(talk.next(), -32602, "invalid_params");
+        }
+        talk.send("[" + wait(1, R"({"query":{}})") + "]");
+        expect_error(at(talk.next(), {"0"}), -32003, "wait_unavailable");
+        talk.send(wait(1, R"({"revision":"99"})"));
+        expect_error(talk.next(), -32003, "unknown_revision");
+        talk.send(R"({"jsonrpc":"2.0","method":"ui.wait","params":{"query":{}}})");
+        talk.send(wait(2, R"({"query":{"id":"absent"}})"));
+        talk.send(wait(3, R"({"query":{"id":"absent"}})"));
+        talk.send(wait(4, R"({"query":{"id":"absent"}})"));
+        const auto refused = talk.next();
+        expect_error(refused, -32004, "busy");
+        check(at(refused, {"id"}) == number(4), "Only the wait past the limit must be refused");
+        talk.hang_up();
+    }
+    {
+        Talk talk(host);
+        talk.send(wait(1, R"({"query":{"id":"absent"},"timeout_ms":60})"));
+        talk.send(wait(2, R"({"query":{"id":"absent"},"timeout_ms":10})"));
+        auto answer = talk.next();
+        check(at(answer, {"id"}) == number(2) && at(answer, {"result", "met"}) == JsonValue{false},
+              "The shorter wait must end first");
+        check(at(talk.next(), {"id"}) == number(1) && talk.queue.watching() == 0, "Both waits must end");
+        talk.send(wait(3, R"({"query":{"id":"absent"}})"));
+        check(talk.quiet(1), "The wait must begin");
+        // Closing the queue answers what still waits.
+        talk.queue.close();
+        expect_error(talk.next(), -32004, "closed");
+    }
+    // Time also runs out when the host does not drain.
+    const auto late = lines(serve(host, wait(1, R"({"query":{},"timeout_ms":20})") + "\n" + request(2) + "\n",
+                                  {.timeout = std::chrono::milliseconds(100)}, false));
+    check(late.size() == 2 && at(late[0], {"result", "met"}) == JsonValue{false}, "A wait must end without a drain");
+    expect_error(late[1], -32004, "timed_out");
+}
+
 void ends() {
     Host host;
     const std::string act =
@@ -396,6 +608,8 @@ int main() {
         batches_and_limits();
         sensitive_values();
         framing();
+        waits();
+        wait_limits();
         ends();
         std::cout << "Agent RPC tests passed\n";
         return 0;

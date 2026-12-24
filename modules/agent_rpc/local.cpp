@@ -82,14 +82,14 @@ private:
 class Endpoint final : public detail::Channel {
 public:
     explicit Endpoint(const std::string& address)
-        : stopped_(CreateEventW(nullptr, TRUE, FALSE, nullptr)), done_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
-          pipe_(create(address)) {
-        if (!stopped_.get() || !done_.get()) fail("Cannot create an event.");
+        : stopped_(CreateEventW(nullptr, TRUE, FALSE, nullptr)), read_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
+          written_(CreateEventW(nullptr, TRUE, FALSE, nullptr)), pipe_(create(address)) {
+        if (!stopped_.get() || !read_.get() || !written_.get()) fail("Cannot create an event.");
     }
     bool accept() {
         for (;;) {
             OVERLAPPED work{};
-            work.hEvent = done_.get();
+            work.hEvent = read_.get();
             if (ConnectNamedPipe(pipe_.get(), &work)) return true;
             const auto error = GetLastError();
             if (error == ERROR_PIPE_CONNECTED) return true;
@@ -106,7 +106,7 @@ public:
 
     std::size_t read(char* data, std::size_t size) override {
         OVERLAPPED work{};
-        work.hEvent = done_.get();
+        work.hEvent = read_.get();
         DWORD count = 0;
         if (!ReadFile(pipe_.get(), data, static_cast<DWORD>(size), nullptr, &work) &&
             GetLastError() != ERROR_IO_PENDING)
@@ -116,7 +116,7 @@ public:
     bool write(std::string_view text) override {
         while (!text.empty()) {
             OVERLAPPED work{};
-            work.hEvent = done_.get();
+            work.hEvent = written_.get();
             const auto part = static_cast<DWORD>(std::min<std::size_t>(text.size(), std::size_t(1) << 20));
             DWORD count = 0;
             if (!WriteFile(pipe_.get(), text.data(), part, nullptr, &work) && GetLastError() != ERROR_IO_PENDING)
@@ -140,13 +140,13 @@ private:
         fail("Cannot create the pipe: system error " + std::to_string(error) + ".");
     }
     bool finish(OVERLAPPED& work, DWORD& count) {
-        const HANDLE events[]{stopped_.get(), done_.get()};
+        const HANDLE events[]{stopped_.get(), work.hEvent};
         const bool stop = WaitForMultipleObjects(2, events, FALSE, INFINITE) == WAIT_OBJECT_0;
         if (stop) CancelIoEx(pipe_.get(), &work);
         // The operation no longer uses its buffer once this returns.
         return GetOverlappedResult(pipe_.get(), &work, &count, TRUE) && !stop;
     }
-    Handle stopped_, done_, pipe_;
+    Handle stopped_, read_, written_, pipe_;
 };
 #else
 class File final {

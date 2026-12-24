@@ -19,6 +19,15 @@ struct QueuedRequest {
     std::optional<std::chrono::steady_clock::time_point> deadline;
 };
 
+// A request that waits for the UI to come to a state.
+struct Watch {
+    // Called on the thread that drains the queue: at the first drain, then at each drain that finds a new revision.
+    // True ends the watch.
+    std::function<bool(Session&)> check;
+    std::function<void(Dropped)> dropped;                          // As for a request.
+    std::optional<std::chrono::steady_clock::time_point> deadline; // Checked at each drain.
+};
+
 // Carries requests from other threads, such as a transport's reader, to the UI thread, which drains them at an update
 // point. Every accepted request ends exactly once: it runs or it is dropped. No lock is held while a request runs or
 // is dropped, so either may post, cancel or close. The work a caller did not cancel in time is not undone.
@@ -34,18 +43,24 @@ public:
 
     // From any thread. Fails with queue_full, or queue_closed after close(), and then calls neither function.
     Result<Id> post(QueuedRequest);
-    // From any thread. False when the request has started, has ended or was never posted.
+    // From any thread. Like post, with room for as many watches as requests. The host drains after each change, a
+    // person's included, for a watch to notice it.
+    Result<Id> watch(Watch);
+    // From any thread. False when the request has started, has ended or was never posted. A watch being checked ends
+    // after the check.
     bool cancel(Id);
     // On the session's thread. Runs the requests that waited when it was called, at most `limit` of them, in posting
-    // order, and returns how many ran. A request that drains runs nothing. When a request throws, the exception
-    // propagates and the ones after it keep waiting.
+    // order, then checks the watches, and returns how many requests ran. A request that drains runs nothing. When a
+    // request or a check throws, it has ended, the exception propagates and the ones after it keep waiting.
     std::size_t drain(Session&, std::size_t limit = 16);
     // From any thread. Drops what waits and refuses later posts.
     void close();
-    std::size_t waiting() const;
+    std::size_t waiting() const; // Requests, without watches.
+    std::size_t watching() const;
 
 private:
     struct State;
+    void check(Session&);
     std::unique_ptr<State> state_;
 };
 
