@@ -94,6 +94,41 @@ To wait for one state, give the filters it must match: `ask(pipe, "ui.wait", que
 
 One program is connected at a time. On Windows, opening the pipe fails while another program has it and for a moment after that one leaves, so try again after a short pause. After losing a connection, connect again and send `ui.diff` with the last revision you had; the session kept it. Without `--native` the host has no window and runs until its standard input closes, which suits a test.
 
+## Verify a change
+
+Declare what must hold, and check it before and after a change. The form runs without a window, so this works in CI as it is; the exit status tells the result:
+
+```python
+import json, pathlib, subprocess, sys
+
+invariants = [
+    {"name": "username takes input", "check": "enabled", "target": {"id": "username"}},
+    {"name": "username fits", "check": "inside_viewport", "target": {"id": "username"}},
+    {"name": "buttons are apart", "check": "no_overlap", "target": {"id": "apply"}, "other": {"id": "cancel"}},
+]
+program = pathlib.Path("build/Debug/kumihimo_settings_starter.exe").resolve()
+host = subprocess.Popen([program, "--agent-stdio"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+def ask(method, **params):
+    host.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode() + b"\n")
+    host.stdin.flush()
+    return json.loads(host.stdout.readline())["result"]
+
+def broken():
+    return [item for item in ask("ui.verify", invariants=invariants)["results"] if item["status"] != "passed"]
+
+before = broken()
+ask("ui.act", target={"id": "username"}, action="set_value", value="Grace")
+ask("ui.act", command="settings.apply")
+after = broken()
+host.stdin.close()
+for item in before + after:
+    print(item["name"], item["status"], item["observations"], item["diagnostics"])
+sys.exit(bool(before or after))
+```
+
+To check a change to the program instead, run the same declarations against the build before it and the build after it. The [protocol](../reference/agent-rpc.md#methods) lists the checks. They read the layout and the meaning, not the pixels; for those, compare [snapshot bundles](inspector-hierarchy.md#snapshot-bundles).
+
 ## Give the tools to a model
 
 `--agent-mcp` serves the same form as [MCP tools](../reference/agent-mcp.md), so a client that hosts an AI model can use it without code of its own. Such a client starts the program itself. Many read an entry like this one:

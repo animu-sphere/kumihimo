@@ -10,6 +10,7 @@ The tools, versions and errors of `kumihimo::agent_rpc::mcp`, which offers the [
 | `ui_schema` | `ui.schema` | Leaves out `view`, the vocabulary for writing a view, which is most of the bytes and does not help to operate one |
 | `ui_act` | `ui.act` | Listed only while the host lets the session act on something, and checked in any case |
 | `ui_diff` | `ui.diff` | None |
+| `ui_verify` | `ui.verify` | A report that did not pass is an ordinary result, not `isError` |
 | `ui_wait` | `ui.wait` | Ends without an answer when the client cancels it |
 
 - **Input.** `tools/list` gives each tool a JSON Schema with the roles and actions of this build. An unknown argument is refused.

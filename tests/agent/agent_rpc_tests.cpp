@@ -114,7 +114,7 @@ void discover_query_act_diff() {
     Host host;
     const auto capabilities = host.call("agent.capabilities");
     check(at(capabilities, {"result", "api_version"}) == number(1) &&
-              size(at(capabilities, {"result", "methods"})) == 7 &&
+              size(at(capabilities, {"result", "methods"})) == 8 &&
               at(capabilities, {"result", "operate"}) == JsonValue{true} &&
               at(capabilities, {"result", "limits", "batch"}) == number(32),
           "Capabilities differ");
@@ -163,6 +163,50 @@ void discover_query_act_diff() {
     expect_error(host.call("ui.diff", R"({"revision":"99"})"), -32003, "unknown_revision");
     host.session.expose(host.session.exposure());
     expect_error(host.call("ui.diff", R"({"revision":"1"})"), -32002, "resync_required");
+}
+
+void verification() {
+    Host host;
+    const auto verify = [&](const std::string& list) {
+        return host.call("ui.verify", "{\"invariants\":" + list + "}");
+    };
+    const auto answer = verify(R"([
+        {"name":"shown","check":"visible","target":{"id":"enabled"}},
+        {"name":"off","check":"enabled","target":{"role":"button","name":"Fail"},"expected":false},
+        {"name":"focusable","check":"focusable","target":{"id":"fail"},"expected":true},
+        {"name":"named","check":"semantic_name","target":{"id":"fail"},"expected":"Fail"},
+        {"name":"fits","check":"inside_viewport","target":{"id":"fail"},"tolerance":0.5},
+        {"name":"apart","check":"no_overlap","target":{"id":"fail"},"other":{"id":"fixed"}},
+        {"name":"gone","check":"visible","target":{"id":"hidden"},"expected":false}])");
+    std::string statuses;
+    for (std::size_t i = 0; i < size(at(answer, {"result", "results"})); ++i)
+        statuses += string(at(answer, {"result", "results", std::to_string(i), "status"})) + ' ';
+    check(statuses == "passed failed passed passed passed passed error " &&
+              at(answer, {"result", "passed"}) == JsonValue{false} &&
+              string(at(answer, {"result", "revision"})) == "1" &&
+              at(answer, {"result", "viewport", "width"}) == number(320) &&
+              at(answer, {"result", "results", "1", "observations", "0", "state"}) == JsonValue{true} &&
+              string(at(answer, {"result", "results", "1", "diagnostics", "0", "code"})) == "invariant_failed" &&
+              string(at(answer, {"result", "results", "3", "observations", "0", "semantic_name"})) == "Fail" &&
+              size(at(answer, {"result", "results", "5", "observations"})) == 2 &&
+              string(at(answer, {"result", "results", "6", "diagnostics", "0", "code"})) == "target_not_found",
+          "The verification differs: " + detail::write_json_value(answer));
+    // An observed key is one ui.act takes.
+    const auto key = detail::write_json_value(at(answer, {"result", "results", "0", "observations", "0", "key"}));
+    check(string(at(host.call("ui.act", "{\"target\":{\"key\":" + key + "},\"action\":\"activate\"}"),
+                    {"result", "status"})) == "succeeded",
+          "An observed key must address its entry");
+
+    const std::string start = R"([{"name":"a","target":{"id":"fail"},"check":)";
+    for (const std::string list :
+         {std::string("[]"), std::string("[1]"), std::string(R"([{"name":"a","check":"visible"}])"),
+          start + R"("shiny"}])", start + R"("visible","expected":"yes"}])", start + R"("visible","tolerance":1}])",
+          start + R"("semantic_name"}])", start + R"("no_overlap"}])", start + R"("inside_viewport","tolerance":-1}])",
+          start + R"("inside_viewport","tolerance":1e300}])",
+          std::string(R"([{"name":"a","check":"visible","target":{"key":{"generation":"1","node":0}}}])")})
+        expect_error(verify(list), -32602, "invalid_params");
+    expect_error(verify(start + R"("visible"},{"name":"a","target":{"id":"fail"},"check":"enabled"}])"), -32003,
+                 "invariant_duplicate_name");
 }
 
 void commands_and_schema() {
@@ -619,6 +663,7 @@ void ends() {
 int main() {
     try {
         discover_query_act_diff();
+        verification();
         commands_and_schema();
         messages();
         batches_and_limits();

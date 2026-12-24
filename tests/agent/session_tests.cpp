@@ -420,6 +420,75 @@ void sensitive_values() {
           "Changes and the schema must not hold a sensitive value");
 }
 
+// Invariants are checked on what the session may see.
+void verification() {
+    using agent::Access;
+    Form form;
+    const std::vector<UiInvariant> declared{
+        {"save is shown", VisibleInvariant{id("save")}, {}},
+        {"save is named", SemanticNameInvariant{SemanticTarget{SemanticRole::button, "Save"}, "Save"}, {}},
+        {"locked is off", EnabledInvariant{id("locked"), false}, {}},
+        {"locked is on", EnabledInvariant{id("locked")}, {}},
+        {"save fits", InsideViewportInvariant{id("save")}, {}},
+        {"buttons are apart", NoOverlapInvariant{id("save"), id("locked")}, {}},
+    };
+    check(has(form.session.verify(declared).diagnostics, "runtime_unmounted", ""), "Unmounted must be refused");
+    form.mount();
+    const auto statuses = [&](agent::Session& session, std::span<const UiInvariant> invariants) {
+        std::string result;
+        for (const auto& item : take(session.verify(invariants)).report.results)
+            result += item.status == InvariantStatus::passed ? 'p' : item.status == InvariantStatus::failed ? 'f' : 'e';
+        return result;
+    };
+    const auto verified = take(form.session.verify(declared));
+    const auto save = form.only({.id = "save"}).identity;
+    check(statuses(form.session, declared) == "pppfpp" && !verified.report.passed() &&
+              verified.revision == take(form.session.revision()) && verified.report.viewport == Size{320, 480} &&
+              SemanticIdentity{verified.generation, verified.report.results[0].observations[0].target.index} == save,
+          "A report differs: " + statuses(form.session, declared));
+
+    // Meaning can stay while layout breaks, and the present one is what counts.
+    take(form.app.resize({40, 60}));
+    check(take(form.session.revision()) == verified.revision && statuses(form.session, declared)[4] == 'f',
+          "A report must be of the present layout");
+    take(form.app.resize({320, 480}));
+
+    // A hidden element cannot be checked, nor told from a missing one.
+    agent::Session some(form.app, {.exposure = {.elements = {{"locked", Access::none}}}});
+    const auto probe = [&](agent::Session& session, InvariantPredicate predicate) {
+        const std::vector<UiInvariant> one{{"probe", std::move(predicate), {}}};
+        auto result = take(session.verify(one)).report.results.front();
+        check(result.status == InvariantStatus::error, "A probe must not be answered");
+        return std::pair{result.observations.size(), result.diagnostics};
+    };
+    check(statuses(some, declared) == "ppeepe" &&
+              probe(some, VisibleInvariant{id("locked")}) == probe(some, VisibleInvariant{id("nothing")}) &&
+              probe(some, VisibleInvariant{SemanticTarget{SemanticRole::button, "Locked"}}) ==
+                  probe(some, VisibleInvariant{SemanticTarget{SemanticRole::button, "Nothing"}}),
+          "A hidden element differs: " + statuses(some, declared));
+    agent::Session none(form.app, {.exposure = {.access = Access::none}});
+    check(statuses(none, declared) == "eeeeee", "A session that sees nothing must check nothing");
+    for (const auto& invariant : {UiInvariant{"path", VisibleInvariant{PathTarget{{0}}}, {}},
+                                  UiInvariant{"point", VisibleInvariant{PointTarget{{1, 1}}}, {}}})
+        check(has(form.session.verify({&invariant, 1}).diagnostics, "unsupported_target", "/invariants/0/target"),
+              "Only names may address a target");
+    const UiInvariant scoped{"scope", VisibleInvariant{id("save")}, form.app.presentation().tree.root()};
+    check(has(form.session.verify({&scoped, 1}).diagnostics, "unsupported_scope", "/invariants/0/scope"),
+          "A scope must be refused");
+
+    // A withheld name is neither confirmed nor denied, also when it is guessed or expected empty.
+    agent::Session sensitive(form.app, {.exposure = {.sensitive = {"save", "name"}}});
+    for (const auto expected : {"Save", "Other", ""}) {
+        const std::vector<UiInvariant> named{{"named", SemanticNameInvariant{id("save"), expected}, {}},
+                                             {"label", SemanticNameInvariant{id("name"), "Name"}, {}}};
+        const auto report = take(sensitive.verify(named)).report;
+        check(report.results[0].status == InvariantStatus::error && !report.results[0].observations[0].semantic_name &&
+                  has(report.results[0].diagnostics, "invariant_withheld", "/invariants/0/target") &&
+                  report.results[1].status == InvariantStatus::passed,
+              "A withheld name must not be answered");
+    }
+}
+
 // The same edits by keyboard and by the agent leave the same presentation, and both recordings play back.
 void parity() {
     Form person, program;
@@ -490,6 +559,7 @@ int main() {
         schemas();
         exposure();
         sensitive_values();
+        verification();
         queries();
         actions();
         refusals();

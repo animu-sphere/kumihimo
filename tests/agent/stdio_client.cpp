@@ -4,6 +4,7 @@
 #include "../../src/ui/json_detail.hpp"
 #include "../check.hpp"
 #include "local_client.hpp"
+#include <algorithm>
 #include <iostream>
 #include <utility>
 #ifdef _WIN32
@@ -187,12 +188,34 @@ JsonValue::Object find(Client& client, std::string_view params) {
     return std::get<JsonValue::Object>(std::move(nodes[0].value));
 }
 
+// What must hold for the form whatever a client does with it.
+constexpr std::string_view invariants = R"({"invariants":[
+    {"name":"username takes input","check":"enabled","target":{"id":"username"}},
+    {"name":"username is shown","check":"visible","target":{"role":"text_input","name":"Username"}},
+    {"name":"username fits","check":"inside_viewport","target":{"id":"username"}},
+    {"name":"apply and cancel are apart","check":"no_overlap","target":{"id":"apply"},"other":{"id":"cancel"}}]})";
+std::string one_line(std::string_view json) {
+    std::string line(json);
+    std::replace(line.begin(), line.end(), '\n', ' ');
+    return line;
+}
+void verify(Client& client) {
+    const auto report = client.call("ui.verify", one_line(invariants));
+    check(report.contains("passed") && report.at("passed") == JsonValue{true},
+          "The form's invariants differ: " + detail::write_json_value({report}));
+}
+
 void operate(const std::string& path) {
     Client client(path);
     const auto capabilities = client.call("agent.capabilities");
     check(capabilities.at("api_version") == JsonValue{1.} && capabilities.at("operate") == JsonValue{true},
           "Capabilities differ");
     const auto before = text(client.call("ui.query"), "revision");
+
+    verify(client);
+    constexpr std::string_view unsaved = R"({"invariants":[{"name":"unsaved","check":"semantic_name",)"
+                                         R"("target":{"id":"save-result"},"expected":"Not saved"}]})";
+    check(client.call("ui.verify", unsaved).at("passed") == JsonValue{true}, "The form starts as not saved");
 
     // Fill the form and save it, by meaning alone.
     const auto field = find(client, R"({"role":"text_input","name":"Username"})");
@@ -209,6 +232,10 @@ void operate(const std::string& path) {
     const auto saved = client.call("ui.act", R"({"command":"settings.apply"})");
     check(text(saved, "status") == "succeeded" && saved.at("changed") == JsonValue{true}, "Apply failed");
     check(text(find(client, R"({"id":"username"})"), "value") == "Grace", "The edit is not shown");
+
+    // What must hold still does, and what the change ended no longer does.
+    verify(client);
+    check(client.call("ui.verify", unsaved).at("passed") == JsonValue{false}, "A broken invariant must be reported");
 
     // The comparison names what changed since the first read.
     const auto changes = client.call("ui.diff", "{\"revision\":\"" + before + "\"}");
@@ -234,6 +261,7 @@ void operate_as_tools(Client& client) {
     (void)tool("ui_act", R"({"target":{"id":"username"},"action":"set_value","value":"Grace","expected_revision":")" +
                              before + "\"}");
     (void)tool("ui_act", R"({"command":"settings.apply"})");
+    check(tool("ui_verify", one_line(invariants)).at("passed") == JsonValue{true}, "The form's invariants differ");
     const auto changes = detail::write_json_value({tool("ui_diff", "{\"revision\":\"" + before + "\"}")});
     check(changes.find("Grace") != std::string::npos && changes.find("\"save-result\"") != std::string::npos,
           "The changes made through tools differ: " + changes);

@@ -321,6 +321,103 @@ Object diff(agent::Session& session, const Object& params, const Limits&) {
     return changes_json(*from, *changes.value);
 }
 
+InspectionTarget named_target(const JsonValue& value, const std::string& path) {
+    const auto* object = std::get_if<Object>(&value.value);
+    if (!object) bad_params(path, "Expected an object.");
+    Reader read(*object, path);
+    const auto id = read.string("id");
+    const auto role = read.string("role");
+    const auto name = read.string("name");
+    read.done();
+    if (id && !role && !name) return AuthorIdTarget{*id};
+    if (role && name && !id) return SemanticTarget{role_named(*role, path + "/role"), *name};
+    bad_params(path, "Name one element by id, or one entry by role and name.");
+}
+UiInvariant invariant(const JsonValue& value, const std::string& path) {
+    const auto* object = std::get_if<Object>(&value.value);
+    if (!object) bad_params(path, "Expected an object.");
+    Reader read(*object, path);
+    const auto name = read.string("name");
+    const auto check = read.string("check");
+    const auto* first = read.find("target");
+    if (!name || !check || !first) bad_params(path, "Give an invariant its name, check and target.");
+    auto target = named_target(*first, path + "/target");
+    const auto tolerance = [&] {
+        const auto given = read.take<double>("tolerance", "a number").value_or(0);
+        if (given < 0 || given > std::numeric_limits<float>::max())
+            bad_params(path + "/tolerance", "Expected a number of at least 0.");
+        return static_cast<float>(given);
+    };
+    UiInvariant result{*name, {}, {}};
+    if (*check == "visible")
+        result.predicate = VisibleInvariant{std::move(target), read.boolean("expected").value_or(true)};
+    else if (*check == "enabled")
+        result.predicate = EnabledInvariant{std::move(target), read.boolean("expected").value_or(true)};
+    else if (*check == "focusable")
+        result.predicate = FocusableInvariant{std::move(target), read.boolean("expected").value_or(true)};
+    else if (*check == "semantic_name") {
+        auto expected = read.string("expected");
+        if (!expected) bad_params(path + "/expected", "Give the name to expect.");
+        result.predicate = SemanticNameInvariant{std::move(target), std::move(*expected)};
+    } else if (*check == "inside_viewport")
+        result.predicate = InsideViewportInvariant{std::move(target), tolerance()};
+    else if (*check == "no_overlap") {
+        const auto* second = read.find("other");
+        if (!second) bad_params(path + "/other", "Give the other target.");
+        result.predicate = NoOverlapInvariant{std::move(target), named_target(*second, path + "/other"), tolerance()};
+    } else
+        bad_params(path + "/check", "Use visible, enabled, focusable, semantic_name, inside_viewport or no_overlap.");
+    read.done();
+    return result;
+}
+JsonValue rect_json(const Rect& rect) {
+    const auto amount = [](float value) { return JsonValue{static_cast<double>(value)}; };
+    return JsonValue{Object{{"x", amount(rect.origin.x)},
+                            {"y", amount(rect.origin.y)},
+                            {"width", amount(rect.size.width)},
+                            {"height", amount(rect.size.height)}}};
+}
+JsonValue result_json(const InvariantResult& result, std::uint64_t generation) {
+    Array observations;
+    for (const auto& seen : result.observations) {
+        // Without the source location, which holds a path of the host's.
+        Object item{{"key", key_json({generation, seen.target.index})}};
+        if (seen.state) item["state"] = JsonValue{*seen.state};
+        if (seen.semantic_name) item["semantic_name"] = text(*seen.semantic_name);
+        if (seen.bounds) item["bounds"] = rect_json(*seen.bounds);
+        if (seen.clip) item["clip"] = rect_json(*seen.clip);
+        observations.push_back(JsonValue{std::move(item)});
+    }
+    const auto status = result.status == InvariantStatus::passed   ? "passed"
+                        : result.status == InvariantStatus::failed ? "failed"
+                                                                   : "error";
+    return JsonValue{Object{{"name", text(result.declaration.name)},
+                            {"status", text(status)},
+                            {"observations", JsonValue{std::move(observations)}},
+                            {"diagnostics", diagnostics_json(result.diagnostics)}}};
+}
+
+Object verify(agent::Session& session, const Object& params, const Limits&) {
+    Reader read(params, "");
+    const auto given = read.take<Array>("invariants", "an array");
+    read.done();
+    if (!given || given->empty() || given->size() > max_ui_invariants)
+        bad_params("/invariants", "Give 1 to 256 invariants.");
+    std::vector<UiInvariant> invariants;
+    for (std::size_t i = 0; i < given->size(); ++i)
+        invariants.push_back(invariant((*given)[i], "/invariants/" + std::to_string(i)));
+    const auto verified = session.verify(invariants);
+    if (!verified) throw from_diagnostics(verified.diagnostics);
+    const auto& [revision, generation, report] = *verified.value;
+    Array results;
+    for (const auto& result : report.results) results.push_back(result_json(result, generation));
+    return {{"revision", revision_text(revision)},
+            {"passed", JsonValue{report.passed()}},
+            {"viewport", JsonValue{Object{{"width", JsonValue{static_cast<double>(report.viewport->width)}},
+                                          {"height", JsonValue{static_cast<double>(report.viewport->height)}}}}},
+            {"results", JsonValue{std::move(results)}}};
+}
+
 // What one ui.wait waits for, read from its params.
 class Condition final {
 public:
@@ -419,6 +516,7 @@ constexpr Method methods[]{
     {"ui.schema", schema},
     {"ui.act", act},
     {"ui.diff", diff},
+    {"ui.verify", verify},
     {"ui.wait", wait},
     {"ui.cancel", cancel},
 };

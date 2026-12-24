@@ -19,7 +19,7 @@ void discover_and_operate() {
            "Discovery differs", found);
 
     const auto list = client.ask(modern(2, "tools/list"));
-    expect(size(at(list, {"result", "tools"})) == 5 && at(list, {"result", "tools", "2", "name"}) == text("ui_act") &&
+    expect(size(at(list, {"result", "tools"})) == 6 && at(list, {"result", "tools", "2", "name"}) == text("ui_act") &&
                at(list, {"result", "tools", "2", "annotations", "readOnlyHint"}) == JsonValue{false} &&
                at(list, {"result", "tools", "0", "annotations", "readOnlyHint"}) == JsonValue{true} &&
                at(list, {"result", "ttlMs"}) == number(0) && at(list, {"result", "resultType"}) == text("complete"),
@@ -67,7 +67,7 @@ void declared_inputs() {
         expect(told(client.ask(tool(3, name, R"({"surprise":1})")), "invalid_params"),
                name + " must refuse an unknown argument", item);
     }
-    check(members == 22, "The declared members differ: " + std::to_string(members));
+    check(members == 23, "The declared members differ: " + std::to_string(members));
 }
 
 void outcomes() {
@@ -145,7 +145,7 @@ void initialize() {
                "Initialization differs", opened);
         client.send(R"({"jsonrpc":"2.0","method":"notifications/initialized"})");
         const auto list = client.ask(R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})");
-        expect(size(at(list, {"result", "tools"})) == 5 && at(list, {"result", "resultType"}) == JsonValue{} &&
+        expect(size(at(list, {"result", "tools"})) == 6 && at(list, {"result", "resultType"}) == JsonValue{} &&
                    at(list, {"result", "ttlMs"}) == JsonValue{},
                "The earlier version's list differs", list);
         const auto query = client.ask(
@@ -161,14 +161,14 @@ void permissions() {
     Host host(Access::read);
     Client client(host);
     const auto list = client.ask(modern(1, "tools/list"));
-    expect(size(at(list, {"result", "tools"})) == 4 &&
+    expect(size(at(list, {"result", "tools"})) == 5 &&
                detail::write_json_value(list).find("\"ui_act\"") == std::string::npos,
            "A session that only reads must not list ui_act", list);
     expect(told(client.ask(tool(2, "ui_act", R"({"target":{"id":"enabled"},"action":"activate"})")), "not_permitted") &&
                !host.enabled.read(),
            "A tool that is not listed must still be checked", {});
     host.session.expose({.access = Access::read, .elements = {{"enabled", Access::operate}}});
-    expect(size(at(client.ask(modern(3, "tools/list")), {"result", "tools"})) == 5, "The host's change must show", {});
+    expect(size(at(client.ask(modern(3, "tools/list")), {"result", "tools"})) == 6, "The host's change must show", {});
 }
 
 void waits() {
