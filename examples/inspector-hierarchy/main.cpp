@@ -2999,6 +2999,11 @@ public:
             });
         }));
     }
+    // Resolves every later view with the platform's motion preference.
+    void prefer(Motion motion) {
+        if (runtime.motion() == motion) return;
+        (void)take(call([&] { return runtime.update([&](ui::Change& change) { change.motion(motion); }); }));
+    }
     // Focuses the shown item's Hierarchy row, or nothing when the search hides it.
     void focus_row() {
         if (view.tree->find("hierarchy-item-" + state.selected))
@@ -8117,9 +8122,21 @@ void transition_smoke() {
     now += .5;
     require(&app.present(now) == &app.view.paint && !layer_opacity(app.view.paint),
             "The settled row paints directly again");
-    // Settling ends every transition at once, as a host does when motion is switched off.
-    app.transitions.settle();
-    require(&app.present(now) == &app.view.paint, "Settled transitions present the accepted frame");
+    // Reduced motion switches the thumb at once and shortens the track's fade; the accepted view is the same.
+    const auto toggled = [&](Motion motion) {
+        app.prefer(motion);
+        now += 1;
+        app.present(now);
+        app.action("shadows");
+        app.present(now);
+        return app.view.box("shadows-thumb").visual_bounds();
+    };
+    const auto moved = toggled(Motion::reduced);
+    require(moved == thumb_on && !app.transitions.geometry_running(now) && app.animating(now + .09) &&
+                !app.animating(now + .101),
+            "Reduced motion places the thumb at once and fades its track within 0.1 seconds");
+    require(toggled(Motion::none) == thumb_off && !app.animating(now) && &app.present(now) == &app.view.paint,
+            "Without motion the first frame after a change is the accepted one");
 }
 
 // The Hierarchy and Inspector are docked panels. Dragging a panel's tab moves it beside another panel
@@ -9282,25 +9299,28 @@ int native(bool smoke) {
     };
     window.caret = [&] { return app.caret_rect(); };
     // Host time for transitions, in seconds since the window opened. With Windows animations switched off
-    // ("Animation effects"), frames present each accepted view at once; the smoke always exercises motion.
+    // ("Animation effects"), styles resolve without motion; the smoke always exercises it.
     const auto origin = std::chrono::steady_clock::now();
     const auto clock = [origin] {
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - origin).count();
     };
-    BOOL animations = TRUE;
-    if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0) == FALSE) animations = TRUE;
-    const bool motion = smoke || animations != FALSE;
+    window.settings_changed = [&] {
+        BOOL animations = TRUE;
+        if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0) == FALSE) animations = TRUE;
+        app.prefer(smoke || animations != FALSE ? Motion::full : Motion::none);
+    };
+    window.settings_changed();
     double sampled_time = 0;
     window.capture = [&] {
-        // Host-run work advances on every frame, with or without motion.
+        // Host-run work advances on every frame, whatever the motion preference.
         sampled_time = clock();
         app.advance(sampled_time);
-        const auto& paint = motion ? app.present(sampled_time) : app.view.paint;
+        const auto& paint = app.present(sampled_time);
         return take(frames.capture(
             {app.view.commands.generation(), app.viewport, 1, take(capture_extent(app.viewport, 1)), &paint, 0us}));
     };
     // Even a slow raster pass must get a final settled frame after an intermediate sample.
-    window.animating = [&] { return app.working() || app.waiting() || (motion && app.animating(sampled_time)); };
+    window.animating = [&] { return app.working() || app.waiting() || app.animating(sampled_time); };
     // The Performance panel records the window's runtime updates from launch and shows them about every 100 ms
     // while it is shown and live.
     app.profile({.enabled = true});

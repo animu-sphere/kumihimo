@@ -225,10 +225,56 @@ std::vector<detail::LookSite> look_sites(std::span<const WidgetDefault> defaults
     return sites;
 }
 
+// Limits a resolved style's timing to the motion preference; every presented value stays its own.
+void limit_motion(ResolvedStyle& style, Motion motion) {
+    if (motion == Motion::full) return;
+    if (motion == Motion::none) {
+        style.transition.reset();
+        style.child_presence.reset();
+        return;
+    }
+    const auto shorten = [](float& duration) { duration = std::min(duration, reduced_motion_duration); };
+    if (style.transition) {
+        const auto& named = style.transition->properties;
+        const auto& own = style.transition->timings;
+        Transition kept{.properties = {.opacity = named.opacity,
+                                       .background = named.background,
+                                       .border_color = named.border_color,
+                                       .color = named.color,
+                                       .corner_radius = named.corner_radius,
+                                       .box_shadow = named.box_shadow,
+                                       .outline = named.outline},
+                        .duration = style.transition->duration,
+                        .easing = style.transition->easing,
+                        .timings = {.opacity = own.opacity,
+                                    .background = own.background,
+                                    .border_color = own.border_color,
+                                    .color = own.color,
+                                    .corner_radius = own.corner_radius,
+                                    .box_shadow = own.box_shadow,
+                                    .outline = own.outline}};
+        shorten(kept.duration);
+        for (auto field :
+             {&TransitionTimings::opacity, &TransitionTimings::background, &TransitionTimings::border_color,
+              &TransitionTimings::color, &TransitionTimings::corner_radius, &TransitionTimings::box_shadow,
+              &TransitionTimings::outline})
+            if (auto& timing = kept.timings.*field) shorten(timing->duration);
+        if (kept.properties.any())
+            style.transition = kept;
+        else
+            style.transition.reset();
+    }
+    if (style.child_presence) {
+        shorten(style.child_presence->enter.duration);
+        shorten(style.child_presence->exit.duration);
+    }
+}
+
 std::vector<Diagnostic> validate_input_shape(const StyleInput& input) {
     std::vector<Diagnostic> errors;
     detail::Checker check(errors);
     if (!input.tree) check.error("missing_input", "/tree", "Provide the UiTree to style.");
+    check.enumeration(input.motion, Motion::none, "/motion");
     if (!input.sheet)
         check.error("missing_input", "/sheet", "Provide a StyleSheet; it may have no rules.");
     else {
@@ -377,6 +423,7 @@ Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput& input) {
         if (!input.overrides.empty()) apply(input.overrides[i], style);
         auto resolved = validate(style, index_path("/nodes", i));
         errors.insert(errors.end(), resolved.begin(), resolved.end());
+        limit_motion(style, input.motion); // After validation, so a declaration's errors do not depend on it.
     }
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
     return {std::move(styles), {}};

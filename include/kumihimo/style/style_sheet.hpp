@@ -262,13 +262,15 @@ struct StyleInput {
     // Empty, or one widget default per node by NodeHandle::index: the look a widget gives a part it generates, such
     // as a Slider's track or a Button, which theme and sheet rules replace, unlike an instance override.
     std::span<const WidgetDefault> defaults;
+    // The motion preference, which limits the resolved styles' `transition` and `child_presence` and nothing else.
+    Motion motion = Motion::full;
 };
 
 std::vector<Diagnostic> validate(const StyleInput&);
 
 // Full-tree resolution, one style per node by NodeHandle::index: primitive defaults, inherited
 // text and color from the parent, the node's widget default (its declarations, then its look's base and matching
-// state looks), theme rules, sheet rules, then the node's override.
+// state looks), theme rules, sheet rules, then the node's override. The motion preference limits the result.
 // Fails with validate() diagnostics, or with resolved-value conflicts under /nodes/<index>.
 Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput&);
 

@@ -162,6 +162,9 @@ public:
     // Checks the replacement and every later presentation against these shader declarations, for example after
     // the host reloaded shader artifacts. As with a sheet, a rejected replacement keeps the declarations it had.
     void shaders(ShaderCatalog shaders) { shaders_ = std::move(shaders); }
+    // Resolves the replacement and every later presentation with this motion preference, for example when the
+    // platform's setting changes while the application runs. A rejected replacement keeps the preference it had.
+    void motion(Motion motion) { motion_ = motion; }
     // Rejects the whole change: nothing staged is written and no accepted work runs. A command reports an
     // error outcome with this diagnostic.
     void fail(std::string code, std::string message) {
@@ -183,6 +186,7 @@ private:
     std::optional<StyleSheet> sheet_;
     std::optional<Theme> theme_;
     std::optional<ShaderCatalog> shaders_;
+    std::optional<Motion> motion_;
     std::optional<TextEditState> edited_;
     std::optional<int> value_;
     std::optional<float> size_;
@@ -266,6 +270,11 @@ struct RuntimeOptions {
     // time. Geometry fields, transform and layout present their targets. Styles, layout, input and presentation()
     // keep the targets. Off by default, for hosts that ease the presented styles themselves.
     bool transitions = false;
+    // The motion preference styles resolve with, as the host reads it from the platform. It limits the transitions
+    // and enter and exit fades of the presented styles, so the runtime's own easing, a host that eases
+    // presentation()'s styles and recordings all follow it. Procedural fills, custom shapes and shader parameter
+    // animation follow the time advance() supplies as before. Change::motion replaces it.
+    Motion motion = Motion::full;
     // Optional and host-owned. Records each call that can change the presentation (mount, reload, dispatch, ime,
     // activate, invoke, update, resize, advance and bind_external_textures) as one frame: accepted when it accepted a presentation, with
     // that presentation's generation and node count, unchanged, or rejected. The frame times the document update,
@@ -604,6 +613,8 @@ public:
     // should keep advancing; the host time at which the last one ends, if any.
     bool transitioning() const;
     std::optional<double> transitions_settle() const;
+    // The motion preference the accepted presentation resolved with, or the next one will before mount.
+    Motion motion() const noexcept { return motion_; }
     // Binds host images to `external_texture` slots, such as an ExternalTextureView's, for the accepted presentation
     // and every later one, replacing the previous bindings; an empty list unbinds every slot. The runtime's own paint
     // places each image as PaintInput::external_textures does: above its Box's background, below its border and
@@ -830,6 +841,7 @@ private:
     // change that replaced them; none checks nothing.
     const ShaderCatalog* shaders_;
     std::unique_ptr<const ShaderCatalog> owned_shaders_;
+    Motion motion_;
     Size viewport_;
     double time_ = 0;
     std::vector<ExternalTexture> external_textures_;

@@ -457,10 +457,65 @@ void diagnostics_and_resolution() {
     check(!resolved && has(resolved.diagnostics, "theme_type", "/sheet/rules/0/variables/0/variable"),
           "Transition bindings require the exact token type");
 }
+// The motion preference limits how styles get to their targets and leaves every target as it is.
+void motion_preference() {
+    const auto ui = tree();
+    Transition fade{TransitionProperties::all(), .4f, Easing::ease_in};
+    fade.timings.opacity = TransitionTiming{.05f, Easing::linear};
+    fade.timings.color = TransitionTiming{2, Easing::linear};
+    fade.timings.width = TransitionTiming{.05f, Easing::linear};
+    StyleSheet sheet;
+    sheet.rules = {{StyleSelector::of_id("root"),
+                    {.transition = Transition{{.layout = true}, .4f},
+                     .child_presence = ChildPresence{{.4f, Easing::ease_out}, {.05f, Easing::ease_in}}}},
+                   {StyleSelector::of_id("button"), {.width = Dimension::points(40), .transition = fade}}};
+    const auto resolved = [&](Motion motion, float width = 40) {
+        sheet.rules[1].declarations.width = Dimension::points(width);
+        auto styles = resolve_styles({.tree = ui.get(), .sheet = &sheet, .motion = motion});
+        check(bool(styles), "Every motion preference must resolve");
+        return std::move(*styles.value);
+    };
+    const auto full = resolved(Motion::full), reduced = resolved(Motion::reduced), none = resolved(Motion::none);
+    check(full[1].transition == std::optional{fade}, "Full motion must keep the declared timing");
+    Transition kept{{.opacity = true,
+                     .background = true,
+                     .border_color = true,
+                     .color = true,
+                     .corner_radius = true,
+                     .box_shadow = true,
+                     .outline = true},
+                    reduced_motion_duration,
+                    Easing::ease_in};
+    kept.timings.opacity = TransitionTiming{.05f, Easing::linear};
+    kept.timings.color = TransitionTiming{reduced_motion_duration, Easing::linear};
+    check(reduced[1].transition == std::optional{kept} && !reduced[0].transition &&
+              reduced[0].child_presence ==
+                  ChildPresence{{reduced_motion_duration, Easing::ease_out}, {.05f, Easing::ease_in}},
+          "Reduced motion must keep paint fades no longer than its limit and drop movement");
+    check(!none[1].transition && !none[0].transition && !none[0].child_presence, "No motion must declare no timing");
+    for (auto styles : {full, reduced, none}) {
+        for (std::size_t i = 0; i < styles.size(); ++i) {
+            styles[i].transition = full[i].transition;
+            styles[i].child_presence = full[i].child_presence;
+        }
+        check(styles == full, "A motion preference must change timing only");
+    }
+
+    // Reducing motion while a box moves ends the move at its target.
+    StyleTransitions transitions;
+    check(transitions.update(*ui, full, 0).empty() && transitions.update(*ui, resolved(Motion::full, 80), 1).empty() &&
+              transitions.geometry_running(1.01),
+          "A width must ease under full motion");
+    const auto still = resolved(Motion::reduced, 80);
+    check(transitions.update(*ui, still, 1.01).empty() && !transitions.running(1.01) &&
+              transitions.present(1.01) == still,
+          "Reducing motion must end a running move at its target");
+}
 } // namespace
 
 int main() {
     try {
+        motion_preference();
         layer_composition();
         easing_curves();
         geometry_and_transform();

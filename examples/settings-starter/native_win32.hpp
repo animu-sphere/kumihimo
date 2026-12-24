@@ -108,6 +108,8 @@ public:
     // Optional: called about every 100 ms while the window is open, such as to reload files the host watches; true
     // repaints the window.
     std::function<bool()> poll;
+    // Optional: called when a Windows setting changed, such as "Animation effects"; repaints the window.
+    std::function<void()> settings_changed;
     // Optional IME composition boundary. Without `composition`, Windows keeps its
     // default composition window and committed text arrives as WM_CHAR. With it,
     // the IME is attached only while editing(); the host hides the default
@@ -624,6 +626,12 @@ private:
                              SWP_NOZORDER | SWP_NOACTIVATE);
                 return 0;
             }
+            case WM_SETTINGCHANGE:
+                if (settings_changed) {
+                    settings_changed();
+                    InvalidateRect(handle, nullptr, FALSE);
+                }
+                break;
             case WM_TIMER:
                 if (w == poll_timer) {
                     if (poll && poll()) InvalidateRect(handle, nullptr, FALSE);
