@@ -1,4 +1,5 @@
 #include <kumihimo/agent/session.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <source_location>
@@ -420,6 +421,80 @@ void sensitive_values() {
           "Changes and the schema must not hold a sensitive value");
 }
 
+// Glyphs as solid blocks, so any text shows in a picture.
+struct Blocks final : GlyphRasterizer {
+    std::uint64_t face_revision(FontId) const override { return 1; }
+    Result<GlyphBitmap> rasterize(const GlyphRasterRequest&) override {
+        return {GlyphBitmap{5, 7, 0, 7, std::vector<std::uint8_t>(35, 255)}, {}};
+    }
+};
+// Gives what it is told to instead of a frame.
+struct Broken final : FrameCapture {
+    CaptureBackend backend() const override { return {"broken", "none"}; }
+    Result<CapturedImage> capture(const CaptureRequest&) override { return answer; }
+    Result<CapturedImage> answer;
+};
+
+void pictures() {
+    using agent::Access;
+    Form form;
+    Blocks blocks;
+    GlyphCache cache(blocks);
+    CpuFrameCapture frames(&cache);
+    check(has(form.session.capture().diagnostics, "capture_unavailable", "") && !form.session.captures(),
+          "A session takes no pictures unless its host lets it");
+    agent::Session session(form.app, {.exposure = {.access = Access::read}, .frames = &frames});
+    check(has(session.capture().diagnostics, "runtime_unmounted", ""), "A picture before mount must be refused");
+    form.mount();
+
+    const auto plain = take(session.capture());
+    const auto extent = take(capture_extent(form.app.viewport(), 1));
+    const auto direct = take(frames.capture({0, form.app.viewport(), 1, extent, &form.app.frame()}));
+    check(plain.image == direct && plain.revision == take(session.revision()) &&
+              plain.viewport == form.app.viewport() &&
+              plain.generation == form.app.presentation().commands.generation(),
+          "With nothing withheld a picture is the accepted frame");
+
+    // The part of a picture inside an element's box.
+    const auto part = [&](const CapturedImage& image, std::string_view name) {
+        const auto node = take(resolve_target(form.app.inspection(), AuthorIdTarget{std::string(name)}));
+        const auto box = form.app.inspection().elements[node.index].geometry->border_box;
+        std::vector<std::uint8_t> pixels;
+        for (auto y = std::uint32_t(box.origin.y); y < std::uint32_t(box.origin.y + box.size.height); ++y)
+            for (auto x = std::uint32_t(box.origin.x); x < std::uint32_t(box.origin.x + box.size.width); ++x)
+                for (std::size_t k = 0; k < 4; ++k)
+                    pixels.push_back(image.pixels[(std::size_t(y) * image.extent.width + x) * 4 + k]);
+        return pixels;
+    };
+    // A sensitive value and a hidden element leave no trace, so what they hold makes no difference.
+    session.expose({.access = Access::read, .elements = {{"save", Access::none}}, .sensitive = {"name"}});
+    const auto withheld = take(session.capture());
+    check(withheld.image.extent == plain.image.extent &&
+              part(withheld.image, "enabled") == part(plain.image, "enabled") &&
+              part(withheld.image, "locked") == part(plain.image, "locked"),
+          "Exposed elements must keep their place and look");
+    check(part(withheld.image, "name") != part(plain.image, "name") &&
+              part(withheld.image, "save") != part(plain.image, "save"),
+          "A picture shows what the host withholds");
+    take(form.app.update([&](Change& change) { change.set(form.name, take(make_text_edit_state(3, "Xy"))); }));
+    check(take(session.capture()).image == withheld.image, "A picture differs with a sensitive value");
+
+    // An exposed element inside a hidden one still shows.
+    session.expose({.access = Access::none, .elements = {{"enabled", Access::read}}});
+    const auto nested = take(session.capture());
+    check(part(nested.image, "enabled") == part(plain.image, "enabled") &&
+              part(nested.image, "buttons") != part(plain.image, "buttons"),
+          "An exposed element inside a hidden one must show");
+
+    check(has(form.app.frame_without(std::vector{NodeHandle{0, 0}}).diagnostics, "stale_target", ""),
+          "A node of another tree must be refused");
+    Broken broken;
+    agent::Session failing(form.app, {.frames = &broken});
+    check(has(failing.capture().diagnostics, "capture_failed", ""), "A renderer without a frame must be reported");
+    broken.answer.value = CapturedImage{{1, 1}, CaptureFormat::rgba8_srgb, {0, 0, 0, 0}};
+    check(has(failing.capture().diagnostics, "capture_mismatch", ""), "A frame of another size must be refused");
+}
+
 // Invariants are checked on what the session may see.
 void verification() {
     using agent::Access;
@@ -559,6 +634,7 @@ int main() {
         schemas();
         exposure();
         sensitive_values();
+        pictures();
         verification();
         queries();
         actions();

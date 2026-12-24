@@ -28,7 +28,7 @@ void operates() {
     // The application need not run for a client to begin.
     expect(at(client.ask(modern(1, "server/discover")), {"result", "supportedVersions", "0"}) == text("2026-07-28"),
            "Discovery without the application", {});
-    expect(size(at(client.ask(modern(2, "tools/list")), {"result", "tools"})) == 6, "Tools without the application",
+    expect(size(at(client.ask(modern(2, "tools/list")), {"result", "tools"})) == 7, "Tools without the application",
            {});
     const auto absent = client.ask(tool(3, "ui_query", "{}"));
     expect(told(absent, "not_running") && at(absent, {"result", "structuredContent", "retryable"}) == JsonValue{true},

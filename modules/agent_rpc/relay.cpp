@@ -176,7 +176,8 @@ private:
     void unreachable(const Call& call, bool busy_there) {
         // What the host permits is not known, so everything is listed; the application checks each call.
         if (call.method == "agent.capabilities" && call.shape && call.format)
-            return tell(call.format->result(call, call.shape({{"operate", JsonValue{true}}})));
+            return tell(
+                call.format->result(call, call.shape({{"operate", JsonValue{true}}, {"capture", JsonValue{true}}})));
         tell(refusal(call, busy_there
                                ? Error{not_run,
                                        "busy",

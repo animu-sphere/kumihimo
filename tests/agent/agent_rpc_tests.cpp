@@ -1,5 +1,6 @@
 #include <kumihimo/agent_rpc/server.hpp>
 #include "../../src/ui/json_detail.hpp"
+#include <kumihimo/render/cpu_renderer.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <condition_variable>
@@ -114,7 +115,7 @@ void discover_query_act_diff() {
     Host host;
     const auto capabilities = host.call("agent.capabilities");
     check(at(capabilities, {"result", "api_version"}) == number(1) &&
-              size(at(capabilities, {"result", "methods"})) == 8 &&
+              size(at(capabilities, {"result", "methods"})) == 9 &&
               at(capabilities, {"result", "operate"}) == JsonValue{true} &&
               at(capabilities, {"result", "limits", "batch"}) == number(32),
           "Capabilities differ");
@@ -333,6 +334,36 @@ void sensitive_values() {
     // Nor is it repeated by a message about a message.
     (void)host.ask(std::string(secret));
     (void)host.ask("{\"" + std::string(secret));
+}
+
+void pictures() {
+    Host host;
+    check(at(host.call("agent.capabilities"), {"result", "capture"}) == JsonValue{false}, "Pictures are not offered");
+    expect_error(host.call("ui.capture"), -32003, "capture_unavailable");
+
+    CpuFrameCapture frames;
+    agent::Session session(host.app, {.exposure = {.access = Access::none}, .frames = &frames});
+    const auto ask = [&](std::string_view method, std::string_view params, const Limits& limits = {}) {
+        return json(agent_rpc::handle(session,
+                                      "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"" + std::string(method) +
+                                          "\",\"params\":" + std::string(params) + "}",
+                                      limits)
+                        .text);
+    };
+    check(at(ask("agent.capabilities", "{}"), {"result", "capture"}) == JsonValue{true}, "Pictures are offered");
+    expect_error(ask("ui.capture", R"({"scale":2})"), -32602, "invalid_params");
+    // Everything is hidden, so the picture is an empty frame of the window's size.
+    const auto taken = ask("ui.capture", "{}");
+    const auto data = string(at(taken, {"result", "image", "data"}));
+    check(string(at(taken, {"result", "revision"})) == "1" &&
+              at(taken, {"result", "viewport", "width"}) == number(320) &&
+              at(taken, {"result", "image", "height"}) == number(320) &&
+              string(at(taken, {"result", "image", "mime_type"})) == "image/png" && data.size() % 4 == 0 &&
+              data.starts_with("iVBORw0KGgoAAAANSUhEUgAAAUAAAAFA"),
+          "The picture differs: " + data.substr(0, 60));
+    Limits small;
+    small.max_response_bytes = 400;
+    expect_error(ask("ui.capture", "{}", small), -32006, "response_too_large");
 }
 
 // Feeds the reader while this thread drains, as a host does.
@@ -668,6 +699,7 @@ int main() {
         messages();
         batches_and_limits();
         sensitive_values();
+        pictures();
         framing();
         waits();
         wait_limits();

@@ -237,6 +237,13 @@ void operate(const std::string& path) {
     verify(client);
     check(client.call("ui.verify", unsaved).at("passed") == JsonValue{false}, "A broken invariant must be reported");
 
+    // Two pictures of one state are the same, and an edit shows.
+    const auto picture = [&] { return client.call("ui.capture").at("image"); };
+    const auto shown = picture();
+    check(shown == picture(), "Two pictures of one state differ");
+    (void)client.call("ui.act", R"({"target":{"id":"username"},"action":"set_value","value":"Linus"})");
+    check(shown != picture(), "An edit does not show in a picture");
+
     // The comparison names what changed since the first read.
     const auto changes = client.call("ui.diff", "{\"revision\":\"" + before + "\"}");
     const auto written = detail::write_json_value(changes.at("diff"));
@@ -262,6 +269,8 @@ void operate_as_tools(Client& client) {
                              before + "\"}");
     (void)tool("ui_act", R"({"command":"settings.apply"})");
     check(tool("ui_verify", one_line(invariants)).at("passed") == JsonValue{true}, "The form's invariants differ");
+    const auto taken = detail::write_json_value({client.tool("ui_capture")});
+    check(taken.find("\"type\":\"image\"") != std::string::npos, "The form's picture differs");
     const auto changes = detail::write_json_value({tool("ui_diff", "{\"revision\":\"" + before + "\"}")});
     check(changes.find("Grace") != std::string::npos && changes.find("\"save-result\"") != std::string::npos,
           "The changes made through tools differ: " + changes);

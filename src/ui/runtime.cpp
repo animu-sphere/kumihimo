@@ -3092,6 +3092,25 @@ Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
 }
 
 const UiDrawList& Runtime::frame() const { return accepted_->paint; }
+
+Result<UiDrawList> Runtime::frame_without(std::span<const NodeHandle> nodes) const {
+    if (!accepted_) return fail<UiDrawList>(error("runtime_unmounted", "Mount the runtime first."));
+    std::vector<bool> left_out(accepted_->tree->size(), false);
+    for (const auto node : nodes) {
+        if (!accepted_->tree->get(node))
+            return fail<UiDrawList>(error("stale_target", "Name nodes of the accepted presentation."));
+        left_out[node.index] = true;
+    }
+    // A hidden box keeps its place and paints nothing itself. Its style must say the same.
+    auto layout = accepted_->layout;
+    auto styles = accepted_->styles;
+    for (auto& box : layout.boxes)
+        if (left_out[box.node.index]) {
+            box.visible = false;
+            styles[box.node.index].visibility = Visibility::hidden;
+        }
+    return paint(*accepted_->tree, styles, layout, &accepted_->transitions, time_);
+}
 const InspectionSnapshot& Runtime::inspection() const { return accepted_->inspection(); }
 RuntimePresentation Runtime::presentation() const {
     return {*accepted_->tree, accepted_->styles, accepted_->layout, accepted_->commands, accepted_->focused};

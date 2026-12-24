@@ -210,14 +210,20 @@ struct RunOptions {
     settings_watch::ViewWatch* watch = nullptr; // With a window: reloads the view when one of its files is saved.
 };
 #ifdef SETTINGS_STARTER_AGENT_RPC
-// The host decides what a caller may do: here everything but scrolling, which the runtime does as needed.
-agent::SessionOptions agent_options() {
-    return {.exposure = {.access = agent::Access::operate, .commands = {{"settings.scroll", agent::Access::read}}}};
+// The host decides what a caller may do: here everything but scrolling, which the runtime does as needed. `frames`
+// renders the pictures a caller takes.
+agent::SessionOptions agent_options(FrameCapture& frames) {
+    return {.exposure = {.access = agent::Access::operate, .commands = {{"settings.scroll", agent::Access::read}}},
+            .frames = &frames};
 }
 // Serves the form without a window until standard input closes: to the process that started this one, or by name.
 // `settle` runs after each request, as it does after a person's input.
 void serve_agent(ui::Runtime& app, bool mcp, std::string_view name, const std::function<void()>& settle) {
-    agent::Session session(app, agent_options());
+    // Without a window its pictures show the placeholder glyph marks the scripted sequence captures too.
+    SyntheticGlyphs raster;
+    GlyphCache cache(raster);
+    CpuFrameCapture frames(&cache);
+    agent::Session session(app, agent_options(frames));
     std::mutex mutex;
     std::condition_variable changed;
     bool posted = false, ended = false;
@@ -748,7 +754,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
             };
 #ifdef SETTINGS_STARTER_AGENT_RPC
         // Processes that connect by name operate the form in the open window, on this thread like a person's input.
-        agent::Session session(app, agent_options());
+        agent::Session session(app, agent_options(native_frames));
         agent::RequestQueue queue(8, [&] { window.wake(); });
         std::unique_ptr<agent_rpc::LocalServer> server; // Listens once the window it wakes is open.
         if (!options.agent_name.empty())

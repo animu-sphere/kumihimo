@@ -639,6 +639,10 @@ public:
     bool mounted() const noexcept { return accepted_ != nullptr; }
     // The accepted presentation. Valid after a successful mount, until the next accepted replacement.
     const UiDrawList& frame() const;
+    // The accepted frame painted again without what these nodes of the accepted presentation paint themselves, for a
+    // picture that leaves them out. Their descendants still paint unless named too, and everything keeps its place.
+    // Fails before mount with runtime_unmounted and for a node of another tree with stale_target.
+    Result<UiDrawList> frame_without(std::span<const NodeHandle>) const;
     // Captured by the first call after the presentation changes, so a host that does not inspect does not pay for it;
     // semantic() and focused() do not capture it for an author ID the presentation has.
     const InspectionSnapshot& inspection() const;
