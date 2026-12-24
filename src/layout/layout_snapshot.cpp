@@ -177,12 +177,13 @@ std::vector<Diagnostic> validate_layout_snapshot(const UiTree* tree, std::span<c
         const auto parent = expected[i].parent;
         const auto inherited =
             parent == no_layout_parent || parent >= boxes.size() || root_layer(*tree->get(expected[i].node))
-                ? BoxTransform{}
+                ? Affine2D{}
                 : boxes[parent].transform;
-        if (box.transform != compose_box_transform(inherited, style.transform, box.border_box.origin) ||
-            (box.transform != BoxTransform{} && (!safe_box_transform(box.transform, box.border_box) ||
-                                                 !safe_box_transform(box.transform, box.padding_box()) ||
-                                                 !safe_box_transform(box.transform, box.content_box()))))
+        if (box.transform != compose_box_transform(inherited, style.transform, box.border_box) ||
+            (style.overflow != Overflow::visible && !box.transform.upright()) ||
+            (box.transform != Affine2D{} && (!safe_box_transform(box.transform, box.border_box) ||
+                                             !safe_box_transform(box.transform, box.padding_box()) ||
+                                             !safe_box_transform(box.transform, box.content_box()))))
             check.error("layout_transform", path + "/transform",
                         "Recompute layout after changing the transform or its ancestor geometry.");
         const auto clip = parent == no_layout_parent

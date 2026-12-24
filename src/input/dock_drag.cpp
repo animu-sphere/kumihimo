@@ -44,7 +44,7 @@ std::optional<DockDropTarget> preview(const Geometry& geometry, const std::strin
     if (!node || !geometry.targeting.eligible(*node)) return {};
     auto box = geometry.input.layout->boxes[geometry.targeting.box(*node)].visual_bounds();
     const auto origin = geometry.dock.visual_padding_box().origin;
-    const auto scale = geometry.dock.transform.scale;
+    const Point scale{geometry.dock.transform.a, geometry.dock.transform.d};
     box.origin = {(box.origin.x - origin.x) / scale.x, (box.origin.y - origin.y) / scale.y};
     box.size = {box.size.width / scale.x, box.size.height / scale.y};
     DockDropTarget target{stack.key, placement, box, 0};

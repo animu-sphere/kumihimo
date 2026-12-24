@@ -141,6 +141,9 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     check.color(style.border_color, path + "/border_color");
     check.non_negative(style.corner_radius, path + "/corner_radius");
     check.point(style.transform.translation, path + "/transform/translation");
+    check.finite(style.transform.rotation, path + "/transform/rotation");
+    check.range(style.transform.skew, path + "/transform/skew", -max_box_skew, max_box_skew, "a skew in [-89, 89]");
+    check.point(style.transform.origin, path + "/transform/origin");
     if (!safe_scale(style.transform.scale.x) || !safe_scale(style.transform.scale.y))
         check.error("invalid_transform_scale", path + "/transform/scale",
                     "Use finite positive scales with representable reciprocals.");

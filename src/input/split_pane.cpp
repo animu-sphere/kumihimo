@@ -54,10 +54,13 @@ Result<std::optional<SplitPaneGeometry>> split_pane_geometry(const HitTestInput&
     const float available = extent(parent_box->content_box().size, direction);
     auto maximum = authoring::split_pane_size_at(limits, available, available);
     if (!maximum) return {std::nullopt, std::move(maximum.diagnostics)};
-    const auto scale = axis(parent_box->transform.scale, direction);
+    // A rotated or skewed pair keeps its size: its handle moves along neither axis of the pointer.
+    const auto& mapping = parent_box->transform;
+    const auto scale = axis(Point{mapping.a, mapping.d}, direction);
     return {SplitPaneGeometry{*handle, handle_box->visual_bounds(), first_box->visual_bounds().origin, direction,
                               extent(first_box->border_box.size, direction), limits.minimum_first, *maximum.value,
-                              entry->enabled && entry->focusable && !entry->actions.empty(), scale},
+                              entry->enabled && entry->focusable && !entry->actions.empty() && mapping.upright(),
+                              scale},
             {}};
 }
 

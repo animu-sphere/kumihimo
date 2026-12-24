@@ -121,6 +121,12 @@ bool time_dependent(const UiDrawList& list, Rect visible) {
     return false;
 }
 
+namespace {
+// Layer masks take translation and scale; paint has already applied a style's origin.
+bool mask_transform(const BoxTransform& t) { return t.rotation == 0 && t.skew == 0 && t.origin == Point{}; }
+constexpr const char* mask_message = "Give a layer mask translation and scale only.";
+} // namespace
+
 std::vector<Diagnostic> validate(const UiDrawList& list) {
     std::vector<Diagnostic> errors;
     detail::Checker check(errors);
@@ -226,6 +232,8 @@ std::vector<Diagnostic> validate(const UiDrawList& list) {
                         check.rect(blur.rect, at + "/rect");
                         check.range(blur.radius, at + "/radius", 0, max_backdrop_blur_radius, "a radius in [0, 64]");
                         check.non_negative(blur.corner_radius, at + "/corner_radius");
+                        if (!mask_transform(blur.transform))
+                            check.error("unsupported_transform", at + "/transform", mask_message);
                         check.point(blur.transform.translation, at + "/transform/translation");
                         if (!detail::safe_scale(blur.transform.scale.x) || !detail::safe_scale(blur.transform.scale.y))
                             check.error("invalid_transform_scale", at + "/transform/scale",
@@ -240,6 +248,8 @@ std::vector<Diagnostic> validate(const UiDrawList& list) {
                         check.rect(clip.rect, at + "/rect");
                         check.non_negative(clip.corner_radius, at + "/corner_radius");
                         check.enumeration(clip.shape, FillShape::ellipse, at + "/shape");
+                        if (!mask_transform(clip.transform))
+                            check.error("unsupported_transform", at + "/transform", mask_message);
                         check.point(clip.transform.translation, at + "/transform/translation");
                         if (!detail::safe_scale(clip.transform.scale.x) || !detail::safe_scale(clip.transform.scale.y))
                             check.error("invalid_transform_scale", at + "/transform/scale",

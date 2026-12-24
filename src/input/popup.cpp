@@ -883,7 +883,9 @@ Result<ColorPickerDispatchResult> ColorPickerDispatcher::dispatch(const HitTestI
         return {result, {}};
     };
     const auto at = [&](bool strip, Point point) {
-        const auto content = input.layout->boxes[targeting.box(strip ? *hue : *area)].visual_content_box();
+        const auto& box = input.layout->boxes[targeting.box(strip ? *hue : *area)];
+        const auto content = box.content_box();
+        point = box.transform.unmap(point);
         const auto fraction = [](float position, float origin, float extent) {
             return extent > 0 ? std::clamp((static_cast<double>(position) - origin) / extent, 0., 1.) : 0.;
         };

@@ -1504,14 +1504,11 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
         const auto thumb = view.tree->find(id + "-thumb");
         const auto* box = track ? view.box(*track) : nullptr;
         const auto* knob = thumb ? view.box(*thumb) : nullptr;
-        const auto bounds = box ? box->visual_bounds() : Rect{};
         const auto content = box ? box->content_box() : Rect{};
         const double knob_width = knob ? knob->border_box.size.width : 0.;
-        if (!box || content.size.width <= knob_width || bounds.size.width <= 0)
+        if (!box || content.size.width <= knob_width)
             return fail<int>(error("runtime_slider", "Slider '" + id + "' has no track to drag along."));
-        const auto width = double(box->border_box.size.width);
-        const double logical = double(position.x - bounds.origin.x) * width / bounds.size.width -
-                               (content.origin.x - box->border_box.origin.x);
+        const double logical = double(box->transform.unmap(position).x) - content.origin.x;
         const auto along = (logical - knob_width / 2) / (content.size.width - knob_width);
         const auto& control = view.sliders.at(id);
         if (control.length && std::isfinite(along))
@@ -2693,8 +2690,8 @@ std::optional<Result<RuntimeUpdate>> Runtime::place(const InputEvent& event, Com
     auto carets = layout_text_carets(*options_.text, state->second.text, view.styles[placed.value->index].text,
                                      {content.size.width});
     if (!carets) return fail<RuntimeUpdate>(carets);
-    const auto offset =
-        carets.value->offset_at({placed.point->x - content.origin.x, placed.point->y - content.origin.y});
+    const auto point = box->transform.unmap(*placed.point);
+    const auto offset = carets.value->offset_at({point.x - content.origin.x, point.y - content.origin.y});
     const auto anchor = placed.extend ? state->second.anchor : offset;
     if (anchor == state->second.anchor && offset == state->second.caret)
         return Result<RuntimeUpdate>{std::move(update), {}};
@@ -3351,7 +3348,7 @@ std::optional<Rect> Runtime::caret() const {
     if (!carets) return std::nullopt;
     auto caret = carets.value->caret(shown.value->caret);
     caret.origin = {content.origin.x + caret.origin.x, content.origin.y + caret.origin.y};
-    return caret;
+    return box->transform.bounds(caret);
 }
 
 std::optional<std::string> Runtime::pressed(PointerId pointer) const {

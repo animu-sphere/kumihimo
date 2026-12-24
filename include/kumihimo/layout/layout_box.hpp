@@ -36,13 +36,24 @@ struct LayoutBox {
     std::optional<Rect> clip;
     // Present exactly for Overflow::scroll boxes. Descendant geometry already includes the offset.
     std::optional<ScrollGeometry> scroll;
-    BoxTransform transform;
+    // From allocation to presented coordinates: the box's own transform and its ancestors'. Clipping and scrolling
+    // boxes are always upright().
+    Affine2D transform;
 
     Rect padding_box() const noexcept { return inset(border_box, border); }
     Rect content_box() const noexcept { return inset(padding_box(), padding); }
-    Rect visual_bounds() const noexcept { return transform.map(border_box); }
-    Rect visual_padding_box() const noexcept { return transform.map(padding_box()); }
-    Rect visual_content_box() const noexcept { return transform.map(content_box()); }
+    // Upright rectangles around the presented boxes, which rotation and skew make larger than the boxes.
+    Rect visual_bounds() const noexcept { return transform.bounds(border_box); }
+    Rect visual_padding_box() const noexcept { return transform.bounds(padding_box()); }
+    Rect visual_content_box() const noexcept { return transform.bounds(content_box()); }
+    // Whether the presented border box, rather than the rectangle around it, holds the point. Its left and top
+    // edges belong to it and its right and bottom edges do not. The clip is not considered.
+    bool contains(Point point) const noexcept {
+        const auto area = transform.upright() ? visual_bounds() : border_box;
+        const auto p = transform.upright() ? point : transform.unmap(point);
+        return p.x >= area.origin.x && p.y >= area.origin.y && double(p.x) - area.origin.x < area.size.width &&
+               double(p.y) - area.origin.y < area.size.height;
+    }
     Rect visible_bounds() const noexcept {
         const auto bounds = visual_bounds();
         return clip ? intersect(bounds, *clip) : bounds;
