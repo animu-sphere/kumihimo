@@ -326,7 +326,7 @@ inline constexpr P line_plot_properties[] = {
 };
 
 // The public parts of the kinds that compose them; each lowers with the class `<class>::<part>` for every class of
-// its widget.
+// its widget. A part of a part is named by its path, such as `component::field`.
 inline constexpr std::string_view card_parts[] = {"title"};
 inline constexpr std::string_view button_parts[] = {"icon", "label"};
 inline constexpr std::string_view checkbox_parts[] = {"marker", "label"};
@@ -342,7 +342,8 @@ inline constexpr std::string_view split_pane_parts[] = {"first", "handle", "seco
 inline constexpr std::string_view scrollbar_parts[] = {"thumb"};
 inline constexpr std::string_view text_field_parts[] = {"label", "field", "value"};
 inline constexpr std::string_view tabs_parts[] = {"list", "tab", "label", "panel"};
-inline constexpr std::string_view vector_input_parts[] = {"label", "fields", "component", "field", "value"};
+inline constexpr std::string_view vector_input_parts[] = {
+    "label", "fields", "component", "component::label", "component::field", "component::value"};
 inline constexpr std::string_view line_plot_parts[] = {"label",  "body",  "axis", "maximum",     "minimum", "area",
                                                        "legend", "entry", "mark", "entry_label", "summary"};
 

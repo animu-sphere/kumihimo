@@ -17,11 +17,28 @@ Supply two to four `VectorComponent` records. Each has a `key`, unique and nonem
 
 The vector requires a stable nonempty ID. Lowering rejects a missing ID with `vector_input_id`, fewer than two or more than four components with `vector_input_components`, and empty or duplicate keys with `vector_input_keys`. A malformed draft fails at its component's generated value Text. Reserve the generated IDs:
 
-- `<id>`: a Row (default gap 6, centered) holding `<id>-label` and `<id>-fields`.
-- `<id>-fields`: a growing Row with a 4-unit gap holding the components in declared order.
-- `<id>-<key>`: a component Row (gap 4, centered) of `<id>-<key>-label` and an `<id>-<key>-field` Row that grows, clips its content and holds the `<id>-<key>-value` draft Text.
+- `<id>`: a Row holding `<id>-label` and `<id>-fields`.
+- `<id>-fields`: a growing Row holding the components in declared order.
+- `<id>-<key>`: a centered component Row of `<id>-<key>-label` and an `<id>-<key>-field` Row that grows, clips its content and holds the `<id>-<key>-value` draft Text.
 
-Components have a zero width basis and equal grow, so they share the fields row equally whatever their drafts' lengths. Give the vector an assigned or stretched width, such as a Grid column; its natural width does not include the components. There are no step parts. Each component's field carries the [text field look](text-number-input.md#restyle-its-parts). Style the parts by ID, or by the [part](../architecture/styling.md#implemented-widget-parts) classes `label`, `fields` and `component`, whose own `label`, `field` and `value` take `<class>::component::<part>`; for example, hide `<id>-label` when a neighboring label already names the vector, as the Inspector does. A hidden label still names the group.
+Components have a zero width basis and equal grow, so they share the fields row equally whatever their drafts' lengths. Give the vector an assigned or stretched width, such as a Grid column; its natural width does not include the components. The row direction, centered alignment and 6-unit gap of `<id>` and the 4-unit gaps of `<id>-fields` and each component are widget defaults, which rules and props replace. There are no step parts. Each component's field carries the [text field look](text-number-input.md#restyle-its-parts). Style the parts by ID, or by the [part](../architecture/styling.md#implemented-widget-parts) classes `label`, `fields` and `component`, whose own `label`, `field` and `value` take `<class>::component::<part>`; for example, hide `<id>-label` when a neighboring label already names the vector, as the Inspector does. A hidden label still names the group.
+
+## Fit a narrow panel
+
+The label and the fields share one row, which leaves three components little room in a panel around 300 units wide. Stack the label above the fields and tighten the parts from a rule, or from a `.kumihimo` style:
+
+```kumihimo
+style Setting {
+    direction: column
+    align: start
+    part component {
+        gap: 2
+        part field { padding: 4 6 }
+    }
+}
+```
+
+`align: start` moves the label to the leading edge; the fields fill the width of the vector in either direction. Put `direction` and `align` in a [`width_layout`](../architecture/layout.md#implemented-width-layouts) block to stack only below a width. In C++ the same rules select `Setting` and `Setting::component::field`, or `VectorInputProps::node.style` sets the direction. A host that calls `resolve_styles` itself passes `Presentation::defaults`, which hold the default arrangement.
 
 ## Semantics and document vocabulary
 

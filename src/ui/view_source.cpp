@@ -2263,7 +2263,7 @@ struct detail::ViewLoader {
         made.declarations = declarations(node, made.variables);
         return made;
     }
-    // Whether a built-in kind composes a part of this name.
+    // Whether a built-in kind composes a part of this name, or of this path, such as `component::field`.
     static bool known_part(std::string_view name) {
         for (const auto& widget : view_widgets())
             if (std::find(widget.parts.begin(), widget.parts.end(), name) != widget.parts.end()) return true;
@@ -2272,7 +2272,9 @@ struct detail::ViewLoader {
     // The rules of one style's body, or of one of its part or variant blocks, for the class `subject`: its
     // properties, then each state block and each part block in source order, and then, in a style, each variant
     // block, so a variant's rules follow and replace the style's own.
-    void style_rules(const Node& body, const std::string& subject, StyleBlock within, std::vector<StyleRule>& rules) {
+    // `outer` is the path of the part whose block this is, such as `component::`, empty elsewhere.
+    void style_rules(const Node& body, const std::string& subject, StyleBlock within, std::vector<StyleRule>& rules,
+                     const std::string& outer = {}) {
         using Within = StyleBlock;
         rules.push_back(rule(StyleSelector::of_class(subject), body));
         std::set<std::string, std::less<>> seen;
@@ -2281,20 +2283,26 @@ struct detail::ViewLoader {
             if (is_width_layout(block)) continue; // Its rule's declarations hold it.
             if (!block.variable.empty()) {
                 const bool variant = block.kind.starts_with("variant ");
-                if (!variant && !known_part(block.variable)) {
+                if (!variant && !known_part(outer + block.variable)) {
                     std::string names;
                     for (const auto& widget : view_widgets())
-                        for (const auto name : widget.parts)
-                            if (names.find("`" + std::string(name) + "`") == std::string::npos)
-                                names += (names.empty() ? "" : ", ") + ("`" + std::string(name) + "`");
+                        for (const auto path : widget.parts) {
+                            if (!path.starts_with(outer)) continue;
+                            const auto name = "`" + std::string(path.substr(outer.size())) + "`";
+                            if (name.find("::") == std::string::npos && names.find(name) == std::string::npos)
+                                names += (names.empty() ? "" : ", ") + name;
+                        }
+                    const auto inside = outer.empty() ? "" : " in `" + outer.substr(0, outer.size() - 2) + "`";
                     report("view_property", block.span,
-                           "No element composes a part named '" + block.variable + "'; parts are " + names + ".");
+                           "No element composes a part named '" + block.variable + "'" + inside +
+                               (names.empty() ? ", which holds no parts." : "; parts are " + names + "."));
                 } else if (!seen.insert(block.kind).second) {
                     report("view_property", block.span, "Write one `" + block.kind + "` block in a style.");
                 } else if (variant) {
                     variants.push_back(&block);
                 } else {
-                    style_rules(block, subject + "::" + block.variable, Within::part, rules);
+                    style_rules(block, subject + "::" + block.variable, Within::part, rules,
+                                outer + block.variable + "::");
                 }
                 continue;
             }

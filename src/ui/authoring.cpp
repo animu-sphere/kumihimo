@@ -1973,8 +1973,10 @@ Element VectorInput(Value<std::string> label, std::vector<VectorComponent> compo
     auto fields = std::make_shared<detail::ElementData>();
     fields->part = "fields";
     fields->props = {.id = prefix + "-fields",
-                     .style = {.direction = FlexDirection::row, .gap = 4.f, .grow = 1.f, .shrink = 1.f},
+                     .style = {.direction = FlexDirection::row, .grow = 1.f, .shrink = 1.f},
                      .source = source};
+    // The components have no width of their own, so the fields fill a vector whose rules stack it in a column too.
+    fields->defaults = {.align_self = AlignSelf::stretch, .gap = 4.f};
     std::set<std::string> keys;
     for (auto& component : components) {
         if (component.key.empty() || !keys.insert(component.key).second)
@@ -1986,22 +1988,20 @@ Element VectorInput(Value<std::string> label, std::vector<VectorComponent> compo
                                  .style = {.direction = FlexDirection::row,
                                            .align = Align::center,
                                            .width = Dimension::points(0),
-                                           .gap = 4.f,
                                            .grow = 1.f,
                                            .shrink = 1.f},
                                  .source = source},
                                 false);
         owner->part = "component";
+        owner->defaults.gap = 4.f;
         detail::Lowerer::add_number_input_parts(*owner, std::move(component.label), component.draft, Overflow::clip);
         fields->children.push_back(Element(std::move(owner)));
     }
     data->children.push_back(Element(std::move(fields)));
     data->owns_parts = true;
     data->props = std::move(props.node);
-    auto& style = data->props.style;
-    style.direction = FlexDirection::row;
-    if (!style.align) style.align = Align::center;
-    if (!style.gap) style.gap = 6.f;
+    // Rules and props may arrange the label and the fields otherwise, such as in a column in a narrow panel.
+    data->defaults = {.direction = FlexDirection::row, .align = Align::center, .gap = 6.f};
     data->disabled = std::move(props.disabled);
     data->properties["collection_role"] = std::string("group");
     data->properties["labelled_by"] = NodeReference{prefix + "-label"};

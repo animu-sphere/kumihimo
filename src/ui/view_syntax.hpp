@@ -333,8 +333,9 @@ inline Diagnostic view_error(const char* code, const std::string& file, SourceSp
             span.begin, DiagnosticSource{{file, span}, DiagnosticOrigin::value}};
 }
 
-// Where a style block stands: a style's body, a `part <name>` block or a `variant <name>` block.
-enum class StyleBlock { style, part, variant };
+// Where a style block stands: a style's body, a `part <name>` block, a `variant <name>` block or a `part <name>` block
+// inside another.
+enum class StyleBlock { style, part, variant, nested_part };
 
 class Parser {
 public:
@@ -779,12 +780,13 @@ private:
         return made;
     }
     // A style, or a part or variant block of one, whose name has been read: `{`, its properties, state blocks and,
-    // in a style or a variant, `part <name>` blocks, and in a style `variant <name>` blocks, then `}`. A state block
+    // except in a nested part, `part <name>` blocks, and in a style `variant <name>` blocks, then `}`. A state block
     // holds properties only.
     Node style(const Lexeme& name, StyleBlock within = StyleBlock::style) {
         Node node;
         node.span = name.span;
-        node.open = take(Token::open, within == StyleBlock::part      ? "Open the part block with `{`."
+        node.open = take(Token::open, within == StyleBlock::part || within == StyleBlock::nested_part
+                                          ? "Open the part block with `{`."
                                       : within == StyleBlock::variant ? "Open the variant block with `{`."
                                                                       : "Open the style with `{`.")
                         .span.begin;
@@ -794,9 +796,13 @@ private:
             const bool variant = member.text == "variant" && current_.token == Token::name;
             if (variant && within != StyleBlock::style)
                 fail(member.span, "Write a `variant` block in a style, not in a part or another variant.");
-            if ((part && within != StyleBlock::part) || variant) {
+            if (part && within == StyleBlock::nested_part)
+                fail(member.span, "Write a `part` block at most one part deep.");
+            if (part || variant) {
                 const auto named = take(Token::name, "");
-                auto block = style(named, part ? StyleBlock::part : StyleBlock::variant);
+                auto block = style(named, variant                      ? StyleBlock::variant
+                                          : within == StyleBlock::part ? StyleBlock::nested_part
+                                                                       : StyleBlock::part);
                 block.kind = member.text + " " + named.text;
                 block.variable = named.text;
                 block.span.begin = member.span.begin;

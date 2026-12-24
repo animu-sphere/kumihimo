@@ -2263,7 +2263,7 @@ void schema() {
             }
         }
         // Every part the kind generates is listed, so a style's part block can name it: each class a styled element
-        // gives a generated node names the style, then listed parts only.
+        // gives a generated node names the style, then a listed part, by its path when it is inside another.
         SchemaRun styled;
         auto probe = base;
         probe.insert(kind.size() + 3, "style: Probe ");
@@ -2271,13 +2271,9 @@ void schema() {
         for (const auto& element : styled.app.inspection().elements)
             for (const auto& name : element.classes) {
                 if (!name.starts_with("Probe::")) continue;
-                for (std::size_t at = 7; at <= name.size();) {
-                    const auto end = std::min(name.find("::", at), name.size());
-                    const auto part = std::string_view(name).substr(at, end - at);
-                    check(std::find(widget.parts.begin(), widget.parts.end(), part) != widget.parts.end(),
-                          kind + " must list its generated part `" + std::string(part) + "`");
-                    at = end + 2;
-                }
+                const auto part = std::string_view(name).substr(7);
+                check(std::find(widget.parts.begin(), widget.parts.end(), part) != widget.parts.end(),
+                      kind + " must list its generated part `" + std::string(part) + "`");
             }
         // A property the kind does not take, which tooling would not offer either.
         SchemaRun unknown;
@@ -2709,8 +2705,10 @@ style Value {
            "A repeated part block must be reported");
     expect("style S { part value { pressed { } } }" + plain, "view_property", "pressed { }",
            "A part's block must be a state");
-    expect("style S { part value { part label { } } }" + plain, "view_syntax", "label",
-           "A part block must not hold another");
+    expect("style S { part value { part label { } } }" + plain, "view_property", "part label { }",
+           "A part no element composes in that part must be reported");
+    expect("style S { part component { part field { part value { } } } }" + plain, "view_syntax", "part",
+           "A nested part block must not hold another");
     check(find_view_widget("Dropdown")->parts.size() == 4 && find_view_widget("Checkbox")->parts.size() == 2 &&
               find_view_widget("Accordion")->parts.size() == 5 && find_view_widget("Slider")->parts.size() == 7 &&
               find_view_widget("Button")->parts.size() == 2 && find_view_widget("Text")->parts.empty(),
@@ -4627,6 +4625,86 @@ view Form {
           "A `disabled` that is not a bool must be located at its value");
 }
 
+// A view's style stacks a VectorInput's label above its fields and restyles the parts of its components, as the same
+// rules in a host's sheet do, so a narrow panel shows whole values.
+void narrow_vector_input() {
+    PlaceholderTextShaper text;
+    const auto with_style = [](std::string_view style, std::string_view use) {
+        return std::string(style) + R"view(
+view V {
+    Column {
+        id: root
+        VectorInput {
+            id: "key"
+            label: "Key direction"
+            min: -1
+            max: 1
+            step: 0.05
+            )view" +
+               std::string(use) +
+               R"view(
+            Component { key: "x"  label: "X"  draft: bind(x_draft)  value: bind(x) }
+            Component { key: "y"  label: "Y"  draft: bind(y_draft)  value: bind(y) }
+            Component { key: "z"  label: "Z"  draft: bind(z_draft)  value: bind(z) }
+        }
+    }
+}
+)view";
+    };
+    const std::string styled = with_style(R"view(
+style Setting {
+    direction: column
+    align: start
+    part fields { gap: 2 }
+    part component {
+        gap: 2
+        part field {
+            padding: 4 6
+            hover { color: #0000FF }
+        }
+    }
+}
+)view",
+                                          "style: Setting");
+    const auto classed = with_style("", "classes: \"Setting\"");
+    const StyleSheet host{{
+        {StyleSelector::of_class("Setting"), {.direction = FlexDirection::column, .align = Align::start}, {}},
+        {StyleSelector::of_class("Setting::fields"), {.gap = 2.f}, {}},
+        {StyleSelector::of_class("Setting::component"), {.gap = 2.f}, {}},
+        {StyleSelector::of_class("Setting::component::field"), {.padding = Edges{4, 6, 4, 6}}, {}},
+        {StyleSelector::of_class("Setting::component::field", {.hover = true}), {.color = Color{0, 0, 1, 1}}, {}},
+    }};
+    struct Run {
+        Runtime app;
+        Run(PlaceholderTextShaper& text, const StyleSheet* sheet, const std::string& source)
+            : app({.viewport = {300, 240}, .text = &text, .sheet = sheet}) {
+            std::uint64_t owner = 0;
+            for (const std::string name : {"x", "y", "z"}) {
+                (void)app.state(name, .25f);
+                (void)app.state(name + "_draft", take(make_text_edit_state(++owner, "0.25")));
+            }
+            take(app.mount(take(Runtime::load_view(source, "vector.kumihimo"))));
+        }
+        Rect box(std::string_view id) const {
+            const auto at = take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)})).index;
+            return app.inspection().elements[at].geometry->border_box;
+        }
+    };
+    Run view(text, nullptr, styled), cpp(text, &host, classed), plain(text, nullptr, classed);
+    check(take(take(Runtime::load_view(styled, "vector.kumihimo")).sheet(ViewScope())) == host,
+          "A nested part block must lower to a rule for the class `<style>::<part>::<part>`");
+    same(cpp.app, view.app, "A view's nested parts must present what the same rules in the host's sheet present");
+    const auto label = view.box("key-label"), fields = view.box("key-fields");
+    check(fields.origin.y >= label.origin.y + label.size.height && label.origin.x == fields.origin.x &&
+              fields.size.width == view.box("key").size.width,
+          "A column VectorInput must stack its label above fields that fill its width");
+    check(view.box("key-x-field").size.width > plain.box("key-x-field").size.width,
+          "Stacking the label must widen the component fields");
+    const auto row_label = plain.box("key-label"), row_fields = plain.box("key-fields");
+    check(row_fields.origin.x == row_label.origin.x + row_label.size.width + 6,
+          "A VectorInput without rules must stay a row with its default gap");
+}
+
 // A view's continuous Slider presents a float state between its stops as the C++ prop does.
 void continuous_sliders() {
     PlaceholderTextShaper text;
@@ -6009,6 +6087,7 @@ int main() {
         radio_group_parity();
         disabled_parity();
         continuous_sliders();
+        narrow_vector_input();
         accordion_parity();
         number_input_parity();
         vector_input_parity();
