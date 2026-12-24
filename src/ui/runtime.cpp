@@ -1348,7 +1348,8 @@ std::optional<Result<RuntimeUpdate>> Runtime::capture(const InputEvent& event, C
 }
 
 // A Slider takes a primary press on its track, keeps that pointer until release or cancellation and requests
-// the stop under it; Left/Down, Right/Up, Home and End step the focused Slider.
+// the stop under it; Left/Down, Right/Up, Home and End step the focused Slider, as does Navigate along the track.
+// Up and down navigation stays with focus dispatch.
 std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, CommandSource source) {
     auto& view = *accepted_;
     RuntimeUpdate taken;
@@ -1437,14 +1438,19 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
         }
         return std::nullopt;
     }
-    const auto* key = std::get_if<KeyDown>(&event.data);
-    if (!key || key->modifiers != Modifiers{} || !view.focused) return std::nullopt;
+    std::optional<Key> key;
+    if (const auto* down = std::get_if<KeyDown>(&event.data); down && down->modifiers == Modifiers{}) key = down->key;
+    if (const auto* navigate = std::get_if<Navigate>(&event.data)) {
+        if (navigate->direction == Direction::left) key = Key::left;
+        if (navigate->direction == Direction::right) key = Key::right;
+    }
+    if (!key || !view.focused) return std::nullopt;
     const auto& focused = view.tree->get(*view.focused)->id;
     const auto control = focused ? view.sliders.find(*focused) : view.sliders.end();
     if (control == view.sliders.end()) return std::nullopt;
     const auto& [minimum, maximum, step] = control->second.range;
     std::int64_t value = control->second.value;
-    switch (key->key) {
+    switch (*key) {
         case Key::left:
         case Key::down:
             value -= step;

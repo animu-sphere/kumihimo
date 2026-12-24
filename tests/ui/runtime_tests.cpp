@@ -577,6 +577,16 @@ void slider_capture() {
     check(key(Key::right).executions.size() == 1 && volume.read() == 80 && key(Key::down).executions.size() == 1 &&
               volume.read() == 75 && key(Key::home).executions.size() == 1 && volume.read() == 0,
           "Arrow and Home keys must step the focused Slider");
+    const auto navigate = [&](Direction direction) { return send(Navigate{direction}, CommandSource::gamepad); };
+    check(navigate(Direction::right).executions.size() == 1 && volume.read() == 5 &&
+              navigate(Direction::left).executions.size() == 1 && volume.read() == 0 && app.focused() == "volume",
+          "Navigate along the track must step the focused Slider and keep its focus");
+    const auto held = navigate(Direction::left);
+    check(held.consumed && held.executions.empty() && volume.read() == 0 && app.focused() == "volume",
+          "Navigate at the limit must be taken without a request or a focus move");
+    check(navigate(Direction::down).executions.empty() && volume.read() == 0 && app.focused() == "other" &&
+              navigate(Direction::up).executions.empty() && app.focused() == "volume",
+          "Navigate across the track must still move focus");
     const auto lowest = key(Key::left);
     check(lowest.consumed && lowest.executions.empty() && volume.read() == 0,
           "A key at the limit must be taken without a request");

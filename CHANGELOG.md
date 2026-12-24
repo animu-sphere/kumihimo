@@ -2,6 +2,10 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
+## Unreleased
+
+- `Navigate{left}` and `Navigate{right}` step the focused Slider in the [runtime facade](docs/architecture/ui-model.md#implemented-c-runtime-facade), as they adjust a SplitPane handle or scrollbar thumb, so a host that delivers arrow keys as logical commands steps every Slider ([#506](https://github.com/animu-sphere/kumihimo/issues/506)). Up and down navigation still moves focus.
+
 ## v0.9.0 — 2026-12-22
 
 - Application Experience, continued: from widget coverage to whole application screens. A general [`Box`](docs/architecture/ui-model.md#implemented-c-form-authoring) and the thin helpers Center, Surface and Card compose a screen without coordinates, and every field layout reads, width layouts included, is written in `.kumihimo` under its C++ name. Every widget has public parts and a token-driven default look, with focus rings, in the default, dark and brand palettes. The [UI Kit](docs/guides/ui-kit.md) reference application shows all of it, including an application screen that gives the same geometry from its view and from C++ at three window sizes, in snapshot scenarios checked in CI. `.kumihimo` views gain record types, variants, transitions, resource inputs, selective imports, binding props, scoped IDs, `disabled` and commands requested with named arguments, and command handles carry arguments in C++. The `.kumihimo` Grid properties are renamed to their C++ names, and several widgets change their default look: the entries marked **Language change**, **Layout change**, **Look change** and **API change** list what a host may need to adjust. This 0.x release carries no API/ABI compatibility guarantee; capability scope and validation limits are in the [support matrix](docs/reference/support-matrix.md).
