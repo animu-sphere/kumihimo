@@ -4891,6 +4891,88 @@ view Workspace {
           "A Section must need its expanded state");
 }
 
+// A replacement composes only what an Accordion and Tabs show: a problem host data brings to hidden content rejects the
+// change that shows it, not the ones before, while mount and reload check the whole view. A component's Slot inside
+// hidden content is placed all the same.
+void hidden_content() {
+    PlaceholderTextShaper text;
+    const std::vector<ViewRecord> good{{{"name", std::string("Mesh")}}}, bad{{{"title", std::string("Mesh")}}};
+    const std::string source = R"view(
+component Folded {
+    prop open: binding<bool>
+    Accordion {
+        id: fold
+        Section { key: body  label: "Body"  expanded: bind(open)  Slot { }  Slot { name: extra } }
+    }
+}
+view V {
+    Column {
+        id: root
+        Text { text: "Tick " + tick }
+        Accordion {
+            id: sections
+            Section { key: list  label: "List"  expanded: bind(open)  for row in rows { Text { key: row.name  text: row.name } } }
+        }
+        Tabs {
+            id: pages
+            label: "Pages"
+            selected: bind(page)
+            Tab { key: one  label: "One"  Text { id: first  text: "First" } }
+            Tab { key: two  label: "Two"  for row in pages_rows { Text { key: row.name  id: second  text: row.name } } }
+        }
+        Folded { id: "folded"  open: bind(folded)  Text { id: slotted  text: "In" }  slot extra { Text { id: more  text: "More" } } }
+    }
+}
+)view";
+    struct Run {
+        Runtime app;
+        Signal<bool> open = app.state("open", false), folded = app.state("folded", false);
+        Signal<std::string> page = app.state("page", std::string("one")), tick = app.state("tick", std::string("0"));
+        Signal<std::vector<ViewRecord>> rows, pages_rows;
+        Run(PlaceholderTextShaper& text, const std::vector<ViewRecord>& records)
+            : app({.viewport = {320, 480}, .text = &text}), rows(app.state("rows", records)),
+              pages_rows(app.state("pages_rows", records)) {}
+        bool shows(std::string_view id) const {
+            return resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}).value.has_value();
+        }
+    };
+    const auto view = take(Runtime::load_view(source, "hidden.kumihimo"));
+    Run unmounted(text, bad);
+    check(has(unmounted.app.mount(view).diagnostics, "view_name", ""), "Mount must check hidden content");
+
+    Run run(text, good);
+    take(run.app.mount(view));
+    check(!run.shows("slotted") && run.shows("first") && !run.shows("second"),
+          "Collapsed and unselected content must not show");
+    take(run.app.update([&](Change& change) {
+        change.set(run.rows, bad);
+        change.set(run.pages_rows, bad);
+        change.set(run.tick, std::string("1"));
+    }));
+    check(run.tick.read() == "1", "A problem in hidden content must not reject a change that leaves it hidden");
+    check(!run.app.reload(view), "Reload must check hidden content");
+    check(!run.app.update([&](Change& change) { change.set(run.open, true); }) && !run.open.read(),
+          "Expanding a Section must check its content and restore the state it rejects");
+    check(!run.app.update([&](Change& change) { change.set(run.page, std::string("two")); }) &&
+              run.page.read() == "one",
+          "Selecting a Tab must check its content and restore the state it rejects");
+    take(run.app.update([&](Change& change) {
+        change.set(run.rows, good);
+        change.set(run.pages_rows, good);
+        change.set(run.open, true);
+        change.set(run.page, std::string("two"));
+        change.set(run.folded, true);
+    }));
+    check(run.shows("second") && !run.shows("first") && run.shows("sections-panel-list"),
+          "Content must compose from the present data when it shows");
+    const auto shown = [&](std::string_view part) {
+        const auto& elements = run.app.inspection().elements;
+        return std::any_of(elements.begin(), elements.end(),
+                           [&](const auto& element) { return element.id && element.id->ends_with(part); });
+    };
+    check(shown("slotted") && shown("more"), "An expanded Section must place its component's Slots");
+}
+
 // A Grid written in a view presents what the same C++ Grid presents: records repeated into a content-sized label
 // column beside a fractional value column, sized to the widest label, with explicit cells and spans.
 void grid_parity() {
@@ -6089,6 +6171,7 @@ int main() {
         continuous_sliders();
         narrow_vector_input();
         accordion_parity();
+        hidden_content();
         number_input_parity();
         vector_input_parity();
         line_plot_diagnostics();

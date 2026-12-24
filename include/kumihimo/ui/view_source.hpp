@@ -14,9 +14,14 @@ namespace kumihimo::authoring {
 // The most files one view loads: its own and those it imports.
 inline constexpr std::size_t max_view_files = 64;
 
+class LoadedView;
+class ViewScope;
 namespace detail {
 struct ViewLoader;
 struct ViewTree;
+// Composes the view as LoadedView::compose does, without what lowering drops: the content of a collapsed Accordion
+// Section and of a Tab that is not selected, whose problems go unreported until it shows.
+Result<Element> compose_presented(const LoadedView& view, const ViewScope& fallback);
 } // namespace detail
 
 // A field of a record a view repeats over: a string, a number or a bool, read as a property or expression reads one.
@@ -310,6 +315,8 @@ public:
 private:
     explicit LoadedView(std::shared_ptr<const detail::ViewTree> tree) : tree_(std::move(tree)) {}
     friend std::vector<Diagnostic> check_view(const LoadedView&, const ViewShaders&, const ViewShapedFills&);
+    friend Result<Element> detail::compose_presented(const LoadedView&, const ViewScope&);
+    Result<Element> compose(const ViewScope& fallback, bool presented_only) const;
     std::shared_ptr<const detail::ViewTree> tree_;
     ViewScope scope_;
 };
