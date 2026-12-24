@@ -4627,6 +4627,27 @@ view Form {
           "A `disabled` that is not a bool must be located at its value");
 }
 
+// A view's continuous Slider presents a float state between its stops as the C++ prop does.
+void continuous_sliders() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {320, 240}, .text = &text}), view({.viewport = {320, 240}, .text = &text});
+    const auto time = cpp.state("time", 1.437f);
+    (void)view.state("time", 1.437f);
+    take(cpp.mount(Slider("Time", bind(time), {0.5, 10, 1}, {.node = {.id = "time"}, .continuous = true})));
+    take(view.mount(take(Runtime::load_view(
+        R"(view V { Slider { id: time label: "Time" value: bind(time) min: 0.5 max: 10 step: 1 continuous: true } })",
+        "slider.kumihimo"))));
+    same(cpp, view, "A view's continuous Slider must present what the C++ prop presents");
+    check(take(view.semantic("time")).name == "Time: 1.437", "A view's continuous Slider must show its exact value");
+    Runtime misuse({.viewport = {320, 240}, .text = &text});
+    (void)misuse.state("count", 5);
+    const auto integer = misuse.mount(take(Runtime::load_view(
+        R"(view V { Slider { id: count label: "Count" value: bind(count) continuous: true } })", "slider.kumihimo")));
+    check(!integer && integer.diagnostics.front().code == "slider_continuous",
+          "An integer Slider must reject continuous in a view" +
+              (integer ? std::string() : ": " + integer.diagnostics.front().code));
+}
+
 // A NumberInput written in a view presents what the same bound C++ NumberInput presents, and keys step, edit and
 // apply its draft alike, with the decimal places the view wrote for its step.
 void number_input_parity() {
@@ -5987,6 +6008,7 @@ int main() {
         checked_grid_tracks();
         radio_group_parity();
         disabled_parity();
+        continuous_sliders();
         accordion_parity();
         number_input_parity();
         vector_input_parity();

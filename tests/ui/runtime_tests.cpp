@@ -2127,6 +2127,82 @@ void decimal_and_tab_bindings() {
     check(has(off.mount(Slider("Level", bind(between), {0, 1, .1}).id("level")).diagnostics, "slider_value", "/root"),
           "A decimal state off the stops must be rejected");
 }
+// A continuous Slider presents a value between its stops where it is, and requests only stops.
+void continuous_slider() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 240}, .text = &text});
+    std::int64_t tick = 0;
+    const auto time = app.state("time", 1.437f);
+    // The last step, from 10 to 10.5, is shorter than the others.
+    take(app.mount([&] {
+        return Column({Slider("Time", bind(time), {0, 10.5, 1}, {.continuous = true}).id("time")}).id("form");
+    }));
+    const auto send = [&](auto data) {
+        return take(app.dispatch({std::chrono::microseconds{++tick}, data}, CommandSource::keyboard));
+    };
+    const auto name = [&] { return take(app.semantic("time")).name; };
+    const auto set = [&](float value) { return app.update([&](Change& change) { change.set(time, value); }); };
+    const auto track = box(app, "time-track");
+    const auto along = [&](double fraction) {
+        return static_cast<float>(track.origin.x + 8 + (track.size.width - 16) * fraction);
+    };
+    const auto thumb = [&] {
+        const auto knob = box(app, "time-thumb");
+        return knob.origin.x + knob.size.width / 2;
+    };
+    const auto at_value = [&](double value) { return std::abs(thumb() - along(value / 10.5)) < .01f; };
+    check(name() == "Time: 1.437" && at_value(1.437), "A continuous Slider must show the value between its stops");
+
+    // Keys move to the next stop on their side, and Activate to the next one up.
+    (void)send(FocusNext{});
+    (void)send(KeyDown{Key::right});
+    check(time.read() == 2 && name() == "Time: 2", "Right must move up to the next stop");
+    take(set(1.437f));
+    (void)send(Navigate{Direction::left});
+    check(time.read() == 1, "Left must move down to the next stop");
+    take(set(1.8f));
+    (void)take(app.activate("time"));
+    check(time.read() == 2, "Activate must move up to the next stop, not past it");
+
+    // The maximum is a stop although the step does not reach it.
+    (void)send(KeyDown{Key::end});
+    check(time.read() == 10.5f && at_value(10.5), "End must reach a maximum between steps");
+    const auto limit = send(KeyDown{Key::right});
+    check(limit.consumed && limit.executions.empty(), "A key at the maximum must request nothing");
+    (void)send(KeyDown{Key::left});
+    check(time.read() == 10 && at_value(10), "Left must leave the maximum for the last whole step");
+
+    // A pointer requests the nearest stop, also when the value lies nearest to that stop already.
+    take(set(4.2f));
+    const auto y = track.origin.y + track.size.height / 2;
+    const auto press = [&](double value) {
+        (void)send(PointerDown{{1}, {along(value / 10.5), y}});
+        (void)send(PointerUp{{1}, {along(value / 10.5), y}});
+        return time.read();
+    };
+    check(press(4.3) == 4 && press(10.2) == 10 && press(10.3) == 10.5f, "A press must request the nearest stop");
+
+    check(has(set(10.6f).diagnostics, "slider_value", "/root/children/0") && time.read() == 10.5f,
+          "A value outside the range must be rejected");
+
+    // A long range takes a fine step.
+    Runtime wide({.viewport = {320, 240}, .text = &text});
+    const auto frame = wide.state("frame", 100000.25f);
+    take(wide.mount(Slider("Frame", bind(frame), {.25, 100001, .5}, {.continuous = true}).id("frame")));
+    check(take(wide.semantic("frame")).name == "Frame: 100000.25", "A long range must keep its stops");
+    (void)take(wide.activate("frame"));
+    check(frame.read() == 100000.75f, "A long range must step from its stops");
+
+    Runtime misuse({.viewport = {320, 240}, .text = &text});
+    const auto count = misuse.state("count", 5);
+    const auto level = misuse.state("level", .5f);
+    check(has(misuse.mount(Slider("Count", bind(count), {0, 10, 1}, {.continuous = true}).id("count")).diagnostics,
+              "slider_continuous", "/root"),
+          "An integer Slider must reject continuous");
+    check(has(misuse.mount(Slider("Level", bind(level), {0, 1, 1e-7}, {.continuous = true}).id("level")).diagnostics,
+              "slider_range", "/root"),
+          "A continuous Slider must bound its stops");
+}
 // A RadioGroup bound to state checks its options through generated commands, from every route; the empty key
 // checks none.
 void radio_binding() {
@@ -4256,6 +4332,7 @@ int main() {
         control_command_arguments();
         state_rules();
         decimal_and_tab_bindings();
+        continuous_slider();
         radio_binding();
         combobox_popups();
         combobox_binding();

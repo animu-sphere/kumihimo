@@ -3,6 +3,7 @@
 #include <kumihimo/semantics/semantics.hpp>
 #include <kumihimo/style/widget_tokens.hpp>
 #include "json_detail.hpp"
+#include "slider_stops.hpp"
 #include <array>
 #include <charconv>
 #include <set>
@@ -250,8 +251,8 @@ struct Lowerer {
     static std::shared_ptr<ElementData> disclosure_toggle(const std::string& prefix, const std::string& key,
                                                           bool expanded, std::string action,
                                                           const std::optional<SourceLocation>&);
-    // A Slider at stop `value` of `range` whose caption Text, which also names it, is `caption`.
-    static Element slider(std::string label, std::string shown, int value, SliderRange range, std::string action,
+    // A Slider as `control` places it, whose caption shows the value as `shown`.
+    static Element slider(std::string label, std::string shown, SliderControl control, std::string action,
                           SliderProps props);
     // The action a bound choice with this key requests, state.<name>.<key>, adding binding_action when the choice
     // has an action of its own and binding_key when the key is no command segment. `kind` names the choice.
@@ -4115,8 +4116,8 @@ Result<int> slider_value_at(SliderRange range, double position) {
 Element Slider(std::string label, int value, SliderRange range, std::string action, SliderProps props) {
     const auto again =
         detail::again(props, [=](SliderProps p) { return Slider(label, value, range, action, std::move(p)); });
-    return detail::Lowerer::attach(again, detail::Lowerer::slider(std::move(label), std::to_string(value), value, range,
-                                                                  std::move(action), std::move(props)));
+    return detail::Lowerer::attach(again, detail::Lowerer::slider(std::move(label), std::to_string(value),
+                                                                  {range, value}, std::move(action), std::move(props)));
 }
 
 namespace {
@@ -4151,10 +4152,11 @@ const SliderLooks& slider_looks() {
 }
 } // namespace
 
-Element detail::Lowerer::slider(std::string label, std::string shown, int value, SliderRange range, std::string action,
+Element detail::Lowerer::slider(std::string label, std::string shown, SliderControl control, std::string action,
                                 SliderProps props) {
     const auto again =
-        detail::again(props, [=](SliderProps p) { return slider(label, shown, value, range, action, std::move(p)); });
+        detail::again(props, [=](SliderProps p) { return slider(label, shown, control, action, std::move(p)); });
+    const auto [range, value, length, between] = control;
     auto data = std::make_shared<detail::ElementData>();
     data->diagnostics = slider_range_errors(range);
     if (data->diagnostics.empty() &&
@@ -4163,9 +4165,17 @@ Element detail::Lowerer::slider(std::string label, std::string shown, int value,
                                      Severity::error,
                                      {},
                                      "Supply a Slider value within [minimum, maximum] at a minimum + n * step stop."});
-    const auto fraction = data->diagnostics.empty() ? (static_cast<double>(value) - range.minimum) /
-                                                          (static_cast<double>(range.maximum) - range.minimum)
-                                                    : 0.;
+    if (props.continuous && !length)
+        data->diagnostics.push_back({"slider_continuous",
+                                     Severity::error,
+                                     {},
+                                     "Bind a continuous Slider to a float state; an integer Slider shows only stops."});
+    auto fraction = 0.;
+    if (data->diagnostics.empty())
+        fraction = between                            ? std::clamp(*between / *length, 0., 1.)
+                   : length && value != range.maximum ? value / *length
+                                                      : (static_cast<double>(value) - range.minimum) /
+                                                            (static_cast<double>(range.maximum) - range.minimum);
     // A generated part: its ID, if any, its size and its shared look as widget defaults, which theme and sheet
     // rules replace, and the instance style the value decides.
     const auto& looks = slider_looks();
@@ -4217,7 +4227,7 @@ Element detail::Lowerer::slider(std::string label, std::string shown, int value,
     data->look = looks.root;
     data->disabled = props.disabled;
     data->action = std::move(action);
-    data->slider = SliderControl{range, value};
+    data->slider = control;
     data->owns_parts = true;
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
@@ -4236,6 +4246,7 @@ Element Slider(std::string label, Binding<int> value, SliderRange range, SliderP
 
 namespace {
 constexpr std::int64_t max_decimal_stops = 10000;
+constexpr std::int64_t max_continuous_stops = 1000000;
 // The last stop index of a decimal Slider's range, or why it cannot be one.
 Result<int> decimal_stops(NumberRange range) {
     const auto span = (range.maximum - range.minimum) / range.step;
@@ -4251,6 +4262,21 @@ Result<int> decimal_stops(NumberRange range) {
                       std::to_string(max_decimal_stops) + " stops."}}};
     return {static_cast<int>(stops), {}};
 }
+// The last stop index of a continuous Slider's range, whose last step may be shorter, or why it cannot be one.
+Result<int> continuous_stops(NumberRange range) {
+    const auto span = (range.maximum - range.minimum) / range.step;
+    if (!std::isfinite(range.minimum) || !std::isfinite(range.maximum) || !std::isfinite(range.step) ||
+        !(range.minimum < range.maximum) || !(range.step > 0) || !(span <= max_continuous_stops))
+        return {std::nullopt,
+                {{"slider_range",
+                  Severity::error,
+                  {},
+                  "Set finite minimum < maximum and a positive step that gives a continuous Slider at most " +
+                      std::to_string(max_continuous_stops) + " stops."}}};
+    const auto whole = std::round(span);
+    const bool exact = whole >= 1 && std::abs(span - whole) <= 1e-6 * whole;
+    return {static_cast<int>(exact ? whole : std::ceil(span)), {}};
+}
 // The decimal value of a stop index, with the decimal places of the minimum and step.
 double decimal_value(NumberRange range, int stop) {
     auto value = step_number(range, range.minimum, stop);
@@ -4263,10 +4289,31 @@ Element Slider(std::string label, Binding<float> value, NumberRange range, Slide
     return L::deferred(std::move(props), [label, value, range](const ReactiveRuntime& runtime, SliderProps p) {
         std::vector<Diagnostic> errors;
         const auto current = L::read(value, runtime, errors);
-        auto stops = decimal_stops(range);
+        auto stops = p.continuous ? continuous_stops(range) : decimal_stops(range);
         if (!stops) errors.insert(errors.end(), stops.diagnostics.begin(), stops.diagnostics.end());
         const auto node = p.node;
         if (!errors.empty()) return L::rejected(std::move(errors), node);
+        const SliderRange stops_range{0, *stops.value, 1};
+        const auto bound = [&](std::string shown, SliderControl control) {
+            return L::bound_to(
+                L::slider(label, std::move(shown), control, L::action(value), std::move(p)),
+                {{L::action(value), BoundCommand{.state = L::state(value), .range = stops_range, .decimal = range}}});
+        };
+        if (p.continuous) {
+            const auto slack = detail::stop_slack(range, *current);
+            if (!std::isfinite(*current) || *current < range.minimum - slack || *current > range.maximum + slack)
+                return L::rejected({{"slider_value",
+                                     Severity::error,
+                                     {},
+                                     "Supply a continuous Slider value within [minimum, maximum]."}},
+                                   node);
+            const auto position = detail::stop_position(range, *stops.value, *current);
+            SliderControl control{stops_range, position.stop, (range.maximum - range.minimum) / range.step, {}};
+            if (!position.on) control.between = position.units;
+            return bound(
+                format_number(position.on ? decimal_value(range, position.stop) : detail::shortest_decimal(*current)),
+                control);
+        }
         // The stop nearest the state, which must hold that stop's value up to float precision.
         const auto nearest = std::llround((static_cast<double>(*current) - range.minimum) / range.step);
         const auto stop = static_cast<int>(std::clamp<long long>(nearest, 0, *stops.value));
@@ -4278,10 +4325,7 @@ Element Slider(std::string label, Binding<float> value, NumberRange range, Slide
                                  {},
                                  "Supply a Slider value within [minimum, maximum] at a minimum + n * step stop."}},
                                node);
-        const SliderRange stops_range{0, *stops.value, 1};
-        return L::bound_to(
-            L::slider(label, format_number(shown), stop, stops_range, L::action(value), std::move(p)),
-            {{L::action(value), BoundCommand{.state = L::state(value), .range = stops_range, .decimal = range}}});
+        return bound(format_number(shown), {stops_range, stop});
     });
 }
 
