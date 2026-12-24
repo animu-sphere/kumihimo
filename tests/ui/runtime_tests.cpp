@@ -1290,14 +1290,15 @@ void eased_fills() {
     auto [app, lit] = run(true, fade);
     check(target(*app).transition == fade && card(*app).color == navy && !app->transitioning(),
           "The transition modifier must declare the transition, and a first presentation paints its targets");
-    check(take(app->invoke("app.toggle")).replaced && card(*app).color == navy && card(*app).rect.size.width == 100 &&
-              target(*app).background == cyan && app->transitioning() && app->transitions_settle() == 1.0,
-          "A changed fill must start from the painted color while geometry and the presented styles take the "
-          "target");
+    check(!take(app->invoke("app.toggle")).executions.empty() && card(*app).color == navy &&
+              card(*app).rect.size.width == 80 && target(*app).background == navy && app->transitioning() &&
+              app->transitions_settle() == 1.0,
+          "A changed fill and width must start from what was shown, in paint and in the presentation");
     check(take(app->advance(.5)).replaced, "Advancing must repaint a running transition");
     const auto halfway = card(*app).color;
-    check(halfway != navy && halfway != cyan && std::abs(halfway.g - .45f) < .02f,
-          "Halfway through a linear transition the fill must be between its colors");
+    check(halfway != navy && halfway != cyan && std::abs(halfway.g - .45f) < .02f && card(*app).rect.size.width == 90 &&
+              target(*app).background == halfway,
+          "Halfway through a linear transition the fill and width must be between their ends");
     (void)take(app->advance(.75));
     const auto turning = card(*app).color;
     check(take(app->invoke("app.toggle")).replaced && card(*app).color == turning && app->transitioning() &&
@@ -1307,12 +1308,20 @@ void eased_fills() {
     check(card(*app).color == navy && !app->transitioning(),
           "A transition must end at its target and stop asking for frames");
 
-    // Playback eases on its own clock, so a recording stops at the first presentation the runtime eases.
+    // Playback without a clock shows targets at once, so such a recording stops at the first frame between them; a
+    // clocked one reaches it.
     auto [recorded, recorded_lit] = run(true, fade);
-    check(recorded->record({.animation = ReplayAnimation::clock}).empty() &&
-              take(recorded->advance(.25)).executions.empty() && take(recorded->invoke("app.toggle")).replaced &&
+    check(recorded->record({}).empty() && take(recorded->advance(.25)).executions.empty() &&
+              !take(recorded->invoke("app.toggle")).executions.empty() && take(recorded->advance(.5)).replaced &&
               has(recorded->recording().diagnostics, "runtime_replay", ""),
           "Recording must stop rather than record an eased presentation playback does not reach");
+    auto [clocked, clocked_lit] = run(true, fade);
+    check(clocked->record({.animation = ReplayAnimation::clock}).empty() && !take(clocked->advance(.25)).replaced &&
+              !take(clocked->invoke("app.toggle")).executions.empty() && take(clocked->advance(.5)).replaced,
+          "A clocked recording must accept a running transition");
+    const auto played = take(play_replay(take(clocked->stop_recording()), text));
+    check(played.generations.back().paint == clocked->frame() && card(*clocked).rect.size.width == 85,
+          "A clocked recording must start a transition when the runtime did");
     check(has(recorded->stop_recording().diagnostics, "runtime_replay", "") &&
               has(recorded->recording().diagnostics, "runtime_replay_inactive", ""),
           "Stopping a recording that failed must return its diagnostic and leave nothing recorded");
@@ -1320,6 +1329,132 @@ void eased_fills() {
     check(take(plain->invoke("app.toggle")).replaced && card(*plain).color == cyan && !plain->transitioning() &&
               !plain->transitions_settle(),
           "Without RuntimeOptions::transitions the paint must take the target at once");
+}
+
+// Moving boxes, resized ones and children that enter or leave ease on the runtime's clock. Input finds a box where it
+// is shown, a child that left takes none, and a clocked recording plays back to every frame.
+void eased_geometry() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text, .transitions = true});
+    const auto tall = app.state("tall", false), extra = app.state("extra", false);
+    int hits = 0;
+    (void)app.command(Command("app.hit", "Hit").run([&](Change& change) { change.on_accept([&] { ++hits; }); }));
+    const Transition grow{.properties = {.height = true}, .duration = 1, .easing = Easing::linear};
+    const Transition glide{.properties = {.layout = true}, .duration = 1, .easing = Easing::linear};
+    take(app.mount([=] {
+        std::vector<Element> rows{
+            Stack({}).id("spacer").width(80.f).height(tall.read() ? 60.f : 20.f).fill(Solid({1, 0, 0, 1})),
+            Button("Hit", "app.hit").id("below").transition(glide),
+            Stack({})
+                .id("bar")
+                .width(80.f)
+                .height(tall.read() ? 40.f : 10.f)
+                .fill(Solid({0, 0, 1, 1}))
+                .transition(grow)};
+        if (extra.read()) rows.push_back(Button("Extra", "app.hit").id("extra"));
+        return Column(std::move(rows))
+            .id("root")
+            .style({.child_presence = ChildPresence{{1, Easing::linear}, {1, Easing::linear}}});
+    }));
+    const auto shown = [&](std::string_view id) {
+        const auto presentation = app.presentation();
+        const auto node = *presentation.tree.find(id);
+        for (const auto& box : presentation.layout.boxes)
+            if (box.node == node) return box.visual_bounds();
+        throw std::runtime_error("The box is not shown");
+    };
+    const auto opacity = [&] {
+        for (const auto& command : app.frame().commands)
+            if (const auto* layer = std::get_if<PushLayer>(&command)) return layer->opacity;
+        return 1.f;
+    };
+    check(app.record({.animation = ReplayAnimation::clock}).empty(), "A settled presentation must start a recording");
+    std::vector<UiDrawList> frames;
+    const auto advance = [&](double time) {
+        (void)take(app.advance(time));
+        frames.push_back(app.frame());
+    };
+    const auto below = shown("below"), bar = shown("bar");
+    (void)take(app.advance(.123456789)); // An unchanged frame, whose time what follows still starts at.
+    check(app.time() == .123457, "The clock must keep whole microseconds");
+    (void)take(app.advance(1));
+    (void)take(app.update([&](Change& change) {
+        change.set(tall, true);
+        change.set(extra, true);
+    }));
+    check(shown("below") == below && shown("bar").size.height == bar.size.height && app.transitions_settle() == 2.0,
+          "Boxes must start where they were shown");
+    advance(1.5);
+    check(shown("below").origin.y == below.origin.y + 20 && shown("bar").size.height == 25 && opacity() == .5f &&
+              app.inspection().elements[app.presentation().tree.find("bar")->index].geometry->border_box.size.height ==
+                  25,
+          "Halfway, boxes and an entering child must be between their ends, in inspection too");
+    const auto click = [&](Point point, std::int64_t at) {
+        (void)take(app.dispatch({std::chrono::microseconds{at}, PointerDown{{1}, point}}, CommandSource::pointer));
+        (void)take(app.dispatch({std::chrono::microseconds{at + 1}, PointerUp{{1}, point}}, CommandSource::pointer));
+    };
+    const auto middle = shown("below");
+    click({middle.origin.x + 4, middle.origin.y + 2}, 1);
+    check(hits == 1, "Input must find a moving control where it is shown");
+    advance(2);
+    check(!app.transitioning() && shown("below").origin.y == below.origin.y + 40 && shown("bar").size.height == 40,
+          "Boxes must end at their targets");
+    const auto place = shown("extra");
+    (void)take(app.update([&](Change& change) { change.set(extra, false); }));
+    advance(2.5);
+    click({place.origin.x + 4, place.origin.y + 4}, 10);
+    check(app.transitioning() && opacity() == .5f && hits == 1, "A child that left must fade and take no input");
+    advance(3);
+    check(!app.transitioning(), "A finished fade must stop asking for frames");
+    const auto back = app.advance(2);
+    check(!back && has(back.diagnostics, "runtime_time", "") && app.time() == 3, "An eased clock must not go back");
+
+    const auto recording = take(app.stop_recording());
+    const auto played = take(play_replay(recording, text));
+    std::size_t reached = 0;
+    for (const auto& generation : played.generations)
+        if (reached < frames.size() && generation.paint == frames[reached]) ++reached;
+    check(reached == frames.size() && played.generations.back().paint == app.frame(),
+          "A clocked recording must play back to every eased frame");
+}
+
+// A scrollbar is composed for its target's accepted geometry, so input is routed while the target still eases to it.
+void eased_scrollbar() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text, .transitions = true});
+    const auto tall = app.state("tall", false);
+    (void)app.command(Command("app.scroll", "Scroll").action("scrollbar"));
+    (void)app.command(Command("app.pick", "Pick").action("pick"));
+    take(app.mount([&app, tall] {
+        std::vector<Element> items;
+        for (int i = 0; i < 8; ++i)
+            items.push_back(Button("Item " + std::to_string(i), "pick").id("item-" + std::to_string(i)));
+        const auto list = app.scroll("list").value_or(ScrollBox{});
+        return Row({ScrollView(std::move(items))
+                        .id("list")
+                        .height(tall.read() ? 100.f : 60.f)
+                        .gap(8)
+                        .transition({.properties = {.height = true}, .duration = 1, .easing = Easing::linear}),
+                    VerticalScrollbar("List scroll", list.viewport.height, list.geometry, "scrollbar",
+                                      {.node = {.id = "bar"}, .target = "list"})})
+            .id("root");
+    }));
+    std::int64_t tick = 0;
+    const auto send = [&](auto data) {
+        return take(app.dispatch({std::chrono::microseconds{++tick}, data}, CommandSource::pointer));
+    };
+    (void)take(app.update([&](Change& change) { change.set(tall, true); }));
+    (void)take(app.advance(.5));
+    check(app.transitioning() && box(app, "list").size.height == 80, "The scroll box must be easing");
+    (void)send(PointerMove{{1}, {1, 1}});
+    (void)send(Scroll{{10, 10}, {0, 24}});
+    check(app.scroll("list")->geometry.offset.y == 24, "A wheel must scroll a box that is easing");
+    const auto thumb = center(app, "bar-thumb");
+    check(send(PointerDown{{1}, thumb}).consumed && app.captured() == "bar", "A press must take the thumb");
+    (void)send(PointerMove{{1}, {thumb.x, thumb.y + 1000}});
+    const auto list = *app.scroll("list");
+    check(list.geometry.offset.y == list.geometry.extent.height - list.viewport.height,
+          "A drag must scroll a box that is easing");
 }
 
 // The motion preference reaches the runtime's own easing and the styles it presents, and a rejected change keeps it.
@@ -4415,6 +4550,8 @@ int main() {
         shader_fills();
         shader_checks();
         eased_fills();
+        eased_geometry();
+        eased_scrollbar();
         motion_preferences();
         documents();
         bindings();

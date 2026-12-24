@@ -1,4 +1,5 @@
 #include <kumihimo/ui/runtime.hpp>
+#include <kumihimo/layout/layout_transitions.hpp>
 #include <kumihimo/input/scroll.hpp>
 #include <kumihimo/text/text_caret.hpp>
 #include <kumihimo/ui/property_metadata.hpp>
@@ -35,27 +36,6 @@ Result<bool> observe(FrameProfiler* profiler, const InspectionInput& input) {
     auto semantics = kumihimo::detail::shared_semantic_tree({input.tree, input.styles, input.layout, input.focused});
     if (!semantics) return {std::nullopt, std::move(semantics.diagnostics)};
     if (profiler) profiler->count(WorkCounter::semantic_nodes, (*semantics.value)->nodes.size());
-    return {true, {}};
-}
-// Starts the paint fields' transitions toward `styles` at `now` when the runtime eases them. Geometry, transform
-// and layout tracks are left out, since their targets are presented at once.
-Result<bool> ease(bool enabled, StyleTransitions& transitions, const UiTree& tree,
-                  std::span<const ResolvedStyle> styles, double now) {
-    if (!enabled) return {true, {}};
-    std::vector<ResolvedStyle> targets(styles.begin(), styles.end());
-    for (auto& style : targets)
-        if (style.transition) {
-            const auto& named = style.transition->properties;
-            style.transition->properties = {.opacity = named.opacity,
-                                            .background = named.background,
-                                            .border_color = named.border_color,
-                                            .color = named.color,
-                                            .corner_radius = named.corner_radius,
-                                            .box_shadow = named.box_shadow,
-                                            .outline = named.outline};
-        }
-    auto rejected = transitions.update(tree, targets, now);
-    if (!rejected.empty()) return {std::nullopt, std::move(rejected)};
     return {true, {}};
 }
 // What an earlier router left that routing continued from, followed by what later routing returned.
@@ -363,11 +343,32 @@ Command& Command::run(std::function<void(Change&)> work) {
     return *this;
 }
 
+// What eases toward the accepted targets under RuntimeOptions::transitions: fields, boxes that move between layouts,
+// and children that enter or leave.
+struct Runtime::Moving {
+    StyleTransitions fields;
+    LayoutTransitions boxes;
+    PresenceTransitions children;
+    bool running(double time) const { return fields.running(time) || boxes.running(time) || children.running(time); }
+};
+// The styles shown while fields or boxes ease, and their layout when it is not the targets'.
+struct Runtime::Eased {
+    std::vector<ResolvedStyle> styles;
+    std::optional<LayoutResult> layout;
+    kumihimo::detail::ValidatedLayout validated;
+};
+struct Runtime::Shown {
+    std::unique_ptr<Eased> eased; // None shows the targets.
+    UiDrawList paint;
+};
+
 // One complete presentation candidate, with the focus and pointer state recovered against its tree.
 struct Runtime::View {
     CommandSnapshot commands;
-    // The paint fields' transitions toward `styles`, under RuntimeOptions::transitions.
-    StyleTransitions transitions;
+    Moving moving;
+    // What is shown in place of `styles` and `layout`, the targets, while a transition eases them. Input, semantics,
+    // inspection and paint read what is shown; restyling, offsets and scrollbars read the targets.
+    std::unique_ptr<Eased> eased;
     // The generated commands of bound controls this candidate shows first, and the registry and actions that
     // include them; the runtime takes them when it accepts the candidate. `rebound` are the generated commands
     // of controls an earlier presentation showed, composed again from this one, such as a Slider whose range
@@ -443,9 +444,15 @@ struct Runtime::View {
     // paint that read them do not check them again. Every replacement of the styles or layout holds them again.
     kumihimo::detail::ValidatedLayout validated;
     void validate_snapshot() { validated.hold(tree.get(), styles, &layout); }
-    HitTestInput hit() const { return {tree.get(), styles, &layout}; }
-    SemanticInput semantic() const { return {tree.get(), styles, &layout, focused}; }
-    InspectionInput inspection_input() const { return {tree.get(), styles, &layout, &lowered.sources, focused}; }
+    std::span<const ResolvedStyle> shown_styles() const { return eased ? eased->styles : styles; }
+    const LayoutResult& shown_layout() const { return eased && eased->layout ? *eased->layout : layout; }
+    HitTestInput hit() const { return {tree.get(), shown_styles(), &shown_layout()}; }
+    // Scrollbars are composed for the scroll boxes the targets lay out, which a moving box does not match yet.
+    HitTestInput targets() const { return {tree.get(), styles, &layout}; }
+    SemanticInput semantic() const { return {tree.get(), shown_styles(), &shown_layout(), focused}; }
+    InspectionInput inspection_input() const {
+        return {tree.get(), shown_styles(), &shown_layout(), &lowered.sources, focused};
+    }
     const InspectionSnapshot& inspection() const {
         if (!inspected) {
             captured = std::move(capture_inspection(inspection_input()).value).value();
@@ -462,14 +469,15 @@ struct Runtime::View {
             std::find_if(nodes.begin(), nodes.end(), [&](const SemanticNode& item) { return item.node == node; });
         return found == nodes.end() ? std::nullopt : std::optional(*found);
     }
-    const LayoutBox* box(NodeHandle node) const {
+    const LayoutBox* box(NodeHandle node) const { return box(shown_layout(), node); }
+    static const LayoutBox* box(const LayoutResult& layout, NodeHandle node) {
         const auto found = std::find_if(layout.boxes.begin(), layout.boxes.end(),
                                         [&](const LayoutBox& box) { return box.node == node; });
         return found == layout.boxes.end() ? nullptr : &*found;
     }
     const LayoutBox* scroll_box(std::string_view id) const {
         const auto node = tree->find(id);
-        const auto* found = node ? box(*node) : nullptr;
+        const auto* found = node ? box(layout, *node) : nullptr;
         return found && found->scroll ? found : nullptr;
     }
     // Ends every SplitPane and scrollbar drag but the one that keeps it.
@@ -488,7 +496,7 @@ struct Runtime::View {
     Result<std::map<std::string, Point>> reveal() const {
         std::map<std::string, Point> offsets;
         if (!focused) return {std::move(offsets), {}};
-        auto updates = scroll_into_view(hit(), *focused);
+        auto updates = scroll_into_view(targets(), *focused);
         if (!updates) return {std::nullopt, std::move(updates.diagnostics)};
         for (const auto& update : *updates.value)
             if (const auto& id = tree->get(update.container)->id) offsets[*id] = update.offset;
@@ -572,15 +580,16 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
             !checked)
             return located<bool>(view, checked);
     std::optional<UiDrawList> paint;
-    std::optional<StyleTransitions> transitions;
+    std::optional<Moving> moving;
+    std::unique_ptr<Eased> eased;
     if (restyled) {
-        transitions = view.transitions;
-        if (auto eased = ease(options_.transitions, *transitions, *view.tree, styles, time_); !eased)
-            return located<bool>(view, eased);
-        auto built = this->paint(*view.tree, styles, layout, &*transitions, time_);
+        moving = view.moving;
+        if (auto started = ease(*moving, *view.tree, styles, layout); !started) return located<bool>(view, started);
+        auto built = present(*moving, view, styles, layout, time_);
         if (!built) return located<bool>(view, built);
-        if (auto prepared = prepared_paint(*built.value); !prepared) return fail<bool>(prepared);
-        paint = std::move(*built.value);
+        if (auto prepared = prepared_paint(built.value->paint); !prepared) return fail<bool>(prepared);
+        paint = std::move(built.value->paint);
+        eased = std::move(built.value->eased);
     }
     view.focus = std::move(focus);
     view.focused = focused;
@@ -593,7 +602,8 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
         if (observed && inspected) (void)view.inspection();
         return {false, {}};
     }
-    view.transitions = std::move(*transitions);
+    view.moving = std::move(*moving);
+    view.eased = std::move(eased);
     view.styles = std::move(restyled->styles);
     if (restyled->layout) view.layout = std::move(*restyled->layout);
     view.validated.take(shown, view.tree.get(), view.styles, &view.layout);
@@ -1219,13 +1229,14 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     }
     if (auto observed = observe(options_.profiler, view->inspection_input()); !observed)
         return located<R>(*view, observed);
-    if (accepted_) view->transitions = accepted_->transitions;
-    if (auto eased = ease(options_.transitions, view->transitions, *view->tree, view->styles, time_); !eased)
-        return located<R>(*view, eased);
-    auto paint = this->paint(*view->tree, view->styles, view->layout, &view->transitions, time_);
-    if (!paint) return located<R>(*view, paint);
-    if (auto prepared = prepared_paint(*paint.value); !prepared) return fail<R>(prepared);
-    view->paint = std::move(*paint.value);
+    if (accepted_) view->moving = accepted_->moving;
+    if (auto started = ease(view->moving, *view->tree, view->styles, view->layout); !started)
+        return located<R>(*view, started);
+    auto shown = present(view->moving, *view, view->styles, view->layout, time_);
+    if (!shown) return located<R>(*view, shown);
+    if (auto prepared = prepared_paint(shown.value->paint); !prepared) return fail<R>(prepared);
+    view->paint = std::move(shown.value->paint);
+    view->eased = std::move(shown.value->eased);
     return {std::move(view), {}};
 }
 
@@ -1401,7 +1412,7 @@ std::optional<Result<RuntimeUpdate>> Runtime::capture(const InputEvent& event, C
     Change change;
     const void* handled = nullptr;
     for (auto& [id, scrollbar] : view.scrollbars) {
-        auto result = scrollbar.dispatch(view.hit(), event, view.focused);
+        auto result = scrollbar.dispatch(view.targets(), event, view.focused);
         if (!result) return fail<RuntimeUpdate>(result);
         if (!result.value->handled) continue;
         handled = &scrollbar;
@@ -2597,7 +2608,7 @@ std::optional<Result<RuntimeUpdate>> Runtime::step(const InputEvent& event, Comm
     const auto* box = hit.value->target ? view.box(*hit.value->target) : nullptr;
     // Walk toward the root, remembering the input's child that holds the hit.
     const std::optional<std::string>* part = nullptr;
-    for (; box; box = box->parent == no_layout_parent ? nullptr : &view.layout.boxes[box->parent]) {
+    for (; box; box = box->parent == no_layout_parent ? nullptr : &view.shown_layout().boxes[box->parent]) {
         const auto& node = *view.tree->get(box->node);
         if (!number_input(node)) {
             part = &node.id;
@@ -2869,22 +2880,28 @@ Result<RuntimeUpdate> Runtime::advance(double time) {
         if (!accepted_) return unmounted();
         if (!std::isfinite(time))
             return fail<RuntimeUpdate>(error("runtime_time", "Supply a finite host time in seconds."));
+        // Whole microseconds, as recordings keep the clock, so playback samples the same time.
+        if (std::abs(time) < 1e12) time = double(std::llround(time * 1e6)) / 1e6;
         if (time == time_) return {RuntimeUpdate{}, {}};
-        // Time moves paint only: styles, layout, focus and pointer state stay as accepted.
-        auto paint = this->paint(*accepted_->tree, accepted_->styles, accepted_->layout, &accepted_->transitions, time);
-        if (!paint) return located<RuntimeUpdate>(*accepted_, paint);
-        if (*paint.value != accepted_->paint)
-            if (auto prepared = prepared_paint(*paint.value); !prepared) return fail<RuntimeUpdate>(prepared);
+        if (options_.transitions && time < time_)
+            return fail<RuntimeUpdate>(
+                error("runtime_time", "Advance to a time no earlier than time() while the runtime eases transitions."));
+        // The targets, focus and pointer state stay as accepted; time moves what is shown on the way to them.
+        auto moving = accepted_->moving;
+        auto shown = present(moving, *accepted_, accepted_->styles, accepted_->layout, time);
+        if (!shown) return located<RuntimeUpdate>(*accepted_, shown);
+        auto& paint = shown.value->paint;
+        if (paint != accepted_->paint)
+            if (auto prepared = prepared_paint(paint); !prepared) return fail<RuntimeUpdate>(prepared);
         time_ = time;
         RuntimeUpdate update;
-        update.replaced = *paint.value != accepted_->paint;
-        if (update.replaced) accepted_->paint = std::move(*paint.value);
-        // Playback paints at its clock only under the clock declaration, and only a changed frame needs a tick.
-        if (replay_ && update.replaced && replay_->recording().environment.animation == ReplayAnimation::clock) {
-            const auto microseconds = std::llround(time * 1e6);
-            if (auto ticked = replay_->apply(ReplayTick{std::chrono::microseconds{microseconds}}); !ticked)
-                fail_recording(ticked.diagnostics.front());
-        }
+        update.replaced = paint != accepted_->paint;
+        if (accepted_->eased || shown.value->eased) accepted_->inspected = false;
+        accepted_->eased = std::move(shown.value->eased);
+        accepted_->moving = std::move(moving);
+        if (update.replaced) accepted_->paint = std::move(paint);
+        // Only a changed frame needs a tick; what is recorded later moves playback's clock first.
+        if (update.replaced) mirror_clock();
         return recorded({std::move(update), {}});
     });
 }
@@ -2913,8 +2930,9 @@ Result<RuntimeUpdate> Runtime::bind_external_textures(std::vector<ExternalTextur
         }
         // Bindings move paint only, at the accepted time: styles, layout, focus and pointer state stay as accepted.
         auto previous = std::exchange(external_textures_, std::move(textures));
+        auto children = accepted_->moving.children;
         auto paint =
-            this->paint(*accepted_->tree, accepted_->styles, accepted_->layout, &accepted_->transitions, time_);
+            this->paint(*accepted_->tree, accepted_->shown_styles(), accepted_->shown_layout(), &children, time_);
         if (!paint) {
             external_textures_ = std::move(previous);
             return located<RuntimeUpdate>(*accepted_, paint);
@@ -2926,6 +2944,7 @@ Result<RuntimeUpdate> Runtime::bind_external_textures(std::vector<ExternalTextur
             }
         RuntimeUpdate update;
         update.replaced = *paint.value != accepted_->paint;
+        accepted_->moving.children = std::move(children);
         if (update.replaced) accepted_->paint = std::move(*paint.value);
         return recorded({std::move(update), {}});
     });
@@ -2935,42 +2954,77 @@ Result<std::vector<ExternalTextureRequest>> Runtime::external_texture_requests(f
     if (!accepted_)
         return fail<std::vector<ExternalTextureRequest>>(error("runtime_unmounted", "Mount the runtime first."));
     return kumihimo::external_texture_requests(
-        {accepted_->tree.get(), accepted_->styles, &accepted_->layout, device_scale});
+        {accepted_->tree.get(), accepted_->shown_styles(), &accepted_->shown_layout(), device_scale});
 }
 
-bool Runtime::transitioning() const {
-    return options_.transitions && accepted_ && accepted_->transitions.running(time_);
-}
+bool Runtime::transitioning() const { return options_.transitions && accepted_ && accepted_->moving.running(time_); }
 
 std::optional<double> Runtime::transitions_settle() const {
     if (!options_.transitions || !accepted_) return std::nullopt;
-    return accepted_->transitions.settles_at();
+    const auto& moving = accepted_->moving;
+    std::optional<double> end;
+    for (const auto& settles : {moving.fields.settles_at(), moving.boxes.settles_at(), moving.children.settles_at()})
+        if (settles) end = std::max(end.value_or(*settles), *settles);
+    return end;
+}
+
+// Starts transitions toward these targets at time() when the runtime eases them.
+Result<bool> Runtime::ease(Moving& moving, const UiTree& tree, std::span<const ResolvedStyle> styles,
+                           const LayoutResult& layout) const {
+    if (!options_.transitions) return {true, {}};
+    auto rejected = moving.fields.update(tree, styles, time_);
+    if (rejected.empty()) {
+        if (std::ranges::any_of(styles, [](const ResolvedStyle& style) {
+                return style.transition && style.transition->properties.layout;
+            }))
+            rejected = moving.boxes.update(tree, styles, layout, time_);
+        else
+            moving.boxes.clear();
+    }
+    if (!rejected.empty()) return {std::nullopt, std::move(rejected)};
+    return {true, {}};
+}
+
+// What the view shows at `time` on the way to these targets: its styles and layout where they ease, and its paint.
+Result<Runtime::Shown> Runtime::present(Moving& moving, const View& view, std::span<const ResolvedStyle> styles,
+                                        const LayoutResult& layout, double time) const {
+    Shown shown;
+    const bool boxes = moving.boxes.running(time);
+    if (options_.transitions && (boxes || moving.fields.running(time))) {
+        shown.eased = std::make_unique<Eased>();
+        auto& eased = *shown.eased;
+        eased.styles = moving.fields.present(time);
+        if (boxes) eased.styles = moving.boxes.present(eased.styles, time);
+        if (boxes || moving.fields.geometry_running(time)) {
+            // The same requested offsets as the targets, so a box that grows into its content does not scroll it.
+            std::vector<Point> offsets(view.tree->size());
+            for (const auto& box : layout.boxes)
+                if (box.scroll) offsets[box.node.index] = box.scroll->offset;
+            auto laid_out = lay_out_profiled(options_.profiler,
+                                             {view.tree.get(), eased.styles, view.viewport, options_.text, offsets});
+            if (!laid_out) return fail<Shown>(laid_out);
+            eased.layout = std::move(*laid_out.value);
+        }
+        const auto& laid_out = eased.layout ? *eased.layout : layout;
+        eased.validated.hold(view.tree.get(), eased.styles, &laid_out);
+        if (auto observed = observe(options_.profiler,
+                                    {view.tree.get(), eased.styles, &laid_out, &view.lowered.sources, view.focused});
+            !observed)
+            return fail<Shown>(observed);
+    }
+    auto painted = shown.eased ? paint(*view.tree, shown.eased->styles,
+                                       shown.eased->layout ? *shown.eased->layout : layout, &moving.children, time)
+                               : paint(*view.tree, styles, layout, &moving.children, time);
+    if (!painted) return fail<Shown>(painted);
+    shown.paint = std::move(*painted.value);
+    return {std::move(shown), {}};
 }
 
 Result<UiDrawList> Runtime::paint(const UiTree& tree, std::span<const ResolvedStyle> styles, const LayoutResult& layout,
-                                  const StyleTransitions* transitions, double time) const {
+                                  PresenceTransitions* children, double time) const {
     auto scope = profile_stage(options_.profiler, CpuStage::paint);
-    std::vector<ResolvedStyle> eased;
-    if (options_.transitions && transitions) {
-        // Only paint fields ease; the rest of each presented style is its target.
-        eased.assign(styles.begin(), styles.end());
-        const auto presented = transitions->present(time);
-        for (std::size_t i = 0; i < eased.size() && i < presented.size(); ++i) {
-            auto& shown = eased[i];
-            const auto& from = presented[i];
-            shown.opacity = from.opacity;
-            shown.composition = from.composition;
-            shown.background = from.background;
-            shown.border_color = from.border_color;
-            shown.color = from.color;
-            shown.corner_radius = from.corner_radius;
-            shown.box_shadow = from.box_shadow;
-            shown.extra_shadows = from.extra_shadows;
-            shown.outline = from.outline;
-        }
-        styles = eased;
-    }
-    auto built = build_paint_list({&tree, styles, &layout, options_.text, time, {}, external_textures_});
+    const PaintInput input{&tree, styles, &layout, options_.text, time, {}, external_textures_};
+    auto built = options_.transitions ? build_paint_list(input, *children) : build_paint_list(input);
     if (options_.profiler && built) options_.profiler->count(WorkCounter::draw_commands, built.value->commands.size());
     return built;
 }
@@ -2993,6 +3047,7 @@ std::vector<Diagnostic> Runtime::record(ReplayEnvironment environment) {
     replay_.emplace(std::move(*session.value));
     replay_error_.reset();
     replayed_arguments_ = accepted_->arguments;
+    replayed_styles_ = accepted_->styles;
     if (time_ != 0 && replay_->recording().environment.animation == ReplayAnimation::clock)
         mirror(ReplayTick{std::chrono::microseconds{std::llround(time_ * 1e6)}});
     (void)recorded({RuntimeUpdate{}, {}});
@@ -3007,7 +3062,19 @@ Result<ReplayRecording> Runtime::recording() const {
     return {replay_->recording(), {}};
 }
 
-void Runtime::mirror(ReplayStep step) { (void)replay_->apply(std::move(step)); }
+void Runtime::mirror(ReplayStep step) {
+    if (!std::holds_alternative<ReplayTick>(step)) mirror_clock();
+    if (replay_) (void)replay_->apply(std::move(step));
+}
+
+// Moves playback's clock to time(), so that what follows starts its transitions at the time the runtime did.
+void Runtime::mirror_clock() {
+    if (!replay_ || replay_->recording().environment.animation != ReplayAnimation::clock) return;
+    const std::chrono::microseconds time{std::llround(time_ * 1e6)};
+    const auto& generations = replay_->output().generations;
+    if (!generations.empty() && generations.back().animation_time == time) return;
+    if (auto ticked = replay_->apply(ReplayTick{time}); !ticked) fail_recording(ticked.diagnostics.front());
+}
 
 Result<ReplayRecording> Runtime::stop_recording() {
     auto result = recording();
@@ -3032,6 +3099,9 @@ std::optional<std::string> Runtime::replayed_focus() const {
 bool Runtime::replayed() const {
     // Paint differs first in most cases, and costs less than capturing the session's inspection.
     if (replay_->output().generations.empty() || replayed_arguments_ != accepted_->arguments) return false;
+    // A transition's first frame shows what it starts from, so a clocked playback needs the new targets by then.
+    if (replay_->recording().environment.animation == ReplayAnimation::clock && replayed_styles_ != accepted_->styles)
+        return false;
     if (external_textures_.empty()) {
         if (replay_->output().generations.back().paint != accepted_->paint) return false;
     } else {
@@ -3080,6 +3150,8 @@ Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
             }
             replay_.emplace(std::move(*session.value));
         }
+        mirror_clock();
+        if (!replay_) return result;
         ReplayReload reload{accepted_->tree->document(), accepted_->styles};
         reload.offsets.emplace(accepted_->requested.begin(), accepted_->requested.end());
         reload.arguments = accepted_->arguments;
@@ -3088,6 +3160,7 @@ Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
             return result;
         }
         replayed_arguments_ = accepted_->arguments;
+        replayed_styles_ = accepted_->styles;
     }
     if (!replayed())
         fail_recording(
@@ -3106,18 +3179,21 @@ Result<UiDrawList> Runtime::frame_without(std::span<const NodeHandle> nodes) con
         left_out[node.index] = true;
     }
     // A hidden box keeps its place and paints nothing itself. Its style must say the same.
-    auto layout = accepted_->layout;
-    auto styles = accepted_->styles;
+    auto layout = accepted_->shown_layout();
+    std::vector<ResolvedStyle> styles(accepted_->shown_styles().begin(), accepted_->shown_styles().end());
     for (auto& box : layout.boxes)
         if (left_out[box.node.index]) {
             box.visible = false;
             styles[box.node.index].visibility = Visibility::hidden;
         }
-    return paint(*accepted_->tree, styles, layout, &accepted_->transitions, time_);
+    // Fades start afresh: a child that left is no node a caller could name, so what it painted is left out too.
+    PresenceTransitions settled;
+    return paint(*accepted_->tree, styles, layout, &settled, time_);
 }
 const InspectionSnapshot& Runtime::inspection() const { return accepted_->inspection(); }
 RuntimePresentation Runtime::presentation() const {
-    return {*accepted_->tree, accepted_->styles, accepted_->layout, accepted_->commands, accepted_->focused};
+    return {*accepted_->tree, accepted_->shown_styles(), accepted_->shown_layout(), accepted_->commands,
+            accepted_->focused};
 }
 
 // Author IDs are unique in a tree, so only a missing one needs the inspection, for its diagnostic.

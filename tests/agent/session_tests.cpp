@@ -495,6 +495,31 @@ void pictures() {
     check(has(failing.capture().diagnostics, "capture_mismatch", ""), "A frame of another size must be refused");
 }
 
+// A withheld element that left the UI and still fades leaves no trace in a picture either.
+void fading_pictures() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {64, 64}, .text = &text, .transitions = true});
+    const auto shown = app.state("shown", true);
+    if (const auto errors = app.mount([=] {
+            std::vector<Element> rows;
+            if (shown.read()) rows.push_back(Stack({}).id("secret").width(40.f).height(40.f).fill(Solid({1, 0, 0, 1})));
+            return Column(std::move(rows)).id("root").style({.child_presence = ChildPresence{{}, {1, Easing::linear}}});
+        });
+        !errors)
+        throw std::runtime_error(errors.diagnostics.front().message);
+    CpuFrameCapture frames;
+    agent::Session session(app,
+                           {.exposure = {.access = agent::Access::read, .sensitive = {"secret"}}, .frames = &frames});
+    (void)take(app.update([&](Change& change) { change.set(shown, false); }));
+    (void)take(app.advance(.5));
+    const auto fading = take(session.capture());
+    const auto extent = take(capture_extent(app.viewport(), 1));
+    check(app.transitioning() && take(frames.capture({0, app.viewport(), 1, extent, &app.frame()})) != fading.image,
+          "The element must still fade in the application's frame");
+    (void)take(app.advance(1));
+    check(take(session.capture()).image == fading.image, "A picture shows a withheld element while it fades out");
+}
+
 // What a session did plays back to the frame it saw, and nothing withheld leaves in a recording.
 void recordings() {
     using agent::Access;
@@ -699,6 +724,7 @@ int main() {
         exposure();
         sensitive_values();
         pictures();
+        fading_pictures();
         recordings();
         verification();
         queries();

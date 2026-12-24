@@ -395,7 +395,8 @@ Result<Picture> Session::capture() {
         if (seen.value->access[i] == Access::none || seen.value->sensitive[i])
             withheld.push_back({presentation.tree.root().tree, i});
     std::optional<UiDrawList> partial;
-    if (!withheld.empty()) {
+    // Rules that withhold anything also cover an element that left and still fades, which has no node to name.
+    if (!withheld.empty() || withholds(options_.exposure)) {
         auto painted = runtime_->frame_without(withheld);
         if (!painted) return fail(std::move(painted.diagnostics));
         partial = std::move(*painted.value);

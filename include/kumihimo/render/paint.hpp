@@ -49,6 +49,8 @@ struct PaintInput {
 class PresenceTransitions {
 public:
     bool running(double now) const;
+    // Host time when the last fade ends; empty when none was started.
+    std::optional<double> settles_at() const;
     void clear() { frame_.reset(); }
 
 private:

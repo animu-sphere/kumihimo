@@ -264,11 +264,11 @@ struct RuntimeOptions {
     // and returns why it cannot; any diagnostic rejects that replacement, restyle or repaint as a failed stage would.
     // It must not call back into the runtime.
     std::function<std::vector<Diagnostic>(const UiDrawList&)> prepare;
-    // Eases the paint fields a style's `transition` names (opacity, background, border_color, color,
-    // corner_radius, box_shadow with extra_shadows, and outline) in the runtime's own paint, on the clock
-    // advance() supplies: a presentation whose target changes starts from what was painted at the last advanced
-    // time. Geometry fields, transform and layout present their targets. Styles, layout, input and presentation()
-    // keep the targets. Off by default, for hosts that ease the presented styles themselves.
+    // Eases what styles declare on the clock advance() supplies: the fields a `transition` names, geometry and
+    // transform among them, boxes whose transition names `layout`, and the enter and exit fades of `child_presence`.
+    // A presentation whose target changes starts from what was shown at the last advanced time. Frame, input,
+    // inspection and presentation() follow what is shown; scroll() and focus reveal use the targets. A child that
+    // left takes no input while it fades. Off by default, for hosts that ease the presented styles themselves.
     bool transitions = false;
     // The motion preference styles resolve with, as the host reads it from the platform. It limits the transitions
     // and enter and exit fades of the presented styles, so the runtime's own easing, a host that eases
@@ -605,9 +605,11 @@ public:
     Result<RuntimeUpdate> update(const std::function<void(Change&)>&);
     Result<RuntimeUpdate> resize(Size viewport);
     // Paints the accepted presentation, and every later one, at this finite host time in seconds, for the
-    // procedural fills, custom shapes and shader parameter animation that follow time. Only paint is built again:
-    // styles, layout, focus and pointer state stay as they are, and `replaced` says whether the frame changed. The
-    // host owns the clock, its origin and pausing; the time starts at 0. If paint fails, the time stays.
+    // procedural fills, custom shapes and shader parameter animation that follow time and the transitions
+    // RuntimeOptions::transitions eases. Nothing is composed again and focus and pointer state stay as they are;
+    // `replaced` says whether the frame changed. The time is kept in whole microseconds, as recordings keep it. The
+    // host owns the clock, its origin and pausing; the time starts at 0, and while the runtime eases transitions it
+    // does not go back (runtime_time). If a stage fails, the time stays.
     Result<RuntimeUpdate> advance(double time);
     // Whether RuntimeOptions::transitions has a transition that the paint at time() has not finished, so the host
     // should keep advancing; the host time at which the last one ends, if any.
@@ -652,6 +654,7 @@ public:
     const UiDrawList& frame() const;
     // The accepted frame painted again without what these nodes of the accepted presentation paint themselves, for a
     // picture that leaves them out. Their descendants still paint unless named too, and everything keeps its place.
+    // Children that left the presentation and still fade are left out, and entering ones paint without their fade.
     // Fails before mount with runtime_unmounted and for a node of another tree with stale_target.
     Result<UiDrawList> frame_without(std::span<const NodeHandle>) const;
     // Captured by the first call after the presentation changes, so a host that does not inspect does not pay for it;
@@ -699,6 +702,9 @@ private:
     struct RowDrag;
     struct TabDrag;
     struct NodeDrag;
+    struct Moving;
+    struct Eased;
+    struct Shown;
     using Offsets = std::map<std::string, Point, std::less<>>;
     template<class T, class U> static Result<T> located(const View&, Result<U>&);
     Result<NodeHandle> resolve(std::string_view author_id) const;
@@ -718,9 +724,12 @@ private:
     Result<std::unique_ptr<View>> lay_out(Size viewport, const Offsets&, bool reveal,
                                           const std::optional<std::string>& focus,
                                           std::span<const std::string> reveals);
-    // The paint of `styles` at `time`, eased by `transitions` when the runtime eases transitions.
+    Result<bool> ease(Moving&, const UiTree&, std::span<const ResolvedStyle> styles, const LayoutResult&) const;
+    Result<Shown> present(Moving&, const View&, std::span<const ResolvedStyle> styles, const LayoutResult&,
+                          double time) const;
+    // The paint of these styles at `time`, with children fading when the runtime eases transitions.
     Result<UiDrawList> paint(const UiTree&, std::span<const ResolvedStyle> styles, const LayoutResult&,
-                             const StyleTransitions* transitions, double time) const;
+                             PresenceTransitions* children, double time) const;
     // Nothing, or why RuntimeOptions::prepare cannot prepare this paint.
     Result<bool> prepared_paint(const UiDrawList&) const;
     Result<RuntimeUpdate> stage(Change&, Size viewport, RuntimeUpdate, bool reveal);
@@ -793,6 +802,7 @@ private:
     Result<RuntimeUpdate> recorded(Result<RuntimeUpdate>);
     // Applies a step that mirrors input the runtime took; playback that rejects it leaves the session as it was.
     void mirror(ReplayStep);
+    void mirror_clock();
     bool replayed() const;                             // Whether the session presents what the runtime accepted.
     std::optional<std::string> replayed_focus() const; // Author ID of the session's focus.
     void fail_recording(Diagnostic);
@@ -931,6 +941,8 @@ private:
     std::optional<ReplaySession> replay_;
     std::optional<Diagnostic> replay_error_;
     ReplayArguments replayed_arguments_; // The control arguments the recording's current view declares.
+    // The target styles playback was last given, which can differ from the accepted ones while both show the same.
+    std::vector<ResolvedStyle> replayed_styles_;
     CommandExecutor executor_;
     std::uint64_t generation_ = 0, sequence_ = 0;
 };
