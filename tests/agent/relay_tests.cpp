@@ -28,7 +28,7 @@ void operates() {
     // The application need not run for a client to begin.
     expect(at(client.ask(modern(1, "server/discover")), {"result", "supportedVersions", "0"}) == text("2026-07-28"),
            "Discovery without the application", {});
-    expect(size(at(client.ask(modern(2, "tools/list")), {"result", "tools"})) == 5, "Tools without the application",
+    expect(size(at(client.ask(modern(2, "tools/list")), {"result", "tools"})) == 6, "Tools without the application",
            {});
     const auto absent = client.ask(tool(3, "ui_query", "{}"));
     expect(told(absent, "not_running") && at(absent, {"result", "structuredContent", "retryable"}) == JsonValue{true},
@@ -60,7 +60,7 @@ void operates() {
 
     // The host's permissions show in the list and hold.
     host.session.expose({.access = Access::read, .elements = {}, .commands = {}, .sensitive = {"password"}});
-    expect(size(at(client.ask(modern(9, "tools/list")), {"result", "tools"})) == 4, "The list differs", {});
+    expect(size(at(client.ask(modern(9, "tools/list")), {"result", "tools"})) == 5, "The list differs", {});
     expect(told(client.ask(tool(10, "ui_act", R"({"command":"form.fail"})")), "not_permitted"), "Permission", {});
 
     // The application ends and another one takes its name.

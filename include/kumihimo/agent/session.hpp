@@ -1,5 +1,6 @@
 #pragma once
 
+#include <kumihimo/inspection/invariants.hpp>
 #include <kumihimo/inspection/semantic_diff.hpp>
 #include <kumihimo/ui/runtime.hpp>
 #include <deque>
@@ -112,6 +113,14 @@ struct Changes {
     SemanticDiff diff;
 };
 
+// How the accepted presentation compares with the declared invariants. An observed target is the entry or element with
+// the identity {generation, target.index}.
+struct Verification {
+    std::uint64_t revision = 0;
+    std::uint64_t generation = 0; // The command generation, as in SemanticIdentity.
+    InvariantReport report;
+};
+
 struct ActionDescriptor {
     Action action = Action::activate;
     std::string_view name; // As JSON spells it, such as "set_value".
@@ -186,6 +195,10 @@ public:
     // unknown_revision when this session never had it.
     Result<Changes> changes_since(std::uint64_t revision, const SemanticDiffOptions& = {});
     Result<Schema> schema();
+    // Evaluates declared invariants against the accepted presentation, as evaluate_invariants does with the runtime's
+    // viewport. Targets are author IDs or roles and names, without a scope. A report that did not pass is a success
+    // of this call; look at report.passed(). Layout is not meaning, so a report can change within one revision.
+    Result<Verification> verify(std::span<const UiInvariant>);
     // Runs one action on one entry with CommandSource::agent.
     Outcome act(const Request&);
     // Runs a command by ID without a control.

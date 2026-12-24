@@ -23,12 +23,18 @@ Every member of `params` is optional unless marked **required**.
 | `ui.schema` | None | The `kumihimo-agent-schema` object: `revision`, `actions`, `commands` with their parameters, `objects` and `view` |
 | `ui.act` | Either `target` and `action`, with `value` for `set_value`, or `command`, with `arguments`; also `expected_revision` | `status` (`succeeded` or `failed`), `revision`, `changed`, `commands` that ran with their `results`, and `diagnostics` |
 | `ui.diff` | `revision` (**required**), `within` | `from`, `to` and `diff`, a [`kumihimo-semantic-diff`](../architecture/inspection.md#implemented-semantic-diff) object |
+| `ui.verify` | `invariants` (**required**), an array of 1 to 256 | `revision`, `passed` (whether every one passed), `viewport` and `results`, in the order given |
 | `ui.wait` | Either `query`, an object of `ui.query` filters, with `matches` (`"some"` by default, or `"none"`), or `revision`, with `within`; also `timeout_ms` (30000) | `met`; when `true`, the `ui.query` result for a query, or the `ui.diff` result for a revision |
 | `ui.cancel` | `request` (**required**), the `id` of a `ui.wait` of this connection | An empty object. The wait ends at once and gives `met: false`; an `id` that is not waiting changes nothing |
 
 - **Entry.** `key`, `role`, `name`, `enabled`, `focused` and `actions` are always present. `id`, `parent`, `selected`, `expanded`, `value`, `item_count`, `item_position` and `multiselectable` appear when the entry has them, and `withheld: true` when the host keeps the value back.
 - **Target.** Exactly one of `{"id": ...}`, `{"role": ..., "name": ...}` or `{"key": ...}`. A `key` is an object with `generation` and `node`, sent back as it was read, and lasts until the next replacement.
 - **Within.** In `ui.query` it names any element and keeps the entries below it; in `ui.diff` it names an entry and compares its subtree.
+- **Invariant.** `name`, unique in the call, `check` and `target`, which is `{"id": ...}` or `{"role": ..., "name": ...}`, are required. The [rules of each check](../architecture/inspection.md#implemented-in-process-ui-invariant-boundary) belong to the invariants.
+  - `visible`, `enabled` and `focusable` compare a state with `expected`, `true` by default.
+  - `semantic_name` compares the exact accessible name with `expected`, which it requires.
+  - `inside_viewport` and `no_overlap` compare places with an optional `tolerance` in logical pixels; `no_overlap` requires `other`, a second target.
+- **Verified.** Each of `results` has `name`, `status`, `observations` and `diagnostics`. `failed` means the UI does not satisfy the invariant, and `error` that it could not be checked, such as `target_not_found`, `ambiguous_target`, `invariant_unavailable` or `invariant_withheld`; neither is an error of the call. An observation, one for each target found, has its `key` and, where the check reads or knows them, `state`, `semantic_name`, `bounds` and `clip`.
 - **Waiting.** A wait ends at once when its state holds, and otherwise when a change of meaning makes it hold. With `query` it waits for a matching entry, or for none; with `revision`, for a change since it, within the scope if one is given. A wait whose time runs out gives `met: false`, which is not an error. A state that came and went between two updates of the host can be missed.
 - **Following changes.** Send `ui.wait` with the last revision read, then again with the `to` of each answer. Changes made in between are merged into the next answer, and nothing is stored for a client that is slow or gone. After `resync_required`, read the UI again and continue from its revision.
 - **Arguments.** An object ID is a string, a list an array and a record an object, as the schema's defaults show them.
@@ -47,7 +53,7 @@ Every member of `params` is optional unless marked **required**.
 | `-32603` | `internal_error` | The application threw outside a command; its text is not returned. The request may have run in part |
 | `-32001` | `stale_revision` | The UI means something else than at `expected_revision` |
 | `-32002` | `resync_required` | The revision to compare from is no longer kept |
-| `-32003` | The first diagnostic's code, such as `target_not_found`, `ambiguous_target`, `stale_target`, `not_permitted`, `disabled_target`, `unsupported_action`, `unknown_command` or `unknown_revision` | The agent API refused the request |
+| `-32003` | The first diagnostic's code, such as `target_not_found`, `ambiguous_target`, `stale_target`, `not_permitted`, `disabled_target`, `unsupported_action`, `unknown_command`, `unknown_revision` or `invariant_duplicate_name` | The agent API refused the request |
 | `-32003` | `wait_unavailable` | A `ui.wait` or `ui.cancel` in a batch, or over a transport that cannot answer later |
 | `-32004` | `timed_out`, `busy`, `closed` | The host did not take the request; it did not run. `busy` also tells of too many waits, and `closed` ends a wait |
 | `-32005` | `message_too_large` | The line is over `message_bytes`; answered with a `null` ID |

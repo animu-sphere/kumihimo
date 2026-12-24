@@ -313,6 +313,60 @@ Result<Schema> Session::schema() {
     return {std::move(schema), {}};
 }
 
+Result<Verification> Session::verify(std::span<const UiInvariant> invariants) {
+    if (auto errors = observe(); !errors.empty()) return {std::nullopt, std::move(errors)};
+    std::vector<Diagnostic> errors;
+    for (std::size_t i = 0; i < invariants.size(); ++i) {
+        const auto path = "/invariants/" + std::to_string(i);
+        // Paths, points and handles would tell where hidden elements are.
+        const auto named = [&](const InspectionTarget& target, const char* field) {
+            if (!std::holds_alternative<AuthorIdTarget>(target) && !std::holds_alternative<SemanticTarget>(target))
+                errors.push_back(
+                    error("unsupported_target", path + field, "Name the target by author ID, or by role and name."));
+        };
+        if (invariants[i].scope)
+            errors.push_back(error("unsupported_scope", path + "/scope", "A session takes no scope."));
+        std::visit(
+            [&](const auto& predicate) {
+                named(predicate.target, "/target");
+                if constexpr (requires { predicate.other; }) named(predicate.other, "/other");
+            },
+            invariants[i].predicate);
+    }
+    if (!errors.empty()) return {std::nullopt, std::move(errors)};
+    auto seen = see(*runtime_, options_.exposure);
+    if (!seen) return {std::nullopt, std::move(seen.diagnostics)};
+
+    // The inspection as this session may see it: hidden elements keep their place, but nothing names them.
+    auto snapshot = runtime_->inspection();
+    for (std::size_t i = 0; i < snapshot.elements.size(); ++i) {
+        snapshot.elements[i].semantic.reset();
+        if (seen.value->access[i] == Access::none) snapshot.elements[i].id.reset();
+    }
+    snapshot.semantics = std::move(seen.value->tree);
+    const auto& nodes = snapshot.semantics.nodes;
+    for (std::size_t i = 0; i < nodes.size(); ++i)
+        snapshot.elements[nodes[i].node.index].semantic = static_cast<std::uint32_t>(i);
+    auto report = evaluate_invariants({&snapshot, invariants, runtime_->viewport()});
+    if (!report) return {std::nullopt, std::move(report.diagnostics)};
+    for (std::size_t i = 0; i < report.value->results.size(); ++i) {
+        auto& result = report.value->results[i];
+        if (!std::holds_alternative<SemanticNameInvariant>(result.declaration.predicate) ||
+            result.observations.empty() || !result.observations[0].semantic_name)
+            continue;
+        const auto node = result.observations[0].target.index;
+        if (!seen.value->sensitive[node] || !nodes[*snapshot.elements[node].semantic].name.empty()) continue;
+        // The emptied name must neither pass nor fail as if it were the presented one.
+        result.status = InvariantStatus::error;
+        result.observations[0].semantic_name.reset();
+        result.diagnostics = {error("invariant_withheld", "/invariants/" + std::to_string(i) + "/target",
+                                    "The host withholds the name of this target.")};
+    }
+    return {Verification{revisions_.back().number, runtime_->presentation().commands.generation(),
+                         std::move(*report.value)},
+            {}};
+}
+
 // Whether the host lets this session make the entry do this; the runtime decides whether it can now.
 bool Session::permits(Access element, const SemanticNode& node, Action action) const {
     if (element != Access::operate) return false;

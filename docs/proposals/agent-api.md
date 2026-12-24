@@ -4,7 +4,7 @@
 
 ## Problem
 
-An agent, a test runner or an IDE can already read what a Kumihimo UI means and compare two of its states, but only from files that a tool writes after a scripted scenario. In process it can now find a control in a running UI and operate it. It can also ask what changed since it last looked, under permissions its host decides, and do all of this from another process. It cannot yet verify what it did. The goal is one interface for that loop: discover, understand, operate, observe, verify and replay.
+An agent, a test runner or an IDE can already read what a Kumihimo UI means and compare two of its states, but only from files that a tool writes after a scripted scenario. In process it can now find a control in a running UI and operate it. It can also ask what changed since it last looked and check declared invariants, under permissions its host decides, and do all of this from another process. It cannot yet capture or replay what it did. The goal is one interface for that loop: discover, understand, operate, observe, verify and replay.
 
 The interface is a C++ API first. JSON-RPC and MCP carry it to other processes and add no operation of their own, because a protocol defines messages, not what an operation means, who may run it or when it has finished.
 
@@ -15,7 +15,7 @@ The interface is a C++ API first. JSON-RPC and MCP carry it to other processes a
 | Read the UI | [Semantic snapshots](../architecture/semantics.md#implemented-semantic-snapshot-contract) and [inspection](../architecture/inspection.md#implemented-prototype-capture-and-target-resolution) | Reading layout and properties through a session |
 | Find and operate a control | [Queries, actions and outcomes](../architecture/agent-api.md#implemented-queries-and-actions) | None |
 | See what changed and what is possible | [Revisions, changes and the schema](../architecture/agent-api.md#implemented-revisions-and-schema) | Application components in the schema, from the [shared widget schema](../roadmap/backlog.md#p1--custom-widgets-and-extensibility) |
-| Verify | [Invariants](../architecture/inspection.md#implemented-in-process-ui-invariant-boundary), [snapshot bundles](../architecture/inspection.md#implemented-snapshot-bundle-tooling) and [Replay](../architecture/replay.md), all without a window | Reaching them from another process |
+| Verify | [Invariants through a session](../architecture/agent-api.md#implemented-verification), [snapshot bundles](../architecture/inspection.md#implemented-snapshot-bundle-tooling) and [Replay](../architecture/replay.md), all without a window | Bundles and Replay from another process |
 
 ## Layers
 
@@ -65,7 +65,7 @@ The [protocol reference](../reference/agent-rpc.md) owns the implemented methods
 
 | Method | Purpose |
 | --- | --- |
-| `ui.capture`, `ui.verify`, `ui.replay` | Snapshot bundles, invariants and replay |
+| `ui.capture`, `ui.replay` | Snapshot bundles and replay |
 | `ui.source`, `ui.reload` | Source locations and [live reload](live-reload.md#development-connection) |
 
 No method calls an arbitrary function or runs code.
@@ -82,7 +82,7 @@ A client [waits](../architecture/agent-api.md#implemented-json-rpc-adapter) for 
 
 The [MCP server](../architecture/agent-api.md#implemented-mcp-adapter) is implemented, for an application the client starts and for one that already runs. Still proposed:
 
-- `ui_verify` and captures as images, once the session has them.
+- Captures as images, once the session has them.
 
 ## Verified edits
 
