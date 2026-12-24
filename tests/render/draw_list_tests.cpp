@@ -34,6 +34,16 @@ void invalid_lists() {
     shape.shape = static_cast<kumihimo::FillShape>(255);
     check(has(kumihimo::validate(kumihimo::UiDrawList{{shape}}), "unknown_value", "/commands/0/shape"),
           "Invalid shape must not silently become a rectangle");
+    kumihimo::DrawRect bordered{{{0, 0}, {10, 5}}, {1, 1, 1, 1}, 2};
+    kumihimo::DrawShadow inset{{{0, 0}, {10, 5}}, {1, 1, 1, 1}, 2, 1, true};
+    bordered.border = inset.border = kumihimo::BorderOver{{1, 0, 2, 0}, .5f};
+    check(kumihimo::validate(kumihimo::UiDrawList{{bordered, inset}}).empty(), "Valid border over a fill rejected");
+    bordered.border = inset.border = kumihimo::BorderOver{{1, -1, 2, 0}, 1.5f};
+    const auto border_errors = kumihimo::validate(kumihimo::UiDrawList{{bordered, inset}});
+    for (const std::string at : {"/commands/0/border", "/commands/1/border"})
+        check(has(border_errors, "out_of_range", at + "/widths/right") &&
+                  has(border_errors, "out_of_range", at + "/alpha"),
+              "The border over a fill or shadow must have nonnegative widths and an alpha in range");
     kumihimo::DrawRect procedural{{{0, 0}, {10, 5}}, {}, 0};
     procedural.procedural = kumihimo::ProceduralFill{"example.wave", {1.f, kumihimo::Point{0, 1}}, 3, 1};
     check(kumihimo::validate(kumihimo::UiDrawList{{procedural}}).empty(), "Valid procedural fill rejected");

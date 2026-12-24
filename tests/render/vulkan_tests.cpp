@@ -9,6 +9,7 @@
 #ifdef KUMIHIMO_UI_FIXTURES
 #include "latest_ui/fixtures.hpp"
 #include "../../backends/vulkan/placeholder_glyph.hpp"
+#include "../../src/detail/pixel_snap.hpp"
 #include <map>
 #include <set>
 #endif
@@ -1602,6 +1603,50 @@ void cpu_reference_fixtures(Host& host) {
          kumihimo::DrawShadow{{{26.125f, 20.125f}, {3, 5}}, {.7f, .6f, .2f, .5f}, 0, 0, true, {1, 1}},
          kumihimo::DrawShadow{{{26.125f, 26.125f}, {3, 3}}, {.7f, .6f, .2f, .5f}, 100, 2, true, {100, -100}},
          kumihimo::DrawShadow{{{0, 0}, {0, 32}}, {1, 0, 0, 1}, 0, 4, true, {1, 1}}}};
+    // Smooth borders over the fills that share their edges, then the hard and inset shadows of such boxes, snapped
+    // upright and turned. Few translucent layers overlap: every blend rounds to eight bits, on each renderer its own way.
+    const auto bordered = [](bool shadows) {
+        using namespace kumihimo;
+        UiDrawList list{{DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}}}};
+        const auto card = [&](Rect rect, float radius, Edges widths, float alpha, bool shaded) {
+            const BorderOver over{widths, alpha};
+            if (shadows) {
+                DrawShadow shadow{rect, {.9f, .7f, .1f, .6f}, radius, 0, shaded};
+                shadow.spread = 1.2f;
+                shadow.antialias = true;
+                if (shaded) shadow.offset = {1.3f, 1.7f};
+                if (shaded) shadow.border = over;
+                list.commands.push_back(shadow);
+                if (!shaded) return;
+                shadow.color = {.05f, .1f, .2f, .5f};
+                shadow.offset = {};
+                shadow.spread = 0;
+                shadow.softness = 2;
+                list.commands.push_back(shadow);
+                return;
+            }
+            DrawRect fill{rect, {.8f, .85f, .95f, 1}, radius, {}, FillShape::rectangle, true};
+            if (shaded && radius < 100)
+                fill.gradient = LinearGradient{{0, 0}, {1, 1}, {1, .2f, .1f, 1}, {.1f, .2f, 1, 1}};
+            fill.border = over;
+            list.commands.push_back(std::move(fill));
+            list.commands.push_back(DrawBorder{rect, widths, {.1f, .8f, .4f, alpha}, radius, true});
+        };
+        card({{2.37f, 2.21f}, {12.71f, 9.43f}}, 4, {1, 1, 1, 1}, 1, false);
+        card({{17.13f, 2.37f}, {11.47f, 9.71f}}, 100, {2, 1, 3, 1.4f}, .4f, true);
+        list.commands.push_back(PushTransform{{-1, 0, 0, 1, 32, 0}});
+        card({{17.37f, 15.21f}, {12.3f, 6.43f}}, 2.3f, {1, 4, 1, 2}, .7f, true);
+        list.commands.push_back(PopTransform{});
+        list.commands.push_back(PushTransform{{.8f, .6f, -.6f, .8f, 23.137f, 14.137f}});
+        card({{0, 0}, {8.71f, 7.43f}}, 2.3f, {1, 1, 1, 1}, .8f, false);
+        list.commands.push_back(PopTransform{});
+        list.commands.push_back(DrawBorder{{{3.13f, 24.37f}, {9.3f, 5.3f}}, {1, 1, 1, 1}, {1, 1, 1, .7f}, 0});
+        list.commands.push_back(PushLayer{1, std::nullopt, LayerClip{{{14.13f, 25.37f}, {5.3f, 5.3f}}, 1.7f}});
+        list.commands.push_back(DrawRect{{{0, 0}, {32, 32}}, {1, 1, 0, 1}});
+        list.commands.push_back(PopLayer{});
+        return list;
+    };
+    const kumihimo::UiDrawList borders = bordered(false), bordered_shadows = bordered(true);
     // Gaussian shadows: outer and inset, with growing and shrinking spread, transformed, clipped and degenerate.
     const auto blurred = [](kumihimo::Rect rect, kumihimo::Color color, float radius, float blur, float spread,
                             bool inset = false, kumihimo::Point offset = {}) {
@@ -1838,7 +1883,7 @@ void cpu_reference_fixtures(Host& host) {
             compare(actual, expected.value->pixels, {extent.width, extent.height}, batched ? "batch" : "reference",
                     scale);
             gpu.retire(frame++);
-            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 19> gradient_scenes{
+            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 21> gradient_scenes{
                 {{"gradient", &gradients},
                  {"multi-gradient", &multi_gradients},
                  {"hard-gradient", &hard_gradients},
@@ -1853,6 +1898,8 @@ void cpu_reference_fixtures(Host& host) {
                  {"shadow", &shadows},
                  {"inset-shadow", &inset_shadows},
                  {"blurred-shadow", &blurred_shadows},
+                 {"border", &borders},
+                 {"bordered-shadow", &bordered_shadows},
                  {"stroke", &strokes},
                  {"stroke-grid", &stroke_grid},
                  {"analytic-fill", &analytic_fills},
@@ -3037,11 +3084,14 @@ void custom_shape_fixtures(Host& host) {
         {{{13.5f, 25.25f}, {6.75f, 5.5f}}, {}, 0, spot, FillShape::ellipse, true},
         {{{20.25f, 22.5f}, {7.5f, 5.25f}}, {}, 2, sweep, FillShape::rectangle, true}};
     kumihimo::UiDrawList builtin_list{{kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}}}};
+    // Upright built-in boxes snap to device pixels and custom shapes do not: an invisible skew keeps both continuous.
+    builtin_list.commands.push_back(kumihimo::PushTransform{{1, 1e-9f, 0, 1, 0, 0}});
     kumihimo::UiDrawList custom_list = builtin_list;
     for (const auto& rect : shapes) {
         builtin_list.commands.push_back(rect);
         custom_list.commands.push_back(custom(rect));
     }
+    for (auto* list : {&builtin_list, &custom_list}) list->commands.push_back(kumihimo::PopTransform{});
     // Clipped/transformed coverage.
     const kumihimo::DrawRect turned{{{0, 0}, {9.71f, 6.71f}}, translucent, 0, {}, FillShape::ellipse, true};
     for (auto* list : {&builtin_list, &custom_list}) {
@@ -3843,7 +3893,29 @@ std::vector<std::uint8_t> ui_boundary_mask(const kumihimo::UiDrawList& list, kum
                 if (std::abs(distance) * scale <= tolerance) mask[std::size_t(y) * extent.width + x] = 255;
             }
     };
-    for (const auto& command : list.commands) {
+    // Snapped straight edges lie between pixels, away from every sample. On the arcs of smooth shapes a sample can
+    // round either way, so mark the pixels whose samples come that near.
+    const auto mark_smooth = [&](kumihimo::Rect rect, double radius) {
+        const double w = rect.size.width, h = rect.size.height, r = std::min(radius, std::min(w, h) * 0.5);
+        if (r <= 0 || w <= 0 || h <= 0) return;
+        for (std::uint32_t y = 0; y < extent.height; ++y)
+            for (std::uint32_t x = 0; x < extent.width; ++x)
+                for (unsigned sample = 0; sample < 16; ++sample) {
+                    const double lx = (x + (sample % 4 + .5) / 4) / scale - rect.origin.x;
+                    const double ly = (y + (sample / 4 + .5) / 4) / scale - rect.origin.y;
+                    const double qx = std::abs(lx - w * 0.5) - (w * 0.5 - r);
+                    const double qy = std::abs(ly - h * 0.5) - (h * 0.5 - r);
+                    if (qx > 0 && qy > 0 && std::abs(std::hypot(qx, qy) - r) * scale <= tolerance)
+                        mask[std::size_t(y) * extent.width + x] = 255;
+                }
+    };
+    for (const auto& original : list.commands) {
+        const auto command = std::visit(
+            [&](const auto& value) -> kumihimo::DrawCommand {
+                if (auto aligned = kumihimo::detail::snapped(value, kumihimo::Affine2D{}, scale)) return *aligned;
+                return value;
+            },
+            original);
         if (const auto* pushed = std::get_if<kumihimo::PushClip>(&command)) {
             clips.push_back(clip);
             clip = {std::max(clip.left, double(pushed->rect.origin.x) * scale),
@@ -3857,23 +3929,28 @@ std::vector<std::uint8_t> ui_boundary_mask(const kumihimo::UiDrawList& list, kum
         } else if (const auto* image = std::get_if<kumihimo::DrawImage>(&command))
             mark(image->rect);
         else if (const auto* rect = std::get_if<kumihimo::DrawRect>(&command)) {
-            check(rect->shape == kumihimo::FillShape::rectangle && !rect->antialias && !rect->procedural &&
-                      !rect->custom_shape,
-                  "Extend the UI comparison oracle before adding ellipse, smooth, procedural or custom-shape fills");
-            mark(rect->rect);
-            mark_rounded(rect->rect, rect->corner_radius);
+            check(rect->shape == kumihimo::FillShape::rectangle && !rect->procedural && !rect->custom_shape,
+                  "Extend the UI comparison oracle before adding ellipse, procedural or custom-shape fills");
+            if (rect->antialias) {
+                mark_smooth(rect->rect, rect->corner_radius);
+            } else {
+                mark(rect->rect);
+                mark_rounded(rect->rect, rect->corner_radius);
+            }
         } else if (const auto* border = std::get_if<kumihimo::DrawBorder>(&command)) {
-            mark(border->rect);
-            mark_rounded(border->rect, border->corner_radius);
+            const auto mark_edges = [&](kumihimo::Rect edges, double radius) {
+                if (border->antialias) return mark_smooth(edges, radius);
+                mark(edges);
+                mark_rounded(edges, radius);
+            };
+            mark_edges(border->rect, border->corner_radius);
             const auto& w = border->widths;
             const kumihimo::Rect inner{
                 {border->rect.origin.x + w.left, border->rect.origin.y + w.top},
                 {border->rect.size.width - w.left - w.right, border->rect.size.height - w.top - w.bottom}};
-            if (inner.size.width > 0 && inner.size.height > 0) {
-                mark(inner);
-                mark_rounded(
-                    inner, std::max(0.0, double(border->corner_radius) - std::max({w.top, w.right, w.bottom, w.left})));
-            }
+            if (inner.size.width > 0 && inner.size.height > 0)
+                mark_edges(inner,
+                           std::max(0.0, double(border->corner_radius) - std::max({w.top, w.right, w.bottom, w.left})));
         } else
             check(false, "UI comparison supports atlas-lowered, untransformed paint only");
     }

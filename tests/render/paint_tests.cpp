@@ -80,13 +80,15 @@ void order_geometry_opacity_and_ownership() {
     f.compute();
     auto list = f.paint();
     check(list.commands.size() == 6, "Expected parent background/border, text background/border/glyphs, sibling");
-    check(std::get<kumihimo::DrawRect>(list.commands[0]) == kumihimo::DrawRect{.rect = f.layout.boxes[0].border_box,
-                                                                               .color = {1, 0, 0, 0.25f},
-                                                                               .corner_radius = 6,
-                                                                               .antialias = true},
+    check(std::get<kumihimo::DrawRect>(list.commands[0]) ==
+              kumihimo::DrawRect{.rect = f.layout.boxes[0].border_box,
+                                 .color = {1, 0, 0, 0.25f},
+                                 .corner_radius = 6,
+                                 .antialias = true,
+                                 .border = kumihimo::BorderOver{root.border, .5f}},
           "Root paint differs");
     check(std::get<kumihimo::DrawBorder>(list.commands[1]) ==
-              kumihimo::DrawBorder{f.layout.boxes[0].border_box, root.border, {0, 1, 0, 0.5f}, 6},
+              kumihimo::DrawBorder{f.layout.boxes[0].border_box, root.border, {0, 1, 0, 0.5f}, 6, true},
           "Border paint differs");
     check(std::get<kumihimo::DrawRect>(list.commands[2]).color == kumihimo::Color{0, 0, 1, 0.25f},
           "Ancestor opacity must multiply child alpha without changing RGB");
@@ -169,6 +171,28 @@ void smooth_fill_defaults() {
     style.background_custom_shape.reset();
     style.transform.rotation = 10;
     check(smooth(), "A turned square fill must be smooth by default");
+
+    // The border follows its box, and what lies beneath it knows of it only where they share an edge.
+    const auto edges = [&] {
+        f.compute();
+        const auto paint = f.paint();
+        const auto& fill = std::get<kumihimo::DrawRect>(paint.commands.at(0));
+        const auto& border = std::get<kumihimo::DrawBorder>(paint.commands.at(1));
+        return std::pair{border.antialias, fill.border};
+    };
+    style.transform.rotation = 0;
+    style.border = {1, 2, 3, 4};
+    style.border_color = {0, 1, 0, .5f};
+    using Over = std::optional<kumihimo::BorderOver>;
+    check(edges() == std::pair{false, Over{}}, "An upright square border must stay hard");
+    style.corner_radius = 4;
+    check(edges() == std::pair{true, Over{kumihimo::BorderOver{style.border, .5f}}},
+          "A rounded border must be smooth and share its edge with the fill");
+    style.background_shape = kumihimo::FillShape::ellipse;
+    check(edges() == std::pair{true, Over{}}, "A fill of another shape shares no edge with the border");
+    style.background_shape = kumihimo::FillShape::rectangle;
+    style.background_antialias = false;
+    check(edges() == std::pair{false, Over{}}, "An explicit false must keep the border hard with its fill");
 }
 
 void procedural_fills() {
@@ -415,7 +439,12 @@ void box_shadows() {
                 kumihimo::DrawShadow{{{box.border_box.origin.x - 2, box.border_box.origin.y + 4}, box.border_box.size},
                                      {.2f, .3f, .4f, .125f},
                                      4,
-                                     8} &&
+                                     8,
+                                     false,
+                                     {},
+                                     0,
+                                     0,
+                                     true} &&
             std::holds_alternative<kumihimo::DrawRect>(list.commands[2]) &&
             std::holds_alternative<kumihimo::DrawBorder>(list.commands[3]) &&
             std::holds_alternative<kumihimo::PopClip>(list.commands[4]),
@@ -426,7 +455,16 @@ void box_shadows() {
     check(f.layout.boxes[1].border_box == box.border_box && f.layout.boxes[1].clip == box.clip &&
               inset.commands.size() == 5 && std::holds_alternative<kumihimo::DrawRect>(inset.commands[1]) &&
               std::get<kumihimo::DrawShadow>(inset.commands[2]) ==
-                  kumihimo::DrawShadow{box.border_box, {.2f, .3f, .4f, .125f}, 4, 8, true, {-2, 4}} &&
+                  kumihimo::DrawShadow{box.border_box,
+                                       {.2f, .3f, .4f, .125f},
+                                       4,
+                                       8,
+                                       true,
+                                       {-2, 4},
+                                       0,
+                                       0,
+                                       true,
+                                       kumihimo::BorderOver{box.border, .25f}} &&
               std::holds_alternative<kumihimo::DrawBorder>(inset.commands[3]),
           "Inset shadows must follow the fill and precede borders, with retained bounds, offset and opacity");
     style.box_shadow->inset = false;

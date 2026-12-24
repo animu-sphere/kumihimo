@@ -6,6 +6,8 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <tuple>
+#include <vector>
 
 using namespace kumihimo;
 using kumihimo::test::check;
@@ -761,7 +763,7 @@ void backdrop_blur() {
     auto partial = blur;
     partial.backdrop_blur->rect.origin.x = 4.25f;
     const auto smooth = capture(frames, {{white, partial, PopLayer{}}});
-    check(pixel(smooth, 4, 1) == Bytes{137, 137, 137, 64}, "A quarter-pixel mask edge has 12/16 coverage");
+    check(pixel(smooth, 4, 1) == pixel(clipped, 4, 1), "A quarter-pixel mask edge covers its whole pixel");
     auto rounded = blur;
     rounded.backdrop_blur->corner_radius = 2;
     const auto corners = capture(frames, {{white, rounded, PopLayer{}}});
@@ -884,6 +886,101 @@ void layer_clips() {
     check(has(renderer.submit({1, {8, 8}, 1}, {{PushLayer{1, std::nullopt, huge}, PopLayer{}}}), "geometry_overflow",
               "/commands/0/clip/rect"),
           "A clip beyond safe numeric bounds is rejected before drawing");
+}
+
+// Alpha along a row or column of a frame.
+std::vector<int> alphas(const CapturedImage& image, unsigned line, bool column = false) {
+    std::vector<int> result;
+    for (unsigned i = 0; i < (column ? image.extent.height : image.extent.width); ++i)
+        result.push_back(column ? pixel(image, line, i)[3] : pixel(image, i, line)[3]);
+    return result;
+}
+void snapped_borders() {
+    CpuFrameCapture frames;
+    // Every side of a border has the same whole number of pixels: its width rounded down, but at least one.
+    for (const bool antialias : {false, true})
+        for (const float radius : {0.f, 3.f})
+            for (const auto& [scale, width, expected] : {std::tuple{1.f, .4f, 1},
+                                                         {1.f, 1.f, 1},
+                                                         {1.25f, 1.f, 1},
+                                                         {1.5f, 1.f, 1},
+                                                         {1.75f, 1.f, 1},
+                                                         {2.f, 1.f, 2},
+                                                         {2.5f, 1.2f, 3},
+                                                         {1.5f, 2.f, 3},
+                                                         {1.25f, 2.f, 2}})
+                for (int step = 0; step < 8; ++step) {
+                    const float at = 2 + step * .125f;
+                    const DrawBorder border{
+                        {{at, at}, {11.3f, 12.7f}}, {width, width, width, width}, {1, 1, 1, 1}, radius, antialias};
+                    const auto image = capture(frames, {{border}}, {18, 18}, scale);
+                    for (const bool column : {false, true}) {
+                        const auto line = alphas(image, unsigned(9 * scale), column);
+                        const auto low = unsigned(std::ceil(at * double(scale) - .5));
+                        const double end = double(at) + (column ? border.rect.size.height : border.rect.size.width);
+                        const auto high = unsigned(std::ceil(end * scale - .5));
+                        for (unsigned i = 0; i < line.size(); ++i)
+                            check(
+                                line[i] ==
+                                    ((i >= low && i < low + expected) || (i < high && i + expected >= high) ? 255 : 0),
+                                "A border's sides must be equally wide on whole pixels at the box's hard edges");
+                    }
+                }
+    // A mirrored box snaps to the same pixels, and a turned one stays continuous.
+    const DrawBorder border{{{2.3f, 2.3f}, {8.3f, 8.3f}}, {1, 1, 1, 1}, {1, 1, 1, 1}, 0, true};
+    auto mirrored = border;
+    mirrored.rect.origin.x = 16 - 2.3f - 8.3f;
+    check(capture(frames, {{border}}, {16, 16}, 1.25f) ==
+              capture(frames, {{PushTransform{{-1, 0, 0, 1, 16, 0}}, mirrored, PopTransform{}}}, {16, 16}, 1.25f),
+          "A mirrored border must snap to the pixels of the border it mirrors");
+    const auto turned =
+        capture(frames, {{PushTransform{{.8f, .6f, -.6f, .8f, 6, 0}}, border, PopTransform{}}}, {16, 16}, 1.25f);
+    unsigned partial = 0;
+    for (std::size_t i = 3; i < turned.pixels.size(); i += 4) partial += turned.pixels[i] > 0 && turned.pixels[i] < 255;
+    check(partial > 20, "A turned antialiased border must take its coverage from samples");
+}
+// The fill, inset shadow and border of a box share its edge: behind them, the backdrop keeps the uncovered share.
+void shared_edges() {
+    CpuFrameCapture frames;
+    const DrawRect white{{{0, 0}, {16, 16}}, {1, 1, 1, 1}};
+    const Rect box{{2.3f, 2.3f}, {11.3f, 11.3f}};
+    const Edges widths{1, 1, 1, 1};
+    const auto difference = [](const CapturedImage& a, const CapturedImage& b) {
+        int worst = 0;
+        for (std::size_t i = 0; i < a.pixels.size(); ++i)
+            worst = std::max(worst, std::abs(int(a.pixels[i]) - int(b.pixels[i])));
+        return worst;
+    };
+    for (const float scale : {1.f, 1.25f, 1.5f, 2.f, 3.f})
+        for (const float radius : {2.f, 5.f, 100.f})
+            for (const float alpha : {1.f, .5f, .1f}) {
+                const Color black{0, 0, 0, 1}, line{0, 0, 0, alpha};
+                DrawRect fill{box, black, radius, {}, FillShape::rectangle, true};
+                const auto alone = capture(frames, {{white, fill}}, {16, 16}, scale);
+                fill.border = BorderOver{widths, alpha};
+                const DrawBorder border{box, widths, line, radius, true};
+                check(difference(capture(frames, {{white, fill, border}}, {16, 16}, scale), alone) <= 1,
+                      "A border of the fill's color must leave the shape of the fill alone");
+                DrawShadow inset{box, black, radius, 0, true};
+                inset.spread = 100;
+                inset.antialias = true;
+                check(difference(capture(frames, {{white, inset}}, {16, 16}, scale), alone) <= 1,
+                      "An inset shadow that fills its box must have the edge of a fill");
+                inset.border = fill.border;
+                check(difference(capture(frames, {{white, inset, border}}, {16, 16}, scale), alone) <= 1,
+                      "An inset shadow must leave the edge to the border above it");
+                DrawShadow outer{box, black, radius};
+                outer.antialias = true;
+                check(difference(capture(frames, {{white, outer}}, {16, 16}, scale), alone) <= 1,
+                      "A hard outer shadow must have the edge of a fill");
+            }
+    // White on black: an opaque dark border must hide the bright fill beneath the box's edge.
+    const DrawRect dark{{{0, 0}, {16, 16}}, {0, 0, 0, 1}};
+    DrawRect fill{box, {1, 1, 1, 1}, 5, {}, FillShape::rectangle, true};
+    fill.border = BorderOver{{2, 2, 2, 2}, 1};
+    const auto image =
+        capture(frames, {{dark, fill, DrawBorder{box, {2, 2, 2, 2}, {0, 0, 0, 1}, 5, true}}}, {16, 16}, 2);
+    check(pixel(image, 6, 6)[0] == 0 && pixel(image, 16, 16)[0] == 255, "A fill must not show outside its border");
 }
 
 void images_and_lifetime() {
@@ -1115,6 +1212,8 @@ int main() {
         box_shadows();
         inset_shadows();
         blurred_shadows();
+        snapped_borders();
+        shared_edges();
         images_and_lifetime();
         rejection_is_atomic();
         glyphs_and_runner();

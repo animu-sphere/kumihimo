@@ -211,7 +211,7 @@ struct ResolvedStyle {
     std::optional<Outline> outline;
     FillShape background_shape = FillShape::rectangle;
     // Smooth coverage where the background's edge is curved or its box is turned; paint keeps a square corner of an
-    // upright box hard, so straight edges stay crisp. false tests pixel centers everywhere.
+    // upright box hard, so straight edges stay crisp. false tests pixel centers everywhere. Also covers the border and shadows.
     bool background_antialias = true;
     // Requests a procedural fill inside the background shape; background/background_gradient
     // remain the fallback a backend draws when it lacks the shader. Not inherited.
