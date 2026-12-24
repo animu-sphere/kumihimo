@@ -1839,7 +1839,8 @@ struct detail::ViewLoader {
         return made;
     }
     static const char* token_type(TokenDeclaration::Type type) {
-        static const char* const names[] = {"a color", "a number", "edges", "a size", "a font", "a gradient"};
+        static const char* const names[] = {"a color", "a number",   "edges",   "a size",
+                                            "a font",  "a gradient", "a shadow"};
         return names[static_cast<int>(type)];
     }
     // A token's value of its type, written as its default or by a theme; reports one of another type.
@@ -1872,6 +1873,9 @@ struct detail::ViewLoader {
                        "Give the gradient token `" + property.name +
                            "` a gradient: linear(...), radial(...) or conic(...).");
                 break;
+            case TokenDeclaration::Type::shadow:
+                if (const auto made = shadow(property)) return ThemeValue{*made};
+                break;
         }
         return std::nullopt;
     }
@@ -1899,9 +1903,10 @@ struct detail::ViewLoader {
             return std::nullopt;
         }
         const auto value = default_token_value(*widget);
-        const auto type = std::holds_alternative<Color>(value)   ? T::color
-                          : std::holds_alternative<Edges>(value) ? T::edges
-                                                                 : T::number;
+        const auto type = std::holds_alternative<Color>(value)                      ? T::color
+                          : std::holds_alternative<Edges>(value)                    ? T::edges
+                          : std::holds_alternative<std::optional<BoxShadow>>(value) ? T::shadow
+                                                                                    : T::number;
         if (found == visible.end() || found->second->type == type) return type;
         report("view_value", span,
                "'" + name + "' is declared as " + token_type(found->second->type) +
@@ -2014,7 +2019,7 @@ struct detail::ViewLoader {
     // a color or a gradient, every other property one type.
     static std::vector<std::pair<std::string_view, TokenDeclaration::Type>> token_fields(std::string_view name) {
         using T = TokenDeclaration::Type;
-        static constexpr std::array<std::tuple<std::string_view, std::string_view, T>, 17> fields{{
+        static constexpr std::array<std::tuple<std::string_view, std::string_view, T>, 18> fields{{
             {"background", "background", T::color},
             {"background", "background_gradient", T::gradient},
             {"color", "color", T::color},
@@ -2032,6 +2037,7 @@ struct detail::ViewLoader {
             {"outline_color", "outline/color", T::color},
             {"outline_width", "outline/width", T::number},
             {"outline_offset", "outline/offset", T::number},
+            {"box_shadow", "box_shadow", T::shadow},
         }};
         std::vector<std::pair<std::string_view, T>> made;
         for (const auto& [property, field, type] : fields)
@@ -2060,6 +2066,15 @@ struct detail::ViewLoader {
             style.background_gradient = std::optional<Gradient>{};
         style.background_procedural = std::optional<ProceduralFill>{};
         return true;
+    }
+    // A shadow, `shadow(...)`, or none.
+    std::optional<std::optional<BoxShadow>> shadow(const Property& property) {
+        if (property.value.form == Written::Form::shadow) return std::optional<BoxShadow>{property.value.shadow};
+        if (property.value.form == Written::Form::name && property.value.text == "none")
+            return std::optional<BoxShadow>{};
+        report("view_value", property.value.span,
+               "Give `" + property.name + "` `shadow(<x> <y>, <softness>, <color>)` or `none`.");
+        return std::nullopt;
     }
     // A color or a gradient: `linear(...)`, `radial(...)` or `conic(...)`.
     std::optional<std::variant<Color, Gradient>> paint(const Property& property) {
@@ -2224,6 +2239,8 @@ struct detail::ViewLoader {
             if (const auto value = color(property)) style.border_color = *value;
         } else if (name == "outline_color") {
             if (const auto value = color(property)) outline(style).color = *value;
+        } else if (name == "box_shadow") {
+            if (const auto value = shadow(property)) style.box_shadow = *value;
         } else if (name == "outline_width" || name == "outline_offset") {
             if (const auto value = number(property)) {
                 if (*value < 0)
@@ -2503,8 +2520,8 @@ struct detail::ViewLoader {
                            "`" + name +
                                "` takes no token; tokens give colors to `background`, `color` and `border_color`, "
                                "numbers to `gap`, `corner_radius`, `grow` and `font_size`, edges to `padding`, "
-                               "`margin` and `border`, sizes to `width` and `height`, a font to `font` and a "
-                               "gradient to `background`.");
+                               "`margin` and `border`, sizes to `width` and `height`, a font to `font`, a "
+                               "gradient to `background` and a shadow to `box_shadow`.");
             } else if (name == "id" || name == "key" || name == "classes" || name == "font_role" || name == "style" ||
                        !common(property, props))
                 report("view_property", property.span,

@@ -15,7 +15,7 @@ Unselected, unfinished candidates. [Current](current.md) owns selected work, the
 
 The framework is built on [components and styles](../architecture/ui-model.md#implemented-kumihimo-views) in this dependency order. A step says which candidates come first when several could be chosen; it is not a release plan, and identity, accessibility and input contracts are considered from the first step rather than left to a later one.
 
-1. **Reactive updates and the design system**: [stage invalidation](#reactive-evaluation-and-presentation), [elevation and motion tokens](#tokens-and-widget-looks) and [transactional reload](#authoring-and-tooling).
+1. **Reactive updates and the design system**: [stage invalidation](#reactive-evaluation-and-presentation), [motion tokens](#tokens-and-widget-looks) and [transactional reload](#authoring-and-tooling).
 2. **Interaction and meaning**: context under [reactive composition](#authoring-and-tooling), [overlays, focus, event routing and gestures](#p0--overlay-focus-and-interaction), and [commands and semantics](#p1--accessibility-and-os-integration) shared by people, programs and agents.
 3. **Scale and customization**: [virtual collections](#collections-and-containers), [control templates](#p1--custom-widgets-and-extensibility) and [motion](#p1--motion).
 4. **Tools and agents**: the [component catalog, observation and external access](#p2--agent-experience).
@@ -43,7 +43,7 @@ Every widget has [public parts and a token-driven default look](../architecture/
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Elevation and motion tokens | Typed tokens for elevation (shadow depth) and motion (duration, easing) beside the [widget tokens](../architecture/styling.md#implemented-widget-looks), read by widget defaults and `.kumihimo` transitions | A dark or brand theme changes shadows and timings through tokens alone; token-timed transitions reproduce in Replay |
+| Motion tokens | Typed tokens for motion (duration, easing) beside the [widget tokens](../architecture/styling.md#implemented-widget-looks), read by widget defaults and `.kumihimo` transitions | A dark or brand theme changes timings through tokens alone; token-timed transitions reproduce in Replay |
 | State combinations and transitions | Combined states such as focused and hovered, and clocked transitions between interaction states in widget defaults | An Inspector control and a custom HUD control share behavior while their presentation differs; clocked transitions reproduce |
 | Gradient borders | Gradient paint on borders and outlines, beside the existing [inset shadows](../architecture/rendering.md#implemented-box-shadows) and focus rings | A card or focus ring draws a gradient border identically on the CPU reference and Vulkan |
 

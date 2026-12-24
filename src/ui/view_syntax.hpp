@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <set>
+#include <tuple>
 
 namespace kumihimo::authoring::view_syntax {
 inline constexpr std::size_t max_view_bytes = 1u << 20;
@@ -137,6 +138,7 @@ struct Written {
     // `animation` is `animate <parameter> { <time>: <value> ... }` in a shader instance, whose parameter is `text` and
     // whose members are its keyframes and settings in source order.
     // `gradient` is `linear(...)`, `radial(...)` or `conic(...)`, held in `gradient`.
+    // `shadow` is `shadow(<x> <y>, <softness>, <color>)`, held in `shadow`.
     // `call` is a command requested with named arguments, `<command>(<parameter>: <value>, ...)`, whose command is
     // `text` and whose arguments are its members, each a property named by its parameter.
     enum class Form {
@@ -151,6 +153,7 @@ struct Written {
         token,
         animation,
         gradient,
+        shadow,
         call,
         transition
     } form = Form::string;
@@ -162,6 +165,7 @@ struct Written {
     Color color;
     std::shared_ptr<const Expr> expression;
     std::shared_ptr<const Gradient> gradient;
+    BoxShadow shadow;
     // A shader instance's, an animation's, a call's or a transition's members.
     std::shared_ptr<const std::vector<Property>> members;
     std::size_t open = 0; // A shader instance's, an animation's or a transition's `{`.
@@ -315,7 +319,7 @@ struct Style {
 // `token <name>: <color | number | edges> = <value>`: a typed theme token, which a style reads with `token(<name>)`
 // and a host Theme variable of its name replaces.
 struct TokenDeclaration {
-    enum class Type { color, number, edges, size, font, gradient } type = Type::color;
+    enum class Type { color, number, edges, size, font, gradient, shadow } type = Type::color;
     std::string name;
     Written value;          // The default, used where the host's theme has no variable of the name.
     SourceSpan span;        // From `token` to the value.
@@ -558,7 +562,7 @@ public:
                     if (earlier.name == name.text) fail(name.span, "Declare token '" + name.text + "' once.");
                 take(Token::colon, "Write `:` and the token's type after its name: `token <name>: color = <value>`.");
                 const auto type =
-                    take(Token::name, "Give the token a type: color, number, edges, size, font or gradient.");
+                    take(Token::name, "Give the token a type: color, number, edges, size, font, gradient or shadow.");
                 TokenDeclaration declared{.name = name.text, .name_span = name.span};
                 if (type.text == "color")
                     declared.type = TokenDeclaration::Type::color;
@@ -572,8 +576,10 @@ public:
                     declared.type = TokenDeclaration::Type::font;
                 else if (type.text == "gradient")
                     declared.type = TokenDeclaration::Type::gradient;
+                else if (type.text == "shadow")
+                    declared.type = TokenDeclaration::Type::shadow;
                 else
-                    fail(type.span, "Give the token a type: color, number, edges, size, font or gradient.");
+                    fail(type.span, "Give the token a type: color, number, edges, size, font, gradient or shadow.");
                 take(Token::assign, "Give the token its default after `=`: `token <name>: color = #4466FF`.");
                 declared.value = value();
                 declared.span = {keyword.span.begin, declared.value.span.end};
@@ -1224,6 +1230,9 @@ private:
         } else if (name.text == "linear" || name.text == "radial" || name.text == "conic") {
             written.form = Written::Form::gradient;
             written.gradient = std::make_shared<const Gradient>(gradient(name.text));
+        } else if (name.text == "shadow" && current_.token == Token::number) {
+            written.form = Written::Form::shadow;
+            written.shadow = shadow();
         } else {
             // A command requested with named arguments: `<command>(<parameter>: <value>, ...)`.
             written.form = Written::Form::call;
@@ -1257,7 +1266,34 @@ private:
         }
         return {made[0], made[1], made[2], made[3]};
     }
-    // A plain number in a gradient: not a percentage, a Grid share or a time.
+    // A color inside a gradient or a shadow, `#RRGGBB[AA]`, `rgb(...)` or `rgba(...)`, and where it ends.
+    std::pair<Color, std::size_t> paint_color(const char* message) {
+        const auto color = current_;
+        if (color.token == Token::color) {
+            advance();
+            return {color.color, color.span.end};
+        }
+        if (color.token != Token::name || (color.text != "rgb" && color.text != "rgba")) fail(color.span, message);
+        advance();
+        take(Token::left, "Open the color with `(`.");
+        const auto made = channels(color.text == "rgb" ? 3 : 4);
+        return {made, take(Token::right, "Close the call with `)`.").span.end};
+    }
+    // A shadow whose `shadow(` has been read, up to the `)`: its offset, its softness and its color.
+    BoxShadow shadow() {
+        const char* const offset = "Write a shadow's offset as two numbers, x and y.";
+        BoxShadow made;
+        made.offset.x = plain(offset).number;
+        made.offset.y = plain(offset).number;
+        take(Token::comma, "Separate a shadow's arguments with `,`: `shadow(<x> <y>, <softness>, <color>)`.");
+        const auto softness = plain("Write a shadow's softness as a number of points.");
+        if (softness.number < 0) fail(softness.span, "Give a shadow a softness of at least 0.", "view_value");
+        made.softness = softness.number;
+        take(Token::comma, "Separate a shadow's arguments with `,`: `shadow(<x> <y>, <softness>, <color>)`.");
+        made.color = paint_color("Write a shadow's color last, such as `#00000040`.").first;
+        return made;
+    }
+    // A plain number in a gradient or a shadow: not a percentage, a Grid share or a time.
     Lexeme plain(const char* message) {
         auto made = take(Token::number, message);
         if (made.percent || made.fraction || made.seconds) fail(made.span, message);
@@ -1302,19 +1338,9 @@ private:
             advance();
             GradientStop stop;
             const auto begin = current_.span.begin;
-            std::size_t end = current_.span.end;
-            if (current_.token == Token::color) {
-                stop.color = current_.color;
-                advance();
-            } else if (current_.token == Token::name && (current_.text == "rgb" || current_.text == "rgba")) {
-                const std::size_t count = current_.text == "rgb" ? 3 : 4;
-                advance();
-                take(Token::left, "Open the color with `(`.");
-                stop.color = channels(count);
-                end = take(Token::right, "Close the call with `)`.").span.end;
-            } else {
-                fail(current_.span, "Write a gradient stop as a color, such as `#203040`, and an optional offset.");
-            }
+            std::size_t end = 0;
+            std::tie(stop.color, end) =
+                paint_color("Write a gradient stop as a color, such as `#203040`, and an optional offset.");
             if (current_.token == Token::number) {
                 const auto offset = plain("Write a stop's offset as a number from 0 to 1.");
                 if (!(offset.number >= 0 && offset.number <= 1))
