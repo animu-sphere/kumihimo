@@ -1,6 +1,6 @@
 # Product non-goals
 
-Kumihimo does not aim to replace Qt completely, reproduce all CSS, implement a browser engine or adopt a JavaScript VM as a core requirement. A broad widget catalog and framework API compatibility are not product prerequisites.
+Kumihimo does not aim to replace Qt completely, reproduce all CSS, implement a browser engine or adopt a JavaScript VM as a core requirement. A broad widget catalog and framework API compatibility are not product prerequisites. Other frameworks inform the design, but their mechanisms, such as a virtual DOM or the full CSS cascade, are not ported.
 
 An approachable authoring API and practical widget library are product goals. They do not require a separate widget runtime, styling engine, state runtime, execution model per language, or agent-only UI system, and convenience never bypasses commands. Ordinary C++ authoring needs no custom DSL or macros, and not every internal API gets a high-level facade. Stable syntax, complete platform coverage and generalized infrastructure must not become implicit prerequisites for a bounded application workflow. UI sources are not a general-purpose scripting language: arbitrary code, external I/O and implicit time or randomness stay in the host.
 

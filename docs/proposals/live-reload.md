@@ -41,6 +41,7 @@ Invalid parse, validation, lowering, or presentation candidates leave the previo
 - Interdependent UI, shader and metadata changes form one compatibility unit.
 - The tree is never replaced during input dispatch or drawing; the switch happens at a declared update boundary.
 - Rebuilding the whole candidate establishes correctness first; differential reload follows measurement.
+- A change to a style file alone keeps the existing tree and resolves styles again, with layout recomputed where sizes change. Its result equals a full reload's.
 
 ## State preservation
 
