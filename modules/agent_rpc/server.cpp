@@ -92,6 +92,7 @@ public:
         std::optional<agent::RequestQueue::Id> id;
         Clock::time_point deadline;
         std::string timed_out;
+        JsonValue request; // Its ID.
         bool expired = false;
     };
 
@@ -166,7 +167,8 @@ Reply handle(agent::Session& session, std::string_view message, const Limits& li
     return detail::answer(session, detail::parse(message, limits), limits);
 }
 
-void detail::serve(agent::RequestQueue& queue, Channel& channel, const Limits& limits, const std::stop_token& stop) {
+void detail::serve(agent::RequestQueue& queue, Channel& channel, Protocol& protocol, const Limits& limits,
+                   const std::stop_token& stop) {
     const auto connection = std::make_shared<Connection>();
     // Until everything answered so far is written; false when the connection is over.
     const auto written = [&] {
@@ -187,7 +189,9 @@ void detail::serve(agent::RequestQueue& queue, Channel& channel, const Limits& l
         bool room = false;
         connection->change([&] {
             room = connection->waits.size() < limits.max_waits;
-            if (room) connection->waits[key] = {{}, Connection::Clock::now() + wait.timeout, std::move(wait.timed_out)};
+            if (room)
+                connection->waits[key] = {
+                    {}, Connection::Clock::now() + wait.timeout, std::move(wait.timed_out), message->calls.front().id};
         });
         if (!room) return answer(refuse(*message, busy()));
         const auto id = queue.watch({[connection, key, check = std::move(wait.check)](agent::Session& session) {
@@ -222,6 +226,19 @@ void detail::serve(agent::RequestQueue& queue, Channel& channel, const Limits& l
         connection->change([&] { connection->waits.erase(key); });
         const bool full = id.diagnostics.front().code == "queue_full";
         return answer(refuse(*message, full ? busy() : closed())) && full;
+    };
+
+    // Forgets the waits a condition picks, so that nothing answers them and nothing of them stays in the queue.
+    const auto forget = [&](auto&& picked) {
+        std::vector<agent::RequestQueue::Id> left;
+        connection->change([&] {
+            std::erase_if(connection->waits, [&](const auto& item) {
+                if (!picked(item.second)) return false;
+                if (item.second.id) left.push_back(*item.second.id);
+                return true;
+            });
+        });
+        for (const auto id : left) queue.cancel(id);
     };
 
     // Runs a message on the host's thread and answers it before the next one is read.
@@ -269,33 +286,31 @@ void detail::serve(agent::RequestQueue& queue, Channel& channel, const Limits& l
     while (auto line = lines.next(limits.max_message_bytes)) {
         bool open = true;
         if (line->too_large) {
-            Message message;
-            message.calls.emplace_back().error = too_large(limits);
-            open = answer(refuse(message, {}));
+            open = answer(refuse(protocol.refused(too_large(limits)), {}));
         } else if (!line->text.empty()) {
-            const auto message = std::make_shared<const Message>(parse(line->text, limits));
-            auto wait = read_wait(*message, limits);
-            open = wait ? begin(message, std::move(*wait)) : run(message);
+            const auto message = std::make_shared<const Message>(protocol.read(line->text, limits));
+            if (message->cancels) forget([&](const auto& wait) { return wait.request == *message->cancels; });
+            if (message->ready)
+                open = answer(*message->ready);
+            else if (auto wait = read_wait(*message, limits))
+                open = begin(message, std::move(*wait));
+            else
+                open = run(message);
         }
         if (!open) break;
     }
-    // Nobody is left to answer: forget the waits, so that nothing of this connection stays in the queue.
-    std::vector<agent::RequestQueue::Id> left;
-    connection->change([&] {
-        for (const auto& [key, wait] : connection->waits)
-            if (wait.id) left.push_back(*wait.id);
-        connection->waits.clear();
-        connection->ended = true;
-    });
-    for (const auto id : left) queue.cancel(id);
+    // Nobody is left to answer.
+    forget([](const auto&) { return true; });
+    connection->change([&] { connection->ended = true; });
 }
 
-void serve(agent::RequestQueue& queue, std::istream& in, std::ostream& out, const Limits& limits) {
+void detail::serve(agent::RequestQueue& queue, Protocol& protocol, std::istream& in, std::ostream& out,
+                   const Limits& limits) {
     Streams streams(in, out);
-    detail::serve(queue, streams, limits);
+    serve(queue, streams, protocol, limits);
 }
 
-void serve_stdio(agent::RequestQueue& queue, const Limits& limits) {
+void detail::serve_stdio(agent::RequestQueue& queue, Protocol& protocol, const Limits& limits) {
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
@@ -303,7 +318,17 @@ void serve_stdio(agent::RequestQueue& queue, const Limits& limits) {
     struct sigaction current{};
     if (sigaction(SIGPIPE, nullptr, &current) == 0 && current.sa_handler == SIG_DFL) std::signal(SIGPIPE, SIG_IGN);
 #endif
-    serve(queue, std::cin, std::cout, limits);
+    serve(queue, protocol, std::cin, std::cout, limits);
+}
+
+void serve(agent::RequestQueue& queue, std::istream& in, std::ostream& out, const Limits& limits) {
+    detail::JsonRpc protocol;
+    detail::serve(queue, protocol, in, out, limits);
+}
+
+void serve_stdio(agent::RequestQueue& queue, const Limits& limits) {
+    detail::JsonRpc protocol;
+    detail::serve_stdio(queue, protocol, limits);
 }
 
 } // namespace kumihimo::agent_rpc

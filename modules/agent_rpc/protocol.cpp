@@ -24,7 +24,7 @@ constexpr double max_exact = 9007199254740991.;
 
 struct Method {
     std::string_view name;
-    Object (*run)(agent::Session&, const Object& params, const Limits&);
+    Run run;
 };
 
 JsonValue text(std::string_view value) { return JsonValue{std::string(value)}; }
@@ -425,44 +425,21 @@ Object capabilities(agent::Session& session, const Object& params, const Limits&
                                         {"wait_ms", number(static_cast<std::uint64_t>(limits.max_wait.count()))}}}}};
 }
 
-// Like write_json_value, but with every whole number as digits alone, since a client may read an ID or a count into an
-// integer and the canonical form of the file formats writes 1000000 as 1e+06.
-void write(std::string& out, const JsonValue& value) {
-    if (const auto* items = std::get_if<Array>(&value.value)) {
-        out += '[';
-        for (std::size_t i = 0; i < items->size(); ++i) {
-            if (i) out += ',';
-            write(out, (*items)[i]);
-        }
-        out += ']';
-    } else if (const auto* object = std::get_if<Object>(&value.value)) {
-        out += '{';
-        for (bool first = true; const auto& [name, member] : *object) {
-            if (!std::exchange(first, false)) out += ',';
-            out += kumihimo::detail::write_json_value(text(name)) + ':';
-            write(out, member);
-        }
-        out += '}';
-    } else if (const auto* amount = std::get_if<double>(&value.value);
-               amount && std::abs(*amount) <= max_exact && std::floor(*amount) == *amount)
-        out += std::to_string(static_cast<std::int64_t>(*amount));
-    else
-        out += kumihimo::detail::write_json_value(value);
-}
-
 std::string response(const JsonValue& id, const char* member, JsonValue value) {
     std::string out;
     write(out, JsonValue{Object{{"jsonrpc", text("2.0")}, {"id", id}, {member, std::move(value)}}});
     return out;
 }
-std::string response(const JsonValue& id, const Error& error) {
-    Object data{{"reason", text(error.reason)}, {"retryable", JsonValue{error.retryable}}};
-    if (!error.diagnostics.empty()) data["diagnostics"] = diagnostics_json(error.diagnostics);
-    if (error.revision) data["revision"] = revision_text(*error.revision);
-    return response(id, "error",
+std::string response(const Call& call, Object result) {
+    if (call.format) return call.format->result(call, std::move(result));
+    return response(call.id, "result", JsonValue{std::move(result)});
+}
+std::string response(const Call& call, const Error& error) {
+    if (call.format) return call.format->error(call, error);
+    return response(call.id, "error",
                     JsonValue{Object{{"code", JsonValue{static_cast<double>(error.code)}},
                                      {"message", text(error.message)},
-                                     {"data", JsonValue{std::move(data)}}}});
+                                     {"data", JsonValue{error_data(error)}}}});
 }
 
 Error failed() {
@@ -535,6 +512,51 @@ private:
 };
 } // namespace
 
+// Like write_json_value, but with every whole number as digits alone, since a client may read an ID or a count into an
+// integer and the canonical form of the file formats writes 1000000 as 1e+06.
+void write(std::string& out, const JsonValue& value) {
+    if (const auto* items = std::get_if<Array>(&value.value)) {
+        out += '[';
+        for (std::size_t i = 0; i < items->size(); ++i) {
+            if (i) out += ',';
+            write(out, (*items)[i]);
+        }
+        out += ']';
+    } else if (const auto* object = std::get_if<Object>(&value.value)) {
+        out += '{';
+        for (bool first = true; const auto& [name, member] : *object) {
+            if (!std::exchange(first, false)) out += ',';
+            out += kumihimo::detail::write_json_value(text(name)) + ':';
+            write(out, member);
+        }
+        out += '}';
+    } else if (const auto* amount = std::get_if<double>(&value.value);
+               amount && std::abs(*amount) <= max_exact && std::floor(*amount) == *amount)
+        out += std::to_string(static_cast<std::int64_t>(*amount));
+    else
+        out += kumihimo::detail::write_json_value(value);
+}
+Object error_data(const Error& error) {
+    Object data{{"reason", text(error.reason)}, {"retryable", JsonValue{error.retryable}}};
+    if (!error.diagnostics.empty()) data["diagnostics"] = diagnostics_json(error.diagnostics);
+    if (error.revision) data["revision"] = revision_text(*error.revision);
+    return data;
+}
+Object run_method(std::string_view name, agent::Session& session, const Object& params, const Limits& limits) {
+    const auto method =
+        std::find_if(std::begin(methods), std::end(methods), [&](const Method& item) { return item.name == name; });
+    if (method == std::end(methods))
+        throw Error{method_not_found, "method_not_found", "agent.capabilities lists the methods", false, {}, {}};
+    return method->run(session, params, limits);
+}
+
+Message JsonRpc::read(std::string_view line, const Limits& limits) { return parse(line, limits); }
+Message JsonRpc::refused(Error error) {
+    Message message;
+    message.calls.emplace_back().error = std::move(error);
+    return message;
+}
+
 Error too_large(const Limits& limits) {
     return {message_too_large,
             "message_too_large",
@@ -550,11 +572,7 @@ Error busy() { return {not_run, "busy", "Too many requests wait for the host; th
 Error closed() { return {not_run, "closed", "The host closed the session; the request did not run", false, {}, {}}; }
 
 Message parse(std::string_view source, const Limits& limits) {
-    const auto refuse_all = [](Error error) {
-        Message message;
-        message.calls.emplace_back().error = std::move(error);
-        return message;
-    };
+    const auto refuse_all = [](Error error) { return JsonRpc().refused(std::move(error)); };
     if (source.size() > limits.max_message_bytes) return refuse_all(too_large(limits));
     auto json = kumihimo::detail::parse_json(source, limits.max_message_bytes, max_json_values);
     if (!json) {
@@ -594,18 +612,14 @@ Reply answer(agent::Session& session, const Message& message, const Limits& limi
         Object result;
         try {
             if (call.error) throw *call.error;
-            const auto method = std::find_if(std::begin(methods), std::end(methods),
-                                             [&](const Method& item) { return item.name == call.method; });
-            if (method == std::end(methods))
-                throw Error{
-                    method_not_found, "method_not_found", "agent.capabilities lists the methods", false, {}, {}};
-            result = method->run(session, call.params, limits);
-            text_of_response = response(call.id, "result", JsonValue{result});
+            result = call.run ? call.run(session, call.params, limits)
+                              : run_method(call.method, session, call.params, limits);
+            text_of_response = response(call, result);
         } catch (const Error& error) {
-            text_of_response = response(call.id, error);
+            text_of_response = response(call, error);
         } catch (...) {
             if (!reply.thrown) reply.thrown = std::current_exception();
-            text_of_response = response(call.id, failed());
+            text_of_response = response(call, failed());
         }
         if (!line.fits(text_of_response)) {
             if (call.method == "ui.act" && result.contains("status")) {
@@ -613,9 +627,9 @@ Reply answer(agent::Session& session, const Message& message, const Limits& limi
                 result.erase("commands");
                 result.erase("diagnostics");
                 result["truncated"] = JsonValue{true};
-                text_of_response = response(call.id, "result", JsonValue{std::move(result)});
+                text_of_response = response(call, std::move(result));
             } else
-                text_of_response = response(call.id, oversized());
+                text_of_response = response(call, oversized());
         }
         line.add(text_of_response);
     }
@@ -635,20 +649,20 @@ std::optional<Wait> read_wait(const Message& message, const Limits& limits) {
     }
     Wait wait;
     wait.timeout = condition->timeout;
-    wait.timed_out = response(call.id, "result", JsonValue{Object{{"met", JsonValue{false}}}});
-    wait.check = [condition, id = call.id, limits](agent::Session& session) -> std::optional<Reply> {
+    wait.timed_out = response(call, Object{{"met", JsonValue{false}}});
+    wait.check = [condition, call, limits](agent::Session& session) -> std::optional<Reply> {
         Reply reply;
         try {
             auto result = condition->check(session);
             if (!result) return std::nullopt;
             result->emplace("met", JsonValue{true});
-            reply.text = response(id, "result", JsonValue{std::move(*result)});
+            reply.text = response(call, std::move(*result));
             if (reply.text.size() > limits.max_response_bytes) throw oversized();
         } catch (const Error& error) {
-            reply.text = response(id, error);
+            reply.text = response(call, error);
         } catch (...) {
             reply.thrown = std::current_exception();
-            reply.text = response(id, failed());
+            reply.text = response(call, failed());
         }
         return reply;
     };
@@ -658,7 +672,7 @@ std::optional<Wait> read_wait(const Message& message, const Limits& limits) {
 std::string refuse(const Message& message, const Error& error) {
     Line line(message.batch, 0);
     for (const auto& call : message.calls)
-        if (!call.notification) line.add(response(call.id, call.error ? *call.error : error));
+        if (!call.notification) line.add(response(call, call.error ? *call.error : error));
     return std::move(line).finish();
 }
 

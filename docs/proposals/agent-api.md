@@ -1,6 +1,6 @@
 # Agent API and external protocols
 
-> Partly implemented: the [agent API](../architecture/agent-api.md) and its [JSON-RPC adapter](../architecture/agent-api.md#implemented-json-rpc-adapter) over stdio and local connections. The rest is a proposed design, which the [backlog](../roadmap/backlog.md#p2--agent-experience) owns. Method names, fields and error codes here are illustrative until an owner test fixes them.
+> Partly implemented: the [agent API](../architecture/agent-api.md), its [JSON-RPC adapter](../architecture/agent-api.md#implemented-json-rpc-adapter) over stdio and local connections, and its [MCP adapter](../architecture/agent-api.md#implemented-mcp-adapter) over stdio. The rest is a proposed design, which the [backlog](../roadmap/backlog.md#p2--agent-experience) owns. Method names, fields and error codes here are illustrative until an owner test fixes them.
 
 ## Problem
 
@@ -32,7 +32,7 @@ MCP adapter           JSON-RPC adapter -- stdio, local IPC
 ```
 
 - The agent API depends on the runtime. The runtime and core never depend on the agent API, a protocol or a transport, and a build without them loses nothing else.
-- The JSON-RPC adapter and its transports are an optional module. The MCP adapter is another; it can call the agent API directly, so it does not require the JSON-RPC adapter.
+- The JSON-RPC and MCP adapters and their transports are one optional module, because both are JSON-RPC messages over the same queue.
 - The host creates the session and decides whether to connect a transport at all. Nothing listens by default.
 
 ## Queries and actions
@@ -80,7 +80,10 @@ A client [waits](../architecture/agent-api.md#implemented-json-rpc-adapter) for 
 
 ## MCP adapter
 
-Tools such as `ui_inspect`, `ui_query`, `ui_act`, `ui_schema`, `ui_diff` and `ui_verify` map to the agent API, starting as a stdio server. The adapter follows the [MCP specification](https://modelcontextprotocol.io/specification) version it pins when work starts, including its initialization, capability negotiation, tool schemas and errors; the JSON-RPC methods above are not MCP by themselves. Tool input schemas come from the same schema as `ui.schema`. Tools a session may not use are not listed, and are still checked when called.
+The [MCP server](../architecture/agent-api.md#implemented-mcp-adapter) is implemented over stdio, where the client starts the application. Still proposed:
+
+- A small program that a client starts and that connects it to an application already running, over the [local connection](../architecture/agent-api.md#implemented-json-rpc-adapter), so a person and a model share a window.
+- `ui_verify` and captures as images, once the session has them.
 
 ## Verified edits
 

@@ -19,7 +19,7 @@ cmake --build build-settings-starter --config Release --parallel 4 -- /nodeReuse
 ctest --test-dir build-settings-starter -C Release --output-on-failure --no-tests=error
 ```
 
-Replace `C:/dev/kumihimo` with the absolute checkout path. The copied files are self-contained application sources; they may live outside the checkout. The project consumes only the public `kumihimo::core` target, and `kumihimo::agent_rpc` for `--agent-stdio` and `--agent-local` when the build has it, inherits C++20 and public includes, and disables optional fonts/Vulkan. On Windows the application also links the Windows SDK's `user32` and `gdi32`. Embedded Kumihimo defaults exclude its tests/examples; the copied project's own default CTest runs the window-free `settings_starter` sequence.
+Replace `C:/dev/kumihimo` with the absolute checkout path. The copied files are self-contained application sources; they may live outside the checkout. The project consumes only the public `kumihimo::core` target, and `kumihimo::agent_rpc` for `--agent-stdio`, `--agent-mcp` and `--agent-local` when the build has it, inherits C++20 and public includes, and disables optional fonts/Vulkan. On Windows the application also links the Windows SDK's `user32` and `gdi32`. Embedded Kumihimo defaults exclude its tests/examples; the copied project's own default CTest runs the window-free `settings_starter` sequence.
 
 For local-source FetchContent, configure a separate directory with the same source:
 
@@ -106,7 +106,7 @@ The process exits nonzero with diagnostics on failure. Running without arguments
 
 ## Operate it from another process
 
-`--agent-stdio` serves the form over standard input and output instead of running the script, so a program can fill it in, save it and see what changed. `--agent-local <name>` lets programs connect by name, and `--native --agent-local <name>` to the open window. [Operate an application from another process](agent-rpc.md) has a client to copy.
+`--agent-stdio` serves the form over standard input and output instead of running the script, so a program can fill it in, save it and see what changed, and `--agent-mcp` does so as tools for an AI model. `--agent-local <name>` lets programs connect by name, and `--native --agent-local <name>` to the open window. [Operate an application from another process](agent-rpc.md) has a client to copy.
 
 ## Write the form as a view
 

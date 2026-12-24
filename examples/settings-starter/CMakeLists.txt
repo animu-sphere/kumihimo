@@ -24,7 +24,7 @@ target_link_libraries(settings_starter PRIVATE kumihimo::core)
 # main.cpp runs the form written in the view beside it too.
 target_compile_definitions(settings_starter PRIVATE
     SETTINGS_STARTER_VIEW="${CMAKE_CURRENT_SOURCE_DIR}/settings.kumihimo")
-# --agent-stdio, when this Kumihimo build has the adapter.
+# --agent-stdio, --agent-mcp and --agent-local, when this Kumihimo build has the adapter.
 if(TARGET kumihimo::agent_rpc)
     target_link_libraries(settings_starter PRIVATE kumihimo::agent_rpc)
     target_compile_definitions(settings_starter PRIVATE SETTINGS_STARTER_AGENT_RPC)

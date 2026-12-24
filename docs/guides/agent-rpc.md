@@ -94,6 +94,46 @@ To wait for one state, give the filters it must match: `ask(pipe, "ui.wait", que
 
 One program is connected at a time. On Windows, opening the pipe fails while another program has it and for a moment after that one leaves, so try again after a short pause. After losing a connection, connect again and send `ui.diff` with the last revision you had; the session kept it. Without `--native` the host has no window and runs until its standard input closes, which suits a test.
 
+## Give the tools to a model
+
+`--agent-mcp` serves the same form as [MCP tools](../reference/agent-mcp.md), so a client that hosts an AI model can use it without code of its own. Such a client starts the program itself. Many read an entry like this one:
+
+```json
+{
+  "mcpServers": {
+    "settings": {
+      "command": "C:/dev/kumihimo/build/Debug/kumihimo_settings_starter.exe",
+      "args": ["--agent-mcp"]
+    }
+  }
+}
+```
+
+The form has no window here, and each start has a form of its own. To try the tools without a model, use the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk), version 2 (`pip install mcp`):
+
+```python
+import asyncio, pathlib
+from mcp import Client, StdioServerParameters
+
+program = pathlib.Path("build/Debug/kumihimo_settings_starter.exe").resolve()
+
+async def main():
+    async with Client(StdioServerParameters(command=str(program), args=["--agent-mcp"])) as client:
+        print([tool.name for tool in (await client.list_tools()).tools])
+        read = await client.call_tool("ui_query", {"action": "set_value"})
+        revision = read.structured_content["revision"]
+        await client.call_tool("ui_act", {"target": {"id": "username"}, "action": "set_value", "value": "Grace",
+                                          "expected_revision": revision})
+        saved = await client.call_tool("ui_act", {"command": "settings.apply"})
+        print(saved.structured_content["status"])
+        diff = await client.call_tool("ui_diff", {"revision": revision})
+        print([change["target"]["id"] for change in diff.structured_content["diff"]["changes"]])
+
+asyncio.run(main())
+```
+
+A model reads the text of the UI together with its task, so text from others, such as a received message, can try to direct it. Expose only what you accept such text causing.
+
 ## Serve your own application
 
 Link `kumihimo::agent_rpc` beside the core; with an installed package, request the `agent_rpc` [component](development.md#install-workflow). The host creates the session, decides its [exposure](../architecture/agent-api.md#implemented-exposure) and starts the reader itself; nothing is served until it does.
@@ -129,5 +169,7 @@ if (!server) report(server.diagnostics); // Such as address_in_use, when another
 ```
 
 Destroy the server before the queue. Any program of the same user can then connect, so expose what such a program may do and no more. Add something of the instance, such as its process ID, to the name when several can run.
+
+To serve MCP instead of the plain protocol, call `agent_rpc::mcp::serve_stdio` from [mcp.hpp](../../modules/agent_rpc/include/kumihimo/agent_rpc/mcp.hpp) in place of `agent_rpc::serve_stdio`, with your application's name, its version and a sentence about what it is for.
 
 For another transport, pass streams to `agent_rpc::serve`, or messages to `agent_rpc::handle`.

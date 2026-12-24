@@ -135,7 +135,7 @@ private:
 
 class Client final {
 public:
-    explicit Client(const std::string& path) : process(path) {}
+    explicit Client(const std::string& path, const std::string& option = "--agent-stdio") : process(path, option) {}
     // Sends one request and returns its result.
     JsonValue::Object call(std::string_view method, std::string_view params = "{}") {
         const auto id = std::to_string(++last_);
@@ -214,6 +214,30 @@ void operate(const std::string& path) {
     check(client.process.wait() == 0, "The host must end when its client closes the connection");
 }
 
+// The same work through MCP, as a client that hosts a model does it.
+void operate_as_tools(const std::string& path) {
+    Client client(path, "--agent-mcp");
+    const std::string meta = R"("_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",)"
+                             R"("io.modelcontextprotocol/clientCapabilities":{}})";
+    const auto tool = [&](const std::string& name, const std::string& arguments) {
+        const auto result =
+            client.call("tools/call", "{" + meta + ",\"name\":\"" + name + "\",\"arguments\":" + arguments + "}");
+        check(result.at("isError") == JsonValue{false}, name + " failed: " + detail::write_json_value({result}));
+        return std::get<JsonValue::Object>(result.at("structuredContent").value);
+    };
+    const auto listed = detail::write_json_value({client.call("tools/list", "{" + meta + "}")});
+    check(listed.find("\"ui_act\"") != std::string::npos, "The tools differ: " + listed);
+    const auto before = text(tool("ui_query", R"({"id":"username"})"), "revision");
+    (void)tool("ui_act", R"({"target":{"id":"username"},"action":"set_value","value":"Grace","expected_revision":")" +
+                             before + "\"}");
+    (void)tool("ui_act", R"({"command":"settings.apply"})");
+    const auto changes = detail::write_json_value({tool("ui_diff", "{\"revision\":\"" + before + "\"}")});
+    check(changes.find("Grace") != std::string::npos && changes.find("\"save-result\"") != std::string::npos,
+          "The changes made through tools differ: " + changes);
+    client.process.close_input();
+    check(client.process.wait() == 0, "The host must end when its client closes the connection");
+}
+
 // A client that disappears within a message, or without reading its answer, ends the host and nothing else.
 void disconnect(const std::string& path) {
     {
@@ -277,6 +301,7 @@ int main(int argc, char** argv) {
         std::signal(SIGPIPE, SIG_IGN);
 #endif
         operate(argv[1]);
+        operate_as_tools(argv[1]);
         disconnect(argv[1]);
         connect_by_name(argv[1]);
         std::cout << "A client in another process operated the Settings form\n";

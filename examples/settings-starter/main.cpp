@@ -16,6 +16,7 @@
 #include "view_watch.hpp"
 #ifdef SETTINGS_STARTER_AGENT_RPC
 #include <kumihimo/agent_rpc/local.hpp>
+#include <kumihimo/agent_rpc/mcp.hpp>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -203,7 +204,7 @@ struct RunOptions {
     std::string_view native;              // "--native" or "--native-smoke" opens a window instead of the script.
     const char* record = nullptr;         // Where the scripted sequence's Replay JSON recording is saved.
     std::function<void(std::string_view, Size, const UiDrawList&)> frame_observer = [](auto, auto, const auto&) {};
-    bool agent = false; // "--agent-stdio" serves the form to the parent process instead of the script.
+    std::string_view agent; // "--agent-stdio" or "--agent-mcp" serves the form to the parent process instead.
     // "--agent-local <name>" lets other processes of this user connect by that name, to the window or without one.
     std::string_view agent_name;
     settings_watch::ViewWatch* watch = nullptr; // With a window: reloads the view when one of its files is saved.
@@ -215,7 +216,7 @@ agent::SessionOptions agent_options() {
 }
 // Serves the form without a window until standard input closes: to the process that started this one, or by name.
 // `settle` runs after each request, as it does after a person's input.
-void serve_agent(ui::Runtime& app, std::string_view name, const std::function<void()>& settle) {
+void serve_agent(ui::Runtime& app, bool mcp, std::string_view name, const std::function<void()>& settle) {
     agent::Session session(app, agent_options());
     std::mutex mutex;
     std::condition_variable changed;
@@ -238,6 +239,11 @@ void serve_agent(ui::Runtime& app, std::string_view name, const std::function<vo
         if (server)
             while (std::cin.get() != std::char_traits<char>::eof()) {
             }
+        else if (mcp)
+            agent_rpc::mcp::serve_stdio(queue, {.name = "settings-starter",
+                                                .version = "1.0.0",
+                                                .instructions = "The application is a settings form. Edits are a draft "
+                                                                "until settings.apply saves them."});
         else
             agent_rpc::serve_stdio(queue);
         signal(ended);
@@ -448,8 +454,8 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     auto handle_label = [&] { return "Resize sidebar: " + std::to_string(sidebar.read()) + " logical units"; };
 
 #ifdef SETTINGS_STARTER_AGENT_RPC
-    if (options.agent || (!options.agent_name.empty() && !native)) {
-        serve_agent(app, options.agent_name, settle);
+    if (!options.agent.empty() || (!options.agent_name.empty() && !native)) {
+        serve_agent(app, options.agent == "--agent-mcp", options.agent_name, settle);
         return 0;
     }
 #endif
@@ -1643,15 +1649,16 @@ int main(int argc, char** argv) {
         const bool watching = argc == 2 && std::string_view(argv[1]) == "--watch";
         // --record <file> saves the scripted sequence as a Replay JSON recording.
         const bool record = argc == 3 && std::string_view(argv[1]) == "--record";
-        // --agent-stdio serves the form as JSON-RPC to the process that started this one.
-        const bool agent = argc == 2 && std::string_view(argv[1]) == "--agent-stdio";
+        // --agent-stdio serves the form as JSON-RPC to the process that started this one, and --agent-mcp as MCP tools.
+        const bool agent =
+            argc == 2 && (std::string_view(argv[1]) == "--agent-stdio" || std::string_view(argv[1]) == "--agent-mcp");
         // --agent-local <name> serves it to processes that connect by that name; after --native, in the open window.
         const bool window = argc == 4 && std::string_view(argv[1]) == "--native";
         const std::string_view agent_name =
             (argc == 3 || window) && std::string_view(argv[argc - 2]) == "--agent-local" ? argv[argc - 1] : "";
         require(argc == 1 || native || watching || record || agent || !agent_name.empty(),
                 "Usage: settings_starter [--native | --native-smoke | --watch | --record <file> | --agent-stdio | "
-                "[--native] --agent-local <name>]");
+                "--agent-mcp | [--native] --agent-local <name>]");
 #ifndef SETTINGS_STARTER_AGENT_RPC
         require(!agent && agent_name.empty(), "This build has no kumihimo::agent_rpc");
 #endif
@@ -1661,7 +1668,7 @@ int main(int argc, char** argv) {
         std::vector<UiDrawList> composed;
         if (native) return run({.out = &std::cout, .native = argv[1]}, composed);
         // Standard output belongs to the protocol.
-        if (agent) return run({.out = &std::cerr, .agent = true}, composed);
+        if (agent) return run({.out = &std::cerr, .agent = argv[1]}, composed);
         if (!agent_name.empty())
             return run({.out = &std::cout, .native = window ? "--native" : "", .agent_name = agent_name}, composed);
         if (watching) {

@@ -3,6 +3,7 @@
 #include <kumihimo/agent_rpc/server.hpp>
 #include <kumihimo/ui/document.hpp>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -17,21 +18,51 @@ struct Error {
     std::optional<std::uint64_t> revision; // The present one, when the session was asked.
 };
 
+struct Call;
+// How a protocol spells the answers to a call.
+class Format {
+public:
+    virtual ~Format() = default;
+    virtual std::string result(const Call&, JsonValue::Object) const = 0;
+    virtual std::string error(const Call&, const Error&) const = 0;
+};
+using Run = JsonValue::Object (*)(agent::Session&, const JsonValue::Object& params, const Limits&);
+
 // One request of a message, or why it is not one.
 struct Call {
     JsonValue id;              // null when it could not be read.
     bool notification = false; // Valid, but without an ID, so it is never answered.
     std::string method;
     JsonValue::Object params;
-    std::optional<Error> error; // Already refused.
+    std::optional<Error> error;           // Already refused.
+    Run run = nullptr;                    // Answers the call instead of the method of that name.
+    std::shared_ptr<const Format> format; // Plain JSON-RPC when empty.
 };
 struct Message {
     std::vector<Call> calls;
     bool batch = false;
+    std::optional<std::string> ready; // The answer, when it needs no session; empty for none.
+    std::optional<JsonValue> cancels; // The ID of an earlier request that nobody waits for any more.
+};
+
+// Reads the lines of one connection, in order and on one thread.
+class Protocol {
+public:
+    virtual ~Protocol() = default;
+    virtual Message read(std::string_view line, const Limits&) = 0;
+    // A line that could not be kept.
+    virtual Message refused(Error) = 0;
+};
+class JsonRpc final : public Protocol {
+public:
+    Message read(std::string_view line, const Limits&) override;
+    Message refused(Error) override;
 };
 
 // Reads a message without a session, so on any thread.
 Message parse(std::string_view, const Limits&);
+// Runs a method of agent.capabilities; a refusal is thrown as an Error.
+JsonValue::Object run_method(std::string_view name, agent::Session&, const JsonValue::Object& params, const Limits&);
 Reply answer(agent::Session&, const Message&, const Limits&);
 // A ui.wait on its own, which serve answers when it ends.
 struct Wait {
@@ -49,5 +80,8 @@ Error too_large(const Limits&);
 Error timed_out();
 Error busy();
 Error closed();
+// The members of an error that a client branches on.
+JsonValue::Object error_data(const Error&);
+void write(std::string&, const JsonValue&);
 
 } // namespace kumihimo::agent_rpc::detail
