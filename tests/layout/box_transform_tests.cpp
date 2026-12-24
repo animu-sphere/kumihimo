@@ -118,7 +118,8 @@ void consumers() {
     for (const auto& node : semantic.nodes)
         check(node.bounds(layout) == layout.boxes[node.layout_box].visual_bounds(), "Semantics must report the bounds");
 
-    // Paint pushes the same mapping, and the rendered pixels agree with input.
+    // Paint pushes the same mapping, and the rendered pixels agree with input, which tests points: hard edges do too.
+    for (auto& style : f.styles) style.background_antialias = false;
     const auto paint = take(build_paint_list({f.tree.get(), f.styles, &layout, &f.text}));
     std::size_t pushed = 0;
     for (const auto& command : paint.commands)

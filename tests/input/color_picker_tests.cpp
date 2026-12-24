@@ -289,7 +289,8 @@ void pixels() {
         const auto strip = f.box("color-hue").content_box();
         for (int x = 0; x < 160; x += 7) {
             if (std::abs(x + 0.5 - hue / 360 * 160) < 6) continue; // Beside the thumb.
-            const auto pixel = image.at({strip.origin.x + x, strip.origin.y + 1});
+            // Halfway down, clear of the rounded ends' partly covered pixels.
+            const auto pixel = image.at({strip.origin.x + x, strip.origin.y + strip.size.height / 2});
             hue_error = std::max(hue_error, difference(pixel, to_color({(x + 0.5) / 160 * 360, 1, 1})));
         }
         const auto corner = image.at({area.origin.x + area.size.width - 1, area.origin.y + 10});

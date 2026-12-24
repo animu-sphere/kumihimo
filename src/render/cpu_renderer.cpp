@@ -742,12 +742,22 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                 double fill_coverage = 1;
                                 if constexpr (std::is_same_v<T, DrawRect>) {
                                     if (smooth) {
-                                        fill_coverage = coverage([&](double sx, double sy) {
+                                        const auto inside = [&](double sx, double sy) {
                                             return sx >= 0 && sy >= 0 && sx < cmd.rect.size.width &&
                                                    sy < cmd.rect.size.height &&
                                                    fill_contains(sx, sy, cmd.rect.size.width, cmd.rect.size.height,
                                                                  cmd.corner_radius, cmd.shape);
-                                        });
+                                        };
+                                        // Both shapes are convex, so the four outer samples decide a whole pixel.
+                                        const auto outer = [&](double dx, double dy) {
+                                            const double ox = (x + .5 + dx) / frame.device_scale - t.tx;
+                                            const double oy = (y + .5 + dy) / frame.device_scale - t.ty;
+                                            return inside((t.d * ox - t.c * oy) / det - cmd.rect.origin.x,
+                                                          (-t.b * ox + t.a * oy) / det - cmd.rect.origin.y);
+                                        };
+                                        const bool whole = outer(-.375, -.375) && outer(.375, -.375) &&
+                                                           outer(-.375, .375) && outer(.375, .375);
+                                        if (!whole) fill_coverage = coverage(inside);
                                         if (fill_coverage == 0) continue;
                                     } else if (!fill_contains(lx, ly, cmd.rect.size.width, cmd.rect.size.height,
                                                               cmd.corner_radius, cmd.shape))

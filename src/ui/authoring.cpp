@@ -1639,8 +1639,7 @@ Element Switch(Value<std::string> label, Value<bool> on, std::string action, Swi
     thumb->defaults = {.width = Dimension::points(12),
                        .height = Dimension::points(12),
                        .shrink = 0.f,
-                       .background_shape = FillShape::ellipse,
-                       .background_antialias = true};
+                       .background_shape = FillShape::ellipse};
     thumb->look = switch_thumb_look();
     thumb->part = "thumb";
     auto part = std::make_shared<detail::ElementData>();
@@ -4535,9 +4534,9 @@ std::shared_ptr<const WidgetLook> spinner_look() {
     return look;
 }
 std::shared_ptr<const WidgetLook> spinner_dot_look() {
-    static const auto look = std::make_shared<const WidgetLook>(
-        WidgetLook{.declarations = {.background_shape = FillShape::ellipse, .background_antialias = true},
-                   .variables = {token_binding("background", WidgetToken::accent)}});
+    static const auto look =
+        std::make_shared<const WidgetLook>(WidgetLook{.declarations = {.background_shape = FillShape::ellipse},
+                                                      .variables = {token_binding("background", WidgetToken::accent)}});
     return look;
 }
 } // namespace

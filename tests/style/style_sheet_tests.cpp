@@ -202,18 +202,18 @@ void test_outlines() {
 void test_fill_shapes() {
     const auto tree = menu();
     kumihimo::StyleSheet sheet{{{kumihimo::StyleSelector::of_id("a"),
-                                 {.background_shape = kumihimo::FillShape::ellipse, .background_antialias = true}}}};
+                                 {.background_shape = kumihimo::FillShape::ellipse, .background_antialias = false}}}};
     const auto resolved = resolve(*tree, sheet);
-    check(resolved["a"].background_shape == kumihimo::FillShape::ellipse && resolved["a"].background_antialias &&
+    check(resolved["a"].background_shape == kumihimo::FillShape::ellipse && !resolved["a"].background_antialias &&
               resolved["a-label"].background_shape == kumihimo::FillShape::rectangle &&
-              !resolved["a-label"].background_antialias,
+              resolved["a-label"].background_antialias,
           "Fill shape and coverage must not inherit into children");
     std::vector<kumihimo::StyleDeclarations> overrides(tree->size());
     overrides[tree->find("a")->index] = {.background_shape = kumihimo::FillShape::rectangle,
-                                         .background_antialias = false};
+                                         .background_antialias = true};
     const auto cleared = resolve(*tree, sheet, {}, overrides);
-    check(cleared["a"].background_shape == kumihimo::FillShape::rectangle && !cleared["a"].background_antialias,
-          "Instance declarations must restore rectangle and hard coverage explicitly");
+    check(cleared["a"].background_shape == kumihimo::FillShape::rectangle && cleared["a"].background_antialias,
+          "Instance declarations must restore rectangle and smooth coverage explicitly");
     overrides[0].background_shape = static_cast<kumihimo::FillShape>(255);
     check(has(kumihimo::validate(overrides[0]), "unknown_value", "/background_shape"),
           "Unknown fill shapes must reject with a located diagnostic");

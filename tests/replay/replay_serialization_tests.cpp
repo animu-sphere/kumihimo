@@ -829,7 +829,7 @@ void child_presence_round_trip() {
 void fill_shapes_round_trip() {
     auto source = recording();
     source.styles[0].background_shape = kumihimo::FillShape::ellipse;
-    source.styles[0].background_antialias = true;
+    source.styles[0].background_antialias = false;
     source.steps.push_back(kumihimo::ReplayReload{source.document, source.styles});
     for (auto version : {kumihimo::replay_version, kumihimo::replay_host_version}) {
         source.version = version;
@@ -841,7 +841,7 @@ void fill_shapes_round_trip() {
             kumihimo::load_replay(changed(json, "\"background_shape\":\"ellipse\"", "\"background_shape\":\"blob\""));
         check(!rejected && has(rejected.diagnostics, "unknown_value", "/steps/0/styles/0/background_shape"),
               "Unknown replay shapes must reject before playback");
-        rejected = kumihimo::load_replay(changed(json, "\"background_antialias\":true", "\"background_antialias\":1"));
+        rejected = kumihimo::load_replay(changed(json, "\"background_antialias\":false", "\"background_antialias\":1"));
         check(!rejected && has(rejected.diagnostics, "schema_type", "/steps/0/styles/0/background_antialias"),
               "Replay coverage must require a boolean");
     }
