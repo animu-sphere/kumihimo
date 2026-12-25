@@ -1609,7 +1609,13 @@ struct Lowered {
     std::vector<std::shared_ptr<const ElementData>> elements; // What each node was lowered from,
     std::vector<std::shared_ptr<const ElementData>> authored; // and the element its composition holds there.
     std::vector<bool> independent; // Whether the node takes nothing from an element above it.
-    UiDocument document;
+    // The nodes lowered from elements composed while lowering, from states those read then.
+    std::vector<std::uint32_t> late;
+    ValidationContext actions; // What the document was validated against.
+    // The document, borrowed from the tree it became, and the nodes command eligibility disabled in it, by index, with
+    // the `disabled` property each had.
+    const UiDocument* document = nullptr;
+    std::vector<std::pair<std::uint32_t, std::optional<Property>>> ineligible;
     std::vector<StyleDeclarations> styles;
     std::vector<WidgetDefault> defaults;
     DocumentSourceMap sources;

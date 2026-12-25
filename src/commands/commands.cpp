@@ -346,9 +346,13 @@ Result<UiDocument> CommandSnapshot::apply_eligibility(const UiDocument& authored
     detail::TrustedDocument::apply_eligibility(*this, document);
     return {std::move(document), {}};
 }
-void detail::TrustedDocument::apply_eligibility(const CommandSnapshot& snapshot, UiDocument& document) {
+std::vector<detail::IneligibleNode> detail::TrustedDocument::apply_eligibility(const CommandSnapshot& snapshot,
+                                                                               UiDocument& document) {
     const auto& data = *snapshot.data_;
+    std::vector<IneligibleNode> changed;
+    std::uint32_t next = 0;
     const auto lower = [&](auto&& self, UiNode& node) -> void {
+        const auto index = next++;
         for (const auto& [event, action] : node.events) {
             if (event != "activate" && event != "expand" && event != "collapse") continue;
             if (event == "expand" || event == "collapse") {
@@ -358,12 +362,35 @@ void detail::TrustedDocument::apply_eligibility(const CommandSnapshot& snapshot,
             const auto binding = data.registry->bindings.find(action);
             if (binding != data.registry->bindings.end()) {
                 const auto info = snapshot.lookup(binding->second);
-                if (!info || !info.value->state.enabled) node.properties["disabled"] = true;
+                if (!info || !info.value->state.enabled) {
+                    const auto [disabled, added] = node.properties.try_emplace("disabled", true);
+                    if (added || disabled->second != Property{true})
+                        changed.push_back({index, added ? std::nullopt : std::optional(disabled->second)});
+                    disabled->second = true;
+                }
             }
         }
         for (auto& child : node.children) self(self, child);
     };
     lower(lower, document.root);
+    return changed;
+}
+void detail::TrustedDocument::restore_eligibility(UiNode& root, std::uint32_t index,
+                                                  std::span<const IneligibleNode> changed) {
+    auto at = std::ranges::lower_bound(changed, index, {}, &IneligibleNode::first);
+    if (at == changed.end()) return;
+    const auto restore = [&](auto&& self, UiNode& node) -> void {
+        if (at == changed.end()) return;
+        if (at->first == index++) {
+            if (at->second)
+                node.properties.insert_or_assign("disabled", *at->second);
+            else
+                node.properties.erase("disabled");
+            ++at;
+        }
+        for (auto& child : node.children) self(self, child);
+    };
+    restore(restore, root);
 }
 Result<CommandInvocation> CommandSnapshot::resolve(const CommandRequest& request) const {
     std::vector<Diagnostic> errors;

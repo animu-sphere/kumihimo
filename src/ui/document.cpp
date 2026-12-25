@@ -14,6 +14,12 @@
 
 namespace kumihimo {
 namespace {
+// Whether the node declares this flag true, for the flags whose absence means false.
+bool declared_true(const UiNode& node, std::string_view name) {
+    const auto found = node.properties.find(name);
+    const auto* flag = found == node.properties.end() ? nullptr : std::get_if<bool>(&found->second);
+    return flag && *flag;
+}
 
 std::string expected(PropertyType type) {
     switch (type) {
@@ -92,11 +98,7 @@ bool check_control_roles(const UiNode& node, const std::string& path, std::strin
     const auto error = [&](const char* code, std::string at, const char* message) {
         errors.push_back({code, Severity::error, std::move(at), message, {}});
     };
-    const auto marked = [&](std::string_view name) {
-        const auto* value = effective_property(node, name);
-        const auto* flag = value ? std::get_if<bool>(value) : nullptr;
-        return flag && *flag;
-    };
+    const auto marked = [&](std::string_view name) { return declared_true(node, name); };
     const bool other = collection || marked(property_names::modal) || marked(property_names::separator) ||
                        marked(property_names::scrollbar);
     const auto toggle_found = node.properties.find(property_names::toggle_role);
@@ -292,11 +294,7 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
                 error("popup_position", path + "/properties/" + std::string(coordinate),
                       "Use a finite root-logical coordinate within float range.");
         }
-        const auto marked = [&](std::string_view name) {
-            const auto* value = effective_property(node, name);
-            const auto* flag = value ? std::get_if<bool>(value) : nullptr;
-            return flag && *flag;
-        };
+        const auto marked = [&](std::string_view name) { return declared_true(node, name); };
         const bool preview_x = node.properties.contains(property_names::drag_preview_x);
         const bool preview_y = node.properties.contains(property_names::drag_preview_y);
         if (preview_x != preview_y)

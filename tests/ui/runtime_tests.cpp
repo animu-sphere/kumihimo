@@ -5008,6 +5008,104 @@ void equal_appearance() {
     bring(red, "Sixth");
 }
 
+// An element the composition holds again lowers to what it lowered to before, with its values bound again: the
+// presentation equals that of a runtime that composes every element afresh.
+void repeated_elements() {
+    PlaceholderTextShaper text;
+    struct States {
+        std::optional<Signal<std::string>> label;
+        std::optional<Signal<bool>> off, checked, enabled;
+        std::optional<Signal<float>> amount;
+        std::optional<Signal<int>> extra;
+    };
+    const auto make = [](Runtime& app, States& states) {
+        states.label = app.state("label", std::string("First"));
+        states.off = app.state("off", false);
+        states.checked = app.state("checked", false);
+        states.enabled = app.state("enabled", true);
+        states.amount = app.state("amount", .25f);
+        states.extra = app.state("extra", 0);
+        (void)take(app.command(Command("app.go", "Go").enabled(*states.enabled).run([](Change&) {})));
+    };
+    // The Slider is composed while lowering, from its state, and the loaded control binds nothing; the others bind theirs.
+    UiDocument loaded;
+    loaded.root.id = "loaded";
+    loaded.root.properties["focusable"] = true;
+    loaded.root.properties["disabled"] = false;
+    loaded.root.events["activate"] = "app.go";
+    loaded.root.children.push_back({.kind = NodeKind::text, .properties = {{"text", std::string("Loaded")}}});
+    const auto compose = [&](const States& states) {
+        return Column({Text(*states.label).id("label"), Button("Go", "app.go").id("go"),
+                       Button("Off", "app.go", {.disabled = *states.off}).id("off"),
+                       Checkbox("Check", bind(*states.checked), {.node = {.id = "check"}}),
+                       Row({Slider("Amount", bind(*states.amount), {.minimum = 0, .maximum = 1, .step = .05f},
+                                   {.node = {.id = "amount"}}),
+                            Text("After")}),
+                       Document(loaded)})
+            .id("held");
+    };
+    Runtime held({.viewport = {300, 260}, .text = &text}), fresh({.viewport = {300, 260}, .text = &text});
+    States held_states, fresh_states;
+    make(held, held_states);
+    make(fresh, fresh_states);
+    const auto extras = [](int count) {
+        std::vector<Element> items;
+        for (int i = 0; i < count; ++i) items.push_back(Text("Extra " + std::to_string(i)));
+        return Column(std::move(items));
+    };
+    const auto kept = compose(held_states);
+    // The held element moves to another place when there are extras, and is the whole composition when there are none.
+    take(held.mount([&, extra = *held_states.extra]() -> Element {
+        return extra.read() == 0 ? kept : Column({extras(extra.read()), kept});
+    }));
+    take(fresh.mount([&, extra = *fresh_states.extra]() -> Element {
+        return extra.read() == 0 ? compose(fresh_states) : Column({extras(extra.read()), compose(fresh_states)});
+    }));
+    std::int64_t now = 0;
+    const auto both = [&](std::string_view step, auto work) {
+        for (auto [app, states] : {std::pair{&held, &held_states}, std::pair{&fresh, &fresh_states}})
+            work(*app, *states);
+        const std::string at(step);
+        check(held.presentation().tree.document() == fresh.presentation().tree.document(),
+              "A held element must lower to the document a fresh one does: " + at);
+        check(held.presentation().layout.boxes.size() == fresh.presentation().layout.boxes.size() &&
+                  held.frame() == fresh.frame(),
+              "A held element must paint what a fresh one does: " + at);
+    };
+    const auto set = [](auto member, auto value) {
+        return [=](Runtime& app, States& states) {
+            (void)take(app.update([&](Change& change) { change.set(*(states.*member), value); }));
+        };
+    };
+    for (const int extra : {0, 2}) {
+        both("extras", set(&States::extra, extra));
+        both("text", set(&States::label, std::string("Second, longer")));
+        both("text back", set(&States::label, std::string("First")));
+        both("disabled value", set(&States::off, true));
+        // Eligibility disables controls in the accepted document; a repeated one must not keep that.
+        both("command disabled", set(&States::enabled, false));
+        both("text while disabled", set(&States::label, std::string("Third")));
+        both("command enabled", set(&States::enabled, true));
+        both("enabled value", set(&States::off, false));
+        both("checked", set(&States::checked, true));
+        both("amount", set(&States::amount, .75f));
+        ++now;
+        both("focus", [&](Runtime& app, States&) {
+            (void)take(app.dispatch({std::chrono::microseconds(now), FocusNext{}}, CommandSource::keyboard));
+        });
+        both("unchanged", [](Runtime& app, States&) { (void)take(app.update([](Change&) {})); });
+        // Text a value brings is still checked.
+        for (auto [app, states] : {std::pair{&held, &held_states}, std::pair{&fresh, &fresh_states}})
+            check(std::ranges::any_of(
+                      app->update([&](Change& change) { change.set(*states->label, std::string("\xff")); }).diagnostics,
+                      [](const Diagnostic& error) { return error.code == "invalid_utf8"; }),
+                  "A bound text must be valid UTF-8");
+        both("after a rejection", set(&States::label, std::string("First")));
+        both("unchecked", set(&States::checked, false));
+        both("amount back", set(&States::amount, .25f));
+    }
+}
+
 int main() {
     try {
         commands_and_routes();
@@ -5067,6 +5165,7 @@ int main() {
         stage_invalidation();
         replacement_invalidation();
         equal_appearance();
+        repeated_elements();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
                "interaction style, appearance, click offset, frame time, document, binding, command handle, command argument, state rule, decimal, tab and radio binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub, adjustment and binding, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording, host integration, profiling and stage invalidation "

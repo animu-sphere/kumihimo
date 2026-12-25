@@ -313,7 +313,7 @@ Done when, for every performance row: a concrete consumer, a baseline, reference
 
 | Candidate | Remaining scope |
 | --- | --- |
-| Stage-based invalidation | Document lowering, validation and semantics across replacements, beyond [style and layout](../architecture/styling.md#implemented-stage-invalidation); measurement apart from placement |
+| Stage-based invalidation | Lowering and validation of elements a composition makes anew, and semantics, across replacements, beyond [repeated elements, style and layout](../architecture/styling.md#implemented-stage-invalidation); measurement apart from placement |
 | Incremental style resolution | Across theme or sheet changes, keeping the styles of nodes whose declarations and inherited values are unchanged |
 | Retained box paint | The commands of boxes whose style, box and opacity are unchanged, for updates that repaint a few boxes |
 | Dirty scheduling | Instead of full scans, keeping lazy evaluation, dependency order, equality suppression and deterministic failure |

@@ -1,6 +1,6 @@
 # Incremental evaluation
 
-> Proposed design, partly implemented. [Stage invalidation](../architecture/styling.md#implemented-stage-invalidation) of interaction and time within one accepted tree, and of style and layout across replacements, is the implemented part. Active scope is in [current work](../roadmap/current.md).
+> Proposed design, partly implemented. [Stage invalidation](../architecture/styling.md#implemented-stage-invalidation) of interaction and time within one accepted tree, and of style, layout and repeated elements across replacements, is the implemented part. Active scope is in [current work](../roadmap/current.md).
 
 ## Proposed presentation integration
 
@@ -12,7 +12,7 @@ A paint-only value change should avoid measurement and layout. Geometry, inherit
 
 ## Proposed stage invalidation
 
-What remains is the document and semantics of a replacement, and a separate measurement and placement within layout, which today stands or is computed as a whole.
+What remains is the document of a composition that makes new elements, the semantics of a replacement, and a separate measurement and placement within layout, which today stands or is computed as a whole.
 
 The [reactive scheduler](#proposed-presentation-integration) consumes this stage mapping without importing renderer or component state into style resolution. Distinguish style resolution, text/intrinsic measurement, placement, paint, input targeting, and semantic projection. Measurement and placement can refine the layout stage; they do not change the implemented descriptor bits. Resolve inherited values and pseudo-state effects before deciding which outputs actually changed.
 
