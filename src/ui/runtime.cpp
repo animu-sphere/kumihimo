@@ -1374,6 +1374,10 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     });
     // A replaced sheet, theme or motion preference styles the candidate; the accepted ones return unless it is accepted, even when
     // a stage throws.
+    // A sheet or theme equal to the one an earlier change brought replaces nothing, so the candidate keeps the styles that
+    // stand. One the host lends is replaced even by its equal, since the host may let it go once the change is accepted.
+    if (change.sheet_ && owned_sheet_ && *change.sheet_ == *owned_sheet_) change.sheet_.reset();
+    if (change.theme_ && owned_theme_ && *change.theme_ == *owned_theme_) change.theme_.reset();
     auto sheet = change.sheet_ ? std::make_unique<const StyleSheet>(std::move(*change.sheet_)) : nullptr;
     // A mounted view's styles follow the replaced sheet.
     auto merged_sheet = sheet ? merged(*sheet, view_sheet_.get()) : nullptr;

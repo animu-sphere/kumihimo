@@ -4967,6 +4967,47 @@ void replacement_invalidation() {
     }
 }
 
+// A change may bring the sheet and theme it already has each time, as an application that derives them from its state does.
+void equal_appearance() {
+    PlaceholderTextShaper text;
+    const auto recolored = [](Color color) {
+        StyleDeclarations hot;
+        hot.background = color;
+        return StyleSheet{{{StyleSelector::of_id("go", {.hover = true}), hot, {}}}};
+    };
+    const Color red{1, 0, 0, 1}, blue{0, 0, 1, 1};
+    auto sheet = std::make_unique<StyleSheet>(recolored(red));
+    auto theme = std::make_unique<Theme>(dark_theme());
+    Runtime app({.viewport = viewport, .text = &text, .sheet = sheet.get(), .theme = theme.get()});
+    const auto label = app.state("label", std::string("Go"));
+    (void)take(app.command(Command("app.go", "Go").run([](Change&) {})));
+    take(app.mount(Column({Text(label), Button("Go", "app.go").id("go")})));
+    (void)take(
+        app.dispatch({std::chrono::microseconds(1), PointerMove{{1}, center(app, "go")}}, CommandSource::pointer));
+    const auto shown = [&] {
+        const auto node = take(resolve_target(app.inspection(), AuthorIdTarget{"go"}));
+        return app.presentation().styles[node.index].background;
+    };
+    const auto bring = [&](Color color, std::string value) {
+        (void)take(app.update([&](Change& change) {
+            change.sheet(recolored(color));
+            change.theme(dark_theme());
+            change.set(label, value);
+        }));
+        check(shown() == color, "The brought sheet must style the control");
+        check_full_stages(app, text, value);
+    };
+    // The lent sheet and theme may go once a change that brings their equals is accepted.
+    bring(red, "First");
+    sheet.reset();
+    theme.reset();
+    bring(red, "Second");
+    bring(red, "Third");
+    bring(blue, "Fourth");
+    bring(blue, "Fifth");
+    bring(red, "Sixth");
+}
+
 int main() {
     try {
         commands_and_routes();
@@ -5025,6 +5066,7 @@ int main() {
         profiling();
         stage_invalidation();
         replacement_invalidation();
+        equal_appearance();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
                "interaction style, appearance, click offset, frame time, document, binding, command handle, command argument, state rule, decimal, tab and radio binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub, adjustment and binding, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording, host integration, profiling and stage invalidation "
