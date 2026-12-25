@@ -1174,7 +1174,7 @@ void repeated_paint() {
     };
     struct Look {
         Color title{1, 1, 1, 1};
-        float opacity = .5f, corner = 4, scroll = 0, rate = 0, turn = 0;
+        float opacity = .5f, corner = 4, scroll = 0, rate = 0, turn = 0, size = 16;
         Composition group = Composition::layer;
         ClipShape clip = ClipShape::background;
         std::int32_t raised = 0;
@@ -1199,6 +1199,7 @@ void repeated_paint() {
         step("color", [](Step& s) { s.look.title = {1, 0, 0, 1}; }),
         step("clear", [](Step& s) { s.look.title = {1, 0, 0, 0}; }),
         step("text", [](Step& s) { s.title = "Other"; }),
+        step("text size", [](Step& s) { s.look.size = 9; }),
         step("hidden group", [](Step& s) { s.look.opacity = 0; }),
         step("faded group", [](Step& s) { s.look.opacity = .25f; }),
         step("direct group", [](Step& s) { s.look.group = Composition::direct; }),
@@ -1233,7 +1234,9 @@ void repeated_paint() {
                 return next->styles[next->tree->find(id)->index];
             };
             for (auto& style : next->styles) style.background = {.2f, .3f, .4f, 1};
-            next->styles[next->tree->find("title")->index + 1].color = s.look.title;
+            auto& title = next->styles[next->tree->find("title")->index + 1];
+            title.color = s.look.title;
+            title.text.size = s.look.size;
             styled("title").corner_radius = s.look.corner;
             styled("title").border = {1, 1, 1, 1};
             styled("title").border_color = {1, 1, 0, 1};

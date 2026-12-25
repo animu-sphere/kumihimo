@@ -2,6 +2,7 @@
 #include <kumihimo/style/vector_image.hpp>
 #include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/checks.hpp"
+#include "../detail/layout_inputs.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/vector_image_cache.hpp"
 #include "../detail/paint_order.hpp"
@@ -142,7 +143,8 @@ public:
             before.padding != box.padding || before.transform != box.transform ||
             (node.kind == NodeKind::text && !same_text_) ||
             (!same_textures_ && node.properties.contains(property_names::external_texture)) ||
-            (prior_->tree != input_.tree && earlier->node->properties != node.properties) || *earlier->style != style ||
+            (prior_->tree != input_.tree && earlier->node->properties != node.properties) ||
+            !detail::same_style(*earlier->style, style) ||
             (prior_->pass->host_time != input_.host_time && detail::paint_follows_time(style)))
             return std::nullopt;
         return painted(*earlier);
@@ -153,7 +155,7 @@ public:
         if (!same_text_) return nullptr;
         const auto earlier = find(box);
         if (!earlier || earlier->box->content_box().size.width != box.content_box().size.width ||
-            earlier->style->text != style.text)
+            (earlier->style != &style && earlier->style->text != style.text))
             return nullptr;
         if (prior_->tree != input_.tree) {
             const auto text = [](const UiNode& node) {

@@ -36,8 +36,8 @@ float stretch(float presented, float allocated) {
 
 } // namespace
 
-std::vector<Diagnostic> LayoutTransitions::update(const UiTree& tree, std::span<const ResolvedStyle> targets,
-                                                  const LayoutResult& layout, double now) {
+std::vector<Diagnostic> LayoutTransitions::update(const UiTree& tree, StyleView targets, const LayoutResult& layout,
+                                                  double now) {
     std::vector<Diagnostic> errors;
     if (targets.size() != tree.size())
         errors.push_back({"transition_style_count",
@@ -128,8 +128,16 @@ Rect LayoutTransitions::presented(const Box& box, double now) const {
     return mix(track.from, box.rect, track.curve ? ease(*track.curve, progress) : ease(track.easing, progress));
 }
 
-std::vector<ResolvedStyle> LayoutTransitions::present(std::span<const ResolvedStyle> styles, double now) const {
-    std::vector<ResolvedStyle> result(styles.begin(), styles.end());
+std::vector<ResolvedStyle> LayoutTransitions::present(StyleView styles, double now) const {
+    const auto shared = present_shared(styles, now);
+    const StyleView shown(shared);
+    return {shown.begin(), shown.end()};
+}
+
+SharedStyles LayoutTransitions::present_shared(StyleView styles, double now) const {
+    SharedStyles result;
+    result.reserve(styles.size());
+    for (std::size_t i = 0; i < styles.size(); ++i) result.push_back(styles.share(i));
     if (styles.size() != boxes_.size()) return result;
     for (std::size_t i = 0; i < boxes_.size(); ++i) {
         if (!boxes_[i] || !boxes_[i]->track) continue;
@@ -139,10 +147,11 @@ std::vector<ResolvedStyle> LayoutTransitions::present(std::span<const ResolvedSt
         // The presented rectangle about the border-box origin, applied after the style's own transform.
         const Point scale{stretch(shown.size.width, box.rect.size.width),
                           stretch(shown.size.height, box.rect.size.height)};
-        auto& transform = result[i].transform;
-        transform = detail::follow_box_transform(
-            transform, box.rect.size, scale,
+        auto moved = std::make_shared<ResolvedStyle>(*result[i]);
+        moved->transform = detail::follow_box_transform(
+            moved->transform, box.rect.size, scale,
             {float(double(shown.origin.x) - box.rect.origin.x), float(double(shown.origin.y) - box.rect.origin.y)});
+        result[i] = std::move(moved);
     }
     return result;
 }

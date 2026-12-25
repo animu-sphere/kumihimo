@@ -123,7 +123,7 @@ struct LayoutResult {
 // Everything is borrowed for one layout pass. styles[i] belongs to the node whose handle index is i.
 struct LayoutInput {
     const UiTree* tree = nullptr;
-    std::span<const ResolvedStyle> styles;
+    StyleView styles;
     Size viewport; // Available size for the root's margin box.
     TextShaper* text = nullptr;
     // Empty, or one requested scroll offset per node by NodeHandle::index. Layout clamps each scroll box's

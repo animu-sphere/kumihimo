@@ -39,7 +39,7 @@ struct PaintPass {
 // An accepted paint a later one follows, with the tree, styles and layout it was built from.
 struct PriorPaint {
     const UiTree* tree;
-    std::span<const ResolvedStyle> styles;
+    StyleView styles;
     const LayoutResult* layout;
     const UiDrawList* list;
     const PaintPass* pass;

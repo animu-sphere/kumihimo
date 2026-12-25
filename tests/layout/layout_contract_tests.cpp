@@ -126,7 +126,7 @@ void validated_snapshots() {
     for (auto& style : styles) style.padding = {1, 1, 1, 1};
     kumihimo::PlaceholderTextShaper text;
     const auto layout = std::move(*kumihimo::compute_layout({tree.get(), styles, {100, 100}, &text}).value);
-    const auto stale = [&](std::span<const kumihimo::ResolvedStyle> candidate, const kumihimo::LayoutResult& boxes) {
+    const auto stale = [&](kumihimo::StyleView candidate, const kumihimo::LayoutResult& boxes) {
         return has(kumihimo::validate(kumihimo::HitTestInput{tree.get(), candidate, &boxes}), "layout_style",
                    "/layout/boxes/1");
     };
@@ -206,7 +206,7 @@ void snapshot_memos() {
 
     // Styles that only paint differently keep the values derived from the same layout, as moved parts do.
     using kumihimo::detail::SnapshotMemo;
-    const auto derived = [&](std::span<const kumihimo::ResolvedStyle> of, SnapshotMemo slot) {
+    const auto derived = [&](kumihimo::StyleView of, SnapshotMemo slot) {
         return kumihimo::detail::snapshot_memo(tree.get(), of, &layout, slot,
                                                [&] { return std::make_shared<const int>(++builds); });
     };

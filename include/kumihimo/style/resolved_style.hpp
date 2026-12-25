@@ -11,9 +11,14 @@
 #include <kumihimo/style/transition.hpp>
 #include <kumihimo/text/text.hpp>
 #include <kumihimo/ui/document.hpp>
+#include <concepts>
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -233,5 +238,106 @@ struct ResolvedStyle {
 
 // Diagnostic paths are `path` followed by "/<field>".
 std::vector<Diagnostic> validate(const ResolvedStyle&, std::string_view path = "");
+
+// Resolved styles by NodeHandle::index that several presentations can hold at once. Each style never changes and is
+// never null, so a presentation that follows another takes the styles that stand without copying them.
+using SharedStyles = std::vector<std::shared_ptr<const ResolvedStyle>>;
+
+// Borrows resolved styles, by NodeHandle::index, from a contiguous range such as a std::vector<ResolvedStyle> or from
+// SharedStyles. The range must outlive the view and keep its size.
+class StyleView {
+public:
+    class iterator {
+    public:
+        using iterator_concept = std::random_access_iterator_tag;
+        using iterator_category = std::random_access_iterator_tag;
+        using value_type = ResolvedStyle;
+        using difference_type = std::ptrdiff_t;
+        using pointer = const ResolvedStyle*;
+        using reference = const ResolvedStyle&;
+
+        iterator() = default;
+        reference operator*() const { return shared_ ? **shared_ : *plain_; }
+        pointer operator->() const { return &**this; }
+        reference operator[](difference_type offset) const { return *(*this + offset); }
+        iterator& operator+=(difference_type offset) {
+            if (shared_)
+                shared_ += offset;
+            else
+                plain_ += offset;
+            return *this;
+        }
+        iterator& operator-=(difference_type offset) { return *this += -offset; }
+        iterator& operator++() { return *this += 1; }
+        iterator& operator--() { return *this -= 1; }
+        iterator operator++(int) {
+            auto before = *this;
+            ++*this;
+            return before;
+        }
+        iterator operator--(int) {
+            auto before = *this;
+            --*this;
+            return before;
+        }
+        friend iterator operator+(iterator at, difference_type offset) { return at += offset; }
+        friend iterator operator+(difference_type offset, iterator at) { return at += offset; }
+        friend iterator operator-(iterator at, difference_type offset) { return at -= offset; }
+        friend difference_type operator-(const iterator& a, const iterator& b) {
+            return a.shared_ ? a.shared_ - b.shared_ : a.plain_ - b.plain_;
+        }
+        bool operator==(const iterator&) const = default;
+        auto operator<=>(const iterator&) const = default;
+
+    private:
+        friend class StyleView;
+        iterator(const ResolvedStyle* plain, const std::shared_ptr<const ResolvedStyle>* shared)
+            : plain_(plain), shared_(shared) {}
+        const ResolvedStyle* plain_ = nullptr;
+        const std::shared_ptr<const ResolvedStyle>* shared_ = nullptr;
+    };
+    using value_type = ResolvedStyle;
+
+    StyleView() = default;
+    template<class Range>
+        requires std::convertible_to<Range&&, std::span<const ResolvedStyle>>
+    StyleView(Range&& styles) {
+        const std::span<const ResolvedStyle> range = styles;
+        plain_ = range.data();
+        size_ = range.size();
+    }
+    StyleView(const SharedStyles& styles) : shared_(styles.data()), size_(styles.size()) {}
+
+    std::size_t size() const noexcept { return size_; }
+    bool empty() const noexcept { return size_ == 0; }
+    const ResolvedStyle& operator[](std::size_t index) const { return shared_ ? *shared_[index] : plain_[index]; }
+    const ResolvedStyle& front() const { return (*this)[0]; }
+    const ResolvedStyle& back() const { return (*this)[size_ - 1]; }
+    iterator begin() const { return {plain_, shared_}; }
+    iterator end() const { return begin() + static_cast<std::ptrdiff_t>(size_); }
+    StyleView first(std::size_t count) const {
+        auto view = *this;
+        view.size_ = count;
+        return view;
+    }
+    // The style at `index` to hold beyond this view: the shared one, or a copy of one in a contiguous range.
+    std::shared_ptr<const ResolvedStyle> share(std::size_t index) const {
+        return shared_ ? shared_[index] : std::make_shared<const ResolvedStyle>(plain_[index]);
+    }
+    // Where the borrowed range is, which no other live one shares.
+    const void* address() const noexcept { return shared_ ? static_cast<const void*>(shared_) : plain_; }
+    // Whether both hold equal styles in the same order.
+    friend bool operator==(const StyleView& a, const StyleView& b) {
+        if (a.size_ != b.size_) return false;
+        for (std::size_t i = 0; i < a.size_; ++i)
+            if (&a[i] != &b[i] && !(a[i] == b[i])) return false;
+        return true;
+    }
+
+private:
+    const ResolvedStyle* plain_ = nullptr;
+    const std::shared_ptr<const ResolvedStyle>* shared_ = nullptr;
+    std::size_t size_ = 0;
+};
 
 } // namespace kumihimo

@@ -73,7 +73,7 @@ std::vector<Diagnostic> validate_arrangement(const LayoutInput&);
 // An earlier layout that a later one follows, with the tree and styles it was computed from.
 struct PriorLayout {
     const UiTree* tree;
-    std::span<const ResolvedStyle> styles;
+    StyleView styles;
     const LayoutResult* layout;
     const LayoutPass* pass;
     // TreeMatch::from when the later layout has another tree; empty when nodes stand at the same indices.

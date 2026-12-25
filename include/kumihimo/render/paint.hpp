@@ -30,7 +30,7 @@ struct TextEditingPaint {
 // styles[i] belongs to NodeHandle::index i; layout must come from the same tree/styles.
 struct PaintInput {
     const UiTree* tree = nullptr;
-    std::span<const ResolvedStyle> styles;
+    StyleView styles;
     const LayoutResult* layout = nullptr;
     TextShaper* text = nullptr;
     // Finite host time in seconds for shader phase and parameter animation. The host owns

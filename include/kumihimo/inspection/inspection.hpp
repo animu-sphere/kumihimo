@@ -73,7 +73,7 @@ struct InspectionSnapshot {
 // come from the document the tree was created from; `focused` is projected as in SemanticInput.
 struct InspectionInput {
     const UiTree* tree = nullptr;
-    std::span<const ResolvedStyle> styles;
+    StyleView styles;
     const LayoutResult* layout = nullptr;
     const DocumentSourceMap* sources = nullptr;
     std::optional<NodeHandle> focused;

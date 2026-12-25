@@ -375,7 +375,7 @@ struct Runtime::Moving {
 };
 // The styles shown while fields or boxes ease, and their layout when it is not the targets'.
 struct Runtime::Eased {
-    std::vector<ResolvedStyle> styles;
+    SharedStyles styles;
     std::optional<LayoutResult> layout;
     kumihimo::detail::ValidatedLayout validated;
 };
@@ -406,7 +406,7 @@ struct Runtime::View {
     // the next lowering reuses.
     authoring::detail::Lowered lowered;
     bool same_shape = false; // Whether the tree has the shape of the accepted one this candidate was prepared after.
-    std::vector<ResolvedStyle> styles;
+    SharedStyles styles;
     // How `styles` were resolved, which resolves them again for another interaction state.
     kumihimo::detail::StyleResolution resolution;
     Size viewport;
@@ -476,7 +476,7 @@ struct Runtime::View {
     // paint that read them do not check them again. Every replacement of the styles or layout holds them again.
     kumihimo::detail::ValidatedLayout validated;
     // Whether the targets paint differently at another host time.
-    bool follows_time() const { return std::ranges::any_of(styles, kumihimo::detail::paint_follows_time); }
+    bool follows_time() const { return std::ranges::any_of(StyleView(styles), kumihimo::detail::paint_follows_time); }
     void hold_snapshot() { validated.hold_computed(tree.get(), styles, &layout, facts); }
     // This view's layout for `next`, which is this view or a candidate that replaces it, to follow.
     kumihimo::detail::PriorLayout prior_layout(const View& next) const {
@@ -486,7 +486,7 @@ struct Runtime::View {
     kumihimo::detail::PriorPaint prior_paint(const View& next) const {
         return {tree.get(), shown_styles(), &shown_layout(), &paint, &painted, next.counterparts};
     }
-    std::span<const ResolvedStyle> shown_styles() const { return eased ? eased->styles : styles; }
+    StyleView shown_styles() const { return eased ? eased->styles : styles; }
     const LayoutResult& shown_layout() const { return eased && eased->layout ? *eased->layout : layout; }
     HitTestInput hit() const { return {tree.get(), shown_styles(), &shown_layout()}; }
     // Scrollbars are composed for the scroll boxes the targets lay out, which a moving box does not match yet.
@@ -529,7 +529,7 @@ struct Runtime::View {
         std::map<std::string, Point> offsets;
         for (const auto& box : layout.boxes)
             if (const auto& id = tree->get(box.node)->id; id && box.scroll)
-                if (const auto& transition = styles[box.node.index].transition;
+                if (const auto& transition = styles[box.node.index]->transition;
                     transition && transition->properties.scroll)
                     offsets.emplace(*id, box.scroll->offset);
         return offsets;
@@ -571,7 +571,7 @@ template<class T, class U> Result<T> Runtime::located(const View& view, Result<U
                                  std::move(result.diagnostics))};
 }
 
-Result<std::vector<ResolvedStyle>> Runtime::checked(Result<std::vector<ResolvedStyle>> styles) const {
+Result<SharedStyles> Runtime::checked(Result<SharedStyles> styles) const {
     if (!styles || !shaders_) return styles;
     if (auto mismatches = check_shaders(*shaders_, *styles.value); !mismatches.empty())
         return {std::nullopt, std::move(mismatches)};
@@ -580,7 +580,7 @@ Result<std::vector<ResolvedStyle>> Runtime::checked(Result<std::vector<ResolvedS
 
 // Styles resolved for another interaction state, the stages they reach, and the tree laid out again when layout is one.
 struct Runtime::Restyled {
-    std::vector<ResolvedStyle> styles;
+    SharedStyles styles;
     PropertyStages stages = PropertyStages::none;
     std::optional<LayoutResult> layout;
     kumihimo::detail::LayoutPass pass; // Of `layout`.
@@ -614,8 +614,8 @@ Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, cons
             bool shaded = false;
             for (auto& [node, style] : *changed.value) {
                 auto& current = restyled.styles[node];
-                restyled.stages = restyled.stages | kumihimo::detail::affected_stages(current, style);
-                shaded = shaded || style.background_procedural || style.background_custom_shape;
+                restyled.stages = restyled.stages | kumihimo::detail::affected_stages(*current, *style);
+                shaded = shaded || style->background_procedural || style->background_custom_shape;
                 current = std::move(style);
             }
             if (shaded && shaders_)
@@ -626,7 +626,7 @@ Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, cons
             if (!styles) return fail<R>(styles);
             for (std::size_t i = 0; i < view.styles.size(); ++i)
                 restyled.stages =
-                    restyled.stages | kumihimo::detail::affected_stages(view.styles[i], (*styles.value)[i]);
+                    restyled.stages | kumihimo::detail::affected_stages(*view.styles[i], *(*styles.value)[i]);
             if (restyled.stages == PropertyStages::none) return {R{}, {}};
             restyled.styles = std::move(*styles.value);
         }
@@ -2666,7 +2666,7 @@ std::optional<Result<RuntimeUpdate>> Runtime::rows(const InputEvent& event, Node
     const auto* box = value ? view.box(*value) : nullptr;
     if (!box || !box->visible) return std::nullopt;
     const auto content = box->content_box();
-    auto carets = layout_text_carets(*options_.text, state.text, view.styles[value->index].text, {content.size.width});
+    auto carets = layout_text_carets(*options_.text, state.text, view.styles[value->index]->text, {content.size.width});
     if (!carets) return fail<RuntimeUpdate>(carets);
     const auto& layout = *carets.value;
     const auto line = layout.line_of(state.caret);
@@ -2824,7 +2824,7 @@ std::optional<Result<RuntimeUpdate>> Runtime::place(const InputEvent& event, Com
     const auto* box = view.box(*placed.value);
     if (state == view.edits.end() || !box || !box->visible) return Result<RuntimeUpdate>{std::move(update), {}};
     const auto content = box->content_box();
-    auto carets = layout_text_carets(*options_.text, state->second.text, view.styles[placed.value->index].text,
+    auto carets = layout_text_carets(*options_.text, state->second.text, view.styles[placed.value->index]->text,
                                      {content.size.width});
     if (!carets) return fail<RuntimeUpdate>(carets);
     const auto point = box->transform.unmap(*placed.point);
@@ -3147,8 +3147,8 @@ std::optional<double> Runtime::transitions_settle() const {
 }
 
 // Starts transitions toward these targets at time() when the runtime eases them.
-Result<bool> Runtime::ease(Moving& moving, const UiTree& tree, std::span<const ResolvedStyle> styles,
-                           const LayoutResult& layout, std::span<const NodeHandle> direct) const {
+Result<bool> Runtime::ease(Moving& moving, const UiTree& tree, StyleView styles, const LayoutResult& layout,
+                           std::span<const NodeHandle> direct) const {
     if (!options_.transitions) return {true, {}};
     const auto names = [&](bool TransitionProperties::* field) {
         return std::ranges::any_of(styles, [&](const ResolvedStyle& style) {
@@ -3185,8 +3185,8 @@ Result<Runtime::Shown> Runtime::present(const Moving& moving, PresenceTransition
     if (options_.transitions && (boxes || scrolls || moving.fields.running(time))) {
         shown.eased = std::make_unique<Eased>();
         auto& eased = *shown.eased;
-        eased.styles = moving.fields.present(time);
-        if (boxes) eased.styles = moving.boxes.present(eased.styles, time);
+        eased.styles = moving.fields.present_shared(time);
+        if (boxes) eased.styles = moving.boxes.present_shared(eased.styles, time);
         if (boxes || scrolls || moving.fields.geometry_running(time)) {
             // The same requested offsets as the targets, so a box that grows into its content does not scroll it.
             std::vector<Point> offsets(view.tree->size());
@@ -3222,7 +3222,7 @@ Result<Runtime::Shown> Runtime::present(const Moving& moving, PresenceTransition
     return {std::move(shown), {}};
 }
 
-Result<UiDrawList> Runtime::paint(const UiTree& tree, std::span<const ResolvedStyle> styles, const LayoutResult& layout,
+Result<UiDrawList> Runtime::paint(const UiTree& tree, StyleView styles, const LayoutResult& layout,
                                   PresenceTransitions* children, double time, const kumihimo::detail::PriorPaint* prior,
                                   kumihimo::detail::PaintPass& pass) const {
     auto scope = profile_stage(options_.profiler, CpuStage::paint);
@@ -3243,7 +3243,8 @@ std::vector<Diagnostic> Runtime::record(ReplayEnvironment environment) {
     recording.environment = std::move(environment);
     recording.viewport = viewport_;
     recording.document = accepted_->tree->document();
-    recording.styles = accepted_->styles;
+    const StyleView targets(accepted_->styles);
+    recording.styles.assign(targets.begin(), targets.end());
     recording.arguments = accepted_->arguments;
     auto session = ReplaySession::open(std::move(recording), *options_.text);
     if (!session) return session.diagnostics;
@@ -3304,7 +3305,7 @@ bool Runtime::replayed() const {
     if (replay_->output().generations.empty() || replayed_arguments_ != accepted_->arguments) return false;
     // A transition's first frame shows what it starts from, so a clocked playback needs the new targets by then.
     if (replay_->recording().environment.animation == ReplayAnimation::clock) {
-        if (replayed_styles_ != accepted_->styles) return false;
+        if (StyleView(replayed_styles_) != StyleView(accepted_->styles)) return false;
         // The same for a box that eases to an offset playback was not given.
         for (const auto& [id, offset] : accepted_->easing_offsets()) {
             if (!accepted_->scrolling(id)) continue;
@@ -3385,7 +3386,8 @@ Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
         }
         mirror_clock();
         if (!replay_) return result;
-        ReplayReload reload{accepted_->tree->document(), accepted_->styles};
+        const StyleView targets(accepted_->styles);
+        ReplayReload reload{accepted_->tree->document(), {targets.begin(), targets.end()}};
         reload.offsets.emplace(accepted_->requested.begin(), accepted_->requested.end());
         reload.arguments = accepted_->arguments;
         // Playback eases to requested offsets. A box that is at its own, such as one whose thumb is dragged, first
@@ -3424,11 +3426,16 @@ Result<UiDrawList> Runtime::frame_without(std::span<const NodeHandle> nodes) con
     }
     // A hidden box keeps its place and paints nothing itself. Its style must say the same.
     auto layout = accepted_->shown_layout();
-    std::vector<ResolvedStyle> styles(accepted_->shown_styles().begin(), accepted_->shown_styles().end());
+    const auto shown = accepted_->shown_styles();
+    SharedStyles styles;
+    styles.reserve(shown.size());
+    for (std::size_t i = 0; i < shown.size(); ++i) styles.push_back(shown.share(i));
     for (auto& box : layout.boxes)
         if (left_out[box.node.index]) {
             box.visible = false;
-            styles[box.node.index].visibility = Visibility::hidden;
+            auto hidden = std::make_shared<ResolvedStyle>(*styles[box.node.index]);
+            hidden->visibility = Visibility::hidden;
+            styles[box.node.index] = std::move(hidden);
         }
     // Fades start afresh: a child that left is no node a caller could name, so what it painted is left out too.
     PresenceTransitions settled;
@@ -3507,7 +3514,7 @@ std::optional<Rect> Runtime::caret() const {
     auto shown = display_text_edit(state->second);
     if (!shown) return std::nullopt;
     const auto content = box->content_box();
-    auto carets = layout_text_carets(*options_.text, shown.value->text, accepted_->styles[value->index].text,
+    auto carets = layout_text_carets(*options_.text, shown.value->text, accepted_->styles[value->index]->text,
                                      {content.size.width});
     if (!carets) return std::nullopt;
     auto caret = carets.value->caret(shown.value->caret);

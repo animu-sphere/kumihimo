@@ -16,9 +16,9 @@ namespace {
 
 using SnapshotKey = ValidatedLayout::Key;
 
-SnapshotKey key_of(const UiTree* tree, std::span<const ResolvedStyle> styles, const LayoutResult* layout) {
+SnapshotKey key_of(const UiTree* tree, StyleView styles, const LayoutResult* layout) {
     return {tree,
-            styles.data(),
+            styles.address(),
             styles.size(),
             layout,
             layout ? layout->boxes.data() : nullptr,
@@ -57,7 +57,7 @@ ValidatedLayout::Memos knowing(std::shared_ptr<const void> facts) {
 
 } // namespace
 
-bool ValidatedLayout::hold(const UiTree* tree, std::span<const ResolvedStyle> styles, const LayoutResult* layout,
+bool ValidatedLayout::hold(const UiTree* tree, StyleView styles, const LayoutResult* layout,
                            std::shared_ptr<const void> facts) {
     release();
     if (!tree || !layout || !validate_layout_snapshot(tree, styles, layout).empty()) return false;
@@ -65,13 +65,13 @@ bool ValidatedLayout::hold(const UiTree* tree, std::span<const ResolvedStyle> st
     return true;
 }
 
-void ValidatedLayout::hold_computed(const UiTree* tree, std::span<const ResolvedStyle> styles,
-                                    const LayoutResult* layout, std::shared_ptr<const void> facts) {
+void ValidatedLayout::hold_computed(const UiTree* tree, StyleView styles, const LayoutResult* layout,
+                                    std::shared_ptr<const void> facts) {
     release();
     enter(key_of(tree, styles, layout), knowing(std::move(facts)));
 }
 
-bool ValidatedLayout::take(const ValidatedLayout& from, const UiTree* tree, std::span<const ResolvedStyle> styles,
+bool ValidatedLayout::take(const ValidatedLayout& from, const UiTree* tree, StyleView styles,
                            const LayoutResult* layout) {
     const auto key = key_of(tree, styles, layout);
     if (&from == this || !from.held_ || key.tree != from.key_.tree || key.styles != from.key_.styles ||
@@ -84,9 +84,8 @@ bool ValidatedLayout::take(const ValidatedLayout& from, const UiTree* tree, std:
     return true;
 }
 
-bool ValidatedLayout::hold_repainted(const ValidatedLayout& from, const UiTree* tree,
-                                     std::span<const ResolvedStyle> styles, const LayoutResult* layout,
-                                     bool same_order) {
+bool ValidatedLayout::hold_repainted(const ValidatedLayout& from, const UiTree* tree, StyleView styles,
+                                     const LayoutResult* layout, bool same_order) {
     const auto key = key_of(tree, styles, layout);
     if (!from.held_ || key.tree != from.key_.tree || key.style_count != from.key_.style_count ||
         key.layout != from.key_.layout || key.boxes != from.key_.boxes || key.box_count != from.key_.box_count)
@@ -123,8 +122,8 @@ void ValidatedLayout::release() noexcept {
     held_ = false;
 }
 
-std::shared_ptr<const void> snapshot_memo(const UiTree* tree, std::span<const ResolvedStyle> styles,
-                                          const LayoutResult* layout, SnapshotMemo slot,
+std::shared_ptr<const void> snapshot_memo(const UiTree* tree, StyleView styles, const LayoutResult* layout,
+                                          SnapshotMemo slot,
                                           const std::function<std::shared_ptr<const void>()>& build) {
     const auto key = key_of(tree, styles, layout);
     const auto index = static_cast<std::size_t>(slot);
@@ -147,8 +146,7 @@ std::shared_ptr<const void> snapshot_memo(const UiTree* tree, std::span<const Re
     return entry->memos[index];
 }
 
-std::vector<Diagnostic> validate_layout_snapshot(const UiTree* tree, std::span<const ResolvedStyle> styles,
-                                                 const LayoutResult* layout) {
+std::vector<Diagnostic> validate_layout_snapshot(const UiTree* tree, StyleView styles, const LayoutResult* layout) {
     std::vector<Diagnostic> errors;
     if (tree && layout && is_held(key_of(tree, styles, layout))) return errors;
     Checker check(errors);

@@ -5,9 +5,8 @@
 
 namespace kumihimo {
 
-std::vector<Diagnostic> ScrollTransitions::update(const UiTree& tree, std::span<const ResolvedStyle> targets,
-                                                  const LayoutResult& layout, double now,
-                                                  std::span<const NodeHandle> direct) {
+std::vector<Diagnostic> ScrollTransitions::update(const UiTree& tree, StyleView targets, const LayoutResult& layout,
+                                                  double now, std::span<const NodeHandle> direct) {
     std::vector<Diagnostic> errors;
     if (targets.size() != tree.size())
         errors.push_back({"transition_style_count",

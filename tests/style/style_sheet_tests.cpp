@@ -737,7 +737,7 @@ void test_restyle_matches_full_resolution() {
         kumihimo::detail::StyleResolution resolution;
         check(!resolution.keeps(input), "An empty resolution must keep nothing");
         auto current = *resolution.resolve(input).value;
-        check(current == *kumihimo::resolve_styles(input).value && resolution.keeps(input),
+        check(kumihimo::StyleView(current) == *kumihimo::resolve_styles(input).value && resolution.keeps(input),
               "A kept resolution must resolve as resolve_styles does");
         kumihimo::StyleSheet other;
         auto replaced = input;
@@ -756,8 +756,8 @@ void test_restyle_matches_full_resolution() {
             check(static_cast<bool>(restyled), "A valid state must restyle");
             auto stages = kumihimo::PropertyStages::none;
             for (const auto& [index, style] : *restyled.value) {
-                check(style != current[index], "Restyling must report only nodes whose style changed");
-                stages = stages | kumihimo::detail::affected_stages(current[index], style);
+                check(*style != *current[index], "Restyling must report only nodes whose style changed");
+                stages = stages | kumihimo::detail::affected_stages(*current[index], *style);
             }
             check(kumihimo::affects(stages, kumihimo::PropertyStages::layout) !=
                       kumihimo::detail::same_layout_inputs(current, full),
@@ -767,7 +767,7 @@ void test_restyle_matches_full_resolution() {
             ordered = ordered || stages == (kumihimo::PropertyStages::paint | kumihimo::PropertyStages::input);
             laid_out = laid_out || kumihimo::affects(stages, kumihimo::PropertyStages::layout);
             for (const auto& [index, style] : *restyled.value) current[index] = style;
-            check(current == full, "A restyle must give the styles a full resolution gives");
+            check(kumihimo::StyleView(current) == full, "A restyle must give the styles a full resolution gives");
         }
         auto stale = input;
         stale.state.focused = kumihimo::NodeHandle{tree.root().tree + 1, 0};
@@ -787,7 +787,7 @@ void test_follow_matches_full_resolution() {
         std::vector<kumihimo::StyleDeclarations> overrides;
         std::vector<kumihimo::WidgetDefault> defaults;
         kumihimo::InteractionState state;
-        std::vector<kumihimo::ResolvedStyle> styles;
+        kumihimo::SharedStyles styles;
         kumihimo::detail::StyleResolution resolution;
     };
     std::uint32_t seed = 11;
@@ -852,6 +852,7 @@ void test_follow_matches_full_resolution() {
     };
     auto accepted = build();
     accepted.styles = *accepted.resolution.resolve(input(accepted, sheet)).value;
+    int shared = 0;
     for (int step = 0; step < 400; ++step) {
         const auto row = rows.empty() ? 0 : rows[next(static_cast<std::uint32_t>(rows.size()))];
         switch (next(8)) {
@@ -894,19 +895,30 @@ void test_follow_matches_full_resolution() {
         const kumihimo::detail::StyleRequest before(input(accepted, sheet));
         const auto followed = candidate.resolution.follow(
             {&accepted.resolution, before.nodes, &accepted.state, accepted.styles}, match, input(candidate, rules));
-        check(followed && *followed.value == *kumihimo::resolve_styles(input(candidate, rules)).value,
+        check(followed &&
+                  kumihimo::StyleView(*followed.value) == *kumihimo::resolve_styles(input(candidate, rules)).value,
               "Following an accepted resolution must give the styles a full resolution gives");
         candidate.styles = *followed.value;
+        // Unless everything had to be resolved, a style equal to its counterpart's is the same object.
+        int equal = 0, same = 0;
+        for (std::uint32_t i = 0; i < match.from.size(); ++i)
+            if (const auto from = match.from[i]; from != no_counterpart) {
+                equal += *candidate.styles[i] == *accepted.styles[from];
+                same += candidate.styles[i] == accepted.styles[from];
+            }
+        check(same == 0 || same == equal, "A followed resolution must share every style that stands");
+        shared += same != 0;
         // What was followed can be restyled and followed in turn.
         const auto from = candidate.state;
         candidate.state = {};
         candidate.state.active.push_back(candidate.tree->root());
         const auto restyled = candidate.resolution.restyle(input(candidate, rules), from, candidate.styles);
         for (const auto& [index, style] : *restyled.value) candidate.styles[index] = style;
-        check(candidate.styles == *kumihimo::resolve_styles(input(candidate, rules)).value,
+        check(kumihimo::StyleView(candidate.styles) == *kumihimo::resolve_styles(input(candidate, rules)).value,
               "A followed resolution must restyle as a full one does");
         accepted = std::move(candidate);
     }
+    check(shared > 200, "Most steps must follow");
 
     // A row added in the middle leaves the others paired.
     rows = {10, 11, 12};
@@ -937,10 +949,39 @@ void test_follow_matches_full_resolution() {
           "A followed input must be rejected with a full resolution's diagnostics");
 }
 
+// A view reads a contiguous range and shared styles alike.
+void test_style_view() {
+    using kumihimo::ResolvedStyle;
+    using kumihimo::StyleView;
+    static_assert(std::random_access_iterator<StyleView::iterator> && std::ranges::random_access_range<StyleView>);
+    std::vector<ResolvedStyle> plain(3);
+    for (int i = 0; i < 3; ++i) plain[i].z_index = i;
+    kumihimo::SharedStyles shared;
+    for (const auto& style : plain) shared.push_back(std::make_shared<const ResolvedStyle>(style));
+    for (const StyleView view : {StyleView(plain), StyleView(shared)}) {
+        check(view.size() == 3 && !view.empty() && view.front().z_index == 0 && view[1].z_index == 1 &&
+                  view.back().z_index == 2 && view.end() - view.begin() == 3 && view.begin()[2].z_index == 2 &&
+                  (view.end() - 1)->z_index == 2 && view.begin() < view.end(),
+              "A view must read every style in order");
+        check(view == plain && view == shared && view.first(2) != view && view.first(2).size() == 2 &&
+                  std::equal(view.begin(), view.end(), plain.begin(), plain.end()),
+              "Views must compare the styles they show");
+    }
+    check(&StyleView(plain)[1] == &plain[1] && StyleView(shared).share(1) == shared[1] &&
+              *StyleView(plain).share(1) == plain[1] && StyleView(plain).share(1).get() != &plain[1],
+          "Sharing must copy only a style that nothing shares");
+    check(StyleView(plain).address() == plain.data() && StyleView(shared).address() == shared.data() &&
+              StyleView{}.empty() && StyleView{} == StyleView(std::vector<ResolvedStyle>{}),
+          "A view must know its range");
+    plain[2].z_index = 7;
+    check(StyleView(plain) != StyleView(shared), "A different style must differ");
+}
+
 } // namespace
 
 int main() {
     try {
+        test_style_view();
         test_selectors_and_order();
         test_gradients();
         test_backdrop_blur();
