@@ -15,6 +15,7 @@
 #include <limits>
 #include <string>
 #include <span>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 
@@ -1040,6 +1041,8 @@ private:
             measured_.add(index, {index, width, *measured.value});
             return *measured.value;
         }
+        // Sizing asks for a text many times; one report of its failure is enough, and the pass is rejected already.
+        if (!rejected_texts_.insert(index).second) return {};
         for (auto& diagnostic : measured.diagnostics) {
             diagnostic.path = node_path(index) + diagnostic.path;
             errors_.push_back(std::move(diagnostic));
@@ -1720,6 +1723,7 @@ private:
     bool explain_ = false;
     // Per node, text shaper measurements; per box when explaining, the reference it was placed with.
     std::vector<std::uint32_t> measures_;
+    std::unordered_set<std::uint32_t> rejected_texts_;
     std::vector<Size> offered_;
     std::vector<Diagnostic> errors_;
     // Successful-pass warnings: boxes whose aspect ratio other rules overrode.
