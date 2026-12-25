@@ -22,7 +22,14 @@ inline bool portal(const UiNode& node) {
 // A layer: a Portal, Popup, Modal or drag preview, presented in the root's overlay layer wherever it is declared.
 // Its box's presentation parent is the root box; its logical parent stays its tree parent.
 inline bool root_layer(const UiNode& node) {
-    return popup_anchor(node) || modal(node) || drag_preview(node) || portal(node);
+    // One pass over the few properties a node declares, since every stage asks this of every node.
+    for (const auto& [name, value] : node.properties) {
+        if (name == property_names::drag_preview_x) return true;
+        if (name == property_names::popup_anchor && std::holds_alternative<std::string>(value)) return true;
+        if (name != property_names::modal && name != property_names::portal) continue;
+        if (const auto* on = std::get_if<bool>(&value); on && *on) return true;
+    }
+    return false;
 }
 
 inline constexpr std::uint32_t no_enclosing_layer = std::numeric_limits<std::uint32_t>::max();

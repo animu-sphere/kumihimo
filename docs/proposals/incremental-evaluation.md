@@ -1,6 +1,6 @@
 # Incremental evaluation
 
-> Proposed design, partly implemented. [Stage invalidation](../architecture/styling.md#implemented-stage-invalidation) of interaction and time within one accepted tree, of style, layout and repeated elements across replacements, and of the boxes a frame paints, is the implemented part. Active scope is in [current work](../roadmap/current.md).
+> Proposed design, partly implemented. [Stage invalidation](../architecture/styling.md#implemented-stage-invalidation) of interaction and time within one accepted tree, of style, layout and repeated elements across replacements, and of the boxes a frame paints, and [incremental layout](../architecture/layout.md#implemented-incremental-layout) are the implemented part. Active scope is in [current work](../roadmap/current.md).
 
 ## Proposed presentation integration
 
@@ -12,7 +12,7 @@ A paint-only value change should avoid measurement and layout. Geometry, inherit
 
 ## Proposed stage invalidation
 
-What remains is the document of a composition that makes new elements, the semantics of a replacement, and a separate measurement and placement within layout, which today stands or is computed as a whole.
+What remains is the document of a composition that makes new elements, and the semantics of a replacement.
 
 The [reactive scheduler](#proposed-presentation-integration) consumes this stage mapping without importing renderer or component state into style resolution. Distinguish style resolution, text/intrinsic measurement, placement, paint, input targeting, and semantic projection. Measurement and placement can refine the layout stage; they do not change the implemented descriptor bits. Resolve inherited values and pseudo-state effects before deciding which outputs actually changed.
 
@@ -20,7 +20,7 @@ Text color affects paint without requiring shaping or layout. Font face/size and
 
 ## Invalidation
 
-Full-tree calculation is the correctness reference. Proposed incremental calculation distinguishes intrinsic/text measurement from placement under [stage invalidation](#proposed-stage-invalidation). Size changes can invalidate ancestors and siblings; available size, inherited font metrics, flex allocation, scroll extents/clamping, and clips must be included in dependency propagation. An unchanged measured size may stop size propagation, but changed placement or clips must reach input, semantic bounds, and paint. Paint-only color changes do not require layout.
+Full-tree calculation is the correctness reference. [Incremental layout](../architecture/layout.md#implemented-incremental-layout) measures the ancestors of a change even when the changed box keeps its size, and compares and visits every node; stopping there, taking the comparison from style resolution, and keeping whole subtrees of boxes remain. Such steps distinguish intrinsic/text measurement from placement under [stage invalidation](#proposed-stage-invalidation). Size changes can invalidate ancestors and siblings; available size, inherited font metrics, flex allocation, scroll extents/clamping, and clips must be included in dependency propagation. An unchanged measured size may stop size propagation, but changed placement or clips must reach input, semantic bounds, and paint. Paint-only color changes do not require layout.
 
 The [reactive scheduler](#proposed-presentation-integration) selects work and publication boundaries; layout consumes nodes, resolved styles, constraints, and text metrics without accessing graph internals or a renderer. Incremental output must preserve the result of a full calculation.
 

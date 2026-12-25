@@ -16,7 +16,7 @@ The public headers are [geometry.hpp](../../include/kumihimo/layout/geometry.hpp
 
 ## Implemented prototype algorithm
 
-`compute_layout(LayoutInput)` in [layout_box.hpp](../../include/kumihimo/layout/layout_box.hpp) recomputes the full tree. It returns the `validate` diagnostics without a value for invalid input, text measurement failures relocated under `/nodes/<index>` (the node's `NodeHandle::index`), or `non_finite_geometry` at `/nodes/<index>` when float arithmetic overflows; a successful result's diagnostics hold only [`aspect_ratio_unkept`](#implemented-aspect-ratio) warnings. Every `Display::flex` node is a flex container, single-line unless a row declares [wrapping](#implemented-flex-wrapping); a Text node is a leaf whose content size is its measured `TextMetrics::size`. Within one pass the `TextShaper` measures each Text node at most once per width constraint: sizing, alignment and placement reuse a successful measurement at the same constraint, and a failed one is asked again. Nothing is kept between passes.
+`compute_layout(LayoutInput)` in [layout_box.hpp](../../include/kumihimo/layout/layout_box.hpp) recomputes the full tree. It returns the `validate` diagnostics without a value for invalid input, text measurement failures relocated under `/nodes/<index>` (the node's `NodeHandle::index`), or `non_finite_geometry` at `/nodes/<index>` when float arithmetic overflows; a successful result's diagnostics hold only [`aspect_ratio_unkept`](#implemented-aspect-ratio) warnings. Every `Display::flex` node is a flex container, single-line unless a row declares [wrapping](#implemented-flex-wrapping); a Text node is a leaf whose content size is its measured `TextMetrics::size`. Within one pass the `TextShaper` measures each Text node at most once per width constraint: sizing, alignment and placement reuse a successful measurement at the same constraint, and a failed one is asked again. The function keeps nothing between passes; the runtime facade [follows the layout before](#implemented-incremental-layout).
 
 - **Box sizing.** `width`/`height` and min/max limits apply to the border box. A fixed dimension is clamped into its minimum/maximum range; the border box is never smaller than its border plus padding, which wins over a smaller maximum. Content boxes are derived with `inset`.
 - **Root.** The root margin box starts at the viewport origin. An automatic root dimension fills the viewport less its margins; a fixed one ignores the viewport. A non-displayed root yields no boxes.
@@ -366,8 +366,22 @@ Possible mechanisms: [virtualization](../proposals/virtualization.md#proposed-vi
 
 Full-tree calculation is the correctness reference. Layout consumes resolved styles, constraints and text metrics independently of reactive graph storage and renderer objects.
 
+### Implemented incremental layout
+
+Whenever the [runtime facade](ui-model.md#implemented-c-runtime-facade) lays out, for a replacement, an interaction, scrolling, a resize or a frame of an easing layout, it follows the layout before. The boxes are bit for bit the ones `compute_layout` gives for the same input. `compute_layout` itself always computes the whole tree.
+
+- **What is compared.** Each node is compared with the one that [stood in its place](styling.md#implemented-stage-invalidation): the layout fields of its style and the layout properties of its element. A Text with another string is measured at the widths it was measured at before and counts as unchanged when every size is the same. When no node, offset or viewport differs, the layout before stands.
+- **Measurement.** A node is measured again when it changed, when its children in flow are others, or when one of them is measured again. So a change reaches the ancestors it is in the flow of, up to the root or the nearest layer or absolute box, and no sibling. Every other node keeps its size at each width it was measured at, its first baselines and its min-content and max-content widths. A size that a percentage takes part in is not kept.
+- **Placement.** A box keeps where its flow children lie from its own corner while it is not measured again and has the same size. Every box is still visited to add up positions, scroll offsets, sticky moves, clips and transforms, so scrolling or a row added above moves boxes without arranging them again.
+- **Bounds.** A node that has collected more than 16 sizes, baselines or text measurements, as while a window is resized, is measured afresh with its ancestors, which drops the ones no longer used.
+- **Requirement.** The `TextShaper` must report the same [shaping revision](text.md#implemented-boundary) as before. Otherwise, and for an explained layout, the whole tree is measured.
+
+Work that still grows with the whole tree is the comparison, the visit that adds up positions, and the list of children of every ancestor of a change.
+
+### Proposed further steps
+
 Possible mechanisms: [incremental evaluation](../proposals/incremental-evaluation.md#invalidation). This direction is not an implementation task; only the active roadmap can require a bounded part.
 
 ## Verification
 
-[Layout checks](../../tests/layout/layout_tests.cpp) verify geometry numerically: sizing and limits, stacks, spacing, alignment, grow/shrink freezing, overflow, clips, scroll extents and offsets, display/visibility, fractional values, repeated-run equality, measurement reuse within a pass, and rejected input. Each new algorithm adds its own numeric cases, and virtualized geometry is compared with full realization. Geometry correctness has no screenshot dependency.
+[Layout checks](../../tests/layout/layout_tests.cpp) verify geometry numerically: sizing and limits, stacks, spacing, alignment, grow/shrink freezing, overflow, clips, scroll extents and offsets, display/visibility, fractional values, repeated-run equality, measurement reuse within a pass, and rejected input. [Incremental layout checks](../../tests/layout/incremental_layout_tests.cpp) compare layouts that follow one another with layouts from scratch over random trees and changes. Each new algorithm adds its own numeric cases, and virtualized geometry is compared with full realization. Geometry correctness has no screenshot dependency.

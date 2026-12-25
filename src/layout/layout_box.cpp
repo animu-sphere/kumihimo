@@ -130,7 +130,8 @@ std::vector<Diagnostic> validate_input(const LayoutInput& input, bool check_styl
                         "), indexed by NodeHandle::index.");
     }
     for (std::size_t i = 0; i < input.scroll_offsets.size(); ++i)
-        check.point(input.scroll_offsets[i], "/scroll_offsets/" + std::to_string(i));
+        if (input.scroll_offsets[i] != Point{}) // Most are, and naming each path is what costs.
+            check.point(input.scroll_offsets[i], "/scroll_offsets/" + std::to_string(i));
     return errors;
 }
 } // namespace
