@@ -1,6 +1,6 @@
 # Select and edit an Inspector item
 
-The [reference application](../../examples/inspector-hierarchy/main.cpp) combines ordinary public C++ widgets for the [Application Experience operation](../roadmap/current.md). It edits host-owned scene-like items without an engine, OpenUSD, source editor or second runtime.
+The [reference application](../../examples/inspector-hierarchy/main.cpp) combines ordinary public C++ widgets in one desktop editing application. It edits host-owned scene-like items without an engine, OpenUSD, source editor or second runtime.
 
 ## Build and run
 

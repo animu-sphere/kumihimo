@@ -108,7 +108,7 @@ Treat popups, modals and drags as contracts over input, focus and lifetime on th
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Nested overlays and focus scopes | Focus scopes, focus traps and restoration; nested or stacked modal lifetimes; Escape, outside-press and parent-removal rules; one z-order, clip and input routing for every layer | A ComboBox inside a Dialog and a submenu inside a ContextMenu work and restore focus on close; nested popup/modal focus, clipping, dismissal, restoration and rejected updates have owner checks |
+| Nested overlays and focus scopes | Focus scopes and traps for layers that are not modal; popups nested with modals; Escape, outside-press and parent-removal rules between them; one z-order, clip and input routing for every layer | A ComboBox inside a Dialog and a submenu inside a ContextMenu work and restore focus on close; nested popup focus, clipping, dismissal, restoration and rejected updates have owner checks |
 | Anchored placement | Anchors inside another layer, such as a ComboBox list in a Dialog, and anchor nesting beyond [MenuBar submenus](../guides/menu-bar.md#submenus), keeping the [side flip and boundary shift](../architecture/layout.md#implemented-anchored-popups) | Scroll, DPI, clip, transform, z-order, anchor loss and edge collisions have owner checks |
 | Menus and command palette | [Menu/ContextMenu](../guides/menu-context.md) submenus, hover delay and pointer path, check/radio items, separators, shortcut text and [MenuBar](../guides/menu-bar.md) access keys; palette argument prompts, history and filtered reuse ([proposal](../proposals/command-palette.md)) | An Inspector or editor workflow is operable by pointer and keyboard and restores focus after dismissal |
 | Event routing and gestures | [Capture, target and bubble order](../architecture/input.md#proposed-event-routing) where one binding owner per event is not enough; long press, double click, pan/pinch or marquee selection where a concrete widget needs them, with explicit conflict and cancellation rules | Pointer capture, focus, removal and competing scrolls, drags and clicks produce defined results with owner checks |
@@ -233,7 +233,19 @@ Specialized, GPU-native and developer-tool widgets on the shared UI model. Write
 | CurveEditor | Control points, interpolation, tangent handles, pan/zoom and snapping | An animation or parameter-mapping consumer edits and samples a curve consistently; undo and replay are verified |
 | Plots and ProfilerView | Bar, area and scatter plots, histograms, waveforms and profiling tracks beyond the [LinePlot](../guides/line-plot.md), starting with the stacked CPU-stage bars the [Performance Inspector](../proposals/performance-inspector.md) needs | A representative live workload displays and inspects data with measured update and render costs and deterministic sample input |
 | ShaderPreview and shader tools | A preview beside the [shader parameter editor](../guides/property-reflection.md#edit-shader-parameters), texture parameter selection | A graphics application edits its shaders' parameters live and keeps the last accepted values and paint on rejection |
-| Viewport and HUD composition | Overlays on an [external texture](../guides/external-texture.md) viewport, gizmos, minimap, radial menu, gauges and virtual joystick | A graphics host composes overlays with correct coordinates, focus and input |
+| Viewport composition | Overlay controls on an [external texture](../guides/external-texture.md) viewport, gizmos and virtual joystick | A graphics host composes overlays with correct coordinates, focus and input |
+
+### Game UI
+
+Further scenarios of the [game UI reference application](../integrations/game-ui.md#proposed-scenarios), which also states what a scenario may add to core. Each builds on the linked capability candidates, which stay in their own areas.
+
+| Candidate | Remaining scope | Done when |
+| --- | --- | --- |
+| Inventory and equipment | An item grid with equipment slots and item tooltips, on [virtual collections](#collections-and-containers) and [drag and drop](#p0--overlay-focus-and-interaction) | A large inventory is browsed and rearranged by pointer and by gamepad alone; a move the game rejects or the player cancels leaves items, selection and focus as they were |
+| Character preview and minimap | [External textures](../guides/external-texture.md) with markers and controls over them | Markers stay on their targets and presses map back to the producer through resize, scale and fit changes |
+| Skill tree and radial menu | Free placement, [pan and zoom](#p0--composition-and-layout), [shape-aware hit testing](#shape-and-vector-graphics) and selection by direction | Every node and sector is reached by direction and by pointer, and paint agrees with hit testing |
+| Dialogue and results | Text revealed by grapheme cluster without shaping or laying it out again, with pause, skip and show all; choices, and subtitles with adjustable size and background | Mixed Latin and Japanese dialogue reveals the same way in Replay, never splits a cluster, and exposes its full text in semantics |
+| Game UI Kit | An optional module of compositions the scenarios proved, such as gauges, item slots and dialogue boxes | A second screen uses the kit through public APIs, and core has no game-specific kind |
 
 ### Content and developer views
 
@@ -405,6 +417,7 @@ Web hosting, WebGPU rendering and browser text and input on the common runtime, 
 | TypeScript facade and Web lifecycle | Typed state and commands, disposal, asynchronous results, batched boundaries | Each is verified with native parity |
 | Web editing and accessibility | Japanese IME, focus round trips, clipboard, screen reader | Each is checked on real browsers |
 | Web shaders, reload and replay | WGSL artifacts, HMR, accepted revisions | They replay with native/Web comparison |
+| World-space views | A UI drawn into a target the host places in its world, under the [game UI boundary](../integrations/game-ui.md#world-space-views): logical positions from the host's ray hits, focus among several views | A host shows an interactive panel on a turned surface, and one view at a time takes a pointer |
 | Playground and Path-finder | Editing UI and Slang, preview, diagnostics and snapshots | They work as one operation |
 
 ## Explicitly deferred

@@ -67,7 +67,7 @@ A proposal is drafted, selected, partially implemented, and finally implemented,
 
 [Vision](product/vision.md) · [Principles](product/principles.md) · [Use cases](product/use-cases.md) · [Non-goals](product/non-goals.md)
 
-[Settings application](integrations/settings-app.md) · [Renderer diagnostics](integrations/renderer-diagnostics.md) · [Path-finder](integrations/path-finder.md) · [Graph editor](integrations/graph-editor.md) · [Conversational UI](integrations/conversational-ui.md)
+[Settings application](integrations/settings-app.md) · [Renderer diagnostics](integrations/renderer-diagnostics.md) · [Game UI](integrations/game-ui.md) · [Path-finder](integrations/path-finder.md) · [Graph editor](integrations/graph-editor.md) · [Conversational UI](integrations/conversational-ui.md)
 
 ## Proposals
 

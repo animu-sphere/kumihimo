@@ -8,6 +8,7 @@ A layer keeps its declaration's identity, style inheritance, disabled state, Mod
 
 - **Anchors inside layers.** A popup anchored to content of an earlier layer, such as a ComboBox list inside a Dialog, needs placement against an anchor that is itself presented in a layer, and Popup and Modal dispatch that cooperate on dismissal and scope. MenuBar submenus already anchor to an item of an earlier menu.
 - **Nested or stacked Modals.** More than one Modal needs an ordered stack of scopes, each restoring focus to an opener that is eligible in the accepted generation, with ordinary actions and command scopes under the logical owner.
+- **Modal routing in the runtime.** The [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) routes only a CommandPalette's Modal. An ordinary Modal or Dialog should give it a close command, as a menu does, and leave its host no dispatcher to run.
 - **Focus scopes.** A non-modal layer may need its own bounded Tab order, such as a floating tool panel.
 
 ## Promotion criteria
