@@ -1,5 +1,6 @@
 #include <kumihimo/layout/layout_box.hpp>
 #include <kumihimo/input/pointer.hpp>
+#include "../../src/detail/layout_pass.hpp"
 #include "../../src/detail/layout_snapshot.hpp"
 #include "../check.hpp"
 #include <algorithm>
@@ -234,6 +235,97 @@ void snapshot_memos() {
           "Repainting another layout's snapshot must validate it");
 }
 
+// A shaper whose font can change size between passes, as a host that replaces a face does.
+class ScaledShaper final : public kumihimo::TextShaper {
+public:
+    float scale = 1;
+    int measured = 0;
+    kumihimo::Result<kumihimo::TextMetrics> measure(std::string_view text, const kumihimo::TextStyle& style,
+                                                    const kumihimo::TextConstraints& constraints) override {
+        ++measured;
+        auto scaled = style;
+        scaled.size *= scale;
+        return placeholder_.measure(text, scaled, constraints);
+    }
+    kumihimo::Result<kumihimo::GlyphRun> shape(std::string_view text, const kumihimo::TextStyle& style,
+                                               const kumihimo::TextConstraints& constraints) override {
+        return placeholder_.shape(text, style, constraints);
+    }
+
+private:
+    kumihimo::PlaceholderTextShaper placeholder_;
+};
+
+// A prior layout stands for another input exactly when nothing layout reads differs.
+void repeated_layouts() {
+    const auto build = [](std::string first, bool modal = false, bool disabled = false) {
+        kumihimo::UiDocument document;
+        document.root.id = "root";
+        kumihimo::UiNode a, b, layer;
+        a.kind = b.kind = kumihimo::NodeKind::text;
+        a.properties["text"] = std::move(first);
+        a.properties["disabled"] = disabled;
+        b.properties["text"] = std::string("a second text that wraps");
+        layer.id = "layer";
+        if (modal) layer.properties["modal"] = true;
+        document.root.children = {a, b, layer};
+        auto created = kumihimo::UiTree::create(document);
+        check(static_cast<bool>(created), "Repeated layout tree rejected");
+        return std::move(*created.value);
+    };
+    ScaledShaper text;
+    const auto tree = build("Count 10");
+    std::vector<kumihimo::ResolvedStyle> styles(tree->size());
+    styles[0].overflow = kumihimo::Overflow::scroll;
+    const std::vector<kumihimo::Point> offsets(tree->size());
+    const kumihimo::LayoutInput input{tree.get(), styles, {90, 30}, &text, offsets};
+    kumihimo::detail::LayoutPass pass;
+    const auto layout = *kumihimo::detail::compute_layout(input, pass).value;
+    check(layout == *kumihimo::compute_layout(input).value, "Recording a pass must not change its layout");
+    const kumihimo::detail::PriorLayout prior{tree.get(), styles, &layout, &pass};
+    // Whether the prior layout stands for this input; when it does, it is what a full pass gives.
+    const auto stands = [&](const kumihimo::LayoutInput& next) {
+        const auto repeated = kumihimo::detail::repeat_layout(prior, next);
+        check(!repeated || *repeated == *kumihimo::compute_layout(next).value,
+              "A repeated layout must be the one a full pass gives");
+        return repeated.has_value();
+    };
+    const auto over = [&](const kumihimo::UiTree& next) {
+        auto changed = input;
+        changed.tree = &next;
+        return stands(changed);
+    };
+    check(over(*build("Count 10")) && over(*build("Count 11")), "Text of the same size must keep the layout");
+    check(over(*build("Count 11", false, true)), "A property layout does not read must keep the layout");
+    check(!over(*build("Count 100")), "Text of another size must be laid out");
+    check(!over(*build("Count 10", true)), "A property layout reads must be laid out");
+
+    auto painted = styles, padded = styles;
+    painted[1].background = {1, 0, 0, 1};
+    padded[1].padding.left = 3;
+    auto changed = input;
+    changed.styles = painted;
+    check(stands(changed), "A repainted style must keep the layout");
+    changed.styles = padded;
+    check(!stands(changed), "A layout input must be laid out");
+    changed = input;
+    changed.viewport.width = 91;
+    check(!stands(changed), "Another viewport must be laid out");
+    auto scrolled = offsets;
+    scrolled[0].y = 5;
+    changed = input;
+    changed.scroll_offsets = scrolled;
+    check(!stands(changed), "Another offset must be laid out");
+    changed = input;
+    changed.explain = true;
+    check(!stands(changed), "An explained layout must be computed");
+
+    text.measured = 0;
+    check(!over(*build("Count 100")) && text.measured == 1, "The changed text must be measured first");
+    text.scale = 2;
+    check(!stands(input), "Another font of the same strings must be laid out");
+}
+
 } // namespace
 
 int main() {
@@ -243,6 +335,7 @@ int main() {
         box_geometry();
         validated_snapshots();
         snapshot_memos();
+        repeated_layouts();
         std::cout << "Resolved-style, layout input, and LayoutBox geometry checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

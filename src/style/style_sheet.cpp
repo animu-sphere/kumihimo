@@ -209,14 +209,6 @@ std::vector<Diagnostic> validate(const StyleSheet& sheet) {
 }
 
 namespace {
-// Each node's parent by NodeHandle::index; tree indices are preorder, so every parent precedes its children.
-std::vector<std::uint32_t> parent_indices(const UiTree& tree) {
-    std::vector<std::uint32_t> parents(tree.size(), 0);
-    for (std::uint32_t i = 0; i < tree.size(); ++i)
-        for (const auto child : tree.children({tree.root().tree, i})) parents[child.index] = i;
-    return parents;
-}
-
 // Each distinct widget look once, in node order, located at the first node that has it. Nodes share a look by
 // pointer, so it is checked and its variables applied once per pass, not once per node.
 std::vector<detail::LookSite> look_sites(std::span<const WidgetDefault> defaults) {
@@ -323,7 +315,7 @@ std::vector<Diagnostic> validate_input_shape(const StyleInput& input) {
         errors.insert(errors.end(), declared.begin(), declared.end());
     }
     if (input.tree && input.defaults.size() == input.tree->size()) {
-        const auto parents = parent_indices(*input.tree);
+        const auto parents = detail::TreeShape(*input.tree).parents;
         for (std::uint32_t i = 0; i < input.defaults.size(); ++i) {
             const auto owner = input.defaults[i].owner;
             if (!owner) continue;
@@ -351,24 +343,51 @@ std::vector<Diagnostic> validate(const StyleInput& input) {
 
 namespace detail {
 
-struct StyleResolution::Kept {
-    const UiTree* tree;
+// What a sheet, a theme and the looks of a tree resolve with, whichever tree has those looks.
+struct StyleResolution::Rules {
     const StyleSheet* sheet;
     const Theme* theme;
-    Motion motion;
-    std::vector<std::uint32_t> parents;
-    std::vector<NodeStates> settled; // Each node's disabled and selected states, which no interaction changes.
     PreparedStyles prepared;
-    std::vector<const PreparedLook*> looks; // Each node's, or null; empty without widget defaults.
     std::optional<RuleIndex> theme_index;
     RuleIndex sheet_index;
+    std::unordered_map<const WidgetLook*, const PreparedLook*> looks;
+    std::vector<std::shared_ptr<const WidgetLook>> held; // Keeps the looks, which their addresses identify.
+};
+
+struct StyleResolution::Kept {
+    const UiTree* tree;
+    std::shared_ptr<const Rules> rules;
+    Motion motion;
+    TreeShape shape;
+    std::vector<NodeStates> settled;        // Each node's disabled and selected states, which no interaction changes.
+    std::vector<const PreparedLook*> looks; // Each node's, or null; empty without widget defaults.
+
+    Kept(const StyleInput& input, std::shared_ptr<const Rules> shared, TreeShape tree_shape)
+        : tree(input.tree), rules(std::move(shared)), motion(input.motion), shape(std::move(tree_shape)),
+          settled(tree->size()) {
+        if (!input.defaults.empty()) {
+            looks.resize(tree->size());
+            for (std::size_t i = 0; i < looks.size(); ++i)
+                if (const auto* look = input.defaults[i].look.get()) looks[i] = rules->looks.at(look);
+        }
+        for (std::uint32_t i = 0; i < settled.size(); ++i) {
+            auto& state = settled[i];
+            const auto parent = shape.parents[i];
+            const auto& node = *tree->get({tree->root().tree, i});
+            state.disabled = std::get<bool>(*effective_property(node, property_names::disabled)) ||
+                             tree_ancestor_disabled(*tree, node) || (i != 0 && settled[parent].disabled);
+            const auto selected = node.properties.find("selected");
+            const auto* flag = selected == node.properties.end() ? nullptr : std::get_if<bool>(&selected->second);
+            state.selected = flag ? *flag : i != 0 && settled[parent].selected;
+        }
+    }
 
     // Every node's states under this interaction.
     std::vector<NodeStates> states(const InteractionState& state) const {
         auto states = settled;
         const auto mark = [&](const std::vector<NodeHandle>& nodes, bool NodeStates::* flag) {
             for (const auto node : nodes) {
-                for (auto index = node.index;; index = parents[index]) {
+                for (auto index = node.index;; index = shape.parents[index]) {
                     if (states[index].*flag) break; // Ancestors are already marked.
                     states[index].*flag = true;
                     if (index == 0) break;
@@ -408,7 +427,7 @@ struct StyleResolution::Kept {
                 const auto& look = *looks[i];
                 apply(look.declarations, style);
                 const auto& states_looks = widget.look->states;
-                const auto parent = i != 0 ? parents[i] : i;
+                const auto parent = shape.parents[i];
                 for (std::size_t s = 0; s < states_looks.size(); ++s) {
                     const auto subject = states_looks[s].subject;
                     const auto at = subject == StateSubject::self     ? i
@@ -418,8 +437,8 @@ struct StyleResolution::Kept {
                 }
             }
         }
-        if (theme) layer(theme->defaults.rules, *theme_index, prepared.theme);
-        layer(sheet->rules, sheet_index, prepared.sheet);
+        if (rules->theme) layer(rules->theme->defaults.rules, *rules->theme_index, rules->prepared.theme);
+        layer(rules->sheet->rules, rules->sheet_index, rules->prepared.sheet);
         if (!input.overrides.empty()) apply(input.overrides[i], style);
         auto resolved = validate(style, index_path("/nodes", i));
         errors.insert(errors.end(), std::make_move_iterator(resolved.begin()), std::make_move_iterator(resolved.end()));
@@ -441,35 +460,24 @@ Result<std::vector<ResolvedStyle>> StyleResolution::resolve(const StyleInput& in
     auto prepared = prepare_theme(input.theme, *input.sheet, sites);
     if (!prepared) return {std::nullopt, std::move(prepared.diagnostics)};
 
-    auto kept =
-        std::make_unique<Kept>(Kept{input.tree,
-                                    input.sheet,
-                                    input.theme,
-                                    input.motion,
-                                    parent_indices(tree),
-                                    std::vector<NodeStates>(tree.size()),
-                                    std::move(*prepared.value),
-                                    {},
-                                    input.theme ? std::optional<RuleIndex>(input.theme->defaults.rules) : std::nullopt,
-                                    RuleIndex(input.sheet->rules)});
-    if (!input.defaults.empty()) {
-        std::unordered_map<const WidgetLook*, const PreparedLook*> looks;
-        for (std::size_t i = 0; i < sites.size(); ++i) looks.emplace(sites[i].look, &kept->prepared.looks[i]);
-        kept->looks.resize(tree.size());
-        for (std::size_t i = 0; i < tree.size(); ++i)
-            if (const auto* look = input.defaults[i].look.get()) kept->looks[i] = looks.at(look);
-    }
-    const auto& parents = kept->parents;
-    for (std::uint32_t i = 0; i < tree.size(); ++i) {
-        auto& state = kept->settled[i];
-        const auto& node = *tree.get({tree.root().tree, i});
-        state.disabled = std::get<bool>(*effective_property(node, property_names::disabled)) ||
-                         tree_ancestor_disabled(tree, node) || (i != 0 && kept->settled[parents[i]].disabled);
-        const auto selected = node.properties.find("selected");
-        const auto* flag = selected == node.properties.end() ? nullptr : std::get_if<bool>(&selected->second);
-        state.selected = flag ? *flag : i != 0 && kept->settled[parents[i]].selected;
-    }
-
+    auto rules = std::make_shared<Rules>(
+        Rules{input.sheet,
+              input.theme,
+              std::move(*prepared.value),
+              input.theme ? std::optional<RuleIndex>(input.theme->defaults.rules) : std::nullopt,
+              RuleIndex(input.sheet->rules),
+              {},
+              {}});
+    for (std::size_t i = 0; i < sites.size(); ++i) rules->looks.emplace(sites[i].look, &rules->prepared.looks[i]);
+    std::vector<bool> held(sites.size());
+    for (const auto& widget : input.defaults)
+        if (widget.look) {
+            const auto at = static_cast<std::size_t>(rules->looks.at(widget.look.get()) - rules->prepared.looks.data());
+            if (!held[at]) rules->held.push_back(widget.look);
+            held[at] = true;
+        }
+    auto kept = std::make_unique<Kept>(input, std::move(rules), TreeShape(tree));
+    const auto& parents = kept->shape.parents;
     const auto states = kept->states(input.state);
     std::vector<std::uint32_t> candidates;
     std::vector<ResolvedStyle> styles(tree.size());
@@ -486,9 +494,79 @@ Result<std::vector<ResolvedStyle>> StyleResolution::resolve(const StyleInput& in
     return {std::move(styles), {}};
 }
 
+std::optional<std::vector<ResolvedStyle>> StyleResolution::followed(const PriorStyles& prior, const TreeMatch& match,
+                                                                    const StyleInput& input) {
+    const auto* earlier = prior.resolution->kept_.get();
+    const auto count = input.tree ? input.tree->size() : 0;
+    if (!earlier || count == 0 || earlier->rules->sheet != input.sheet || earlier->rules->theme != input.theme ||
+        earlier->motion != input.motion || match.from.size() != count || input.overrides.size() != count ||
+        input.defaults.size() != count || prior.styles.size() != earlier->tree->size() ||
+        prior.overrides.size() != prior.styles.size() || prior.defaults.size() != prior.styles.size())
+        return std::nullopt;
+    for (const auto& widget : input.defaults)
+        if (widget.look && !earlier->rules->looks.contains(widget.look.get())) return std::nullopt;
+    std::vector<Diagnostic> errors;
+    check_state(*input.tree, input.state, errors);
+    if (!errors.empty()) return std::nullopt;
+
+    auto kept = std::make_unique<Kept>(input, earlier->rules, TreeShape(*input.tree));
+    const auto& parents = kept->shape.parents;
+    const auto before = earlier->states(*prior.state), states = kept->states(input.state);
+    // Whether nothing the style of node `i` depends on differs from its counterpart's.
+    const auto stands = [&](std::uint32_t i, const std::vector<ResolvedStyle>& styles) {
+        const auto from = match.from[i];
+        if (from == no_counterpart || before[from] != states[i]) return false;
+        const auto& node = *input.tree->get({input.tree->root().tree, i});
+        const auto& old = *earlier->tree->get({earlier->tree->root().tree, from});
+        if (node.id != old.id || node.classes != old.classes || input.overrides[i] != prior.overrides[from])
+            return false;
+        const auto &widget = input.defaults[i], &old_widget = prior.defaults[from];
+        if (widget.look != old_widget.look || widget.declarations != old_widget.declarations) return false;
+        const auto parent = parents[i], old_parent = earlier->shape.parents[from];
+        if (widget.look && (states[parent] != before[old_parent] ||
+                            states[widget.owner.value_or(parent)] != before[old_widget.owner.value_or(old_parent)]))
+            return false;
+        return i == 0 || (styles[parent].text == prior.styles[old_parent].text &&
+                          styles[parent].color == prior.styles[old_parent].color);
+    };
+    std::vector<std::uint32_t> candidates;
+    std::vector<ResolvedStyle> styles;
+    styles.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto parent = parents[i];
+        if (const auto owner = input.defaults[i].owner) {
+            auto at = i;
+            while (at != 0 && at > *owner) at = parents[at];
+            if (at != *owner || *owner == i) return std::nullopt;
+        }
+        if (stands(i, styles)) {
+            styles.push_back(prior.styles[match.from[i]]);
+            continue;
+        }
+        if (!validate(input.overrides[i], {}).empty() || !validate(input.defaults[i].declarations, {}).empty())
+            return std::nullopt;
+        auto& style = styles.emplace_back();
+        if (i != 0) {
+            style.text = styles[parent].text;
+            style.color = styles[parent].color;
+        }
+        kept->resolve(input, states, i, style, candidates, errors);
+        if (!errors.empty()) return std::nullopt;
+    }
+    kept_ = std::move(kept);
+    return styles;
+}
+
+Result<std::vector<ResolvedStyle>> StyleResolution::follow(const PriorStyles& prior, const TreeMatch& match,
+                                                           const StyleInput& input) {
+    // A rejected input is resolved in full, which reports every one of its diagnostics.
+    if (auto styles = followed(prior, match, input)) return {std::move(*styles), {}};
+    return resolve(input);
+}
+
 bool StyleResolution::keeps(const StyleInput& input) const noexcept {
-    return kept_ && kept_->tree == input.tree && kept_->sheet == input.sheet && kept_->theme == input.theme &&
-           kept_->motion == input.motion;
+    return kept_ && kept_->tree == input.tree && kept_->rules->sheet == input.sheet &&
+           kept_->rules->theme == input.theme && kept_->motion == input.motion;
 }
 
 Result<std::vector<RestyledNode>> StyleResolution::restyle(const StyleInput& input, const InteractionState& from,
@@ -496,7 +574,7 @@ Result<std::vector<RestyledNode>> StyleResolution::restyle(const StyleInput& inp
     std::vector<Diagnostic> errors;
     check_state(*input.tree, input.state, errors);
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
-    const auto& parents = kept_->parents;
+    const auto& parents = kept_->shape.parents;
     const auto before = kept_->states(from), states = kept_->states(input.state);
     const auto changed = [&](std::uint32_t node) { return before[node] != states[node]; };
 

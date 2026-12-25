@@ -1,6 +1,7 @@
 #include <kumihimo/layout/layout_box.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/grid_placement.hpp"
+#include "../detail/layout_pass.hpp"
 #include "../detail/modal.hpp"
 #include "../detail/width_layout.hpp"
 #include <algorithm>
@@ -8,7 +9,8 @@
 
 namespace kumihimo {
 
-std::vector<Diagnostic> validate(const LayoutInput& input) {
+namespace {
+std::vector<Diagnostic> validate_input(const LayoutInput& input, bool check_styles) {
     std::vector<Diagnostic> errors;
     detail::Checker check(errors);
     if (!input.tree) check.error("missing_input", "/tree", "Provide the UiTree to lay out.");
@@ -107,9 +109,12 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
         }
     };
     for (std::size_t i = 0; i < input.styles.size(); ++i) {
-        auto style = validate(input.styles[i], "/styles/" + std::to_string(i));
-        errors.insert(errors.end(), style.begin(), style.end());
         const auto& resolved = input.styles[i];
+        if (check_styles) {
+            auto style = validate(resolved, "/styles/" + std::to_string(i));
+            errors.insert(errors.end(), style.begin(), style.end());
+        }
+        if (resolved.display != Display::grid && resolved.width_layouts.empty()) continue;
         const auto path = "/styles/" + std::to_string(i);
         if (resolved.display == Display::grid) grid(i, resolved, path);
         // Each width layout that arranges a Grid is checked as it would place the children.
@@ -128,5 +133,9 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
         check.point(input.scroll_offsets[i], "/scroll_offsets/" + std::to_string(i));
     return errors;
 }
+} // namespace
+
+std::vector<Diagnostic> validate(const LayoutInput& input) { return validate_input(input, true); }
+std::vector<Diagnostic> detail::validate_arrangement(const LayoutInput& input) { return validate_input(input, false); }
 
 } // namespace kumihimo

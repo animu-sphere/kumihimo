@@ -91,9 +91,8 @@ std::span<const PropertyDescriptor> property_descriptors() noexcept {
 
 const PropertyDescriptor* find_property_descriptor(std::string_view name) noexcept {
     const auto descriptors = property_descriptors();
-    const auto found = std::find_if(descriptors.begin(), descriptors.end(),
-                                    [&](const PropertyDescriptor& descriptor) { return descriptor.name == name; });
-    return found == descriptors.end() ? nullptr : &*found;
+    const auto found = std::ranges::lower_bound(descriptors, name, {}, &PropertyDescriptor::name);
+    return found == descriptors.end() || found->name != name ? nullptr : &*found;
 }
 
 PropertyType property_type(const Property& value) noexcept { return static_cast<PropertyType>(value.index()); }

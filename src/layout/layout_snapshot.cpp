@@ -57,6 +57,12 @@ bool ValidatedLayout::hold(const UiTree* tree, std::span<const ResolvedStyle> st
     return true;
 }
 
+void ValidatedLayout::hold_computed(const UiTree* tree, std::span<const ResolvedStyle> styles,
+                                    const LayoutResult* layout) {
+    release();
+    enter(key_of(tree, styles, layout));
+}
+
 bool ValidatedLayout::take(const ValidatedLayout& from, const UiTree* tree, std::span<const ResolvedStyle> styles,
                            const LayoutResult* layout) {
     const auto key = key_of(tree, styles, layout);

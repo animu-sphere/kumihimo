@@ -777,6 +777,165 @@ void test_restyle_matches_full_resolution() {
     check(painted && ordered && laid_out && unchanged, "The states must reach every kind of change");
 }
 
+// A replacement takes the styles of the nodes it leaves alone, and gives what resolving every node gives.
+void test_follow_matches_full_resolution() {
+    using kumihimo::StyleSelector;
+    using kumihimo::detail::no_counterpart;
+    using kumihimo::detail::TreeMatch;
+    struct Built {
+        std::unique_ptr<kumihimo::UiTree> tree;
+        std::vector<kumihimo::StyleDeclarations> overrides;
+        std::vector<kumihimo::WidgetDefault> defaults;
+        kumihimo::InteractionState state;
+        std::vector<kumihimo::ResolvedStyle> styles;
+        kumihimo::detail::StyleResolution resolution;
+    };
+    std::uint32_t seed = 11;
+    const auto next = [&](std::uint32_t bound) {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 16) % bound;
+    };
+    const auto look = [](kumihimo::Color base, kumihimo::StateSubject subject) {
+        auto made = std::make_shared<kumihimo::WidgetLook>();
+        made->declarations = background(base);
+        made->states = {{{.hover = true}, background(green), {}, subject},
+                        {{.focus = true}, background(blue), {}, subject}};
+        return made;
+    };
+    const auto owned = look(white, kumihimo::StateSubject::owner), own = look(red, kumihimo::StateSubject::self);
+    // Rows come, go and change; each holds a label and a thumb whose look follows the row.
+    std::vector<std::uint32_t> rows{0, 1, 2, 3};
+    std::uint32_t added = 4;
+    std::vector<bool> off(64), recolored(64);
+    bool dark = false, plain = false;
+    const auto build = [&] {
+        std::vector<kumihimo::UiNode> children;
+        for (const auto row : rows) {
+            const auto id = "row" + std::to_string(row);
+            auto made = box(id.c_str(), {recolored[row] ? "warm" : "cool"},
+                            {label((id + "-label").c_str()), box((id + "-thumb").c_str(), {})});
+            if (off[row]) made.properties["disabled"] = true;
+            children.push_back(std::move(made));
+        }
+        kumihimo::UiDocument document;
+        document.root = box("root", {dark ? "dark" : "light"}, {box("list", {}, std::move(children)), label("end")});
+        Built built;
+        auto created = kumihimo::UiTree::create(document);
+        check(static_cast<bool>(created), "Followed tree rejected");
+        built.tree = std::move(*created.value);
+        const auto& tree = *built.tree;
+        built.overrides.resize(tree.size());
+        built.defaults.resize(tree.size());
+        for (const auto row : rows) {
+            const auto id = "row" + std::to_string(row);
+            const auto at = tree.find(id)->index;
+            built.defaults[at] = {{}, plain ? nullptr : own};
+            built.defaults[tree.find(id + "-thumb")->index] = {{}, owned, at};
+            if (recolored[row]) built.overrides[tree.find(id + "-label")->index] = background(red);
+        }
+        const auto node = [&] {
+            return kumihimo::NodeHandle{tree.root().tree, next(static_cast<std::uint32_t>(tree.size()))};
+        };
+        if (next(2)) built.state.hovered.push_back(node());
+        if (next(2)) built.state.focused = node();
+        return built;
+    };
+    kumihimo::StyleDeclarations dim, large;
+    dim.color = blue;
+    large.text.size = 20.f;
+    const kumihimo::StyleSheet sheet{{{StyleSelector::of_class("dark"), dim, {}},
+                                      {StyleSelector::of_class("warm"), large, {}},
+                                      {StyleSelector::of_class("cool", {.hover = true}), dim, {}}}},
+        other = sheet;
+    const auto input = [](const Built& of, const kumihimo::StyleSheet& rules) {
+        return kumihimo::StyleInput{of.tree.get(), &rules, of.state, of.overrides, nullptr, of.defaults};
+    };
+    const auto prior = [](const Built& of) {
+        return kumihimo::detail::PriorStyles{&of.resolution, of.overrides, of.defaults, &of.state, of.styles};
+    };
+    auto accepted = build();
+    accepted.styles = *accepted.resolution.resolve(input(accepted, sheet)).value;
+    for (int step = 0; step < 400; ++step) {
+        const auto row = rows.empty() ? 0 : rows[next(static_cast<std::uint32_t>(rows.size()))];
+        switch (next(8)) {
+            case 0:
+                rows.insert(rows.begin() + next(static_cast<std::uint32_t>(rows.size() + 1)), added++ % 64);
+                break;
+            case 1:
+                if (rows.size() > 1) rows.erase(rows.begin() + next(static_cast<std::uint32_t>(rows.size())));
+                break;
+            case 2:
+                off[row] = !off[row];
+                break;
+            case 3:
+                recolored[row] = !recolored[row];
+                break;
+            case 4:
+                dark = !dark;
+                break;
+            case 5:
+                plain = !plain;
+                break;
+            case 6:
+                std::swap(rows.front(), rows.back());
+                break;
+            default:
+                break;
+        }
+        std::sort(rows.begin() + 1, rows.end());
+        rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+        if (std::count(rows.begin(), rows.end(), rows.front()) > 1) rows.erase(rows.begin());
+        auto candidate = build();
+        const TreeMatch match(*accepted.tree, *candidate.tree);
+        for (std::uint32_t i = 0; i < match.from.size(); ++i) {
+            if (match.from[i] == no_counterpart) continue;
+            const auto& from = *accepted.tree->get({accepted.tree->root().tree, match.from[i]});
+            check(from.kind == candidate.tree->get({candidate.tree->root().tree, i})->kind,
+                  "Counterparts must have the same kind");
+        }
+        const auto& rules = step % 50 == 49 ? other : sheet;
+        const auto followed = candidate.resolution.follow(prior(accepted), match, input(candidate, rules));
+        check(followed && *followed.value == *kumihimo::resolve_styles(input(candidate, rules)).value,
+              "Following an accepted resolution must give the styles a full resolution gives");
+        candidate.styles = *followed.value;
+        // What was followed can be restyled and followed in turn.
+        const auto from = candidate.state;
+        candidate.state = {};
+        candidate.state.active.push_back(candidate.tree->root());
+        const auto restyled = candidate.resolution.restyle(input(candidate, rules), from, candidate.styles);
+        for (const auto& [index, style] : *restyled.value) candidate.styles[index] = style;
+        check(candidate.styles == *kumihimo::resolve_styles(input(candidate, rules)).value,
+              "A followed resolution must restyle as a full one does");
+        accepted = std::move(candidate);
+    }
+
+    // A row added in the middle leaves the others paired.
+    rows = {10, 11, 12};
+    const auto before = build();
+    rows = {10, 20, 11, 12};
+    const auto after = build();
+    const TreeMatch match(*before.tree, *after.tree);
+    const auto paired = [&](std::string_view id) {
+        const auto from = match.from[after.tree->find(id)->index];
+        const auto was = before.tree->find(id);
+        return was ? from == was->index : from == no_counterpart;
+    };
+    check(!match.same_shape && paired("row10-thumb") && paired("row20") && paired("row20-label") &&
+              paired("row11-label") && paired("row12-thumb") && paired("end"),
+          "A row added to a list must leave the others paired");
+    check(TreeMatch(*before.tree, *before.tree).same_shape, "A tree must have its own shape");
+
+    // An invalid declaration is reported as a full resolution reports it.
+    auto invalid = build();
+    invalid.overrides[1].opacity = 7.f;
+    const auto rejected =
+        invalid.resolution.follow(prior(accepted), TreeMatch(*accepted.tree, *invalid.tree), input(invalid, sheet));
+    const auto reference = kumihimo::resolve_styles(input(invalid, sheet));
+    check(!rejected && rejected.diagnostics.size() == reference.diagnostics.size() &&
+              has(rejected.diagnostics, "out_of_range", "/overrides/1/opacity"),
+          "A followed input must be rejected with a full resolution's diagnostics");
+}
+
 } // namespace
 
 int main() {
@@ -799,6 +958,7 @@ int main() {
         test_diagnostics();
         test_placement_declarations();
         test_restyle_matches_full_resolution();
+        test_follow_matches_full_resolution();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

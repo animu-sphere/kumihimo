@@ -2,6 +2,8 @@
 #include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/box_transform.hpp"
 #include "../detail/grid_placement.hpp"
+#include "../detail/layout_inputs.hpp"
+#include "../detail/layout_pass.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/modal.hpp"
 #include "../detail/width_layout.hpp"
@@ -42,6 +44,12 @@ Limits style_limits(const ResolvedStyle& style, bool horizontal) {
     const float floor = total(style.border, horizontal) + total(style.padding, horizontal);
     const float min = std::max(horizontal ? style.min_width : style.min_height, floor);
     return {min, std::max(horizontal ? style.max_width : style.max_height, min)};
+}
+
+std::string_view node_text(const UiNode& node) {
+    const auto found = node.properties.find(property_names::text);
+    const auto* text = found == node.properties.end() ? nullptr : std::get_if<std::string>(&found->second);
+    return text ? std::string_view(*text) : std::string_view();
 }
 
 class Engine {
@@ -100,6 +108,14 @@ public:
         if (explain_) explain();
         if (!errors_.empty()) return {std::nullopt, std::move(errors_)};
         return {std::move(result_), std::move(warnings_)};
+    }
+
+    // What a successful run() read.
+    detail::LayoutPass pass() const {
+        detail::LayoutPass pass{viewport_, {offsets_.begin(), offsets_.end()}, {}};
+        for (std::uint32_t index = 0; index < measured_.size(); ++index)
+            for (const auto& [width, metrics] : measured_[index]) pass.texts.push_back({index, width, metrics});
+        return pass;
     }
 
 private:
@@ -787,10 +803,8 @@ private:
         auto& kept = measured_[index];
         for (const auto& [at, metrics] : kept)
             if (at == width) return metrics;
-        const auto found = node.properties.find(property_names::text);
-        const auto* text = found == node.properties.end() ? nullptr : std::get_if<std::string>(&found->second);
         ++measures_[index];
-        auto measured = text_.measure(text ? *text : std::string(), styles_[index].text, {width});
+        auto measured = text_.measure(node_text(node), styles_[index].text, {width});
         if (measured) {
             kept.emplace_back(width, *measured.value);
             return *measured.value;
@@ -1463,4 +1477,60 @@ Result<LayoutResult> compute_layout(const LayoutInput& input) {
     return Engine(input).run(input.viewport);
 }
 
+namespace detail {
+
+Result<LayoutResult> compute_layout(const LayoutInput& input, LayoutPass& pass) {
+    auto errors = validate_arrangement(input);
+    if (!errors.empty()) return {std::nullopt, std::move(errors)};
+    Engine engine(input);
+    auto result = engine.run(input.viewport);
+    if (result) pass = engine.pass();
+    return result;
+}
+
+namespace {
+// Whether two nodes of one kind give layout the same properties, apart from a Text's string.
+bool same_layout_properties(const UiNode& a, const UiNode& b) {
+    if (a.id != b.id) return false; // A popup names its anchor.
+    if (a.properties == b.properties) return true;
+    const auto covers = [](const UiNode& from, const UiNode& to) {
+        for (const auto& [name, value] : from.properties) {
+            if (name == property_names::text) continue;
+            const auto* descriptor = find_property_descriptor(name);
+            if (descriptor && !affects(descriptor->stages, PropertyStages::layout)) continue;
+            const auto found = to.properties.find(name);
+            if (found == to.properties.end() || found->second != value) return false;
+        }
+        return true;
+    };
+    return covers(a, b) && covers(b, a);
+}
+} // namespace
+
+std::optional<LayoutResult> repeat_layout(const PriorLayout& prior, const LayoutInput& input) {
+    const auto count = input.tree->size();
+    if (input.explain || input.viewport != prior.pass->viewport || count != prior.tree->size() ||
+        input.styles.size() != count || prior.styles.size() != count ||
+        !std::ranges::equal(input.scroll_offsets, prior.pass->offsets) ||
+        !same_layout_inputs(input.styles, prior.styles))
+        return std::nullopt;
+    const auto node = [](const UiTree& tree, std::uint32_t index) -> const UiNode& {
+        return *tree.get({tree.root().tree, index});
+    };
+    for (std::uint32_t i = 0; i < count; ++i)
+        if (!same_layout_properties(node(*prior.tree, i), node(*input.tree, i))) return std::nullopt;
+    // The strings that differ are measured first, since they are the likeliest to have another size.
+    for (const bool differing : {true, false})
+        for (const auto& [index, width, metrics] : prior.pass->texts) {
+            const auto text = node_text(node(*input.tree, index));
+            if ((text != node_text(node(*prior.tree, index))) != differing) continue;
+            const auto measured = input.text->measure(text, input.styles[index].text, {width});
+            if (!measured || *measured.value != metrics) return std::nullopt;
+        }
+    auto layout = *prior.layout;
+    for (auto& box : layout.boxes) box.node.tree = input.tree->root().tree;
+    return layout;
+}
+
+} // namespace detail
 } // namespace kumihimo

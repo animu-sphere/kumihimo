@@ -717,7 +717,7 @@ private:
     Result<NodeHandle> resolve(std::string_view author_id) const;
     // Runs one public call as a profiled frame when RuntimeOptions::profiler is set.
     template<class Work> Result<RuntimeUpdate> profiled(Work&&);
-    Result<std::optional<Restyled>> restyle(const View&, const InteractionState&) const;
+    Result<std::optional<Restyled>> restyle(const View&, const InteractionState&, View* candidate = nullptr) const;
     // Resolved styles whose shader requests the declarations accept; the mismatches otherwise.
     Result<std::vector<ResolvedStyle>> checked(Result<std::vector<ResolvedStyle>>) const;
     // Marks the dragged Slider and SplitPane handle active, so a drag shows its feedback while it holds still.
