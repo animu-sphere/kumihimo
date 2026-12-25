@@ -1,45 +1,15 @@
-// The game's title, HUD, settings and pause screens. main.cpp owns the states and commands they name, composes the same
-// screens in C++ and checks that both present the same after every press of the scenario.
+// The game's title, settings and pause screens, which lie above the HUD of hud.kumihimo. main.cpp owns the states and
+// commands they name, composes the same screens in C++ and checks that both present the same after every press of the
+// scenario.
 
 import "game-ui.style.kumihimo"
 
-// A skill and how much of its cooldown is left, of 100.
-component Skill {
-    prop label: string
-    prop status: string
-    prop cooling: number
-    prop ready: number
-
-    Stack {
-        style: Slot
-        width: 80
-        height: 80
-        Column {
-            Box { style: Cooling  grow: cooling }
-            Box { grow: ready }
-        }
-        Column {
-            align: center
-            stack_horizontal: center
-            stack_vertical: center
-            Text { text: label }
-            Text { text: status  style: Muted }
-        }
-    }
-}
-
-view GameScreens {
+view GameMenus {
     input playing: bool
     input paused: bool
     input editing: bool
     input leaving: bool
     input played: string
-    input objective: string
-    input health_text: string
-    input health: int
-    input health_lost: int
-    input skills: list<record>
-    input notices: list<record>
     binding volume: int
     binding reduce_motion: bool
     command game.continue
@@ -58,82 +28,25 @@ view GameScreens {
         width: 100%
         height: 100%
 
-        if playing {
-            Column {
-                id: play
-                style: Hud
+        if !playing {
+            Stack {
+                id: title
+                style: Backdrop
                 width: 100%
                 height: 100%
-                justify: space_between
-                Row {
-                    justify: space_between
-                    align: start
-                    gap: 16
-                    Column {
-                        id: vitals
-                        style: HudPanel
-                        width: 240
-                        shrink: 0
-                        Text { id: health  text: health_text }
-                        Row {
-                            style: Gauge
-                            height: 10
-                            Box { id: "health-left"  style: Health  grow: health }
-                            Box { grow: health_lost }
-                        }
-                    }
-                    Column {
-                        id: goal
-                        style: HudPanel
-                        min_width: 0
-                        shrink: 1
-                        Text { id: objective  text: objective }
-                    }
-                    Column {
-                        id: notices
-                        width: 240
-                        shrink: 0
-                        gap: 8
-                        for notice in notices {
-                            Column {
-                                key: notice.id
-                                id: "notice-" + notice.id
-                                style: HudPanel
-                                Text { text: notice.message }
-                            }
-                        }
-                    }
-                }
-                Row {
-                    id: skills
-                    justify: end
-                    gap: 8
-                    for skill in skills {
-                        Skill {
-                            key: skill.id
-                            id: "skill-" + skill.id
-                            label: skill.label
-                            status: skill.status
-                            cooling: skill.cooling
-                            ready: skill.ready
-                        }
-                    }
-                }
-            }
-        } else {
-            Column {
-                id: title
-                align: center
-                gap: 32
-                stack_horizontal: center
-                stack_vertical: center
-                Text { text: "Lantern Road"  style: Title }
                 Column {
-                    width: 280
-                    gap: 8
-                    Button { id: continue  label: "Continue"  on activate: game.continue }
-                    Button { id: "new-game"  label: "New game"  on activate: game.start }
-                    Button { id: "title-settings"  label: "Settings"  on activate: settings.open }
+                    align: center
+                    gap: 32
+                    stack_horizontal: center
+                    stack_vertical: center
+                    Text { text: "Lantern Road"  style: Title }
+                    Column {
+                        width: 280
+                        gap: 8
+                        Button { id: continue  label: "Continue"  on activate: game.continue }
+                        Button { id: "new-game"  label: "New game"  on activate: game.start }
+                        Button { id: "title-settings"  label: "Settings"  on activate: settings.open }
+                    }
                 }
             }
         }

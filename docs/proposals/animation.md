@@ -18,7 +18,7 @@ Changing shape coverage or fill parameters need not change layout allocation; ge
 
 `Runtime::advance` takes one host time for everything the runtime presents. A game that pauses needs two: the HUD holds still on game time while the pause menu moves on unscaled time. Options, in the order to try them:
 
-1. **One runtime per clock.** The host mounts the HUD and the menus in separate runtimes, advances each with its own time and paints one above the other. Nothing new enters core; the host routes input to the upper one first, and focus, semantics and recordings are per runtime.
+1. **One runtime per clock.** The [game UI](../integrations/game-ui.md#time) does this. The host mounts the HUD and the menus in separate runtimes, advances each with its own time and paints one above the other. Nothing new enters core; the host routes input to the upper one first, and focus, semantics and recordings are per runtime.
 2. **A named time domain on a subtree.** The host supplies a time for each name, and transitions, fades and shader time below that box read it. Layers keep the domain of their declaration, and recordings carry every domain's time.
 
 Adopt the second only if a consumer shows that separate runtimes cost it something concrete, such as an animation or focus move across both. Either way core reads no clock, and a paused domain requests no frames.

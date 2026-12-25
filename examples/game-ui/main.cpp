@@ -1,8 +1,8 @@
 // The game UI reference application: the menus and HUD of a small simulated game, without a window. The game owns its
 // screen, clock and settings; the UI presents them on the ordinary runtime and asks for changes by command. A gamepad is the
 // only input. The screens are written twice, in game-ui.kumihimo and in C++. Without arguments a script plays the
-// whole title, settings and pause scenario in both, checks every step and compares what they present, then checks the
-// HUD against the safe area and its pixels.
+// whole title, settings and pause scenario in both, checks every step and compares what they present, then checks
+// that the HUD holds still under a moving pause menu, its safe area and its pixels.
 // --snapshot writes a named screen as a snapshot bundle.
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/ui/view_source.hpp>
@@ -79,66 +79,214 @@ struct Shown {
     bool operator==(const Shown&) const = default;
 };
 
-class Game {
+enum class Source { view, cpp };
+
+// The look both presentations share, and what a view needs of its files.
+struct Look {
+    ui::LoadedStyles styles = take(ui::LoadedStyles::parse(read_file(GAME_UI_STYLES), "game-ui.style.kumihimo"));
+    // The styles the C++ screens name, and the fades of the dialogs and notices, which a view cannot write.
+    StyleSheet sheet = [this] {
+        const FadeTiming fade{.2f, Easing::ease_out};
+        auto rules = take(styles.sheet());
+        for (const auto* parent : {"game", "notices"})
+            rules.rules.push_back({StyleSelector::of_id(parent), {.child_presence = ChildPresence{fade, fade}}, {}});
+        return rules;
+    }();
+    Theme theme = take(styles.theme("Night"));
+
+    std::string style(std::string_view name) const { return take(styles.style_class(name)); }
+    static ui::LoadedView view(const char* path, std::string file) {
+        return take(ui::Runtime::load_view(read_file(path), std::move(file),
+                                           [](std::string_view name) -> std::optional<std::string> {
+                                               if (name != "game-ui.style.kumihimo") return std::nullopt;
+                                               return read_file(GAME_UI_STYLES);
+                                           }));
+    }
+};
+Shown shown_by(const ui::Runtime& app) {
+    auto semantics = app.inspection().semantics;
+    for (auto& node : semantics.nodes) {
+        node.node.tree = 0;
+        if (node.labelled_by) node.labelled_by->tree = 0;
+    }
+    return {app.frame(), std::move(semantics)};
+}
+
+// The HUD, on a runtime of its own whose time is the world's: while the world holds still, so do its values and
+// whatever moves on the way to them. It takes no input.
+class Hud {
 public:
-    enum class Source { view, cpp };
-    explicit Game(Source source = Source::view)
-        : styles_(take(ui::LoadedStyles::parse(read_file(GAME_UI_STYLES), "game-ui.style.kumihimo"))),
-          sheet_(screens_sheet()), theme_(take(styles_.theme("Night"))),
-          app_({.viewport = viewport, .text = &text_, .sheet = &sheet_, .theme = &theme_, .transitions = true}),
-          playing_(app_.state("playing", false)), saved_(app_.state("saved", false)),
-          paused_(app_.state("paused", false)), leaving_(app_.state("leaving", false)),
-          editing_(app_.state("editing", false)), played_(app_.state("played", std::string())),
-          volume_(app_.state("volume", settings_.volume)),
-          reduce_motion_(app_.state("reduce_motion", settings_.reduce_motion)),
-          applied_(app_.state("applied", settings_)),
+    Hud(Source source, const Look& look, TextShaper& text)
+        : look_(look),
+          app_({.viewport = viewport, .text = &text, .sheet = &look.sheet, .theme = &look.theme, .transitions = true}),
           objective_(app_.state("objective", std::string("Reach the north gate"))),
           health_text_(app_.state("health_text", std::string())), health_(app_.state("health", 0)),
           health_lost_(app_.state("health_lost", 0)), skills_(app_.state("skills", std::vector<ui::ViewRecord>{})),
           notices_(app_.state("notices", std::vector<ui::ViewRecord>{})) {
         if (source == Source::view)
-            take(app_.mount(take(ui::Runtime::load_view(read_file(GAME_UI_VIEW), "game-ui.kumihimo",
-                                                        [](std::string_view file) -> std::optional<std::string> {
-                                                            if (file != "game-ui.style.kumihimo") return std::nullopt;
-                                                            return read_file(GAME_UI_STYLES);
-                                                        }))));
+            take(app_.mount(Look::view(GAME_UI_HUD, "hud.kumihimo")));
+        else
+            take(app_.mount([this] { return compose(); }));
+    }
+    ui::Runtime& app() { return app_; }
+    // The window's size and the part of it the HUD may use, which reaches it as a theme token.
+    void screen(Size size, Edges safe) {
+        auto theme = look_.theme;
+        theme.variables.push_back({"safe_area", ThemeValue(safe)});
+        take(app_.resize(size));
+        take(app_.update([&](ui::Change& c) { c.theme(std::move(theme)); }));
+        settle(); // A new window shows the HUD in its new place at once instead of easing it there.
+    }
+    void settle() {
+        if (const auto settled = app_.transitions_settle()) take(app_.advance(*settled));
+    }
+    void objective(std::string text) {
+        take(app_.update([&](ui::Change& c) { c.set(objective_, std::move(text)); }));
+    }
+    void motion(Motion motion) {
+        take(app_.update([&](ui::Change& c) { c.motion(motion); }));
+    }
+    // The world's time goes back with each new game and a runtime's does not, so the HUD counts its own.
+    void advance(double seconds) { take(app_.advance(app_.time() + seconds)); }
+    // What the HUD shows of the world, which it never reads itself.
+    void show(const World& world) {
+        take(app_.update([&](ui::Change& c) { project(c, world); }));
+    }
+
+private:
+    void project(ui::Change& c, const World& world) {
+        c.set(health_, world.health());
+        c.set(health_lost_, 100 - world.health());
+        c.set(health_text_, "Health " + std::to_string(world.health()));
+        const auto skill = [&](std::string id, std::string label, double ready_at, double cooldown) {
+            const double left = std::max(0., ready_at - world.seconds), share = 100 * left / cooldown;
+            return ui::ViewRecord{
+                {"id", std::move(id)},
+                {"label", std::move(label)},
+                {"status", left > 0 ? std::to_string(static_cast<int>(std::ceil(left))) + " s" : std::string("Ready")},
+                {"cooling", share},
+                {"ready", 100 - share}};
+        };
+        c.set(skills_, std::vector{skill("dash", "Dash", world.dash_ready, dash_cooldown),
+                                   skill("flare", "Flare", world.flare_ready, flare_cooldown)});
+        // Each notice stays for four of the world's seconds.
+        std::vector<ui::ViewRecord> notices;
+        const std::tuple<double, const char*, const char*> events[] = {{1, "gate", "The north gate is open"},
+                                                                       {3, "cold", "Cold drains your health"}};
+        for (const auto& [at, id, message] : events)
+            if (world.seconds >= at && world.seconds < at + 4)
+                notices.push_back({{"id", std::string(id)}, {"message", std::string(message)}});
+        c.set(notices_, std::move(notices));
+    }
+    std::string style(std::string_view name) const { return look_.style(name); }
+    // The HUD of hud.kumihimo in C++.
+    ui::Element compose() const {
+        const auto panel = [this](std::string id, std::vector<ui::Element> children, StyleDeclarations own = {}) {
+            return ui::Column(std::move(children),
+                              {.id = std::move(id), .classes = {style("HudPanel")}, .style = std::move(own)});
+        };
+        const auto share = [](double grow, std::vector<std::string> classes = {}) {
+            return ui::Box({}, {.classes = std::move(classes), .style = {.grow = static_cast<float>(grow)}});
+        };
+        const auto number = [](const ui::ViewRecord& record, const char* field) {
+            return std::get<double>(record.find(field)->second);
+        };
+        const auto text = [](const ui::ViewRecord& record, const char* field) {
+            return std::get<std::string>(record.find(field)->second);
+        };
+        const StyleDeclarations side{.width = Dimension::points(240), .shrink = 0.f};
+        std::vector<ui::Element> notices, skills;
+        for (const auto& notice : notices_.read())
+            notices.push_back(panel("notice-" + text(notice, "id"), {ui::Text(text(notice, "message"))}));
+        for (const auto& skill : skills_.read())
+            skills.push_back(ui::Stack(
+                {ui::Column({share(number(skill, "cooling"), {style("Cooling")}), share(number(skill, "ready"))}),
+                 ui::Column({ui::Text(text(skill, "label")), ui::Text(text(skill, "status")).classes({style("Muted")})},
+                            {.style = {.align = Align::center,
+                                       .stack_horizontal = Align::center,
+                                       .stack_vertical = Align::center}})},
+                {.id = "skill-" + text(skill, "id"),
+                 .classes = {style("Slot")},
+                 .style = {.width = Dimension::points(80), .height = Dimension::points(80)}}));
+        auto gauge = ui::Row({share(health_.read(), {style("Health")}).id("health-left"), share(health_lost_.read())},
+                             {.classes = {style("Gauge")}, .style = {.height = Dimension::points(10)}});
+        auto side_gap = side;
+        side_gap.gap = 8.f;
+        auto play = ui::Column(
+            {ui::Row({panel("vitals", {ui::Text(health_text_).id("health"), std::move(gauge)}, side),
+                      panel("goal", {ui::Text(objective_).id("objective")}, {.min_width = 0.f, .shrink = 1.f}),
+                      ui::Column(std::move(notices), {.id = "notices", .style = std::move(side_gap)})},
+                     {.style = {.justify = Justify::space_between, .align = Align::start, .gap = 16.f}}),
+             ui::Row(std::move(skills), {.id = "skills", .style = {.justify = Justify::end, .gap = 8.f}})},
+            {.id = "play",
+             .classes = {style("Hud")},
+             .style = {.justify = Justify::space_between,
+                       .width = Dimension::percent(100),
+                       .height = Dimension::percent(100)}});
+        return ui::Stack({std::move(play)},
+                         {.id = "world",
+                          .classes = {style("Screen")},
+                          .style = {.width = Dimension::percent(100), .height = Dimension::percent(100)}});
+    }
+
+    const Look& look_;
+    ui::Runtime app_;
+    Signal<std::string> objective_, health_text_;
+    Signal<int> health_, health_lost_;
+    Signal<std::vector<ui::ViewRecord>> skills_, notices_;
+};
+
+// The game with its menus, whose runtime follows the player's time and lies above the HUD's.
+class Game {
+public:
+    explicit Game(Source source = Source::view)
+        : app_({.viewport = viewport,
+                .text = &text_,
+                .sheet = &look_.sheet,
+                .theme = &look_.theme,
+                .transitions = true}),
+          hud_(source, look_, text_), playing_(app_.state("playing", false)), saved_(app_.state("saved", false)),
+          paused_(app_.state("paused", false)), leaving_(app_.state("leaving", false)),
+          editing_(app_.state("editing", false)), played_(app_.state("played", std::string())),
+          volume_(app_.state("volume", settings_.volume)),
+          reduce_motion_(app_.state("reduce_motion", settings_.reduce_motion)),
+          applied_(app_.state("applied", settings_)) {
+        if (source == Source::view)
+            take(app_.mount(Look::view(GAME_UI_VIEW, "game-ui.kumihimo")));
         else
             take(app_.mount([this] { return compose(); }));
         take(app_.update([](ui::Change& c) { c.focus("new-game"); }));
         screen(viewport, title_safe(viewport));
     }
 
-    // The host's window: its size and the part of it the HUD may use, which reaches the UI as a theme token.
+    // The host's window: its size and the part of it the HUD may use.
     void screen(Size size, Edges safe) {
-        auto theme = theme_;
-        theme.variables.push_back({"safe_area", ThemeValue(safe)});
         take(app_.resize(size));
-        take(app_.update([&](ui::Change& c) { c.theme(std::move(theme)); }));
-    }
-    void objective(std::string text) {
-        take(app_.update([&](ui::Change& c) { c.set(objective_, std::move(text)); }));
+        hud_.screen(size, safe);
     }
 
+    Hud& hud() { return hud_; }
     ui::Runtime& app() { return app_; }
     TextShaper& text() { return text_; }
     const World& world() const { return world_; }
     const Settings& settings() const { return settings_; }
-    Shown shown() const {
-        auto semantics = app_.inspection().semantics;
-        for (auto& node : semantics.nodes) {
-            node.node.tree = 0;
-            if (node.labelled_by) node.labelled_by->tree = 0;
-        }
-        return {app_.frame(), std::move(semantics)};
+    // Both presentations, the HUD below the menus.
+    std::array<Shown, 2> shown() { return {shown_by(hud_.app()), shown_by(app_)}; }
+    UiDrawList frame() {
+        auto frame = hud_.app().frame();
+        const auto& menus = app_.frame().commands;
+        frame.commands.insert(frame.commands.end(), menus.begin(), menus.end());
+        return frame;
     }
     bool running() const { return playing_.read() && !paused_.read(); }
 
-    // One frame: the menus always move, the world only while the game runs.
+    // One frame: the menus always move, the world and its HUD only while the game runs.
     void advance(double seconds) {
         ui_time_ += seconds;
         if (running()) {
             world_.seconds += seconds;
-            publish();
+            hud_.advance(seconds);
+            hud_.show(world_);
         }
         take(app_.advance(ui_time_));
     }
@@ -151,7 +299,7 @@ public:
                 world_.dash_ready = world_.seconds + dash_cooldown;
             if (button == Button::up && world_.flare_ready <= world_.seconds)
                 world_.flare_ready = world_.seconds + flare_cooldown;
-            if (running()) publish();
+            hud_.show(world_);
             return;
         }
         const auto send = [this](auto data) {
@@ -184,47 +332,13 @@ private:
         std::snprintf(text, sizeof text, "Played %d:%02d", whole / 60, whole % 60);
         return text;
     }
-    // What the HUD shows of the world, which it never reads itself.
-    void show(ui::Change& c, const World& world) {
-        c.set(health_, world.health());
-        c.set(health_lost_, 100 - world.health());
-        c.set(health_text_, "Health " + std::to_string(world.health()));
-        const auto skill = [&](std::string id, std::string label, double ready_at, double cooldown) {
-            const double left = std::max(0., ready_at - world.seconds), share = 100 * left / cooldown;
-            return ui::ViewRecord{
-                {"id", std::move(id)},
-                {"label", std::move(label)},
-                {"status", left > 0 ? std::to_string(static_cast<int>(std::ceil(left))) + " s" : std::string("Ready")},
-                {"cooling", share},
-                {"ready", 100 - share}};
-        };
-        c.set(skills_, std::vector{skill("dash", "Dash", world.dash_ready, dash_cooldown),
-                                   skill("flare", "Flare", world.flare_ready, flare_cooldown)});
-        // Each notice stays for four of the world's seconds.
-        std::vector<ui::ViewRecord> notices;
-        const std::tuple<double, const char*, const char*> events[] = {{1, "gate", "The north gate is open"},
-                                                                       {3, "cold", "Cold drains your health"}};
-        for (const auto& [at, id, message] : events)
-            if (world.seconds >= at && world.seconds < at + 4)
-                notices.push_back({{"id", std::string(id)}, {"message", std::string(message)}});
-        c.set(notices_, std::move(notices));
-    }
-    void publish() {
-        take(app_.update([this](ui::Change& c) { show(c, world_); }));
-    }
-    std::string style(std::string_view name) const { return take(styles_.style_class(name)); }
-    // The styles the C++ screens name, and the fade of the dialogs, which a view cannot write.
-    StyleSheet screens_sheet() const {
-        const FadeTiming fade{.2f, Easing::ease_out};
-        auto sheet = take(styles_.sheet());
-        sheet.rules.push_back({StyleSelector::of_id("game"), {.child_presence = ChildPresence{fade, fade}}, {}});
-        return sheet;
-    }
+    std::string style(std::string_view name) const { return look_.style(name); }
     Settings draft() const { return {volume_.read(), reduce_motion_.read()}; }
 
     // The screens of game-ui.kumihimo in C++.
     ui::Element compose() const {
-        std::vector<ui::Element> screen{playing_.read() ? play() : title()};
+        std::vector<ui::Element> screen;
+        if (!playing_.read()) screen.push_back(title());
         // Each dialog is composed only while it is open, so it fades in and out, and stacks above those before it.
         if (paused_.read()) screen.push_back(pause_menu());
         if (editing_.read()) screen.push_back(settings_screen());
@@ -235,60 +349,19 @@ private:
                           .style = {.width = Dimension::percent(100), .height = Dimension::percent(100)}});
     }
     ui::Element title() const {
-        return ui::Column({ui::Text("Lantern Road").classes({style("Title")}),
-                           ui::Column({ui::Button("Continue", continue_).id("continue"),
-                                       ui::Button("New game", start_).id("new-game"),
-                                       ui::Button("Settings", edit_).id("title-settings")},
-                                      {.style = {.width = Dimension::points(280), .gap = 8.f}})},
-                          {.id = "title",
-                           .style = {.align = Align::center,
-                                     .gap = 32.f,
-                                     .stack_horizontal = Align::center,
-                                     .stack_vertical = Align::center}});
-    }
-    ui::Element play() const {
-        const auto panel = [this](std::string id, std::vector<ui::Element> children, StyleDeclarations own = {}) {
-            return ui::Column(std::move(children),
-                              {.id = std::move(id), .classes = {style("HudPanel")}, .style = std::move(own)});
-        };
-        const auto share = [](double grow, std::vector<std::string> classes = {}) {
-            return ui::Box({}, {.classes = std::move(classes), .style = {.grow = static_cast<float>(grow)}});
-        };
-        const auto number = [](const ui::ViewRecord& record, const char* field) {
-            return std::get<double>(record.find(field)->second);
-        };
-        const auto text = [](const ui::ViewRecord& record, const char* field) {
-            return std::get<std::string>(record.find(field)->second);
-        };
-        const StyleDeclarations side{.width = Dimension::points(240), .shrink = 0.f};
-        std::vector<ui::Element> notices, skills;
-        for (const auto& notice : notices_.read())
-            notices.push_back(panel("notice-" + text(notice, "id"), {ui::Text(text(notice, "message"))}));
-        for (const auto& skill : skills_.read())
-            skills.push_back(ui::Stack(
-                {ui::Column({share(number(skill, "cooling"), {style("Cooling")}), share(number(skill, "ready"))}),
-                 ui::Column({ui::Text(text(skill, "label")), ui::Text(text(skill, "status")).classes({style("Muted")})},
-                            {.style = {.align = Align::center,
-                                       .stack_horizontal = Align::center,
-                                       .stack_vertical = Align::center}})},
-                {.id = "skill-" + text(skill, "id"),
-                 .classes = {style("Slot")},
-                 .style = {.width = Dimension::points(80), .height = Dimension::points(80)}}));
-        auto gauge = ui::Row({share(health_.read(), {style("Health")}).id("health-left"), share(health_lost_.read())},
-                             {.classes = {style("Gauge")}, .style = {.height = Dimension::points(10)}});
-        auto side_gap = side;
-        side_gap.gap = 8.f;
-        return ui::Column(
-            {ui::Row({panel("vitals", {ui::Text(health_text_).id("health"), std::move(gauge)}, side),
-                      panel("goal", {ui::Text(objective_).id("objective")}, {.min_width = 0.f, .shrink = 1.f}),
-                      ui::Column(std::move(notices), {.id = "notices", .style = std::move(side_gap)})},
-                     {.style = {.justify = Justify::space_between, .align = Align::start, .gap = 16.f}}),
-             ui::Row(std::move(skills), {.id = "skills", .style = {.justify = Justify::end, .gap = 8.f}})},
-            {.id = "play",
-             .classes = {style("Hud")},
-             .style = {.justify = Justify::space_between,
-                       .width = Dimension::percent(100),
-                       .height = Dimension::percent(100)}});
+        auto title = ui::Column({ui::Text("Lantern Road").classes({style("Title")}),
+                                 ui::Column({ui::Button("Continue", continue_).id("continue"),
+                                             ui::Button("New game", start_).id("new-game"),
+                                             ui::Button("Settings", edit_).id("title-settings")},
+                                            {.style = {.width = Dimension::points(280), .gap = 8.f}})},
+                                {.style = {.align = Align::center,
+                                           .gap = 32.f,
+                                           .stack_horizontal = Align::center,
+                                           .stack_vertical = Align::center}});
+        return ui::Stack({std::move(title)},
+                         {.id = "title",
+                          .classes = {style("Backdrop")},
+                          .style = {.width = Dimension::percent(100), .height = Dimension::percent(100)}});
     }
     ui::Element pause_menu() const {
         return ui::Dialog(
@@ -320,18 +393,14 @@ private:
     double ui_time_ = 0;
     std::int64_t events_ = 0;
     PlaceholderTextShaper text_;
-    ui::LoadedStyles styles_;
-    StyleSheet sheet_;
-    Theme theme_;
+    Look look_;
     ui::Runtime app_;
+    Hud hud_;
     Signal<bool> playing_, saved_, paused_, leaving_, editing_;
     Signal<std::string> played_;
     Signal<int> volume_;
     Signal<bool> reduce_motion_;
     Signal<Settings> applied_;
-    Signal<std::string> objective_, health_text_;
-    Signal<int> health_, health_lost_;
-    Signal<std::vector<ui::ViewRecord>> skills_, notices_;
 
     // The commands are the only way the menus reach the game, and it registers each once.
     ui::CommandHandle add(ui::Command command, std::function<void(ui::Change&)> run) {
@@ -341,8 +410,10 @@ private:
         add(ui::Command("game.continue", "Continue").enabled(saved_), [this](ui::Change& c) { c.set(playing_, true); });
     ui::CommandHandle start_ = add({"game.start", "New game"}, [this](ui::Change& c) {
         c.set(playing_, true);
-        show(c, World{});
-        c.on_accept([this] { world_ = {}; });
+        c.on_accept([this] {
+            world_ = {};
+            hud_.show(world_);
+        });
     });
     ui::CommandHandle pause_ = add({"game.pause", "Pause"}, [this](ui::Change& c) {
         c.set(played_, clock(world_.seconds));
@@ -372,7 +443,10 @@ private:
                 const auto next = draft();
                 c.set(applied_, next);
                 c.motion(next.reduce_motion ? Motion::reduced : Motion::full);
-                c.on_accept([this, next] { settings_ = next; });
+                c.on_accept([this, next] {
+                    settings_ = next;
+                    hud_.motion(next.reduce_motion ? Motion::reduced : Motion::full);
+                });
             });
 };
 
@@ -381,7 +455,7 @@ private:
 struct Player {
     Game& game;
     int presses = 0;
-    std::vector<Shown> shown; // After every press and every advance.
+    std::vector<std::array<Shown, 2>> shown; // After every press and every advance.
     void press(Button button, std::string_view expected) {
         game.press(button);
         ++presses;
@@ -412,13 +486,27 @@ struct Player {
     }
 };
 
+void record(ui::Runtime& app) {
+    if (auto errors = app.record({.animation = ReplayAnimation::clock}); !errors.empty())
+        (void)take(Result<int>{std::nullopt, std::move(errors)});
+}
+// Playback of a runtime's recording ends at the frame it shows now and passes through the others.
+void played_back(ui::Runtime& app, TextShaper& text, const std::vector<UiDrawList>& frames) {
+    const auto played = take(play_replay(take(app.stop_recording()), text));
+    for (const auto& frame : frames)
+        require(std::ranges::any_of(played.generations, [&](const auto& shown) { return shown.paint == frame; }),
+                "Playback must show the same frames");
+    require(played.generations.back().paint == app.frame(), "Playback must end at the same frame");
+}
+
 // The whole scenario by gamepad alone, at one screen size.
-std::vector<Shown> play_scenario(Size size, Game::Source source) {
+std::vector<std::array<Shown, 2>> play_scenario(Size size, Source source) {
     using enum Button;
     Game game(source);
     auto& app = game.app();
     game.screen(size, title_safe(size));
-    require(app.record({.animation = ReplayAnimation::clock}).empty(), "The game could not start recording");
+    auto& hud = game.hud().app();
+    for (auto* runtime : {&app, &hud}) record(*runtime);
     Player player{game};
     const auto shown = [&](std::string_view id) { return bool(app.semantic(id)); };
 
@@ -455,7 +543,7 @@ std::vector<Shown> play_scenario(Size size, Game::Source source) {
     require(game.world().jumps == 1 && game.world().seconds == 2, "The world must run and take the gamepad");
     player.press(b, "");
     player.press(up, "");
-    require(take(app.semantic("health")).name == "Health 90" && app.presentation().tree.find("notice-gate"),
+    require(take(hud.semantic("health")).name == "Health 90" && hud.presentation().tree.find("notice-gate"),
             "The HUD must follow the world");
 
     // Pause: the menu fades in while the world holds still.
@@ -496,20 +584,17 @@ std::vector<Shown> play_scenario(Size size, Game::Source source) {
     player.advance(.5);
     require(game.world().seconds == 3.5 && game.world().jumps == 1, "Continue must resume the same world");
 
-    const auto played = take(play_replay(take(app.stop_recording()), game.text()));
-    for (const auto* frame : {&opening, &halfway, &app.frame()})
-        require(std::ranges::any_of(played.generations, [&](const auto& shown) { return shown.paint == *frame; }),
-                "Playback must show the same frames");
-    require(played.generations.back().paint == app.frame(), "Playback must end at the same frame");
+    played_back(app, game.text(), {opening, halfway});
+    played_back(hud, game.text(), {});
     std::cout << "Game UI: " << player.presses << " gamepad presses through the title, settings and pause at "
-              << size.width << "x" << size.height << (source == Game::Source::view ? " in .kumihimo" : " in C++")
+              << size.width << "x" << size.height << (source == Source::view ? " in .kumihimo" : " in C++")
               << ", played back to the same frames.\n";
     return std::move(player.shown);
 }
 // The scenario in both authoring paths, which must show the same after every step.
 void compare_sources(Size size) {
-    const auto view = play_scenario(size, Game::Source::view);
-    const auto cpp = play_scenario(size, Game::Source::cpp);
+    const auto view = play_scenario(size, Source::view);
+    const auto cpp = play_scenario(size, Source::cpp);
     require(view.size() == cpp.size(), "Both authoring paths must take the same steps");
     for (std::size_t i = 0; i < view.size(); ++i)
         require(view[i] == cpp[i], "The view and the C++ screens differ at step " + std::to_string(i));
@@ -529,22 +614,83 @@ struct Glyphs final : GlyphRasterizer {
 constexpr std::string_view glyph_identity = "synthetic-fixture";
 #endif
 
+Point middle(ui::Runtime& app, std::string_view id) {
+    for (const auto& element : app.inspection().elements)
+        if (element.id == id && element.geometry) {
+            const auto& box = element.geometry->border_box;
+            return {box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
+        }
+    throw std::runtime_error("The screen shows no " + std::string(id));
+}
+std::array<int, 3> pixel(const CapturedImage& image, Point point, float scale) {
+    const auto x = static_cast<std::size_t>(point.x * scale), y = static_cast<std::size_t>(point.y * scale);
+    const auto* bytes = image.pixels.data() + (y * image.extent.width + x) * 4;
+    return {bytes[0], bytes[1], bytes[2]};
+}
+
+// Pausing in the middle of the HUD's motion stops it there while the menu fades in, and resuming goes on from there.
+std::array<Shown, 2> check_clocks(Source source) {
+    Game game(source);
+    auto& menus = game.app();
+    auto& hud = game.hud().app();
+    for (auto* runtime : {&menus, &hud}) record(*runtime);
+    game.press(Button::a);
+    game.advance(1); // The first notice starts to fade in and the health to fall.
+    game.advance(.1);
+    require(hud.transitioning() && !menus.transitioning(), "The HUD must move while the menus rest");
+    const auto held = hud.frame();
+    game.press(Button::menu);
+    std::vector<UiDrawList> menu_frames;
+    for (int frame = 0; frame < 6; ++frame) {
+        menu_frames.push_back(menus.frame());
+        game.advance(.03);
+        require(hud.frame() == held && hud.transitioning(), "The HUD must hold still in the middle of its motion");
+        require(menus.frame() != menu_frames.back(), "The pause menu must keep moving");
+    }
+    game.advance(1);
+    require(!menus.transitioning() && hud.frame() == held, "The menu must settle over the still HUD");
+
+    // One frame of both: the menu covers the middle and its scrim darkens the HUD without hiding it.
+    Glyphs glyphs;
+    GlyphCache cache(glyphs);
+    CpuFrameCapture frames(&cache);
+    const auto extent = take(capture_extent(viewport, 1));
+    const auto below = take(frames.capture({.logical_size = viewport, .extent = extent, .paint = &hud.frame()}));
+    const auto both = game.frame();
+    const auto screen = take(frames.capture({.logical_size = viewport, .extent = extent, .paint = &both}));
+    const auto health = middle(hud, "health-left"), menu = middle(menus, "pause-panel");
+    const auto lit = pixel(below, health, 1), dimmed = pixel(screen, health, 1);
+    require(dimmed[0] < lit[0] && dimmed[0] > dimmed[1] && dimmed[0] > dimmed[2],
+            "The HUD must show through the pause menu's scrim");
+    require(pixel(screen, menu, 1) != pixel(below, menu, 1), "The pause menu must cover the world");
+
+    game.press(Button::menu);
+    game.advance(.05);
+    require(hud.frame() != held && hud.transitioning(), "The HUD must go on from where it stopped");
+    const auto going = hud.frame();
+    game.advance(.5);
+    require(!hud.transitioning(), "The HUD must settle");
+    played_back(menus, game.text(), menu_frames);
+    played_back(hud, game.text(), {held, going});
+    return game.shown();
+}
+
 // The HUD on one screen: every part stands inside the safe area and apart from the others, and what the pointer hits
 // is what the panels paint, at each device scale.
 void check_hud(Size size, Edges safe, const std::string& objective, std::span<const float> scales) {
     const auto at =
         " at " + std::to_string(static_cast<int>(size.width)) + "x" + std::to_string(static_cast<int>(size.height));
-    std::vector<Shown> forms;
-    for (const auto source : {Game::Source::cpp, Game::Source::view}) {
+    std::vector<std::array<Shown, 2>> forms;
+    for (const auto source : {Source::cpp, Source::view}) {
         Game game(source);
-        auto& app = game.app();
+        auto& app = game.hud().app();
         game.screen(size, safe);
-        game.objective(objective);
+        game.hud().objective(objective);
         for (const auto button : {Button::a, Button::b, Button::up}) game.press(button);
         game.advance(3);
         game.advance(1);
         forms.push_back(game.shown());
-        if (source != Game::Source::view) continue;
+        if (source != Source::view) continue;
 
         const auto& elements = app.inspection().elements;
         const Rect room{{safe.left, safe.top},
@@ -560,7 +706,7 @@ void check_hud(Size size, Edges safe, const std::string& objective, std::span<co
             if (!element.geometry) continue;
             const auto& box = element.geometry->border_box;
             const auto id = element.id.value_or("");
-            if (id != "game" && id != "play")
+            if (id != "world" && id != "play")
                 require(within(box, room), "HUD element '" + id + "' leaves the safe area" + at);
             for (const auto* name : {"vitals", "goal", "notice-gate", "notice-cold", "skill-dash", "skill-flare"})
                 if (id == name) panels.emplace_back(id, box);
@@ -603,14 +749,9 @@ void check_hud(Size size, Edges safe, const std::string& objective, std::span<co
             const auto extent = take(capture_extent(size, scale));
             const auto image = take(
                 frames.capture({.logical_size = size, .device_scale = scale, .extent = extent, .paint = &app.frame()}));
-            const auto pixel = [&](Point point) {
-                const auto x = static_cast<std::size_t>(point.x * scale), y = static_cast<std::size_t>(point.y * scale);
-                const auto* bytes = image.pixels.data() + (y * extent.width + x) * 4;
-                return std::array{bytes[0], bytes[1], bytes[2]};
-            };
-            const auto canvas = pixel({1, 1});
+            const auto canvas = pixel(image, {1, 1}, scale);
             for (const auto& [point, inside] : probes)
-                require((pixel(point) != canvas) == inside,
+                require((pixel(image, point, scale) != canvas) == inside,
                         "The HUD must paint where it is hit" + at + " and scale " + std::to_string(scale));
         }
     }
@@ -627,7 +768,10 @@ void check_huds() {
             "\u5317\u306e\u9580\u3078\u5411\u304b\u3044\u3001\u5d50\u306e\u524d\u306b\u706f\u308a\u3092\u3068\u3082\u305b",
             {});
     }
-    std::cout << "Game UI: the HUD stays in the safe area and paints where it is hit at three aspect ratios and "
+    require(check_clocks(Source::view) == check_clocks(Source::cpp), "The view and the C++ form differ after a pause");
+    std::cout << "Game UI: the HUD holds still while the pause menu moves, in .kumihimo and in C++, played back to the "
+                 "same frames.\n"
+                 "Game UI: the HUD stays in the safe area and paints where it is hit at three aspect ratios and "
               << std::size(scales) << " scales.\n";
 }
 
@@ -636,6 +780,7 @@ struct Scenario {
     std::string_view summary;
     std::vector<Button> presses; // From the title.
     double seconds = 1;          // Past every fade.
+    bool hud = false;            // Write the HUD's presentation instead of the menus'.
 };
 const Scenario scenarios[] = {
     {"title", "The title screen, with nothing to continue yet", {}},
@@ -645,8 +790,9 @@ const Scenario scenarios[] = {
     {"hud",
      "The HUD three seconds into the game, with both skills cooling down",
      {Button::a, Button::b, Button::up},
-     3},
-    {"pause", "The pause menu above the game", {Button::a, Button::menu}},
+     3,
+     true},
+    {"pause", "The pause menu, without the HUD below it", {Button::a, Button::menu}},
     {"confirm",
      "The question to quit, stacked above the pause menu",
      {Button::a, Button::menu, Button::down, Button::down, Button::a}},
@@ -665,8 +811,10 @@ int snapshot(std::string_view name, const std::string& directory) {
     Game game;
     for (const auto button : scenario->presses) game.press(button);
     game.advance(scenario->seconds);
-    require(game.app().record().empty(), "The game could not start recording");
-    const auto recording = take(game.app().stop_recording());
+    game.hud().settle();
+    auto& app = scenario->hud ? game.hud().app() : game.app();
+    require(app.record().empty(), "The game could not start recording");
+    const auto recording = take(app.stop_recording());
     Glyphs glyphs;
     GlyphCache cache(glyphs);
     CpuFrameCapture frames(&cache);
@@ -685,7 +833,8 @@ int usage() {
     std::cerr << "Usage: kumihimo_game_ui [--snapshot <scenario> <directory>]\n"
                  "Without arguments, plays the title, settings and pause scenario by scripted gamepad presses at\n"
                  "three aspect ratios, from the .kumihimo view and from C++, and checks focus, the world's clock and\n"
-                 "the recording, and that both present the same, then checks the HUD's safe area, hits and pixels.\n"
+                 "the recording, and that both present the same, then checks the HUD while\n"
+                 "paused and its safe area, hits and pixels.\n"
                  "--snapshot writes the scenario's screen as a snapshot bundle in the directory.\n"
                  "Scenarios:\n";
     list_scenarios();

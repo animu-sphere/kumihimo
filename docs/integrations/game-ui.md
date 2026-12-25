@@ -39,7 +39,7 @@ These are building blocks with evidence of their own. Combining them into a game
 
 [`examples/game-ui`](../../examples/game-ui/main.cpp) is a window-free host with simulated game state, explicit time and scripted input: a world that keeps its own state and clock, stops while a menu runs and takes the input the UI leaves. It is not a game or an engine, and it grows [scenario by scenario](#proposed-scenarios).
 
-It has the title, settings and pause screens and a HUD: health, the objective and notices along the top, and two skills with their cooldowns at the bottom right. The HUD is Boxes and Text over plain states and lists of records, which the game projects from its world each frame it runs; the host gives the safe area as the `safe_area` theme token. The game owns which are open; the settings, the pause menu and the question to quit are [Dialogs](../guides/modal-dialog.md#on-the-runtime-facade) composed only while open, which fade and stack. The settings edit a draft that only Apply gives to the game, and reduced motion reaches the runtime. The look is a [theme and a few styles](../../examples/game-ui/game-ui.style.kumihimo) over the widgets' own. The screens are written twice, as a [view](../../examples/game-ui/game-ui.kumihimo) and in C++, over the same states and commands.
+It has the title, settings and pause screens and a HUD: health, the objective and notices along the top, and two skills with their cooldowns at the bottom right. The HUD is Boxes and Text over plain states and lists of records, which the game projects from its world each frame it runs; the host gives the safe area as the `safe_area` theme token. The game owns which are open; the settings, the pause menu and the question to quit are [Dialogs](../guides/modal-dialog.md#on-the-runtime-facade) composed only while open, which fade and stack. The settings edit a draft that only Apply gives to the game, and reduced motion reaches the runtime. The menus and the HUD each have a [runtime of their own](#time), painted one above the other. The look is a [theme and a few styles](../../examples/game-ui/game-ui.style.kumihimo) over the widgets' own. Both are written twice, as views ([menus](../../examples/game-ui/game-ui.kumihimo), [HUD](../../examples/game-ui/hud.kumihimo)) and in C++, over the same states and commands.
 
 ```powershell
 cmake --build build --config Release --target kumihimo_game_ui
@@ -47,7 +47,7 @@ cmake --build build --config Release --target kumihimo_game_ui
 & .\build\Release\kumihimo_game_ui.exe --snapshot confirm build\game-ui\confirm
 ```
 
-Without arguments it plays the scenario by gamepad presses at 4:3, 16:9 and 21:9, and fails unless focus is on the expected control after every press, the world holds still while the menus move, no press meant for a menu reaches the world, and the recording plays back to the same frames. It plays both forms and fails unless they give equal frames and semantics after every step, fades included. It then checks the HUD at the same aspect ratios, with title-safe margins and with a notch and a home bar, and with a long and a Japanese objective: every element stands inside the safe area, no part covers another, and at device scales 1, 1.5 and 2 the panels paint exactly where the pointer hits them. `--snapshot` writes the `title`, `settings`, `hud`, `pause` or `confirm` screen as a [snapshot bundle](../guides/inspector-hierarchy.md#snapshot-bundles).
+Without arguments it plays the scenario by gamepad presses at 4:3, 16:9 and 21:9, and fails unless focus is on the expected control after every press, the world holds still while the menus move, no press meant for a menu reaches the world, and the recording plays back to the same frames. It plays both forms and fails unless they give equal frames and semantics after every step, fades included. It then pauses in the middle of the HUD's motion: the HUD keeps one frame while the pause menu fades in above it, goes on from there on resuming, and both recordings play back to the same frames. It checks the HUD at the same aspect ratios, with title-safe margins and with a notch and a home bar, and with a long and a Japanese objective: every element stands inside the safe area, no part covers another, and at device scales 1, 1.5 and 2 the panels paint exactly where the pointer hits them. `--snapshot` writes the `title`, `settings`, `hud`, `pause` or `confirm` screen as a [snapshot bundle](../guides/inspector-hierarchy.md#snapshot-bundles), of the HUD's runtime for `hud` and of the menus' for the others.
 
 ## Proposed scenarios
 
@@ -82,7 +82,12 @@ One physical press reaches either the UI or the world. The host offers input to 
 
 ### Time
 
-The game supplies time, and pausing the game must not freeze the menu that paused it. The options are under [time domains](../proposals/animation.md#time-domains).
+The game supplies time, and pausing the game must not freeze the menu that paused it. The reference application gives each clock [a runtime](../proposals/animation.md#time-domains) and needs nothing new from core: it advances the HUD's only while the world runs, so health that is still easing and a notice that is still fading stop where they are, and appends the menus' draw list to the HUD's. What it showed:
+
+- Advance the HUD, then give it the world's new values, so what they start begins at the current time.
+- A runtime's time does not go back, so the HUD counts its own time instead of reading a world clock that restarts with each game.
+- A recording starts from settled motion, so finish what a resize or a theme change started before `record()`.
+- The window's size, the theme and the motion preference go to both runtimes. Semantics, recordings and snapshot bundles stay per runtime, so no bundle shows the pause menu over the HUD, and the HUD's semantic tree does not say that a menu covers it.
 
 ### Frame cost
 
