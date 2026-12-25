@@ -609,7 +609,7 @@ Each composed element carries its `SourceLocation`: the identity of the file tha
 
 Mount and reload compose the whole view and report every problem in it. A later replacement composes only what the view presents: it leaves out the content of a collapsed Accordion Section and of a Tab that is not selected, so hidden content costs nothing in a host that updates every frame. That content composes from the present data when it shows, and a problem the data has brought since, such as a record without a field the content reads, rejects the change that shows it. `LoadedView::compose` always composes everything.
 
-A replacement also reuses what did not change. The mounted view keeps each element with the names it read and returns it again while all of them hold the same revisions, and lowering takes a returned element's nodes, sources and styles from the accepted lowering while it stands at the same place; values bound to the graph are read again. The result is what composing and lowering everything gives, and the whole document is still validated. These compose again in every replacement:
+A replacement also reuses what did not change. The mounted view keeps each element with the names it read and returns it again while all of them hold the same revisions, and lowering [takes a returned element's nodes and styles](styling.md#implemented-stage-invalidation) from the accepted lowering; values bound to the graph are read again. The result is what composing, lowering and validating everything gives. These compose again in every replacement:
 
 - the elements inside a component or a `for` whose component or `for` changed, and every element that contains a change;
 - a ComboBox or ColorPicker, whose list or panel is composed beside it;

@@ -1618,7 +1618,11 @@ struct Lowered {
     std::vector<std::pair<std::uint32_t, std::optional<Property>>> ineligible;
     std::vector<StyleDeclarations> styles;
     std::vector<WidgetDefault> defaults;
-    DocumentSourceMap sources;
+
+    // Where each node of `document`, which these elements lowered to, comes from.
+    static DocumentSourceMap source_map(const UiDocument& document,
+                                        std::span<const std::shared_ptr<const ElementData>> elements);
+    DocumentSourceMap source_map(const UiDocument& document) const { return source_map(document, elements); }
 };
 } // namespace detail
 
@@ -1643,8 +1647,9 @@ public:
     void publish() { (void)runtime_.publish(); }
 
 private:
-    // Lowers as lower() does, taking what the reusable elements at the same place of `previous` lowered to instead of
-    // lowering them again, and fills `lowered` for the next lowering to take from.
+    // Lowers as lower() does, taking what the elements that `previous` holds lowered to instead of lowering them again,
+    // and fills `lowered` for the next lowering to take from. The result has no source map: Lowered::source_map makes
+    // it.
     Result<Presentation> lower(const Element&, const ValidationContext&, const detail::Lowered* previous,
                                detail::Lowered* lowered);
     ReactiveRuntime runtime_;

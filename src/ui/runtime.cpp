@@ -489,12 +489,14 @@ struct Runtime::View {
     // Scrollbars are composed for the scroll boxes the targets lay out, which a moving box does not match yet.
     HitTestInput targets() const { return {tree.get(), styles, &layout}; }
     SemanticInput semantic() const { return {tree.get(), shown_styles(), &shown_layout(), focused}; }
-    InspectionInput inspection_input() const {
-        return {tree.get(), shown_styles(), &shown_layout(), &lowered.sources, focused};
+    // The source map belongs to the document lowering validated, so only the inspection itself reads it.
+    InspectionInput inspection_input(const DocumentSourceMap* sources = nullptr) const {
+        return {tree.get(), shown_styles(), &shown_layout(), sources, focused};
     }
     const InspectionSnapshot& inspection() const {
         if (!inspected) {
-            captured = std::move(capture_inspection(inspection_input()).value).value();
+            const auto sources = lowered.source_map(tree->document());
+            captured = std::move(capture_inspection(inspection_input(&sources)).value).value();
             inspected = true;
         }
         return captured;
@@ -562,7 +564,8 @@ struct Runtime::View {
 
 // A stage of this view failed; its diagnostics are located through the view's source map.
 template<class T, class U> Result<T> Runtime::located(const View& view, Result<U>& result) {
-    return {std::nullopt, locate(view.tree->document(), view.lowered.sources, std::move(result.diagnostics))};
+    return {std::nullopt, locate(view.tree->document(), view.lowered.source_map(view.tree->document()),
+                                 std::move(result.diagnostics))};
 }
 
 Result<std::vector<ResolvedStyle>> Runtime::checked(Result<std::vector<ResolvedStyle>> styles) const {
@@ -671,9 +674,7 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     // neither, so they are projected again only for another layout.
     const bool observed = restyled || focused != view.focused;
     if (restyled && restyled->layout) {
-        if (auto checked =
-                observe(options_.profiler, {view.tree.get(), styles, &layout, &view.lowered.sources, focused});
-            !checked)
+        if (auto checked = observe(options_.profiler, {view.tree.get(), styles, &layout, nullptr, focused}); !checked)
             return located<bool>(view, checked);
     } else if (observed) {
         if (auto errors = kumihimo::validate(SemanticInput{view.tree.get(), styles, &layout, focused});
@@ -1047,7 +1048,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         const auto& made = view ? view->lowered : lowered;
         auto document = *made.document;
         kumihimo::detail::TrustedDocument::restore_eligibility(document.root, 0, made.ineligible);
-        return Result<R>{std::nullopt, locate(document, authored.value->sources, std::move(result.diagnostics))};
+        return Result<R>{std::nullopt, locate(document, made.source_map(document), std::move(result.diagnostics))};
     };
     // Lowering validated the document against these actions, and eligibility only disables controls, so the tree
     // takes it without validating it again.
@@ -1264,7 +1265,6 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         view->layout = std::move(*layout.value);
         view->hold_snapshot();
     }
-    view->lowered.sources = std::move(authored.value->sources);
     view->edits = std::move(authored.value->edits);
     view->sliders = std::move(authored.value->sliders);
     view->scrollbar_controls = std::move(authored.value->scrollbars);
@@ -3197,8 +3197,8 @@ Result<Runtime::Shown> Runtime::present(const Moving& moving, PresenceTransition
         }
         if (eased.layout) {
             eased.validated.hold(view.tree.get(), eased.styles, &*eased.layout);
-            if (auto observed = observe(options_.profiler, {view.tree.get(), eased.styles, &*eased.layout,
-                                                            &view.lowered.sources, view.focused});
+            if (auto observed =
+                    observe(options_.profiler, {view.tree.get(), eased.styles, &*eased.layout, nullptr, view.focused});
                 !observed)
                 return fail<Shown>(observed);
         } else {

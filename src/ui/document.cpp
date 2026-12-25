@@ -10,6 +10,7 @@
 #include <limits>
 #include <set>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 
 namespace kumihimo {
@@ -141,9 +142,28 @@ bool check_control_roles(const UiNode& node, const std::string& path, std::strin
 
 } // namespace
 
+std::string detail::node_pointer(const UiNode& root, std::uint32_t index) {
+    std::string path;
+    std::uint32_t next = 0;
+    const auto find = [&](const auto& self, const UiNode& node) -> bool {
+        if (next++ == index) return true;
+        for (std::size_t i = 0; i < node.children.size(); ++i) {
+            const auto size = path.size();
+            path += "/children/" + std::to_string(i);
+            if (self(self, node.children[i])) return true;
+            path.resize(size);
+        }
+        return false;
+    };
+    path = "/root";
+    find(find, root);
+    return path;
+}
+
 std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, const UiNode& root,
                                                         const JsonValue::Object& document_extensions,
-                                                        const ValidationContext& context) {
+                                                        const ValidationContext& context,
+                                                        std::span<const StandingSubtree> standing) {
     std::vector<Diagnostic> errors;
     auto error = [&](std::string code, std::string path, std::string message) {
         errors.push_back({std::move(code), Severity::error, std::move(path), std::move(message), {}});
@@ -192,18 +212,24 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
     };
     if (version != 1)
         error("unsupported_version", "/version", "Only document version 1 is supported; migrate explicitly.");
-    std::map<std::string, std::string, std::less<>> ids;
-    std::vector<std::pair<std::string, std::string>> references;
-    std::vector<std::pair<std::string, std::string>> anchors;
-    std::vector<std::string> popups;
-    // Menu popups, and the menu items with expansion state directly inside them: a submenu anchors to one.
-    std::set<std::string> menu_popups;
-    std::set<std::string> submenu_items;
+    // What the checks of the whole document read, by preorder index.
+    std::unordered_map<std::string_view, std::uint32_t> ids;
+    std::vector<std::pair<std::string_view, std::string>> references;
+    std::vector<std::pair<std::string_view, std::uint32_t>> anchors;
+    // Popups, Modals, drag previews and Portals in preorder, each with the index after its subtree.
+    struct Layer {
+        std::uint32_t index;
+        std::uint32_t end;
+        bool menu;
+    };
+    std::vector<Layer> layers;
+    // The menu items with expansion state directly inside a menu popup: a submenu anchors to one.
+    std::set<std::uint32_t> submenu_items;
     std::size_t modal_count = 0;
     struct TreeEntry {
         const UiNode* node;
         const UiNode* owner;
-        std::string path;
+        std::uint32_t index;
     };
     std::vector<TreeEntry> tree_entries;
     std::map<const UiNode*, std::size_t> selected_counts;
@@ -211,6 +237,28 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
     std::size_t count = 0;
     std::size_t toolbars = 0; // Toolbar and menu bar ancestors of the visited node.
     std::size_t previews = 0; // Drag previews holding the visited node, including itself.
+    // What the checks of the whole document read of a node, which they read of every node.
+    const auto gather = [&](const UiNode& node, const UiNode* parent) {
+        const auto index = static_cast<std::uint32_t>(count - 1);
+        const auto role = detail::collection_role(node);
+        const auto parent_role = parent ? detail::collection_role(*parent) : std::string_view{};
+        const auto add_layer = [&](bool menu = false) { layers.push_back({index, index + 1, menu}); };
+        if (declared_true(node, property_names::modal)) {
+            ++modal_count;
+            add_layer();
+        }
+        if (const auto found = node.properties.find(property_names::popup_anchor); found != node.properties.end()) {
+            if (const auto* anchor = std::get_if<std::string>(&found->second)) anchors.emplace_back(*anchor, index);
+            add_layer(role == "menu");
+        }
+        if (node.properties.contains(property_names::drag_preview_x) ||
+            node.properties.contains(property_names::drag_preview_y))
+            add_layer();
+        if (declared_true(node, property_names::portal)) add_layer();
+        if (role == "menu_item" && parent_role == "menu" && node.properties.contains(property_names::expanded))
+            submenu_items.insert(index);
+        if (role == "tree_item" || detail::tree_owner_role(parent_role)) tree_entries.push_back({&node, parent, index});
+    };
     // Checks one node and returns whether it is a toolbar or menu bar. It runs in its own frame, which returns before
     // visit() descends, so deep documents stay within the stack in unoptimized builds.
     const auto check_node = [&](const UiNode& node, const std::string& path, std::size_t depth,
@@ -219,8 +267,10 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             error("unknown_node_kind", path + "/type", "Supported node kinds are Box and Text.");
         if (node.id) {
             check_string(*node.id, path + "/id", true);
-            auto [existing, inserted] = ids.emplace(*node.id, path);
-            if (!inserted) error("duplicate_id", path + "/id", "ID already defined at " + existing->second + "/id.");
+            const auto [existing, inserted] = ids.emplace(*node.id, static_cast<std::uint32_t>(count - 1));
+            if (!inserted)
+                error("duplicate_id", path + "/id",
+                      "ID already defined at " + node_pointer(root, existing->second) + "/id.");
         }
         std::set<std::string, std::less<>> classes;
         for (std::size_t i = 0; i < node.classes.size(); ++i) {
@@ -255,23 +305,16 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             error("invalid_children", path + "/children", "Text is a leaf; place children in a Box.");
         const auto marker = node.properties.find(property_names::modal);
         if (marker != node.properties.end() && std::get_if<bool>(&marker->second) && std::get<bool>(marker->second)) {
-            ++modal_count;
             if (!node.id)
                 error("modal_id", path + "/id", "Give the Modal a stable author ID for dismissal and focus recovery.");
             if (node.properties.contains(property_names::popup_anchor))
                 error("modal_popup", path, "A Modal cannot also be an anchored Popup.");
             if (node.events.contains("activate"))
                 error("modal_action", path + "/events/activate", "Put activate bindings on controls inside the Modal.");
-            popups.push_back(path);
         }
-        if (const auto found = node.properties.find(property_names::popup_anchor); found != node.properties.end()) {
-            if (const auto* anchor = std::get_if<std::string>(&found->second)) {
+        if (const auto found = node.properties.find(property_names::popup_anchor); found != node.properties.end())
+            if (const auto* anchor = std::get_if<std::string>(&found->second))
                 check_string(*anchor, path + "/properties/popup_anchor", true);
-                anchors.emplace_back(*anchor, path);
-            }
-            popups.push_back(path);
-            if (detail::collection_role(node) == "menu") menu_popups.insert(path);
-        }
         if (const auto found = node.properties.find(property_names::popup_side); found != node.properties.end()) {
             if (const auto* side = std::get_if<std::string>(&found->second);
                 side && *side != "bottom" && *side != "top" && *side != "left" && *side != "right")
@@ -316,13 +359,10 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             else if (offset && (!std::isfinite(*offset) || *offset < 0 || *offset > std::numeric_limits<float>::max()))
                 error("drag_preview_offset", location, "Use a finite, nonnegative logical offset within float range.");
         }
-        if (preview_x || preview_y) {
-            popups.push_back(path);
-            if (node.properties.contains(property_names::popup_anchor) || marked(property_names::modal))
-                error("drag_preview_layer", path, "A drag preview cannot also be a Popup or Modal.");
-        }
+        if ((preview_x || preview_y) &&
+            (node.properties.contains(property_names::popup_anchor) || marked(property_names::modal)))
+            error("drag_preview_layer", path, "A drag preview cannot also be a Popup or Modal.");
         if (marked(property_names::portal)) {
-            popups.push_back(path);
             if (node.properties.contains(property_names::popup_anchor) || marked(property_names::modal) || preview_x ||
                 preview_y)
                 error("portal_layer", path, "A Portal cannot also be a Popup, Modal or drag preview.");
@@ -489,8 +529,6 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         check_tabs_toolbar(node, path, role, parent_role, toolbars > 0, errors);
         if (role == "menu" && (!node.id || !node.properties.contains(property_names::popup_anchor)))
             error("menu_popup", path, "Give the Menu a stable ID and popup_anchor.");
-        if (role == "menu_item" && parent_role == "menu" && node.properties.contains(property_names::expanded))
-            submenu_items.insert(path);
         // A menu item presents its label and its submenu arrow: noninteractive Text and presentational Boxes.
         const bool menu_interactive = !node.events.empty() || marked(property_names::focusable);
         if ((parent_role == "menu" && role != "menu_item" && (node.kind != NodeKind::text || menu_interactive)) ||
@@ -498,7 +536,6 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             error("menu_child", path,
                   "Menus contain command items and noninteractive Text; items contain noninteractive Text and "
                   "presentational Boxes, not nested controls or menus.");
-        if (role == "tree_item" || detail::tree_owner_role(parent_role)) tree_entries.push_back({&node, parent, path});
         if (node.properties.contains(property_names::tree_parent) && role != "tree_item")
             error("collection_state", path + "/properties/tree_parent", "Only tree items have a logical tree parent.");
         const bool toggle = check_control_roles(node, path, role, errors);
@@ -573,6 +610,20 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         extensions(node.extensions, path + "/extensions", depth * 2);
         return role == "toolbar" || role == "menu_bar";
     };
+    // The nodes inside a standing subtree passed their own checks there, so only the document's read them.
+    const auto stand = [&](const auto& self, const UiNode& node, const UiNode* parent) -> void {
+        ++count;
+        if (node.id && !ids.emplace(*node.id, static_cast<std::uint32_t>(count - 1)).second)
+            error("duplicate_id", {}, {});
+        for (const auto& [name, value] : node.properties)
+            if (const auto* ref = std::get_if<NodeReference>(&value)) references.emplace_back(ref->id, std::string{});
+        const auto first = layers.size();
+        gather(node, parent);
+        const auto last = layers.size();
+        for (const auto& child : node.children) self(self, child, &node);
+        for (auto i = first; i < last; ++i) layers[i].end = static_cast<std::uint32_t>(count);
+    };
+    auto next_standing = standing.begin();
     // Only this small frame recurses.
     std::function<void(const UiNode&, const std::string&, std::size_t, const UiNode*)> visit;
     visit = [&](const UiNode& node, const std::string& path, std::size_t depth, const UiNode* parent) {
@@ -593,10 +644,23 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         const auto outer = toolbars;
         if (layer) toolbars = 0;
         previews += preview;
+        // A node's own checks read its parent and whether a toolbar or drag preview holds it, so the root of a
+        // standing subtree is checked where it is now, and what is inside it where neither holds it.
+        const auto index = count - 1;
+        const bool stands = next_standing != standing.end() && next_standing->index == index;
+        const bool inside_stands = stands && toolbars == 0 && previews == 0;
+        if (stands) ++next_standing;
+        const auto first = layers.size();
+        gather(node, parent);
+        const auto last = layers.size();
         const bool toolbar = check_node(node, path, depth, parent);
         toolbars += toolbar;
-        for (std::size_t i = 0; i < node.children.size() && count <= max_document_nodes; ++i)
-            visit(node.children[i], path + "/children/" + std::to_string(i), depth + 1, &node);
+        if (inside_stands)
+            for (const auto& child : node.children) stand(stand, child, &node);
+        else
+            for (std::size_t i = 0; i < node.children.size() && count <= max_document_nodes; ++i)
+                visit(node.children[i], path + "/children/" + std::to_string(i), depth + 1, &node);
+        for (auto i = first; i < last; ++i) layers[i].end = static_cast<std::uint32_t>(count);
         toolbars -= toolbar;
         toolbars = layer ? outer : toolbars;
         previews -= preview;
@@ -620,40 +684,41 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             while (!tree_ancestors.empty() && tree_ancestors.back()->id != parent->id) tree_ancestors.pop_back();
             if (tree_ancestors.empty())
                 error(
-                    "tree_parent", entry.path + "/properties/tree_parent",
+                    "tree_parent", node_pointer(root, entry.index) + "/properties/tree_parent",
                     "Reference an earlier ancestor item in the same tree; keep logical subtrees contiguous in preorder.");
             else if (!tree_ancestors.back()->properties.contains(property_names::expanded))
-                error("tree_parent", entry.path + "/properties/tree_parent",
+                error("tree_parent", node_pointer(root, entry.index) + "/properties/tree_parent",
                       "A logical parent must declare expanded state.");
         }
         tree_ancestors.push_back(entry.node);
         if (tree_ancestors.size() > max_document_depth)
-            error("depth_limit", entry.path + "/properties/tree_parent", "Keep logical tree depth within 64 levels.");
+            error("depth_limit", node_pointer(root, entry.index) + "/properties/tree_parent",
+                  "Keep logical tree depth within 64 levels.");
     }
     if (count > max_document_nodes) error("node_limit", "/root", "Document exceeds the node limit (10000).");
     for (const auto& [id, path] : references) {
-        if (!ids.contains(id)) error("invalid_reference", path, "No node has author ID '" + id + "'.");
+        if (!ids.contains(id)) error("invalid_reference", path, "No node has author ID '" + std::string(id) + "'.");
     }
     if (modal_count > 1)
         error("modal_count", "/root", "Compose at most one Modal; nested or stacked Modal lifetimes are unsupported.");
-    // A layer's position among the layers in tree preorder, which orders submenus after their menus.
-    const auto layer_index = [&](const std::string& path) {
-        return static_cast<std::size_t>(std::find(popups.begin(), popups.end(), path) - popups.begin());
-    };
-    for (const auto& [anchor, path] : anchors) {
-        const auto target = ids.find(anchor);
-        if (target == ids.end()) continue; // An unmounted anchor suppresses its popup during layout.
-        for (const auto& popup : popups) {
+    for (const auto& [anchor, index] : anchors) {
+        const auto found = ids.find(anchor);
+        if (found == ids.end()) continue; // An unmounted anchor suppresses its popup during layout.
+        const auto target = found->second;
+        const bool menu = std::ranges::any_of(layers, [&](const Layer& l) { return l.menu && l.index == index; });
+        for (const auto& layer : layers) {
+            if (target < layer.index || target >= layer.end) continue;
             // A submenu anchors to a submenu item of an earlier menu popup, which is placed before it.
-            if (target->second.starts_with(popup + "/") && menu_popups.contains(path) && menu_popups.contains(popup) &&
-                submenu_items.contains(target->second) && layer_index(popup) < layer_index(path))
+            if (target != layer.index && menu && layer.menu && submenu_items.contains(target) && layer.index < index)
                 continue;
-            if (target->second == popup || target->second.starts_with(popup + "/"))
-                error("popup_anchor", path + "/properties/popup_anchor",
-                      "Anchor to ordinary content or a submenu item of an earlier Menu, not a popup/modal layer or "
-                      "its other descendants.");
+            error("popup_anchor", node_pointer(root, index) + "/properties/popup_anchor",
+                  "Anchor to ordinary content or a submenu item of an earlier Menu, not a popup/modal layer or "
+                  "its other descendants.");
         }
     }
+    // Only checking every node tells where each error is.
+    if (!errors.empty() && !standing.empty())
+        return validate_document_parts(version, root, document_extensions, context);
     return errors;
 }
 
