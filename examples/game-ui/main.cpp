@@ -155,13 +155,12 @@ private:
         c.set(health_lost_, 100 - world.health());
         c.set(health_text_, "Health " + std::to_string(world.health()));
         const auto skill = [&](std::string id, std::string label, double ready_at, double cooldown) {
-            const double left = std::max(0., ready_at - world.seconds), share = 100 * left / cooldown;
+            const double left = std::max(0., ready_at - world.seconds), share = left / cooldown;
             return ui::ViewRecord{
                 {"id", std::move(id)},
                 {"label", std::move(label)},
                 {"status", left > 0 ? std::to_string(static_cast<int>(std::ceil(left))) + " s" : std::string("Ready")},
-                {"cooling", share},
-                {"ready", 100 - share}};
+                {"cooling", share}};
         };
         c.set(skills_, std::vector{skill("dash", "Dash", world.dash_ready, dash_cooldown),
                                    skill("flare", "Flare", world.flare_ready, flare_cooldown)});
@@ -184,8 +183,12 @@ private:
         const auto share = [](double grow, std::vector<std::string> classes = {}) {
             return ui::Box({}, {.classes = std::move(classes), .style = {.grow = static_cast<float>(grow)}});
         };
-        const auto number = [](const ui::ViewRecord& record, const char* field) {
-            return std::get<double>(record.find(field)->second);
+        // The shade of a cooldown, whose `left` share it covers from the top round.
+        const auto cooling = [](double left) {
+            const Color shade{0x3b / 255.f, 0x44 / 255.f, 0x68 / 255.f, 1}, clear{0, 0, 0, 0};
+            const auto end = static_cast<float>(left);
+            return ui::Box({}).fill(
+                ConicGradient{{.5f, .5f}, 0, {}, {}, {{0, shade}, {end, shade}, {end, clear}, {1, clear}}});
         };
         const auto text = [](const ui::ViewRecord& record, const char* field) {
             return std::get<std::string>(record.find(field)->second);
@@ -196,7 +199,7 @@ private:
             notices.push_back(panel("notice-" + text(notice, "id"), {ui::Text(text(notice, "message"))}));
         for (const auto& skill : skills_.read())
             skills.push_back(ui::Stack(
-                {ui::Column({share(number(skill, "cooling"), {style("Cooling")}), share(number(skill, "ready"))}),
+                {cooling(std::get<double>(skill.find("cooling")->second)),
                  ui::Column({ui::Text(text(skill, "label")), ui::Text(text(skill, "status")).classes({style("Muted")})},
                             {.style = {.align = Align::center,
                                        .stack_horizontal = Align::center,

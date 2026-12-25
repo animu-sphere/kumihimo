@@ -84,14 +84,10 @@ style Health {
     }
 }
 
-// A skill's square, and the shade that leaves it as the skill gets ready.
+// A skill's circle, which clips the shade that leaves it as the skill gets ready.
 style Slot {
     background: token(surface)
-    corner_radius: token(surface_radius)
+    corner_radius: 40
     overflow: clip
     clip_shape: background
-}
-
-style Cooling {
-    background: #3B4468
 }
