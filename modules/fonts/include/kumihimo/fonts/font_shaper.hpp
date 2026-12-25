@@ -59,6 +59,8 @@ public:
 
     Result<TextMetrics> measure(std::string_view utf8, const TextStyle&, const TextConstraints& = {}) override;
     Result<GlyphRun> shape(std::string_view utf8, const TextStyle&, const TextConstraints& = {}) override;
+    // Changes with every successful registration, and differs between services.
+    std::optional<std::uint64_t> shaping_revision() const override;
 
 private:
     struct Impl;

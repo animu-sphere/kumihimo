@@ -1,6 +1,6 @@
 # Incremental evaluation
 
-> Proposed design, partly implemented. [Stage invalidation](../architecture/styling.md#implemented-stage-invalidation) of interaction and time within one accepted tree, and of style, layout and repeated elements across replacements, is the implemented part. Active scope is in [current work](../roadmap/current.md).
+> Proposed design, partly implemented. [Stage invalidation](../architecture/styling.md#implemented-stage-invalidation) of interaction and time within one accepted tree, of style, layout and repeated elements across replacements, and of the boxes a frame paints, is the implemented part. Active scope is in [current work](../roadmap/current.md).
 
 ## Proposed presentation integration
 

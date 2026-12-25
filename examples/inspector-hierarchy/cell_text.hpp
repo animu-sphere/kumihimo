@@ -27,6 +27,7 @@ inline unsigned cells(std::uint32_t scalar) {
 
 class CellTextShaper final : public kumihimo::TextShaper {
 public:
+    std::optional<std::uint64_t> shaping_revision() const override { return 0; }
     kumihimo::Result<kumihimo::TextMetrics> measure(std::string_view utf8, const kumihimo::TextStyle& style,
                                                     const kumihimo::TextConstraints& constraints = {}) override {
         auto shaped = shape(utf8, style, constraints);

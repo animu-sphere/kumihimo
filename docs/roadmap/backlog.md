@@ -315,7 +315,6 @@ Done when, for every performance row: a concrete consumer, a baseline, reference
 | --- | --- |
 | Stage-based invalidation | Lowering and validation of elements a composition makes anew, and semantics, across replacements, beyond [repeated elements, style and layout](../architecture/styling.md#implemented-stage-invalidation); measurement apart from placement |
 | Incremental style resolution | Across theme or sheet changes, keeping the styles of nodes whose declarations and inherited values are unchanged |
-| Retained box paint | The commands of boxes whose style, box and opacity are unchanged, for updates that repaint a few boxes |
 | Dirty scheduling | Instead of full scans, keeping lazy evaluation, dependency order, equality suppression and deterministic failure |
 | Keyed subtree reuse | Structural sharing where ownership, immutable snapshots and measurements justify it |
 | Frame scheduling | Idle scheduling, coalesced requests and priority queues beyond the [visibility-aware frame requests](../architecture/rendering.md#implemented-visibility-aware-frame-requests) |
