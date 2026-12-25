@@ -53,26 +53,123 @@ std::string_view node_text(const UiNode& node) {
     return text ? std::string_view(*text) : std::string_view();
 }
 
+// The input styles, where a box with width layouts has a copy that is rearranged as it is measured and placed at
+// different widths.
+struct ArrangedStyles {
+    struct Arranged {
+        ResolvedStyle style;
+        const WidthLayout* layout = nullptr; // Whose arrangement `style` has; none is the box's own.
+    };
+    explicit ArrangedStyles(std::span<const ResolvedStyle> styles) : declared(styles) {
+        const auto varies = [](const ResolvedStyle& style) { return !style.width_layouts.empty(); };
+        const auto count = std::ranges::count_if(styles, varies);
+        if (!count) return;
+        arranged.reserve(static_cast<std::size_t>(count));
+        slots.assign(styles.size(), none);
+        for (std::size_t i = 0; i < styles.size(); ++i)
+            if (varies(styles[i])) {
+                slots[i] = static_cast<std::uint32_t>(arranged.size());
+                arranged.push_back({styles[i]});
+            }
+    }
+    const ResolvedStyle& operator[](std::size_t index) const {
+        return slots.empty() || slots[index] == none ? declared[index] : arranged[slots[index]].style;
+    }
+    // The node's copy, or nothing when it has no width layouts.
+    Arranged* arranged_at(std::size_t index) {
+        return slots.empty() || slots[index] == none ? nullptr : &arranged[slots[index]];
+    }
+    static constexpr std::uint32_t none = std::numeric_limits<std::uint32_t>::max();
+    std::span<const ResolvedStyle> declared;
+    std::vector<std::uint32_t> slots;
+    std::vector<Arranged> arranged;
+};
+
+// A list per node, filled in node order.
+class NodeLists {
+public:
+    void reserve(std::size_t count) {
+        items_.reserve(count);
+        starts_.reserve(count + 1);
+        starts_.push_back(0);
+    }
+    void push(std::uint32_t item) { items_.push_back(item); }
+    void close() { starts_.push_back(static_cast<std::uint32_t>(items_.size())); } // Ends the next node's list.
+    std::span<const std::uint32_t> operator[](std::uint32_t index) const {
+        return std::span(items_).subspan(starts_[index], starts_[index + 1] - starts_[index]);
+    }
+
+private:
+    std::vector<std::uint32_t> items_, starts_;
+};
+
+// Values added to nodes in any order, without a container for each node.
+template<class T> class NodeEntries {
+public:
+    explicit NodeEntries(std::size_t nodes) : heads_(nodes, end) {}
+    void add(std::uint32_t index, T value) {
+        entries_.push_back({std::move(value), heads_[index]});
+        heads_[index] = static_cast<std::uint32_t>(entries_.size() - 1);
+    }
+    void clear(std::uint32_t index) { heads_[index] = end; }
+    template<class Matches> const T* find(std::uint32_t index, Matches matches) const {
+        for (auto at = heads_[index]; at != end; at = entries_[at].next)
+            if (matches(entries_[at].value)) return &entries_[at].value;
+        return nullptr;
+    }
+    template<class Visit> void visit(std::uint32_t index, Visit visit) const {
+        for (auto at = heads_[index]; at != end; at = entries_[at].next) visit(entries_[at].value);
+    }
+
+private:
+    static constexpr std::uint32_t end = std::numeric_limits<std::uint32_t>::max();
+    struct Entry {
+        T value;
+        std::uint32_t next;
+    };
+    std::vector<Entry> entries_;
+    std::vector<std::uint32_t> heads_;
+};
+
+// Whether two nodes of one kind give layout the same properties, apart from a Text's string.
+bool same_layout_properties(const UiNode& a, const UiNode& b) {
+    if (a.properties == b.properties) return true;
+    const auto covers = [](const UiNode& from, const UiNode& to) {
+        for (const auto& [name, value] : from.properties) {
+            if (name == property_names::text) continue;
+            const auto* descriptor = find_property_descriptor(name);
+            if (descriptor && !affects(descriptor->stages, PropertyStages::layout)) continue;
+            const auto found = to.properties.find(name);
+            if (found == to.properties.end() || found->second != value) return false;
+        }
+        return true;
+    };
+    return covers(a, b) && covers(b, a);
+}
+
 class Engine {
 public:
     explicit Engine(const LayoutInput& input, const detail::PriorLayout* prior = nullptr)
         : tree_(*input.tree), styles_(input.styles), offsets_(input.scroll_offsets), text_(*input.text),
-          basis_(tree_.size()), assigned_(tree_.size()), reference_(tree_.size(), indefinite), measured_(tree_.size()),
-          placed_(tree_.size()), displayed_(tree_.size()), intrinsic_(tree_.size()), least_(tree_.size()),
-          prior_(prior && prior->pass->stands_for(*input.text) ? prior : nullptr), explain_(input.explain),
-          measures_(tree_.size()) {
-        // Width layouts rearrange a copy of the styles as boxes are measured and placed at different widths.
-        if (std::any_of(styles_.begin(), styles_.end(), [](const auto& s) { return !s.width_layouts.empty(); })) {
-            base_ = styles_;
-            arranged_.assign(styles_.begin(), styles_.end());
-            chosen_.resize(arranged_.size());
-            styles_ = arranged_;
-        }
-        list_children();
+          viewport_(input.viewport), bases_(tree_.size()), baselines_(tree_.size()), measured_(tree_.size()),
+          clean_(tree_.size()), prior_(prior && prior->pass->stands_for(*input.text) ? prior : nullptr),
+          explain_(input.explain), measures_(tree_.size()) {
+        if (prior_ && !explain_) compare();
     }
 
-    Result<LayoutResult> run(Size viewport) {
-        viewport_ = viewport;
+    // Whether the prior layout, of a tree with the same shape, is the one run() would give.
+    bool stands() const {
+        return unchanged_ && viewport_ == prior_->pass->viewport && std::ranges::equal(offsets_, prior_->pass->offsets);
+    }
+
+    Result<LayoutResult> run() {
+        const auto viewport = viewport_;
+        reference_.assign(tree_.size(), indefinite);
+        layer_.resize(tree_.size());
+        nodes_.resize(tree_.size());
+        list_children();
+        inherit();
+        result_.boxes.reserve(tree_.size());
         const auto& style = styles_[0];
         if (style.display == Display::none) return {std::move(result_), {}};
         Rect box{{style.margin.left, style.margin.top}, {}};
@@ -83,7 +180,7 @@ public:
             const auto fixed = declared(0, horizontal);
             const float available = along(viewport, horizontal) - total(style.margin, horizontal);
             along(box.size, horizontal) =
-                limits(style, horizontal)
+                limits(0, horizontal)
                     .clamp(fixed.kind == Dimension::Kind::points ? fixed.value
                            : stretchable(0, horizontal)          ? available
                                                                  : box.size.width / style.aspect_ratio);
@@ -114,13 +211,36 @@ public:
 
     // What a successful run() read.
     detail::LayoutPass pass() const {
-        detail::LayoutPass pass{viewport_, {offsets_.begin(), offsets_.end()}, {}, {}};
-        pass.starts.reserve(measured_.size() + 1);
-        for (std::uint32_t index = 0; index < measured_.size(); ++index) {
-            pass.starts.push_back(std::uint32_t(pass.texts.size()));
-            for (const auto& [width, metrics] : measured_[index]) pass.texts.push_back({index, width, metrics});
-        }
-        pass.starts.push_back(std::uint32_t(pass.texts.size()));
+        detail::LayoutPass pass;
+        pass.viewport = viewport_;
+        pass.offsets.assign(offsets_.begin(), offsets_.end());
+        auto memo = std::make_shared<detail::LayoutMemo>();
+        const auto count = static_cast<std::uint32_t>(tree_.size());
+        const auto collect = [&](auto& list, auto& starts, const auto& added, const auto& earlier, const auto& before) {
+            starts.reserve(count + 1);
+            list.reserve(earlier.size() + count);
+            for (std::uint32_t index = 0; index < count; ++index) {
+                starts.push_back(static_cast<std::uint32_t>(list.size()));
+                if (clean_[index]) {
+                    const auto at = counterpart(index);
+                    list.insert(list.end(), earlier.begin() + before[at], earlier.begin() + before[at + 1]);
+                }
+                added.visit(index, [&](const auto& value) { list.push_back(value); });
+            }
+            starts.push_back(static_cast<std::uint32_t>(list.size()));
+        };
+        const detail::LayoutPass none;
+        const detail::LayoutMemo nothing;
+        const auto& earlier = prior_ ? *prior_->pass : none;
+        const auto& kept = earlier.memo ? *earlier.memo : nothing;
+        collect(pass.texts, pass.starts, measured_, earlier.texts, earlier.starts);
+        // A clean node's texts have the index of its counterpart.
+        for (std::uint32_t index = 0; index < count; ++index)
+            for (auto at = pass.starts[index]; at < pass.starts[index + 1]; ++at) pass.texts[at].node = index;
+        collect(memo->bases, memo->basis_starts, bases_, kept.bases, kept.basis_starts);
+        collect(memo->baselines, memo->baseline_starts, baselines_, kept.baselines, kept.baseline_starts);
+        memo->nodes = nodes_;
+        pass.memo = std::move(memo);
         pass.measured_by(text_);
         return pass;
     }
@@ -130,26 +250,98 @@ private:
     NodeHandle handle(std::uint32_t index) const { return {tree_.root().tree, index}; }
 
     // Displayed children that the parent places itself: flow children and absolute children, in tree order.
-    const std::vector<std::uint32_t>& placed_children(std::uint32_t index) const { return placed_[index]; }
+    std::span<const std::uint32_t> placed_children(std::uint32_t index) const { return placed_[index]; }
     bool absolute(std::uint32_t index) const { return styles_[index].position == Position::absolute; }
     // Children taking part in Flex/Stack/Grid flow, intrinsic sizes and Grid cells.
-    const std::vector<std::uint32_t>& displayed_children(std::uint32_t index) const { return displayed_[index]; }
+    std::span<const std::uint32_t> displayed_children(std::uint32_t index) const { return displayed_[index]; }
     // Both child lists of every node, which the tree and styles fix for the pass.
     void list_children() {
-        for (std::uint32_t index = 0; index < tree_.size(); ++index)
-            for (const auto child : tree_.children(handle(index))) {
-                if (styles_[child.index].display == Display::none || detail::root_layer(*tree_.get(child))) continue;
-                placed_[index].push_back(child.index);
-                if (!absolute(child.index)) displayed_[index].push_back(child.index);
+        const auto count = static_cast<std::uint32_t>(tree_.size());
+        const auto ends = detail::TreeShape(tree_).ends;
+        placed_.reserve(count);
+        displayed_.reserve(count);
+        for (std::uint32_t index = 0; index < count; ++index)
+            layer_[index] = detail::root_layer(*tree_.get(handle(index)));
+        for (std::uint32_t index = 0; index < count; ++index) {
+            for (auto child = index + 1; child < ends[index]; child = ends[child]) {
+                if (styles_[child].display == Display::none || layer_[child]) continue;
+                placed_.push(child);
+                if (absolute(child)) continue;
+                displayed_.push(child);
             }
+            placed_.close();
+            displayed_.close();
+            nodes_[index].flow_children = static_cast<std::uint32_t>(displayed_[index].size());
+        }
+    }
+
+    // The prior tree's node that stands where this one does.
+    std::uint32_t counterpart(std::uint32_t index) const { return prior_->from.empty() ? index : prior_->from[index]; }
+    const UiNode& prior_node(std::uint32_t at) const { return *prior_->tree->get({prior_->tree->root().tree, at}); }
+
+    // Finds the nodes whose own layout inputs are those of their counterparts. A Text with another string is one when
+    // it still has every size the prior pass measured it to.
+    void compare() {
+        const auto count = static_cast<std::uint32_t>(tree_.size());
+        unchanged_ = count == prior_->tree->size();
+        const bool same_tree = prior_->tree == &tree_;
+        for (std::uint32_t index = 0; index < count; ++index) {
+            const auto at = counterpart(index);
+            unchanged_ = unchanged_ && at == index;
+            if (at == detail::no_counterpart) continue;
+            const auto &node = *tree_.get(handle(index)), &before = prior_node(at);
+            clean_[index] = detail::same_layout_inputs(prior_->styles[at], styles_.declared[index]) &&
+                            (same_tree || (same_layout_properties(before, node) && same_text(index, node, at, before)));
+            // A popup names its anchor by ID.
+            unchanged_ = unchanged_ && clean_[index] && (same_tree || before.id == node.id);
+        }
+    }
+    bool same_text(std::uint32_t index, const UiNode& node, std::uint32_t at, const UiNode& before) {
+        if (node.kind != NodeKind::text || node_text(node) == node_text(before)) return true;
+        const auto& pass = *prior_->pass;
+        for (auto i = pass.starts[at]; i < pass.starts[at + 1]; ++i) {
+            const auto measured = text_.measure(node_text(node), styles_[index].text, {pass.texts[i].width});
+            if (!measured) return false;
+            if (*measured.value == pass.texts[i].metrics) continue;
+            measured_.add(index, {index, pass.texts[i].width, *measured.value});
+            return false;
+        }
+        return true;
+    }
+
+    // Leaves clean the nodes whose flow subtree is unchanged, whose sizes the prior pass worked out, and takes over what
+    // it recorded of them. The others are measured afresh, so a value kept of any node was worked out from values kept
+    // of its flow children. A clean child was in the flow before too, so as many clean ones are the same ones. That is
+    // also why a node with too many of them is dropped with every ancestor.
+    void inherit() {
+        if (!prior_ || explain_ || !prior_->pass->memo) {
+            std::ranges::fill(clean_, std::uint8_t{0});
+            return;
+        }
+        const auto& pass = *prior_->pass;
+        const auto& memo = *pass.memo;
+        const auto many = [](const std::vector<std::uint32_t>& starts, std::uint32_t at) {
+            return starts[at + 1] - starts[at] > detail::max_kept_sizes;
+        };
+        for (auto index = static_cast<std::uint32_t>(tree_.size()); index-- > 0;) {
+            if (!clean_[index]) continue;
+            const auto at = counterpart(index);
+            const auto& before = memo.nodes[at];
+            const auto flow = displayed_children(index);
+            clean_[index] = flow.size() == before.flow_children && !many(memo.basis_starts, at) &&
+                            !many(memo.baseline_starts, at) && !many(pass.starts, at) &&
+                            std::ranges::all_of(flow, [&](std::uint32_t child) { return clean_[child] != 0; });
+            if (clean_[index]) nodes_[index] = before;
+        }
     }
 
     // Places every displayed layer after the ordinary content, in tree preorder, as a child of the root box: its
     // presentation escapes the clips, transforms and opacity around its declaration. A layer inside a layer that
     // is not presented is not presented either.
     void place_popups(Size viewport) {
+        if (std::ranges::none_of(layer_, [](std::uint8_t layer) { return layer != 0; })) return;
         const auto boundary = intersect({{}, viewport}, result_.boxes.front().content_box());
-        const auto layers = detail::displayed_layers(tree_, styles_);
+        const auto layers = detail::displayed_layers(tree_, styles_.declared);
         std::vector<bool> presented(layers.size(), false);
         for (std::size_t at = 0; at < layers.size(); ++at) {
             const auto enclosing = layers[at].enclosing;
@@ -180,7 +372,6 @@ private:
         const auto* anchor_box = detail::popup_anchor_box(tree_, result_, node);
         if (!anchor_box) return;
         const auto anchor = anchor_box->visual_bounds();
-        const auto& style = styles_[child.index];
         const auto& side = std::get<std::string>(*effective_property(node, property_names::popup_side));
         const bool horizontal = side == "left" || side == "right";
         // A matched bottom/top popup is at least as wide as its anchor's border box.
@@ -189,9 +380,9 @@ private:
         const float width =
             std::min(std::max(preferred(child.index, true), match ? anchor.size.width : 0.f), boundary.size.width);
         const Size size{
-            limits(style, true).clamp(width),
-            limits(style, false)
-                .clamp(std::min(boundary.size.height, basis(child.index, limits(style, true).clamp(width)).height))};
+            limits(index, true).clamp(width),
+            limits(index, false)
+                .clamp(std::min(boundary.size.height, basis(index, limits(index, true).clamp(width)).height))};
         if (const auto* x = effective_property(node, property_names::popup_x)) {
             const double left = boundary.origin.x;
             const double top = boundary.origin.y;
@@ -229,9 +420,8 @@ private:
     // would overflow the boundary and the pointer's other side has more room, it flips to that side;
     // then it clamps inside the boundary.
     void place_drag_preview(std::uint32_t index, const UiNode& node, const Rect& boundary) {
-        const auto& style = styles_[index];
-        const float width = limits(style, true).clamp(std::min(preferred(index, true), boundary.size.width));
-        const Size size{width, limits(style, false).clamp(std::min(boundary.size.height, basis(index, width).height))};
+        const float width = limits(index, true).clamp(std::min(preferred(index, true), boundary.size.width));
+        const Size size{width, limits(index, false).clamp(std::min(boundary.size.height, basis(index, width).height))};
         const double offset = std::get<double>(*effective_property(node, property_names::drag_preview_offset));
         const auto axis = [&](std::string_view name, bool horizontal) {
             const double pointer = std::get<double>(*effective_property(node, name));
@@ -250,17 +440,19 @@ private:
     // Rearranges a box with width layouts for the border-box width it is measured or placed at; a box measured
     // without one keeps its own arrangement. Only the box's own children see the difference.
     void arrange(std::uint32_t index, std::optional<float> width) {
-        if (arranged_.empty() || base_[index].width_layouts.empty()) return;
-        const auto* layout = width ? detail::width_layout(base_[index], *width) : nullptr;
-        if (layout == chosen_[index]) return;
-        chosen_[index] = layout;
-        detail::arrange(arranged_[index], base_[index], layout);
+        auto* own = styles_.arranged_at(index);
+        if (!own) return;
+        const auto& declared = styles_.declared[index];
+        const auto* layout = width ? detail::width_layout(declared, *width) : nullptr;
+        if (layout == own->layout) return;
+        own->layout = layout;
+        detail::arrange(own->style, declared, layout);
     }
     // A width the box's own declaration fixes, clamped, else none.
     std::optional<float> fixed_width(std::uint32_t index) const {
         const auto fixed = declared(index, true);
         if (fixed.kind != Dimension::Kind::points) return std::nullopt;
-        return limits(styles_[index], true).clamp(fixed.value);
+        return limits(index, true).clamp(fixed.value);
     }
 
     static bool intrinsic(Dimension::Kind kind) {
@@ -269,10 +461,11 @@ private:
     }
     // A box's border-box limits on one axis; a fit_content width is also kept between its min-content and
     // max-content widths, which its own limits then clamp.
-    Limits limits(const ResolvedStyle& style, bool horizontal) const {
+    Limits limits(std::uint32_t index, bool horizontal) const {
+        const auto& style = styles_[index];
         auto bounds = style_limits(style, horizontal);
         if (!horizontal || style.width.kind != Dimension::Kind::fit_content) return bounds;
-        const auto& range = intrinsic_[static_cast<std::size_t>(&style - styles_.data())];
+        const auto& range = nodes_[index].intrinsic;
         if (!range) return bounds;
         return {bounds.clamp(range->first), bounds.clamp(range->second)};
     }
@@ -282,11 +475,11 @@ private:
     void measure_intrinsic() {
         for (auto index = static_cast<std::uint32_t>(tree_.size()); index-- > 0;) {
             if (!intrinsic(styles_[index].width.kind) || styles_[index].display == Display::none) continue;
+            if (clean_[index] && nodes_[index].intrinsic) continue;
             const float least = min_content(index);
             const float most = basis(index).width;
-            basis_[index].reset();
-            assigned_[index].clear();
-            intrinsic_[index] = std::pair{least, std::max(least, most)};
+            bases_.clear(index);
+            nodes_[index].intrinsic = std::pair{least, std::max(least, most)};
         }
     }
     // A box's min-content border-box width before its own limits: a Text's widest line wrapped at zero width; a
@@ -299,14 +492,14 @@ private:
         const UiNode& node = *tree_.get(handle(index));
         const float edges = total(style.border, true) + total(style.padding, true);
         if (node.kind == NodeKind::text) return measure(index, node, 0.f).width + edges;
-        const auto& children = displayed_children(index);
+        const auto children = displayed_children(index);
         const auto contribution = [&](std::uint32_t child) {
             const auto& width = styles_[child].width;
             const float own = width.kind == Dimension::Kind::points ? width.value
-                              : width.kind == Dimension::Kind::max_content && intrinsic_[child]
-                                  ? intrinsic_[child]->second
+                              : width.kind == Dimension::Kind::max_content && nodes_[child].intrinsic
+                                  ? nodes_[child].intrinsic->second
                                   : min_content(child);
-            return limits(styles_[child], true).clamp(own) + total(styles_[child].margin, true);
+            return limits(child, true).clamp(own) + total(styles_[child].margin, true);
         };
         float content = 0;
         if (style.display == Display::grid) {
@@ -349,16 +542,23 @@ private:
         return content + edges;
     }
 
+    const Size* kept_basis(std::uint32_t index, std::optional<float> border_width) const {
+        const auto same = [&](const detail::LayoutMemo::Basis& kept) { return kept.width == border_width; };
+        if (const auto* kept = bases_.find(index, same)) return &kept->size;
+        if (!clean_[index]) return nullptr;
+        const auto& memo = *prior_->pass->memo;
+        const auto at = counterpart(index);
+        for (auto i = memo.basis_starts[at]; i < memo.basis_starts[at + 1]; ++i)
+            if (same(memo.bases[i])) return &memo.bases[i].size;
+        return nullptr;
+    }
+
     // Unclamped border-box size before flexing: a fixed dimension, else content plus border and padding.
     // Kept for the pass, at each width assigned, because a box's parent and every ancestor ask again as they measure
     // and place it; without it the work grows with the depth.
     Size basis(std::uint32_t index, std::optional<float> border_width = std::nullopt) {
-        arrange(index,
-                border_width ? std::optional(limits(styles_[index], true).clamp(*border_width)) : fixed_width(index));
-        if (!border_width && basis_[index]) return *basis_[index];
-        if (border_width)
-            for (const auto& [at, size] : assigned_[index])
-                if (at == *border_width) return size;
+        arrange(index, border_width ? std::optional(limits(index, true).clamp(*border_width)) : fixed_width(index));
+        if (const auto* kept = kept_basis(index, border_width)) return *kept;
         const auto& style = styles_[index];
         const UiNode& node = *tree_.get(handle(index));
         // The content size this box's own declarations make definite, for its children's percentages.
@@ -366,17 +566,17 @@ private:
         for (bool horizontal : {true, false}) {
             auto fixed = horizontal && border_width ? Dimension::points(*border_width) : declared(index, horizontal);
             if (!horizontal && border_width && follows_width(index))
-                fixed = Dimension::points(limits(style, true).clamp(*border_width) / style.aspect_ratio);
+                fixed = Dimension::points(limits(index, true).clamp(*border_width) / style.aspect_ratio);
             if (fixed.kind == Dimension::Kind::points)
                 along(own, horizontal) =
-                    content_extent(style, limits(style, horizontal).clamp(fixed.value), horizontal);
+                    content_extent(style, limits(index, horizontal).clamp(fixed.value), horizontal);
         }
         refer(displayed_children(index), style.display == Display::grid ? indefinite : own);
         Size content;
         if (node.kind == NodeKind::text) {
             content = measure(index, node);
         } else if (style.display == Display::grid) {
-            const auto& children = displayed_children(index);
+            const auto children = displayed_children(index);
             const auto shape = grid_shape(style, children, std::nullopt);
             const auto columns = grid_axis(style, children, shape, true, std::nullopt);
             content.width = track_extent(columns, style.column_gap);
@@ -389,7 +589,7 @@ private:
             content.height = own.height;
         } else {
             const bool row = style.direction == FlexDirection::row;
-            const auto& children = displayed_children(index);
+            const auto children = displayed_children(index);
             for (const auto child : children) {
                 const auto& child_style = styles_[child];
                 const float extent = preferred(child, row) + total(child_style.margin, row);
@@ -409,7 +609,7 @@ private:
                     ? fixed.value
                     : along(content, horizontal) + total(style.border, horizontal) + total(style.padding, horizontal);
         }
-        const float width = limits(style, true).clamp(border_width.value_or(size.width));
+        const float width = limits(index, true).clamp(border_width.value_or(size.width));
         const float content_width = inset(inset({{}, {width, 0}}, style.border), style.padding).size.width;
         if (style.display != Display::grid) refer(displayed_children(index), {content_width, own.height});
         if (follows_width(index)) {
@@ -420,7 +620,7 @@ private:
             if (node.kind == NodeKind::text) {
                 height = measure(index, node, content_width).height;
             } else if (style.display == Display::grid) {
-                const auto& children = displayed_children(index);
+                const auto children = displayed_children(index);
                 const auto shape = grid_shape(style, children, content_width);
                 const auto columns = grid_axis(style, children, shape, true, content_width);
                 height = track_extent(grid_axis(style, children, shape, false, std::nullopt, columns), style.row_gap);
@@ -429,7 +629,7 @@ private:
                     line_sizes(style, flex_lines(style, displayed_children(index), content_width), content_width);
                 height = track_extent(heights, style.gap);
             } else {
-                const auto& children = displayed_children(index);
+                const auto children = displayed_children(index);
                 const bool stack = style.display == Display::stack;
                 const bool row = style.direction == FlexDirection::row;
                 const auto widths =
@@ -440,7 +640,7 @@ private:
                                                   ? aligned_width(styles_[child].stack_horizontal, child, content_width)
                                               : row ? widths[i]
                                                     : aligned_width(cross_align(style, child), child, content_width);
-                    const float extent = limits(styles_[child], false).clamp(basis(child, child_width).height) +
+                    const float extent = limits(child, false).clamp(basis(child, child_width).height) +
                                          total(styles_[child].margin, false);
                     height = row || stack ? std::max(height, extent) : height + extent;
                 }
@@ -452,15 +652,12 @@ private:
         // A percentage depends on where the box is measured, so only a box without one keeps its basis.
         // A failed measurement gives no size to keep.
         if (percentage(style) || !errors_.empty()) return size;
-        if (border_width)
-            assigned_[index].emplace_back(*border_width, size);
-        else
-            basis_[index] = size;
+        bases_.add(index, {border_width, size});
         return size;
     }
 
     float preferred(std::uint32_t index, bool horizontal) {
-        return limits(styles_[index], horizontal).clamp(along(basis(index), horizontal));
+        return limits(index, horizontal).clamp(along(basis(index), horizontal));
     }
 
     // A Flex child's cross-axis alignment: its own align_self, or the parent's align when automatic. Baselines
@@ -493,17 +690,29 @@ private:
     // give one. A Text takes its first line's; another box takes its first flow child's, where a Flex row prefers
     // its first baseline-aligned child in its first line, and a child without a baseline gives its bottom edge.
     std::optional<float> first_baseline(std::uint32_t index, const Size& border) {
+        const auto same = [&](const detail::LayoutMemo::Baseline& kept) { return kept.border == border; };
+        if (const auto* kept = baselines_.find(index, same)) return kept->baseline;
+        if (clean_[index]) {
+            const auto& memo = *prior_->pass->memo;
+            const auto at = counterpart(index);
+            for (auto i = memo.baseline_starts[at]; i < memo.baseline_starts[at + 1]; ++i)
+                if (same(memo.baselines[i])) return memo.baselines[i].baseline;
+        }
+        const auto baseline = find_baseline(index, border);
+        // As for a basis, a percentage depends on more than the size, and a failed measurement gives none to keep.
+        if (!percentage(styles_[index]) && errors_.empty()) baselines_.add(index, {border, baseline});
+        return baseline;
+    }
+    std::optional<float> find_baseline(std::uint32_t index, const Size& border) {
         arrange(index, border.width);
         const auto& style = styles_[index];
         const UiNode& node = *tree_.get(handle(index));
-        const auto content = inset(inset({{}, border}, style.border), style.padding);
+        const auto content = content_area(style, border);
         if (node.kind == NodeKind::text) return content.origin.y + metrics(index, node, content.size.width).baseline;
-        const auto& flow = displayed_children(index);
+        const auto flow = displayed_children(index);
         if (flow.empty()) return std::nullopt;
         refer(flow, content.size);
-        const auto boxes = style.display == Display::grid    ? grid_boxes(style, flow, content)
-                           : style.display == Display::stack ? stack_boxes(index, flow, content)
-                                                             : flex_boxes(index, flow, content);
+        const auto boxes = flow_boxes(index, flow, content);
         std::size_t chosen = 0;
         if (style.display == Display::flex && style.direction == FlexDirection::row) {
             const auto first_line =
@@ -518,6 +727,17 @@ private:
         return box.origin.y + first_baseline(flow[chosen], box.size).value_or(box.size.height);
     }
 
+    // A box's content box from the box's own top left corner.
+    static Rect content_area(const ResolvedStyle& style, const Size& border) {
+        return inset(inset({{}, border}, style.border), style.padding);
+    }
+    // The border boxes of a box's flow children within its content box, before scrolling and sticking.
+    std::vector<Rect> flow_boxes(std::uint32_t index, std::span<const std::uint32_t> flow, const Rect& content) {
+        const auto& style = styles_[index];
+        return style.display == Display::grid    ? grid_boxes(style, flow, content)
+               : style.display == Display::stack ? stack_boxes(index, flow, content)
+                                                 : flex_boxes(index, flow, content);
+    }
     // The baseline-aligned children of one row line share the largest ascent, the distance from a child's top
     // margin edge to its baseline; `extent` is the cross size they need together. Ascents are per child, zero for
     // the others.
@@ -526,14 +746,14 @@ private:
         float ascent = 0;
         float extent = 0;
     };
-    BaselineGroup baseline_group(const ResolvedStyle& style, const std::vector<std::uint32_t>& children,
+    BaselineGroup baseline_group(const ResolvedStyle& style, std::span<const std::uint32_t> children,
                                  std::span<const float> widths) {
         BaselineGroup group{std::vector<float>(children.size())};
         float descent = 0;
         for (std::size_t i = 0; i < children.size(); ++i) {
             if (cross_align(style, children[i]) != Align::baseline) continue;
             const auto& child = styles_[children[i]];
-            const float cross = limits(child, false).clamp(basis(children[i], widths[i]).height);
+            const float cross = limits(children[i], false).clamp(basis(children[i], widths[i]).height);
             const float ascent = child.margin.top + first_baseline(children[i], {widths[i], cross}).value_or(cross);
             group.ascents[i] = ascent;
             group.ascent = std::max(group.ascent, ascent);
@@ -549,9 +769,9 @@ private:
         const auto& value = dimension(styles_[index], horizontal);
         if (intrinsic(value.kind)) {
             // A min-content or max-content width is fixed once measured; heights and fit_content are automatic.
-            if (!horizontal || value.kind == Dimension::Kind::fit_content || !intrinsic_[index]) return {};
-            return Dimension::points(value.kind == Dimension::Kind::min_content ? intrinsic_[index]->first
-                                                                                : intrinsic_[index]->second);
+            if (!horizontal || value.kind == Dimension::Kind::fit_content || !nodes_[index].intrinsic) return {};
+            return Dimension::points(value.kind == Dimension::Kind::min_content ? nodes_[index].intrinsic->first
+                                                                                : nodes_[index].intrinsic->second);
         }
         if (value.kind != Dimension::Kind::percent) return value;
         const float of = along(reference_[index], horizontal);
@@ -565,7 +785,7 @@ private:
         if (value.kind != Dimension::Kind::automatic || style.aspect_ratio == 0) return value;
         const auto other = specified(index, !horizontal);
         if (other.kind != Dimension::Kind::points) return value;
-        const float from = limits(style, !horizontal).clamp(other.value);
+        const float from = limits(index, !horizontal).clamp(other.value);
         return Dimension::points(horizontal ? from * style.aspect_ratio : from / style.aspect_ratio);
     }
     // Whether a box's height comes from its width through its aspect ratio: it has one and no fixed height.
@@ -588,9 +808,8 @@ private:
     }
 
     float aligned_width(Align align, std::uint32_t child, float available) {
-        const auto& style = styles_[child];
-        const float room = available - total(style.margin, true);
-        return align == Align::stretch && stretchable(child, true) ? limits(style, true).clamp(room)
+        const float room = available - total(styles_[child].margin, true);
+        return align == Align::stretch && stretchable(child, true) ? limits(child, true).clamp(room)
                                                                    : fitted_width(child, room);
     }
     // A width the parent places without stretching: its clamped basis, except that an automatic or fit_content
@@ -598,13 +817,13 @@ private:
     float fitted_width(std::uint32_t child, float room) {
         const float natural = preferred(child, true);
         if (!(natural > room) || !stretchable(child, true)) return natural;
-        return limits(styles_[child], true).clamp(std::min(basis(child).width, std::max(room, least_width(child))));
+        return limits(child, true).clamp(std::min(basis(child).width, std::max(room, least_width(child))));
     }
     // A box's min-content width before its own limits, measured once per pass.
     float least_width(std::uint32_t index) {
-        if (intrinsic_[index]) return intrinsic_[index]->first;
-        if (!least_[index]) least_[index] = min_content(index);
-        return *least_[index];
+        if (nodes_[index].intrinsic) return nodes_[index].intrinsic->first;
+        if (!nodes_[index].least) nodes_[index].least = min_content(index);
+        return *nodes_[index].least;
     }
 
     // Whether a Flex box breaks its children into lines: a wrapping row always, a wrapping column only against a
@@ -619,7 +838,7 @@ private:
     // basis plus margins, after the gap, would pass the main extent; every line holds at least one child. A column
     // measures its children's heights at their natural widths.
     std::vector<std::vector<std::uint32_t>> flex_lines(const ResolvedStyle& style,
-                                                       const std::vector<std::uint32_t>& children, float available) {
+                                                       std::span<const std::uint32_t> children, float available) {
         const bool row = style.direction == FlexDirection::row;
         std::vector<std::vector<std::uint32_t>> lines;
         float used = 0;
@@ -653,7 +872,7 @@ private:
             const auto widths = flex(style, line, *content_width, *content_width);
             for (std::size_t i = 0; i < line.size(); ++i) {
                 const auto& child = styles_[line[i]];
-                size = std::max(size, limits(child, false).clamp(basis(line[i], widths[i]).height) +
+                size = std::max(size, limits(line[i], false).clamp(basis(line[i], widths[i]).height) +
                                           total(child.margin, false));
             }
             sizes.push_back(std::max(size, baseline_group(style, line, widths).extent));
@@ -676,7 +895,7 @@ private:
         std::vector<GridTrack> columns;
         std::vector<GridTrack> rows;
     };
-    GridShape grid_shape(const ResolvedStyle& style, const std::vector<std::uint32_t>& children,
+    GridShape grid_shape(const ResolvedStyle& style, std::span<const std::uint32_t> children,
                          std::optional<float> width) {
         std::vector<const ResolvedStyle*> items;
         items.reserve(children.size());
@@ -701,7 +920,7 @@ private:
         return result;
     }
 
-    std::vector<float> grid_axis(const ResolvedStyle& style, const std::vector<std::uint32_t>& children,
+    std::vector<float> grid_axis(const ResolvedStyle& style, std::span<const std::uint32_t> children,
                                  const GridShape& shape, bool horizontal, std::optional<float> available,
                                  std::span<const float> columns = {}) {
         const auto& cells = shape.cells;
@@ -720,7 +939,7 @@ private:
             const auto& cell = cells[i];
             const float size =
                 horizontal ? preferred(child, true)
-                           : limits(styles_[child], false)
+                           : limits(child, false)
                                  .clamp(basis(child, aligned_width(styles_[child].grid_horizontal, child,
                                                                    span_extent(columns, cell.column, cell.column_span,
                                                                                style.column_gap)))
@@ -807,17 +1026,18 @@ private:
     // A Text node's metrics at one width constraint. Successful measurements are kept for the pass, so measuring,
     // aligning and placing a node at a width it was already measured at asks the shaper once.
     TextMetrics metrics(std::uint32_t index, const UiNode& node, std::optional<float> width = std::nullopt) {
-        auto& kept = measured_[index];
-        for (const auto& [at, metrics] : kept)
-            if (at == width) return metrics;
+        using Measured = detail::LayoutPass::Measured;
+        if (const auto* kept = measured_.find(index, [&](const Measured& at) { return at.width == width; }))
+            return kept->metrics;
         if (const auto* earlier = earlier_metrics(index, node, width)) {
-            kept.emplace_back(width, *earlier);
+            // A clean node keeps what it has.
+            if (!clean_[index]) measured_.add(index, {index, width, *earlier});
             return *earlier;
         }
         ++measures_[index];
         auto measured = text_.measure(node_text(node), styles_[index].text, {width});
         if (measured) {
-            kept.emplace_back(width, *measured.value);
+            measured_.add(index, {index, width, *measured.value});
             return *measured.value;
         }
         for (auto& diagnostic : measured.diagnostics) {
@@ -829,14 +1049,14 @@ private:
     // What the prior pass measured this text to at this width, when the shaper would give the same again.
     const TextMetrics* earlier_metrics(std::uint32_t index, const UiNode& node, std::optional<float> width) const {
         if (!prior_) return nullptr;
-        const auto at = prior_->from.empty() ? index : prior_->from[index];
+        const auto at = counterpart(index);
         if (at == detail::no_counterpart) return nullptr;
         const auto& pass = *prior_->pass;
         for (auto i = pass.starts[at]; i < pass.starts[at + 1]; ++i) {
             if (pass.texts[i].width != width) continue;
-            const bool same = prior_->styles[at].text == styles_[index].text &&
-                              (prior_->tree == &tree_ ||
-                               node_text(*prior_->tree->get({prior_->tree->root().tree, at})) == node_text(node));
+            const bool same =
+                clean_[index] || (prior_->styles[at].text == styles_[index].text &&
+                                  (prior_->tree == &tree_ || node_text(prior_node(at)) == node_text(node)));
             return same ? &pass.texts[i].metrics : nullptr;
         }
         return nullptr;
@@ -854,9 +1074,8 @@ private:
                 ? std::nullopt
                 : detail::descendant_clip(result_.boxes[parent], styles_[result_.boxes[parent].node.index].overflow);
         // Popups, modals and drag previews are viewport-space layers, including when the root transforms.
-        const auto inherited = parent == no_layout_parent || detail::root_layer(*tree_.get(handle(index)))
-                                   ? Affine2D{}
-                                   : result_.boxes[parent].transform;
+        const auto inherited =
+            parent == no_layout_parent || layer_[index] ? Affine2D{} : result_.boxes[parent].transform;
         const auto transform = detail::compose_box_transform(inherited, style.transform, border_box);
         const auto padding_box = inset(border_box, style.border);
         if (transform != Affine2D{} && (!detail::safe_box_transform(transform, border_box) ||
@@ -885,34 +1104,51 @@ private:
         check_ratio(index, border_box.size);
         if (style.overflow == Overflow::scroll) result_.boxes[at].scroll = ScrollGeometry{};
         const auto content = result_.boxes[at].content_box();
-        if (tree_.get(handle(index))->kind == NodeKind::text)
-            measure(index, *tree_.get(handle(index)), content.size.width);
-        const auto& flow = displayed_children(index);
-        refer(placed_children(index), content.size);
+        if (const auto& node = *tree_.get(handle(index)); node.kind == NodeKind::text)
+            measure(index, node, content.size.width);
+        const auto flow = displayed_children(index);
+        const auto children = placed_children(index);
+        refer(children, content.size);
         // Each absolute child's box per axis: its containing box where it declares an offset, else this padding box.
         const auto padding = result_.boxes[at].padding_box();
         std::vector<std::pair<Rect, Rect>> containers;
-        for (const auto child : placed_children(index)) {
-            if (!absolute(child)) continue;
-            const auto container = containing_box(child, at);
-            const auto& child_style = styles_[child];
-            Rect horizontal = child_style.left || child_style.right ? container : padding;
-            Rect vertical = child_style.top || child_style.bottom ? container : padding;
-            reference_[child] = {horizontal.size.width, vertical.size.height};
-            containers.emplace_back(horizontal, vertical);
+        if (flow.size() != children.size())
+            for (const auto child : children) {
+                if (!absolute(child)) continue;
+                const auto container = containing_box(child, at);
+                const auto& child_style = styles_[child];
+                Rect horizontal = child_style.left || child_style.right ? container : padding;
+                Rect vertical = child_style.top || child_style.bottom ? container : padding;
+                reference_[child] = {horizontal.size.width, vertical.size.height};
+                containers.emplace_back(horizontal, vertical);
+            }
+        // The flow children's positions from the box's own corner follow from its size and its flow subtree. A placed
+        // box's percentages are always definite, so a reference it had before does not matter.
+        if (!flow.empty() && nodes_[index].placed != border_box.size) {
+            const auto boxes = flow_boxes(index, flow, content_area(style, border_box.size));
+            for (std::size_t i = 0; i < flow.size(); ++i) nodes_[flow[i]].box = boxes[i];
+            nodes_[index].placed = border_box.size;
         }
-        const auto flow_boxes = flow.empty()                      ? std::vector<Rect>{}
-                                : style.display == Display::grid  ? grid_boxes(style, flow, content)
-                                : style.display == Display::stack ? stack_boxes(index, flow, content)
-                                                                  : flex_boxes(index, flow, content);
+        const auto flow_box = [&](std::uint32_t child) {
+            const auto& box = nodes_[child].box;
+            return Rect{{border_box.origin.x + box.origin.x, border_box.origin.y + box.origin.y}, box.size};
+        };
+        // Most boxes neither scroll nor hold absolute children, and need no list of their children's boxes.
+        if (containers.empty() && style.overflow != Overflow::scroll) {
+            for (const auto child : children) {
+                auto box = flow_box(child);
+                if (styles_[child].position == Position::sticky) stick(child, at, box);
+                place(child, at, box);
+            }
+            return;
+        }
         // Absolute children keep their tree position among the flow children they do not affect.
-        const auto& children = placed_children(index);
         std::vector<Rect> boxes;
         boxes.reserve(children.size());
-        std::size_t next = 0, positioned = 0;
+        std::size_t positioned = 0;
         for (const auto child : children) {
             if (!absolute(child)) {
-                boxes.push_back(flow_boxes[next++]);
+                boxes.push_back(flow_box(child));
                 continue;
             }
             const auto& [horizontal, vertical] = containers[positioned++];
@@ -979,7 +1215,7 @@ private:
     }
 
     // Grid children size tracks with indefinite percentages, then resolve them against their own cell areas.
-    std::vector<Rect> grid_boxes(const ResolvedStyle& style, const std::vector<std::uint32_t>& children,
+    std::vector<Rect> grid_boxes(const ResolvedStyle& style, std::span<const std::uint32_t> children,
                                  const Rect& content) {
         refer(children, indefinite);
         const auto shape = grid_shape(style, children, content.size.width);
@@ -1008,8 +1244,8 @@ private:
             Rect box{{xs[cell.column], ys[cell.row]},
                      {aligned_width(child_style.grid_horizontal, child, area.width), 0}};
             box.size.height = child_style.grid_vertical == Align::stretch && stretchable(child, false)
-                                  ? limits(child_style, false).clamp(area.height - total(child_style.margin, false))
-                                  : limits(child_style, false).clamp(basis(child, box.size.width).height);
+                                  ? limits(child, false).clamp(area.height - total(child_style.margin, false))
+                                  : limits(child, false).clamp(basis(child, box.size.width).height);
             for (bool horizontal : {true, false}) {
                 const auto align = horizontal ? child_style.grid_horizontal : child_style.grid_vertical;
                 const float free = std::max(0.f, along(area, horizontal) - total(child_style.margin, horizontal) -
@@ -1024,8 +1260,7 @@ private:
         return boxes;
     }
 
-    std::vector<Rect> stack_boxes(std::uint32_t index, const std::vector<std::uint32_t>& children,
-                                  const Rect& content) {
+    std::vector<Rect> stack_boxes(std::uint32_t index, std::span<const std::uint32_t> children, const Rect& content) {
         std::vector<Rect> boxes;
         boxes.reserve(children.size());
         const bool bounded = detail::modal(*tree_.get(handle(index)));
@@ -1034,15 +1269,15 @@ private:
             Rect box{{}, {aligned_width(child_style.stack_horizontal, child, content.size.width), 0}};
             if (bounded && declared(child, true).kind == Dimension::Kind::automatic)
                 box.size.width =
-                    limits(child_style, true)
+                    limits(child, true)
                         .clamp(std::min(box.size.width,
                                         std::max(0.f, content.size.width - total(child_style.margin, true))));
             const float room = content.size.height - total(child_style.margin, false);
             box.size.height = child_style.stack_vertical == Align::stretch && stretchable(child, false)
-                                  ? limits(child_style, false).clamp(room)
-                                  : limits(child_style, false).clamp(basis(child, box.size.width).height);
+                                  ? limits(child, false).clamp(room)
+                                  : limits(child, false).clamp(basis(child, box.size.width).height);
             if (bounded && declared(child, false).kind == Dimension::Kind::automatic)
-                box.size.height = limits(child_style, false).clamp(std::min(box.size.height, std::max(0.f, room)));
+                box.size.height = limits(child, false).clamp(std::min(box.size.height, std::max(0.f, room)));
             for (bool horizontal : {true, false}) {
                 const auto align = horizontal ? child_style.stack_horizontal : child_style.stack_vertical;
                 const float free =
@@ -1060,7 +1295,7 @@ private:
     // A wrapping box stacks its lines across its cross axis, from the start, or from the end for wrap_reverse,
     // separated by the gap. align_content shares the positive cross space the lines and gaps leave; each line then
     // places its children like a single-line box within its band.
-    std::vector<Rect> flex_boxes(std::uint32_t index, const std::vector<std::uint32_t>& children, const Rect& content) {
+    std::vector<Rect> flex_boxes(std::uint32_t index, std::span<const std::uint32_t> children, const Rect& content) {
         const auto& style = styles_[index];
         if (!wraps(index)) return line_boxes(style, children, content);
         const bool row = style.direction == FlexDirection::row;
@@ -1101,7 +1336,7 @@ private:
     }
 
     // Places one line of children within `content`, its main extent and cross band.
-    std::vector<Rect> line_boxes(const ResolvedStyle& style, const std::vector<std::uint32_t>& children,
+    std::vector<Rect> line_boxes(const ResolvedStyle& style, std::span<const std::uint32_t> children,
                                  const Rect& content) {
         const bool row = style.direction == FlexDirection::row;
         const auto sizes = flex(style, children, along(content.size, row), content.size.width);
@@ -1132,9 +1367,9 @@ private:
 
             const float room = cross_space - total(child.margin, !row);
             const bool stretch = align == Align::stretch && stretchable(children[i], !row);
-            const float natural_cross =
-                row ? limits(child, false).clamp(basis(children[i], sizes[i]).height) : fitted_width(children[i], room);
-            const float cross = stretch ? limits(child, !row).clamp(room) : natural_cross;
+            const float natural_cross = row ? limits(children[i], false).clamp(basis(children[i], sizes[i]).height)
+                                            : fitted_width(children[i], room);
+            const float cross = stretch ? limits(children[i], !row).clamp(room) : natural_cross;
             const float free = std::max(0.0f, room - cross);
             float offset = 0;
             if (align == Align::center)
@@ -1160,7 +1395,7 @@ private:
                 const auto& box = result_.boxes[at];
                 const auto& style = styles_[box.node.index];
                 if (style.positioned || style.overflow != Overflow::visible || style.transform != BoxTransform{} ||
-                    box.parent == no_layout_parent || detail::root_layer(*tree_.get(box.node)))
+                    box.parent == no_layout_parent || layer_[box.node.index])
                     break;
                 at = box.parent;
             }
@@ -1189,8 +1424,7 @@ private:
         std::vector<std::optional<Rect>> spread(result_.boxes.size());
         for (const auto& child : result_.boxes) {
             const auto index = child.node.index;
-            if (child.parent == no_layout_parent || detail::root_layer(*tree_.get(handle(index))) ||
-                styles_[index].position != Position::flow)
+            if (child.parent == no_layout_parent || layer_[index] || styles_[index].position != Position::flow)
                 continue;
             const auto& margin = styles_[index].margin;
             const Rect outer{{child.border_box.origin.x - margin.left, child.border_box.origin.y - margin.top},
@@ -1212,7 +1446,7 @@ private:
             const auto index = box.node.index;
             const auto& style = styles_[index];
             const bool root = box.parent == no_layout_parent;
-            const bool layer = !root && detail::root_layer(*tree_.get(handle(index)));
+            const bool layer = !root && layer_[index];
             // The reference the box was placed with; taking its ancestors' bases re-referred it.
             reference_[index] = layer ? boundary : offered_[at];
             if (!root) {
@@ -1224,7 +1458,7 @@ private:
             const float natural_width = basis(index).width;
             for (bool horizontal : {true, false}) {
                 auto& axis = horizontal ? explanation.width : explanation.height;
-                const auto bounds = limits(style, horizontal);
+                const auto bounds = limits(index, horizontal);
                 const auto kind = dimension(style, horizontal).kind;
                 const auto fixed = declared(index, horizontal);
                 const bool ratio = !horizontal && follows_width(index);
@@ -1354,7 +1588,7 @@ private:
             const auto& container = horizontal ? across : down;
             const auto& start = horizontal ? style.left : style.top;
             const auto& end = horizontal ? style.right : style.bottom;
-            const auto bounds = limits(style, horizontal);
+            const auto bounds = limits(child, horizontal);
             const bool automatic = declared(child, horizontal).kind == Dimension::Kind::automatic;
             const float room = along(container.size, horizontal) - start.value_or(0) - end.value_or(0) -
                                total(style.margin, horizontal);
@@ -1406,7 +1640,7 @@ private:
     // Resolves main-axis border-box sizes for one flex line: grow distributes positive free
     // space by grow factor, shrink removes overflow by shrink factor times basis, and limit violations
     // freeze items and redistribute until every item satisfies its limits.
-    std::vector<float> flex(const ResolvedStyle& style, const std::vector<std::uint32_t>& children, float available,
+    std::vector<float> flex(const ResolvedStyle& style, std::span<const std::uint32_t> children, float available,
                             float content_width) {
         const bool row = style.direction == FlexDirection::row;
         struct Item {
@@ -1419,7 +1653,7 @@ private:
         float hypothetical = 0;
         for (const auto child : children) {
             const auto& child_style = styles_[child];
-            const auto bounds = limits(child_style, row);
+            const auto bounds = limits(child, row);
             const float base =
                 along(basis(child,
                             row ? std::nullopt
@@ -1463,34 +1697,31 @@ private:
     }
 
     const UiTree& tree_;
-    std::span<const ResolvedStyle> styles_;
-    // When any style has width layouts: the input styles, the arranged copy styles_ refers to, and each box's
-    // chosen layout.
-    std::span<const ResolvedStyle> base_;
-    std::vector<ResolvedStyle> arranged_;
-    std::vector<const WidthLayout*> chosen_;
+    ArrangedStyles styles_;
     std::span<const Point> offsets_;
     TextShaper& text_;
-    std::vector<std::optional<Size>> basis_;
-    std::vector<std::vector<std::pair<float, Size>>> assigned_; // Per box, its basis at each assigned width.
+    Size viewport_;
+    // What this pass works out beside the values it keeps of clean nodes; a percentage's are not recorded.
+    NodeEntries<detail::LayoutMemo::Basis> bases_;
+    NodeEntries<detail::LayoutMemo::Baseline> baselines_;
+    NodeEntries<detail::LayoutPass::Measured> measured_;
     // Per node, the parent content size a percentage resolves against; NaN on an axis while it is indefinite.
     // Whatever sizes a node's children sets theirs first.
     static constexpr float unknown = std::numeric_limits<float>::quiet_NaN();
     static constexpr Size indefinite{unknown, unknown};
     std::vector<Size> reference_;
-    // Per Text node, the width constraints it was measured at and their metrics.
-    std::vector<std::vector<std::pair<std::optional<float>, TextMetrics>>> measured_;
-    std::vector<std::vector<std::uint32_t>> placed_, displayed_;
-    // Per box whose width asks for them, its min-content and max-content border-box widths.
-    std::vector<std::optional<std::pair<float, float>>> intrinsic_;
-    std::vector<std::optional<float>> least_;    // Min-content widths fitted_width measured, by box.
+    NodeLists placed_, displayed_;
+    std::vector<std::uint8_t> layer_; // Per node, whether it is a root layer.
+    std::vector<detail::LayoutMemo::Node> nodes_;
+    // Per node, whether its own inputs are its counterpart's, and from inherit() on, its whole flow subtree's.
+    std::vector<std::uint8_t> clean_;
+    bool unchanged_ = false;                     // Whether that holds of every node of a tree with the same shape.
     const detail::PriorLayout* prior_ = nullptr; // Whose measurements stand, if any does.
     bool explain_ = false;
     // Per node, text shaper measurements; per box when explaining, the reference it was placed with.
     std::vector<std::uint32_t> measures_;
     std::vector<Size> offered_;
     std::vector<Diagnostic> errors_;
-    Size viewport_;
     // Successful-pass warnings: boxes whose aspect ratio other rules overrode.
     std::vector<Diagnostic> warnings_;
     LayoutResult result_;
@@ -1501,38 +1732,42 @@ private:
 Result<LayoutResult> compute_layout(const LayoutInput& input) {
     auto errors = validate(input);
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
-    return Engine(input).run(input.viewport);
+    return Engine(input).run();
 }
 
 namespace detail {
 
-Result<LayoutResult> compute_layout(const LayoutInput& input, LayoutPass& pass, const PriorLayout* prior) {
-    auto errors = validate_arrangement(input);
-    if (!errors.empty()) return {std::nullopt, std::move(errors)};
-    Engine engine(input, prior);
-    auto result = engine.run(input.viewport);
-    if (result) pass = engine.pass();
-    return result;
-}
-
 namespace {
-// Whether two nodes of one kind give layout the same properties, apart from a Text's string.
-bool same_layout_properties(const UiNode& a, const UiNode& b) {
-    if (a.id != b.id) return false; // A popup names its anchor.
-    if (a.properties == b.properties) return true;
-    const auto covers = [](const UiNode& from, const UiNode& to) {
-        for (const auto& [name, value] : from.properties) {
-            if (name == property_names::text) continue;
-            const auto* descriptor = find_property_descriptor(name);
-            if (descriptor && !affects(descriptor->stages, PropertyStages::layout)) continue;
-            const auto found = to.properties.find(name);
-            if (found == to.properties.end() || found->second != value) return false;
-        }
-        return true;
-    };
-    return covers(a, b) && covers(b, a);
+// The prior result for a tree of the same shape.
+LayoutResult moved_to(const UiTree& tree, const LayoutResult& prior) {
+    auto layout = prior;
+    if (!layout.boxes.empty() && layout.boxes.front().node.tree != tree.root().tree)
+        for (auto& box : layout.boxes) box.node.tree = tree.root().tree;
+    return layout;
 }
 } // namespace
+
+Result<LayoutResult> compute_layout(const LayoutInput& input, LayoutPass& pass, const PriorLayout* prior,
+                                    bool* repeated) {
+    if (repeated) *repeated = false;
+    // The styles a node is compared by are counted first; validation reports what is missing.
+    const bool follows = prior && input.tree && input.text && input.styles.size() == input.tree->size();
+    std::optional<Engine> engine;
+    if (follows) {
+        engine.emplace(input, prior);
+        if (repeated && engine->stands()) {
+            *repeated = true;
+            pass = *prior->pass;
+            return {moved_to(*input.tree, *prior->layout), {}};
+        }
+    }
+    auto errors = validate_arrangement(input);
+    if (!errors.empty()) return {std::nullopt, std::move(errors)};
+    if (!engine) engine.emplace(input);
+    auto result = engine->run();
+    if (result) pass = engine->pass();
+    return result;
+}
 
 std::optional<LayoutResult> repeat_layout(const PriorLayout& prior, const LayoutInput& input) {
     const auto count = input.tree->size();
@@ -1545,7 +1780,9 @@ std::optional<LayoutResult> repeat_layout(const PriorLayout& prior, const Layout
         return *tree.get({tree.root().tree, index});
     };
     for (std::uint32_t i = 0; prior.tree != input.tree && i < count; ++i)
-        if (!same_layout_properties(node(*prior.tree, i), node(*input.tree, i))) return std::nullopt;
+        if (const auto &a = node(*prior.tree, i), &b = node(*input.tree, i);
+            a.id != b.id || !same_layout_properties(a, b))
+            return std::nullopt;
     // The strings that differ are measured first, since they are the likeliest to have another size. The others stand
     // with the shaper's revision.
     for (const bool differing : {true, false}) {
@@ -1557,9 +1794,7 @@ std::optional<LayoutResult> repeat_layout(const PriorLayout& prior, const Layout
             if (!measured || *measured.value != metrics) return std::nullopt;
         }
     }
-    auto layout = *prior.layout;
-    for (auto& box : layout.boxes) box.node.tree = input.tree->root().tree;
-    return layout;
+    return moved_to(*input.tree, *prior.layout);
 }
 
 } // namespace detail

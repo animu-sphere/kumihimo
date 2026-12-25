@@ -27,21 +27,24 @@ Diagnostic error(std::string code, std::string message) {
 template<class T, class U> Result<T> fail(Result<U>& result) { return {std::nullopt, std::move(result.diagnostics)}; }
 template<class T> Result<T> fail(Diagnostic diagnostic) { return {std::nullopt, {std::move(diagnostic)}}; }
 // Stages a profiler times and counts, when the host supplied one.
-// Lays out styles that passed validation, keeping the measurements of the prior layout that stand. A prior tree of the
+// Lays out styles that passed validation, following the prior layout. A prior tree of the
 // same shape gives its whole result when it is this input's too.
 Result<LayoutResult> lay_out_profiled(FrameProfiler* profiler, const LayoutInput& input,
                                       kumihimo::detail::LayoutPass& pass,
                                       const std::optional<kumihimo::detail::PriorLayout>& prior,
                                       bool same_shape = false) {
     auto scope = profile_stage(profiler, CpuStage::layout);
-    if (prior && same_shape)
+    if (prior && same_shape && !prior->pass->stands_for(*input.text))
         if (auto repeated = kumihimo::detail::repeat_layout(*prior, input)) {
             pass = *prior->pass;
             pass.measured_by(*input.text);
             return {std::move(*repeated), {}};
         }
-    if (profiler) profiler->count(WorkCounter::layout_passes);
-    return kumihimo::detail::compute_layout(input, pass, prior ? &*prior : nullptr);
+    bool repeated = false;
+    auto layout =
+        kumihimo::detail::compute_layout(input, pass, prior ? &*prior : nullptr, same_shape ? &repeated : nullptr);
+    if (profiler && !repeated) profiler->count(WorkCounter::layout_passes);
+    return layout;
 }
 // Checks everything capture_inspection checks and projects the semantic entries, so a snapshot captured later from the
 // same input cannot fail. `input` is held by a ValidatedLayout, which shares the entries with the later readers.

@@ -33,7 +33,7 @@ The [public Box](../architecture/ui-model.md#implemented-c-form-authoring), one 
 | Custom layout policy | Side-effect-free measure and arrange contract with stable identifiers, recorded in Replay with version and parameters; `.kumihimo` refers to registered policies | A radial or masonry consumer lays out through the shared contract; an unavailable policy is diagnosed on playback |
 | Constraint layout | Only when a concrete layout cannot use the mechanisms above | A consumer shows the need; conflicting or unsatisfiable rules are diagnosed |
 
-Anchored placement and docking are under [overlay and interaction](#p0--overlay-focus-and-interaction), measurement caches and incremental layout under [performance](#layout-text-and-large-collections), direction-aware layout under [localization](#localization-and-international-layout).
+Anchored placement and docking are under [overlay and interaction](#p0--overlay-focus-and-interaction), further incremental layout under [performance](#layout-text-and-large-collections), direction-aware layout under [localization](#localization-and-international-layout).
 
 ## P0 — Styling and visual quality
 
@@ -323,7 +323,7 @@ Done when, for every performance row: a concrete consumer, a baseline, reference
 
 | Candidate | Remaining scope |
 | --- | --- |
-| Incremental layout | Incremental measurement and placement, intrinsic measurement caches beyond one pass, propagation stopping on unchanged outputs |
+| Incremental layout | Beyond [following the layout before](../architecture/layout.md#implemented-incremental-layout): measurement that stops at a box whose size stays the same, subtrees that did not move taken over without visiting them, and node comparisons shared with style resolution |
 | Scroll fast paths | Proven layout boundaries that update clipping, hit testing and semantic geometry without remeasurement |
 | Incremental text | Analysis, shaping and wrapping reuse keyed by font, locale, constraint and resource revision |
 | Spatial hit-test index | For large realized trees or canvases, preserving paint order, transforms, clips and input eligibility |

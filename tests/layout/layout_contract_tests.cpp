@@ -401,12 +401,14 @@ void kept_measurements() {
         const auto fresh = detail::compute_layout(input, whole);
         const std::string at(name);
         check(result && *result.value == *fresh.value, "A following layout differs: " + at);
-        check(followed.texts.size() == whole.texts.size() && followed.starts == whole.starts,
-              "A following layout must keep every measurement it used: " + at);
-        for (std::size_t i = 0; i < whole.texts.size(); ++i)
-            check(followed.texts[i].node == whole.texts[i].node && followed.texts[i].width == whole.texts[i].width &&
-                      followed.texts[i].metrics == whole.texts[i].metrics,
-                  "A kept measurement differs: " + at);
+        // It may keep measurements an earlier layout used too.
+        for (const auto& used : whole.texts) {
+            const auto begin = followed.texts.begin() + followed.starts[used.node];
+            const auto end = followed.texts.begin() + followed.starts[used.node + 1];
+            const auto kept = std::find_if(begin, end, [&](const auto& at) { return at.width == used.width; });
+            check(kept != end && kept->node == used.node && kept->metrics == used.metrics,
+                  "A following layout must keep every measurement it used: " + at);
+        }
         layout = *result.value;
         pass = std::move(followed);
         prior = std::move(next);

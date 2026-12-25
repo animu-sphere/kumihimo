@@ -74,7 +74,7 @@ poll/normalize input -> update application -> dispatch UI events
 -> submit UI rendering -> host presents
 ```
 
-Full-tree style/layout/semantic/paint updates are the reference path. Property metadata identifies affected stages under [UI model](ui-model.md#implemented-property-metadata) and [styling](styling.md#property-effects). The proposed scheduler settles view values and bindings before these stages, publishes one validated generation, and delivers effects at explicit commit/submission boundaries under [reactive update batches](reactive-runtime.md#proposed-update-batches-and-scheduler). Interaction and time already run only the [stages they reach](styling.md#implemented-stage-invalidation), and a replacement keeps the styles and layout that stand; introduce finer incremental work only after proving equivalence to the reference.
+Full-tree style/layout/semantic/paint updates are the reference path. Property metadata identifies affected stages under [UI model](ui-model.md#implemented-property-metadata) and [styling](styling.md#property-effects). The proposed scheduler settles view values and bindings before these stages, publishes one validated generation, and delivers effects at explicit commit/submission boundaries under [reactive update batches](reactive-runtime.md#proposed-update-batches-and-scheduler). Interaction and time already run only the [stages they reach](styling.md#implemented-stage-invalidation), a replacement keeps the styles that stand, and [layout](layout.md#implemented-incremental-layout) computes only what a change reaches; introduce finer incremental work only after proving equivalence to the reference.
 
 ### Update and snapshot rules
 
