@@ -2464,6 +2464,8 @@ std::string smallest(std::string_view kind) {
         {"VerticalSplitPane", "id: w size: bind(scale) Column { } Column { }"},
         {"VerticalScrollbar", "id: w label: \"V\" target: box on activate: app.press"},
         {"HorizontalScrollbar", "id: w label: \"H\" target: box on activate: app.press"},
+        {"ProgressBar", "id: w label: \"P\" value: 0.5"},
+        {"Notice", "id: w message: \"N\""},
         {"LinePlot", "id: w label: \"P\" series: frames"},
         {"ExternalTextureView", "id: w label: \"E\" texture: \"scene\""},
         {"ColorPicker", "id: w label: \"C\" value: bind(tint) open: bind(on)"},
@@ -2488,7 +2490,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 31 && find_view_widget("Box") == &view_widgets().front() &&
+    check(view_widgets().size() == 33 && find_view_widget("Box") == &view_widgets().front() &&
               find_view_widget("LinePlot") == &view_widgets().back() && !find_view_widget("TreeTable") &&
               !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
@@ -4876,6 +4878,136 @@ view V {
         "The formatter must keep an element's timings");
 }
 
+// ProgressBar and Notice present what their C++ forms present as the values they read change, with their roles, parts
+// and the arguments their buttons request commands with, and report values they cannot show where they are read.
+void progress_and_notices() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(
+style Gauge { part track { height: 10 } part fill { background: #D9534F } }
+style News { part mark { width: 8 } part action { color: #FF8040 } }
+view Hud {
+    input health: float
+    input busy: bool
+    input news: list<record>
+    command news.undo(id: string)
+    command news.dismiss(id: string)
+    Column {
+        id: root
+        ProgressBar { id: health  style: Gauge  label: "Health"  value: health  unknown: busy }
+        ProgressBar { id: quiet  label: "Quiet"  value: health  show_value: false }
+        for entry in news {
+            Notice {
+                key: entry.id
+                id: "news-" + entry.id
+                style: News
+                message: entry.message
+                severity: entry.severity
+                action_label: "Undo"
+                on action: news.undo(id: entry.id)
+                on dismiss: news.dismiss(id: entry.id)
+            }
+        }
+        Notice { id: plain  message: "Saved"  severity: success }
+    }
+}
+)view";
+    struct App {
+        Runtime runtime;
+        Signal<float> health;
+        Signal<bool> busy;
+        Signal<std::vector<ViewRecord>> news;
+        std::string ran;
+        CommandHandle undo, dismiss;
+        static ViewRecord entry(std::string id, std::string severity) {
+            return {{"id", id}, {"message", "About " + id}, {"severity", std::move(severity)}};
+        }
+        App(TextShaper& text, const StyleSheet* sheet)
+            : runtime({.viewport = {320, 480}, .text = &text, .sheet = sheet}), health(runtime.state("health", .9f)),
+              busy(runtime.state("busy", false)),
+              news(runtime.state("news", std::vector<ViewRecord>{entry("a", "info")})), undo(add("news.undo")),
+              dismiss(add("news.dismiss")) {}
+        CommandHandle add(std::string id) {
+            return take(runtime.command(
+                Command(id, id)
+                    .parameter({.name = "id", .type = CommandParameterType::string})
+                    .run([this, id](Change& c) { ran = id + " " + std::get<std::string>(c.arguments().at("id")); })));
+        }
+    };
+    const auto styles = take(take(Runtime::load_view(source, "test.kumihimo")).sheet());
+    const auto loaded = take(Runtime::load_view(source, "test.kumihimo"));
+    App cpp(text, &styles), view(text, nullptr);
+    const auto gauge = take(loaded.style_class("Gauge")), news = take(loaded.style_class("News"));
+    take(cpp.runtime.mount([&] {
+        // A float state's decimal, as a view reads it.
+        const double health = std::lround(cpp.health.read() * 1000) / 1000.;
+        std::vector<Element> children;
+        children.push_back(ProgressBar("Health", cpp.busy.read() ? std::nullopt : std::optional(health),
+                                       {.node = {.id = "health", .classes = {gauge}}}));
+        children.push_back(ProgressBar("Quiet", health, {.node = {.id = "quiet"}, .show_value = false}));
+        for (const auto& entry : cpp.news.read()) {
+            const auto field = [&](const char* name) { return std::get<std::string>(entry.find(name)->second); };
+            const std::map<std::string, ToastSeverity> severities{{"info", ToastSeverity::info},
+                                                                  {"success", ToastSeverity::success},
+                                                                  {"warning", ToastSeverity::warning},
+                                                                  {"error", ToastSeverity::error}};
+            const CommandArguments id{{"id", field("id")}};
+            children.push_back(Notice(field("message"), {.node = {.id = "news-" + field("id"), .classes = {news}},
+                                                         .severity = severities.at(field("severity")),
+                                                         .action_label = "Undo",
+                                                         .action = "news.undo",
+                                                         .dismiss_action = "news.dismiss",
+                                                         .action_arguments = id,
+                                                         .dismiss_arguments = id}));
+        }
+        children.push_back(Notice("Saved", {.node = {.id = "plain"}, .severity = ToastSeverity::success}));
+        return Column(std::move(children)).id("root");
+    }));
+    take(view.runtime.mount(loaded));
+    same(cpp.runtime, view.runtime, "A view's ProgressBar and Notice must present what the C++ ones present");
+    const auto health = take(view.runtime.semantic("health"));
+    check(health.role == SemanticRole::progress_bar && health.value == "90%" &&
+              take(view.runtime.semantic("news-a")).role == SemanticRole::status,
+          "A gauge must state its value, a float state's nine tenths as 90%, and a notice its role");
+    for (const auto& [share, busy] : {std::pair{0.f, false}, std::pair{.29f, true}, std::pair{1.f, false}}) {
+        for (auto* app : {&cpp, &view})
+            take(app->runtime.update([&, share = share, busy = busy](Change& c) {
+                c.set(app->health, share);
+                c.set(app->busy, busy);
+                c.set(app->news, std::vector<ViewRecord>{App::entry("b", "error"), App::entry("a", "warning")});
+            }));
+        same(cpp.runtime, view.runtime, "Both forms must follow the values they read");
+        check(take(view.runtime.semantic("health")).value.has_value() != busy, "An unknown amount must have no value");
+    }
+    check(take(view.runtime.semantic("news-b")).role == SemanticRole::alert, "An error must be an alert");
+    for (auto* app : {&cpp, &view}) {
+        take(app->runtime.activate("news-b-action"));
+        check(app->ran == "news.undo b", "A notice's action must request its command with its arguments");
+        take(app->runtime.activate("news-a-dismiss"));
+        check(app->ran == "news.dismiss a", "Dismiss must request its command with its arguments");
+    }
+
+    // Values a bar or a notice cannot show reject the change where they are read.
+    const auto before = view.runtime.frame();
+    const auto above = view.runtime.update([&](Change& c) { c.set(view.health, 1.5f); });
+    check(reports(above, "view_value", source, "health") && view.runtime.frame() == before,
+          "A share above 1 must reject the change");
+    const auto wrong =
+        view.runtime.update([&](Change& c) { c.set(view.news, std::vector<ViewRecord>{App::entry("a", "urgent")}); });
+    check(reports(wrong, "view_value", source, "entry.severity") && view.runtime.frame() == before,
+          "An unknown severity must reject the change");
+    const auto expect = [&](const std::string& body, std::string_view code, std::string_view covered) {
+        const auto source = "view V { Column { " + body + " } }";
+        check(reports(load(source), code, source, covered), "A view must report: " + body);
+    };
+    expect("ProgressBar { label: \"P\" value: 0.5 }", "view_property", "ProgressBar { label: \"P\" value: 0.5 }");
+    expect("ProgressBar { id: p label: \"\" value: 0.5 }", "progress_bar_label", "\"\"");
+    expect("ProgressBar { id: p label: \"P\" value: 2 }", "view_value", "2");
+    expect("Notice { message: \"N\" }", "view_property", "Notice { message: \"N\" }");
+    expect("Notice { id: n message: \"\" }", "toast_message", "\"\"");
+    expect("Notice { id: n message: \"N\" severity: urgent }", "view_value", "urgent");
+    expect("Notice { id: n message: \"N\" action_label: \"Undo\" }", "view_property", "action_label: \"Undo\"");
+}
+
 // Resource types: `input <name>: image` is an ImageHandle the host gives as data and `input <name>: font` a font it
 // registered under the name, both checked at the interface; a command parameter declared `image` or `font` takes an
 // imported image or font, or a registered font's name, and the command receives the resource's identity.
@@ -7133,6 +7265,7 @@ int main() {
         outline_fields();
         transitions();
         presence_and_clip();
+        progress_and_notices();
         resource_types();
         diagnostics();
         runtime_names();

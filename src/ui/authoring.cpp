@@ -262,6 +262,8 @@ struct Lowerer {
     // With `look`, the Button takes button_look() as its widget default; a disclosure toggle or an inline option
     // that lowers as a Button keeps the plain look of its own widget.
     static Element button(Value<std::string>, std::string, CommandArguments, ButtonProps, bool look = true);
+    static void toast_card(ElementData& card, ElementData& owner, const std::string& id, Toast, const Props& buttons,
+                           const std::optional<SourceLocation>&);
     static Element collection(std::string, ChosenKeys, std::vector<TreeItem>, CollectionProps, std::string_view);
     static Element flat_collection(std::string, ChosenKeys, std::vector<ListItem>, CollectionProps, std::string_view);
     static Element table(std::string, std::vector<TableColumn>, std::vector<DataGridRow>, TableProps, bool);
@@ -5349,6 +5351,84 @@ std::shared_ptr<const WidgetLook> toast_body_look() {
 }
 } // namespace
 
+// The card a ToastStack repeats and a Notice is, on `card` with the ID `id`: a row with the mark and the body, its role
+// and its name. Reports on `owner` what the toast must not be; a key is the stack's to check.
+void detail::Lowerer::toast_card(ElementData& card_data, ElementData& owner, const std::string& id, Toast toast,
+                                 const Props& buttons, const std::optional<SourceLocation>& source) {
+    // Mark colors by severity: blue, green, amber and red.
+    constexpr std::array<Color, 4> marks{Color{.25f, .5f, .85f, 1}, Color{.2f, .6f, .35f, 1}, Color{.85f, .6f, .1f, 1},
+                                         Color{.8f, .25f, .25f, 1}};
+    const auto error = [&](const char* code, const char* message) {
+        owner.diagnostics.push_back({code, Severity::error, {}, message});
+    };
+    if (toast.message.empty()) error("toast_message", "Give each toast a nonempty message.");
+    if (toast.action_label.empty() != toast.action.empty())
+        error("toast_action", "Give a toast action both its button text and its command, or neither.");
+    const auto severity = static_cast<std::size_t>(toast.severity);
+    if (severity >= marks.size()) error("toast_severity", "Choose info, success, warning or error.");
+    auto part = [&](const std::string& suffix, StyleDeclarations style = {}) {
+        return Props{.id = id + suffix, .style = std::move(style), .source = source};
+    };
+    auto button = [&](const std::string& suffix, std::string name, std::shared_ptr<const WidgetLook> look) {
+        auto result = std::make_shared<detail::ElementData>();
+        result->props = buttons;
+        result->props.id = id + suffix;
+        if (!result->props.source) result->props.source = source;
+        auto& style = result->props.style;
+        if (!style.direction) style.direction = FlexDirection::row;
+        if (!style.justify) style.justify = Justify::center;
+        if (!style.align) style.align = Align::center;
+        if (!style.shrink) style.shrink = 0.f;
+        result->part = std::move(name);
+        result->look = std::move(look);
+        return result;
+    };
+    std::vector<Element> body;
+    // The message wraps before it pushes the buttons out of the toast.
+    body.push_back(detail::Lowerer::part(
+        Text(toast.message, part("-message", {.min_width = 0.f, .grow = 1.f, .shrink = 1.f})), "message"));
+    if (!toast.action.empty()) {
+        auto action = button("-action", "action", toast_action_look());
+        action->action = std::move(toast.action);
+        action->arguments = std::move(toast.action_arguments);
+        action->children.push_back(Text(std::move(toast.action_label), {.source = action->props.source}));
+        body.push_back(Element(std::move(action)));
+    }
+    if (!toast.dismiss_action.empty()) {
+        // The button shows a multiplication sign and is named by its hidden Dismiss Text.
+        auto dismiss = button("-dismiss", "dismiss", toast_dismiss_look());
+        dismiss->action = std::move(toast.dismiss_action);
+        dismiss->arguments = std::move(toast.dismiss_arguments);
+        dismiss->children.push_back(Text("\xc3\x97", {.source = dismiss->props.source})); // U+00D7
+        dismiss->children.push_back(
+            Text("Dismiss",
+                 {.id = id + "-dismiss-label", .style = {.display = Display::none}, .source = dismiss->props.source}));
+        dismiss->properties[std::string(property_names::labelled_by)] = NodeReference{id + "-dismiss-label"};
+        body.push_back(Element(std::move(dismiss)));
+    }
+    std::vector<Element> card;
+    // The mark's severity color is its widget default, so a rule on the mark part replaces it.
+    auto mark = std::make_shared<detail::ElementData>();
+    mark->props = part("-mark", {.width = Dimension::points(4), .shrink = 0.f});
+    mark->defaults.edit().background = marks[std::min(severity, marks.size() - 1)];
+    mark->part = "mark";
+    card.push_back(Element(std::move(mark)));
+    card.push_back(detail::Lowerer::part(
+        detail::Lowerer::looked(
+            Row(std::move(body), part("-body", {.align = Align::center, .min_width = 0.f, .grow = 1.f, .shrink = 1.f})),
+            toast_body_look()),
+        "body"));
+    auto& style = card_data.props.style;
+    style.direction = FlexDirection::row;
+    style.align = Align::stretch;
+    style.overflow = Overflow::clip;
+    card_data.look = toast_look();
+    card_data.children = std::move(card);
+    const bool alert = toast.severity == ToastSeverity::warning || toast.severity == ToastSeverity::error;
+    card_data.properties[std::string(property_names::live_region)] = std::string(alert ? "alert" : "status");
+    card_data.properties[std::string(property_names::labelled_by)] = NodeReference{id + "-message"};
+}
+
 Element ToastStack(std::vector<Toast> toasts, ToastStackProps props) {
     const auto again = detail::again(props, [=](ToastStackProps p) { return ToastStack(toasts, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
@@ -5362,80 +5442,16 @@ Element ToastStack(std::vector<Toast> toasts, ToastStackProps props) {
         error("toast_stack_geometry", "Supply a finite positive toast width and a finite nonnegative inset.");
     if (props.button.id) error("toast_button_id", "Leave the button ID unset; it is always generated.");
     if (toasts.size() > max_document_nodes) error("toast_limit", "Keep the toasts within document limits.");
-    // Mark colors by severity: blue, green, amber and red.
-    constexpr std::array<Color, 4> marks{Color{.25f, .5f, .85f, 1}, Color{.2f, .6f, .35f, 1}, Color{.85f, .6f, .1f, 1},
-                                         Color{.8f, .25f, .25f, 1}};
     std::set<std::string> keys;
     for (std::size_t i = 0; i < toasts.size() && i < max_document_nodes; ++i) {
         auto& toast = toasts[i];
         if (toast.key.empty() || !keys.insert(toast.key).second)
             error("toast_keys", "Supply unique nonempty toast keys.");
-        if (toast.message.empty()) error("toast_message", "Give each toast a nonempty message.");
-        if (toast.action_label.empty() != toast.action.empty())
-            error("toast_action", "Give a toast action both its button text and its command, or neither.");
-        const auto severity = static_cast<std::size_t>(toast.severity);
-        if (severity >= marks.size()) error("toast_severity", "Choose info, success, warning or error.");
-        const auto id = prefix + "-" + toast.key;
-        auto part = [&](const std::string& suffix, StyleDeclarations style = {}) {
-            return Props{.id = id + suffix, .style = std::move(style), .source = source};
-        };
-        auto button = [&](const std::string& suffix, std::string name, std::shared_ptr<const WidgetLook> look) {
-            auto result = std::make_shared<detail::ElementData>();
-            result->props = props.button;
-            result->props.id = id + suffix;
-            if (!result->props.source) result->props.source = source;
-            auto& style = result->props.style;
-            if (!style.direction) style.direction = FlexDirection::row;
-            if (!style.justify) style.justify = Justify::center;
-            if (!style.align) style.align = Align::center;
-            if (!style.shrink) style.shrink = 0.f;
-            result->part = std::move(name);
-            result->look = std::move(look);
-            return result;
-        };
-        std::vector<Element> body;
-        // The message wraps before it pushes the buttons out of the toast.
-        body.push_back(detail::Lowerer::part(
-            Text(toast.message, part("-message", {.min_width = 0.f, .grow = 1.f, .shrink = 1.f})), "message"));
-        if (!toast.action.empty()) {
-            auto action = button("-action", "action", toast_action_look());
-            action->action = std::move(toast.action);
-            action->children.push_back(Text(std::move(toast.action_label), {.source = action->props.source}));
-            body.push_back(Element(std::move(action)));
-        }
-        if (!toast.dismiss_action.empty()) {
-            // The button shows a multiplication sign and is named by its hidden Dismiss Text.
-            auto dismiss = button("-dismiss", "dismiss", toast_dismiss_look());
-            dismiss->action = std::move(toast.dismiss_action);
-            dismiss->children.push_back(Text("\xc3\x97", {.source = dismiss->props.source})); // U+00D7
-            dismiss->children.push_back(Text(
-                "Dismiss",
-                {.id = id + "-dismiss-label", .style = {.display = Display::none}, .source = dismiss->props.source}));
-            dismiss->properties[std::string(property_names::labelled_by)] = NodeReference{id + "-dismiss-label"};
-            body.push_back(Element(std::move(dismiss)));
-        }
-        std::vector<Element> card;
-        // The mark's severity color is its widget default, so a rule on the mark part replaces it.
-        auto mark = std::make_shared<detail::ElementData>();
-        mark->props = part("-mark", {.width = Dimension::points(4), .shrink = 0.f});
-        mark->defaults.edit().background = marks[std::min(severity, marks.size() - 1)];
-        mark->part = "mark";
-        card.push_back(Element(std::move(mark)));
-        card.push_back(detail::Lowerer::part(
-            detail::Lowerer::looked(
-                Row(std::move(body),
-                    part("-body", {.align = Align::center, .min_width = 0.f, .grow = 1.f, .shrink = 1.f})),
-                toast_body_look()),
-            "body"));
         auto element = std::make_shared<detail::ElementData>();
-        element->props =
-            part("", {.direction = FlexDirection::row, .align = Align::stretch, .overflow = Overflow::clip});
-        element->look = toast_look();
+        const auto id = prefix + "-" + toast.key;
+        element->props = {.id = id, .source = source};
         element->part = "toast";
-        element->children = std::move(card);
-        const bool alert = toast.severity == ToastSeverity::warning || toast.severity == ToastSeverity::error;
-        element->properties[std::string(property_names::live_region)] = std::string(alert ? "alert" : "status");
-        element->properties[std::string(property_names::labelled_by)] = NodeReference{id + "-message"};
+        detail::Lowerer::toast_card(*element, *data, id, std::move(toast), props.button, source);
         data->children.push_back(Element(std::move(element)));
     }
     data->props = std::move(props.node);
@@ -5447,6 +5463,30 @@ Element ToastStack(std::vector<Toast> toasts, ToastStackProps props) {
     if (!style.width) style.width = Dimension::points(props.width);
     data->look = toast_stack_look();
     data->owns_parts = true;
+    return detail::Lowerer::attach(again, Element(std::move(data)));
+}
+
+Element Notice(std::string message, NoticeProps props) {
+    const auto again = detail::again(props, [=](NoticeProps p) { return Notice(message, std::move(p)); });
+    auto data = std::make_shared<detail::ElementData>();
+    const auto id = props.node.id.value_or("");
+    const auto error = [&](const char* code, const char* text) {
+        data->diagnostics.push_back({code, Severity::error, {}, text});
+    };
+    if (id.empty()) error("notice_id", "Give the Notice a stable nonempty author ID.");
+    if (props.button.id) error("toast_button_id", "Leave the button ID unset; it is always generated.");
+    const auto source = props.node.source;
+    data->props = std::move(props.node);
+    data->owns_parts = true;
+    detail::Lowerer::toast_card(*data, *data, id,
+                                {.message = std::move(message),
+                                 .severity = props.severity,
+                                 .action_label = std::move(props.action_label),
+                                 .action = std::move(props.action),
+                                 .dismiss_action = std::move(props.dismiss_action),
+                                 .action_arguments = std::move(props.action_arguments),
+                                 .dismiss_arguments = std::move(props.dismiss_arguments)},
+                                props.button, source);
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 

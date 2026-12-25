@@ -115,9 +115,8 @@ public:
     Hud(Source source, const Look& look, TextShaper& text)
         : look_(look),
           app_({.viewport = viewport, .text = &text, .sheet = &look.sheet, .theme = &look.theme, .transitions = true}),
-          objective_(app_.state("objective", std::string("Reach the north gate"))),
-          health_text_(app_.state("health_text", std::string())), health_(app_.state("health", 0)),
-          health_lost_(app_.state("health_lost", 0)), skills_(app_.state("skills", std::vector<ui::ViewRecord>{})),
+          objective_(app_.state("objective", std::string("Reach the north gate"))), health_(app_.state("health", 0.f)),
+          skills_(app_.state("skills", std::vector<ui::ViewRecord>{})),
           notices_(app_.state("notices", std::vector<ui::ViewRecord>{})) {
         if (source == Source::view)
             take(app_.mount(Look::view(GAME_UI_HUD, "hud.kumihimo")));
@@ -151,9 +150,7 @@ public:
 
 private:
     void project(ui::Change& c, const World& world) {
-        c.set(health_, world.health());
-        c.set(health_lost_, 100 - world.health());
-        c.set(health_text_, "Health " + std::to_string(world.health()));
+        c.set(health_, world.health() / 100.f);
         const auto skill = [&](std::string id, std::string label, double ready_at, double cooldown) {
             const double left = std::max(0., ready_at - world.seconds), share = left / cooldown;
             return ui::ViewRecord{
@@ -166,11 +163,12 @@ private:
                                    skill("flare", "Flare", world.flare_ready, flare_cooldown)});
         // Each notice stays for four of the world's seconds.
         std::vector<ui::ViewRecord> notices;
-        const std::tuple<double, const char*, const char*> events[] = {{1, "gate", "The north gate is open"},
-                                                                       {3, "cold", "Cold drains your health"}};
-        for (const auto& [at, id, message] : events)
+        const std::tuple<double, const char*, const char*, const char*> events[] = {
+            {1, "gate", "The north gate is open", "info"}, {3, "cold", "Cold drains your health", "warning"}};
+        for (const auto& [at, id, message, severity] : events)
             if (world.seconds >= at && world.seconds < at + 4)
-                notices.push_back({{"id", std::string(id)}, {"message", std::string(message)}});
+                notices.push_back(
+                    {{"id", std::string(id)}, {"message", std::string(message)}, {"severity", std::string(severity)}});
         c.set(notices_, std::move(notices));
     }
     std::string style(std::string_view name) const { return look_.style(name); }
@@ -179,9 +177,6 @@ private:
         const auto panel = [this](std::string id, std::vector<ui::Element> children, StyleDeclarations own = {}) {
             return ui::Column(std::move(children),
                               {.id = std::move(id), .classes = {style("HudPanel")}, .style = std::move(own)});
-        };
-        const auto share = [](double grow, std::vector<std::string> classes = {}) {
-            return ui::Box({}, {.classes = std::move(classes), .style = {.grow = static_cast<float>(grow)}});
         };
         // The shade of a cooldown, whose `left` share it covers from the top round.
         const auto cooling = [](double left) {
@@ -196,7 +191,11 @@ private:
         const StyleDeclarations side{.width = Dimension::points(240), .shrink = 0.f};
         std::vector<ui::Element> notices, skills;
         for (const auto& notice : notices_.read())
-            notices.push_back(panel("notice-" + text(notice, "id"), {ui::Text(text(notice, "message"))}));
+            notices.push_back(
+                ui::Notice(text(notice, "message"),
+                           {.node = {.id = "notice-" + text(notice, "id"), .classes = {style("HudNotice")}},
+                            .severity = text(notice, "severity") == "warning" ? ui::ToastSeverity::warning
+                                                                              : ui::ToastSeverity::info}));
         for (const auto& skill : skills_.read())
             skills.push_back(ui::Stack(
                 {cooling(std::get<double>(skill.find("cooling")->second)),
@@ -207,13 +206,13 @@ private:
                 {.id = "skill-" + text(skill, "id"),
                  .classes = {style("Slot")},
                  .style = {.width = Dimension::points(80), .height = Dimension::points(80)}}));
-        auto gauge = ui::Row({share(health_.read(), {style("Health")}).id("health-left"), share(health_lost_.read())},
-                             {.classes = {style("Gauge")}, .style = {.height = Dimension::points(10)}});
+        auto health = ui::ProgressBar("Health", std::lround(health_.read() * 100) / 100.,
+                                      {.node = {.id = "health", .classes = {style("Health")}}});
         auto side_gap = side;
         side_gap.gap = 8.f;
         side_gap.child_presence = fades;
         auto play = ui::Column(
-            {ui::Row({panel("vitals", {ui::Text(health_text_).id("health"), std::move(gauge)}, side),
+            {ui::Row({panel("vitals", {std::move(health)}, side),
                       panel("goal", {ui::Text(objective_).id("objective")}, {.min_width = 0.f, .shrink = 1.f}),
                       ui::Column(std::move(notices), {.id = "notices", .style = std::move(side_gap)})},
                      {.style = {.justify = Justify::space_between, .align = Align::start, .gap = 16.f}}),
@@ -231,8 +230,8 @@ private:
 
     const Look& look_;
     ui::Runtime app_;
-    Signal<std::string> objective_, health_text_;
-    Signal<int> health_, health_lost_;
+    Signal<std::string> objective_;
+    Signal<float> health_;
     Signal<std::vector<ui::ViewRecord>> skills_, notices_;
 };
 
@@ -544,8 +543,10 @@ std::vector<std::array<Shown, 2>> play_scenario(Size size, Source source) {
     require(game.world().jumps == 1 && game.world().seconds == 2, "The world must run and take the gamepad");
     player.press(b, "");
     player.press(up, "");
-    require(take(hud.semantic("health")).name == "Health 90" && hud.presentation().tree.find("notice-gate"),
-            "The HUD must follow the world");
+    const auto health = take(hud.semantic("health"));
+    require(health.role == SemanticRole::progress_bar && health.name == "Health" && health.value == "90%" &&
+                take(hud.semantic("notice-gate")).role == SemanticRole::status,
+            "The HUD must follow the world, and its meaning say so");
 
     // Pause: the menu fades in while the world holds still.
     player.press(menu, "resume");
@@ -659,7 +660,7 @@ std::array<Shown, 2> check_clocks(Source source) {
     const auto below = take(frames.capture({.logical_size = viewport, .extent = extent, .paint = &hud.frame()}));
     const auto both = game.frame();
     const auto screen = take(frames.capture({.logical_size = viewport, .extent = extent, .paint = &both}));
-    const auto health = middle(hud, "health-left"), menu = middle(menus, "pause-panel");
+    const auto health = middle(hud, "health-fill"), menu = middle(menus, "pause-panel");
     const auto lit = pixel(below, health, 1), dimmed = pixel(screen, health, 1);
     require(dimmed[0] < lit[0] && dimmed[0] > dimmed[1] && dimmed[0] > dimmed[2],
             "The HUD must show through the pause menu's scrim");

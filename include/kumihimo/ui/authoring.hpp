@@ -369,6 +369,20 @@ struct Toast {
     std::string action_label;   // Optional button text, such as "Undo"; requires `action`.
     std::string action;         // The command the action button requests; requires `action_label`.
     std::string dismiss_action; // The command the Dismiss button requests; empty leaves the button out.
+    // What each button requests its command with, such as CommandHandle::arguments(); empty for none.
+    CommandArguments action_arguments;
+    CommandArguments dismiss_arguments;
+};
+// A notification on its own, which its container places; the fields are a Toast's.
+struct NoticeProps {
+    Props node; // Required stable ID; generated parts use it as a prefix.
+    ToastSeverity severity = ToastSeverity::info;
+    std::string action_label;
+    std::string action;
+    std::string dismiss_action;
+    CommandArguments action_arguments;
+    CommandArguments dismiss_arguments;
+    Props button; // Classes, styles and source for the action and Dismiss buttons; IDs are generated.
 };
 struct ToastStackProps {
     Props node;        // Required stable ID; generated parts use it as a prefix.
@@ -855,6 +869,7 @@ private:
     friend Element Spinner(std::string, std::uint32_t, SpinnerProps);
     friend Element LinePlot(std::string, std::vector<PlotSeries>, LinePlotProps);
     friend Element ToastStack(std::vector<Toast>, ToastStackProps);
+    friend Element Notice(std::string, NoticeProps);
     friend Element StatusBar(std::string, std::vector<StatusItem>, StatusBarProps);
     friend Element Breadcrumb(std::string, std::vector<BreadcrumbItem>, BreadcrumbProps);
     friend Element RichText(std::vector<RichContent>, RichTextProps);
@@ -1490,6 +1505,9 @@ Element LinePlot(std::string label, std::vector<PlotSeries>, LinePlotProps = {})
 // named by its hidden <id>-<key>-dismiss-label Text, Dismiss. The
 // host owns the list, its order, expiry and every command; toasts take no focus by themselves.
 Element ToastStack(std::vector<Toast> toasts, ToastStackProps = {});
+// One such notification anywhere in the flow, such as a list in another corner: the Row <id> with a toast's look,
+// role and parts, named <id>-mark, <id>-body, <id>-message, <id>-action, <id>-dismiss and <id>-dismiss-label.
+Element Notice(std::string message, NoticeProps = {});
 // Controlled application state along the bottom of a window: a 24-unit Row <id> with a top border, projected as
 // a status_bar named by the display-none <id>-title Text. It holds the clipping <id>-leading Row, which takes the
 // remaining width, and the <id>-trailing Row at the right edge; each holds its items' <id>-<key> Texts in order,

@@ -31,6 +31,24 @@ The fill and its neighbors take their shares of the track as [percentage widths]
 
 The percentage is `progress_percent_text(fraction)`: the whole percent rounded down, so a bar shows `100%` only when the work is complete. For example, 0.999 shows `99%`.
 
+## In a `.kumihimo` view
+
+```text
+style Health {
+    part track { height: 10 }
+    part fill { background: #D9534F }
+}
+
+view Hud {
+    input health: float
+    input counting: bool
+
+    ProgressBar { id: health  style: Health  label: "Health"  value: health  unknown: counting }
+}
+```
+
+`value` is the completed share, a number from 0 to 1 or a name or expression that reads one. `unknown: true` presents the indeterminate bar whatever `value` is, so a view states an amount that is not known yet without a second element. `show_value: false` leaves the percentage out. A bar without an `id` is `view_property`, and a share out of range `view_value` where it is read, which rejects the change. The share is the decimal a float state shows, so 0.9 is `90%`.
+
 ## Semantics and document vocabulary
 
 The bar projects the additive `progress_bar` role. It is named by its label through `labelled_by`. While determinate it carries `value`, the same percentage text the bar shows; while indeterminate it has no value. It is never focusable and has no actions. The label and percentage Text are presentational.

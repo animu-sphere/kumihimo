@@ -27,9 +27,7 @@ component Skill {
 
 view GameHud {
     input objective: string
-    input health_text: string
-    input health: int
-    input health_lost: int
+    input health: float
     input skills: list<record>
     input notices: list<record>
 
@@ -53,13 +51,7 @@ view GameHud {
                     style: HudPanel
                     width: 240
                     shrink: 0
-                    Text { id: health  text: health_text }
-                    Row {
-                        style: Gauge
-                        height: 10
-                        Box { id: "health-left"  style: Health  grow: health }
-                        Box { grow: health_lost }
-                    }
+                    ProgressBar { id: health  style: Health  label: "Health"  value: health }
                 }
                 Column {
                     id: goal
@@ -75,11 +67,12 @@ view GameHud {
                     gap: 8
                     child_presence { enter: 200ms ease_out  exit: 200ms ease_out }
                     for notice in notices {
-                        Column {
+                        Notice {
                             key: notice.id
                             id: "notice-" + notice.id
-                            style: HudPanel
-                            Text { text: notice.message }
+                            style: HudNotice
+                            message: notice.message
+                            severity: notice.severity
                         }
                     }
                 }

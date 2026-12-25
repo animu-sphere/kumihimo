@@ -84,7 +84,6 @@ constexpr CppWidget cpp_widgets[] = {
     {"MenuBar", {}},
     {"Breadcrumb", {}},
     {"StatusBar", {}},
-    {"ProgressBar", {}},
     {"Spinner", {}},
     {"ToastStack", {}},
     {"DockSpace", {}},
@@ -320,11 +319,7 @@ private:
                                 ui::Breadcrumb("Location",
                                                {{"scene", "Scene", act}, {"cube", "Cube", act}, {"mesh", "Mesh"}},
                                                {.node = {.id = "breadcrumb"}})}),
-                          card("card-progress", "Progress",
-                               {ui::ProgressBar("Export", .72, {.node = {.id = "progress-bar"}}),
-                                ui::ProgressBar("Indexing", std::nullopt,
-                                                {.node = {.id = "progress-bar-indeterminate"}}),
-                                ui::Spinner("Loading", 3, {.node = {.id = "spinner"}})})}),
+                          card("card-spinner", "Spinner", {ui::Spinner("Loading", 3, {.node = {.id = "spinner"}})})}),
                 })
                 .classes({style("Lanes")}),
         };

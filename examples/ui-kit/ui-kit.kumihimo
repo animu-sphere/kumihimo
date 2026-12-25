@@ -167,6 +167,22 @@ view UiKit {
                     Slider { id: "slider-decimal"  label: "Roughness"  value: bind(roughness)  min: 0  max: 1  step: 0.05 }
                     Slider { id: "slider-disabled"  label: "Locked"  value: bind(volume)  disabled: true }
                 }
+                Column {
+                    id: "card-feedback"
+                    style: Card
+                    Text { text: "Progress and notices"  style: Heading }
+                    ProgressBar { id: "progress-bar"  label: "Export"  value: 0.72 }
+                    ProgressBar { id: "progress-bar-indeterminate"  label: "Indexing"  value: 0  unknown: true }
+                    Notice { id: notice  message: "Export finished"  severity: success }
+                    Notice {
+                        id: "notice-action"
+                        message: "Could not save"
+                        severity: error
+                        action_label: "Retry"
+                        on action: ui_kit.activate
+                        on dismiss: ui_kit.activate
+                    }
+                }
             }
 
             Column {

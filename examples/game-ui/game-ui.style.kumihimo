@@ -69,18 +69,21 @@ style HudPanel {
     gap: 6
 }
 
-// What is left of the health, on the track of what is gone.
-style Gauge {
-    background: token(canvas)
-    corner_radius: 5
-    overflow: clip
-    clip_shape: background
+// A notice lies flat like the HUD's other groups.
+style HudNotice {
+    box_shadow: none
 }
 
+// The health's gauge, which eases to each new value.
 style Health {
-    background: #D9534F
-    transition {
-        layout: 400ms ease_out
+    part track {
+        height: 10
+        corner_radius: 5
+        background: token(canvas)
+    }
+    part fill {
+        background: #D9534F
+        transition { layout: 400ms ease_out }
     }
 }
 
