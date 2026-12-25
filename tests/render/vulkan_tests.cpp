@@ -3909,33 +3909,37 @@ std::vector<std::uint8_t> ui_boundary_mask(const kumihimo::UiDrawList& list, kum
                         mask[std::size_t(y) * extent.width + x] = 255;
                 }
     };
+    // Translations, such as those that place icons, move a command's rectangle. Others change what an edge is.
+    std::vector<kumihimo::Affine2D> moves{{}};
+    const auto shown = [&](kumihimo::Rect rect) { return moves.back().bounds(rect); };
     for (const auto& original : list.commands) {
         const auto command = std::visit(
             [&](const auto& value) -> kumihimo::DrawCommand {
-                if (auto aligned = kumihimo::detail::snapped(value, kumihimo::Affine2D{}, scale)) return *aligned;
+                if (auto aligned = kumihimo::detail::snapped(value, moves.back(), scale)) return *aligned;
                 return value;
             },
             original);
         if (const auto* pushed = std::get_if<kumihimo::PushClip>(&command)) {
+            const auto rect = shown(pushed->rect);
             clips.push_back(clip);
-            clip = {std::max(clip.left, double(pushed->rect.origin.x) * scale),
-                    std::max(clip.top, double(pushed->rect.origin.y) * scale),
-                    std::min(clip.right, (double(pushed->rect.origin.x) + pushed->rect.size.width) * scale),
-                    std::min(clip.bottom, (double(pushed->rect.origin.y) + pushed->rect.size.height) * scale)};
+            clip = {std::max(clip.left, double(rect.origin.x) * scale),
+                    std::max(clip.top, double(rect.origin.y) * scale),
+                    std::min(clip.right, (double(rect.origin.x) + rect.size.width) * scale),
+                    std::min(clip.bottom, (double(rect.origin.y) + rect.size.height) * scale)};
         } else if (std::holds_alternative<kumihimo::PopClip>(command)) {
             check(!clips.empty(), "Unbalanced UI comparison clips");
             clip = clips.back();
             clips.pop_back();
         } else if (const auto* image = std::get_if<kumihimo::DrawImage>(&command))
-            mark(image->rect);
+            mark(shown(image->rect));
         else if (const auto* rect = std::get_if<kumihimo::DrawRect>(&command)) {
             check(rect->shape == kumihimo::FillShape::rectangle && !rect->procedural && !rect->custom_shape,
                   "Extend the UI comparison oracle before adding ellipse, procedural or custom-shape fills");
             if (rect->antialias) {
-                mark_smooth(rect->rect, rect->corner_radius);
+                mark_smooth(shown(rect->rect), rect->corner_radius);
             } else {
-                mark(rect->rect);
-                mark_rounded(rect->rect, rect->corner_radius);
+                mark(shown(rect->rect));
+                mark_rounded(shown(rect->rect), rect->corner_radius);
             }
         } else if (const auto* border = std::get_if<kumihimo::DrawBorder>(&command)) {
             const auto mark_edges = [&](kumihimo::Rect edges, double radius) {
@@ -3943,18 +3947,36 @@ std::vector<std::uint8_t> ui_boundary_mask(const kumihimo::UiDrawList& list, kum
                 mark(edges);
                 mark_rounded(edges, radius);
             };
-            mark_edges(border->rect, border->corner_radius);
+            mark_edges(shown(border->rect), border->corner_radius);
             const auto& w = border->widths;
             const kumihimo::Rect inner{
                 {border->rect.origin.x + w.left, border->rect.origin.y + w.top},
                 {border->rect.size.width - w.left - w.right, border->rect.size.height - w.top - w.bottom}};
             if (inner.size.width > 0 && inner.size.height > 0)
-                mark_edges(inner,
+                mark_edges(shown(inner),
                            std::max(0.0, double(border->corner_radius) - std::max({w.top, w.right, w.bottom, w.left})));
+        } else if (const auto* pushed = std::get_if<kumihimo::PushTransform>(&command)) {
+            const auto& t = pushed->transform;
+            check(t.a == 1 && t.b == 0 && t.c == 0 && t.d == 1,
+                  "Extend the UI comparison oracle before adding transforms beyond translation");
+            auto moved = moves.back();
+            moved.tx += t.tx;
+            moved.ty += t.ty;
+            moves.push_back(moved);
+        } else if (std::holds_alternative<kumihimo::PopTransform>(command)) {
+            check(moves.size() > 1, "Unbalanced UI comparison transforms");
+            moves.pop_back();
+        } else if (const auto* shadow = std::get_if<kumihimo::DrawShadow>(&command)) {
+            // A soft outer shadow has no edge that a sample could fall on either side of, so it excludes no pixel.
+            check(!shadow->inset && shadow->softness > 0,
+                  "Extend the UI comparison oracle before adding inset or hard shadows");
+        } else if (std::holds_alternative<kumihimo::DrawPath>(command) ||
+                   std::holds_alternative<kumihimo::DrawStroke>(command)) {
+            // Vector outlines and strokes stay compared to their edges: they exclude no pixel.
         } else
-            check(false, "UI comparison supports atlas-lowered, untransformed paint only");
+            check(false, "UI comparison supports atlas-lowered paint only");
     }
-    check(clips.empty(), "Unbalanced UI comparison clips");
+    check(clips.empty() && moves.size() == 1, "Unbalanced UI comparison clips or transforms");
     return mask;
 }
 void latest_ui_fixtures(Host& host) {

@@ -3104,14 +3104,15 @@ struct App {
         tree_identity = menu.generation();
         write_file(menu.view_path, bytes);
     }
-    // Waits for the UI reload counters; false while they have not reached the expected values.
+    // Waits for the UI reload counters and for the colors a reload eases, since a style is what is shown meanwhile;
+    // false while they have not reached the expected values.
     bool ui_reloaded(unsigned reloads, unsigned rejections) {
         if (view_reloads > reloads || view_rejections > rejections) {
             fail("UI reload counted " + std::to_string(view_reloads) + " reloads and " +
                  std::to_string(view_rejections) + " rejections at step " + std::to_string(step));
             return false;
         }
-        return view_reloads == reloads && view_rejections == rejections;
+        return view_reloads == reloads && view_rejections == rejections && !menu.runtime->transitioning();
     }
     // The last rejection names `code` at byte `offset` of the rejected file, which has a line and column.
     void expect_located(const char* code, std::size_t offset) {

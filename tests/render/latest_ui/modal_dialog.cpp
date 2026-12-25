@@ -49,20 +49,23 @@ struct Host final : CommandHost {
     }
 };
 ui::Element Form(const Host& host) {
-    return ui::Column({ui::Checkbox("Enable effects", host.enabled, "settings.toggle",
-                                    {.node = {.id = "effects", .style = {.height = Dimension::points(32)}}}),
-                       ui::Button("Reset settings...", "settings.open_reset",
-                                  {.node = {.id = "reset", .style = {.height = Dimension::points(32)}}}),
-                       ui::Dialog("Reset settings?",
-                                  {ui::Text("Restore defaults? Cancel keeps the current settings."),
-                                   ui::Button("Cancel", "settings.cancel_reset",
-                                              {.node = {.id = "cancel", .style = {.height = Dimension::points(28)}}}),
-                                   ui::Button("Reset", "settings.confirm_reset",
-                                              {.node = {.id = "confirm", .style = {.height = Dimension::points(28)}}})},
-                                  {.node = {.id = "reset-dialog"},
-                                   .panel = {.style = {.max_width = 240.f, .padding = Edges{8, 8, 8, 8}, .gap = 4.f}},
-                                   .open = host.open})},
-                      {.id = "root", .style = {.overflow = Overflow::clip}});
+    // This host resolves styles without the widgets' own looks, so the form shows the setting by its color.
+    const auto effects = host.enabled ? Color{0.8f, 0.9f, 1, 1} : Color{0.9f, 0.9f, 0.9f, 1};
+    return ui::Column(
+        {ui::Checkbox("Enable effects", host.enabled, "settings.toggle",
+                      {.node = {.id = "effects", .style = {.height = Dimension::points(32), .background = effects}}}),
+         ui::Button("Reset settings...", "settings.open_reset",
+                    {.node = {.id = "reset", .style = {.height = Dimension::points(32)}}}),
+         ui::Dialog("Reset settings?",
+                    {ui::Text("Restore defaults? Cancel keeps the current settings."),
+                     ui::Button("Cancel", "settings.cancel_reset",
+                                {.node = {.id = "cancel", .style = {.height = Dimension::points(28)}}}),
+                     ui::Button("Reset", "settings.confirm_reset",
+                                {.node = {.id = "confirm", .style = {.height = Dimension::points(28)}}})},
+                    {.node = {.id = "reset-dialog"},
+                     .panel = {.style = {.max_width = 240.f, .padding = Edges{8, 8, 8, 8}, .gap = 4.f}},
+                     .open = host.open})},
+        {.id = "root", .style = {.overflow = Overflow::clip}});
 }
 struct View {
     std::unique_ptr<UiTree> tree;

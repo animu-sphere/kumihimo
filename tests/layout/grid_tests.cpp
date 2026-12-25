@@ -384,6 +384,24 @@ void display_and_rejection() {
     grid.display = Display::none;
     check(f.layout({100, 100}).boxes.empty(), "A non-displayed Grid must produce no boxes");
 }
+// Sizing nested tracks measures each text many times, and a host's command result takes 64 diagnostics.
+void rejected_text() {
+    struct Rejecting final : TextShaper {
+        Result<TextMetrics> measure(std::string_view, const TextStyle&, const TextConstraints&) override {
+            return {std::nullopt, {{"no_font", Severity::error, "/text", "Rejected."}}};
+        }
+        Result<GlyphRun> shape(std::string_view, const TextStyle&, const TextConstraints&) override {
+            return {std::nullopt, {{"no_font", Severity::error, "/text", "Rejected."}}};
+        }
+    } text;
+    Fixture f(box({label("Name"), box({box({label("Ada")})})}));
+    f.styles[0].grid_columns = {GridTrack{.maximum = 80}, GridTrack::fraction(1, 32)};
+    f.styles[0].grid_rows = {GridTrack{}};
+    const auto rejected = compute_layout({f.tree.get(), f.styles, {320, 400}, &text, f.offsets});
+    check(!rejected && rejected.diagnostics.size() == 2 && has(rejected.diagnostics, "no_font", "/nodes/1/text") &&
+              has(rejected.diagnostics, "no_font", "/nodes/4/text"),
+          "A text the shaper rejects must be reported once");
+}
 } // namespace
 
 int main() {
@@ -397,6 +415,7 @@ int main() {
         span_rejection();
         scroll_clip_paint_and_hits();
         display_and_rejection();
+        rejected_text();
         std::cout << "Grid allocation, wrapping, alignment, scroll/clip, CPU pixels and rejection passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
