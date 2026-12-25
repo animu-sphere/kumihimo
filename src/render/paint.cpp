@@ -313,6 +313,68 @@ std::optional<double> PresenceTransitions::settles_at() const {
     return end;
 }
 
+// The overlay group: the content box's coordinates outside, the drawn image's clip inside. erase_external_textures()
+// knows it by this shape.
+std::size_t detail::append_texture_overlay(const ExternalTexture& texture, Point origin, Rect image, float opacity,
+                                           std::vector<DrawCommand>& commands) {
+    if (texture.overlay.commands.empty()) return 0;
+    const bool grouped = opacity < 1;
+    std::size_t open = grouped, layers = open;
+    for (const auto& command : texture.overlay.commands) {
+        if (std::holds_alternative<PushLayer>(command)) layers = std::max(layers, ++open);
+        if (std::holds_alternative<PopLayer>(command)) --open;
+    }
+    if (grouped) commands.push_back(PushLayer{opacity});
+    commands.push_back(PushTransform{Affine2D{.tx = origin.x, .ty = origin.y}});
+    commands.push_back(PushClip{{{image.origin.x - origin.x, image.origin.y - origin.y}, image.size}});
+    commands.insert(commands.end(), texture.overlay.commands.begin(), texture.overlay.commands.end());
+    commands.push_back(PopClip{});
+    commands.push_back(PopTransform{});
+    if (grouped) commands.push_back(PopLayer{});
+    return layers;
+}
+
+void detail::erase_external_textures(UiDrawList& list, std::span<const ExternalTexture> textures) {
+    const auto& commands = list.commands;
+    const auto push = [](const DrawCommand& command) {
+        return std::holds_alternative<PushClip>(command) || std::holds_alternative<PushTransform>(command) ||
+               std::holds_alternative<PushLayer>(command);
+    };
+    const auto pop = [](const DrawCommand& command) {
+        return std::holds_alternative<PopClip>(command) || std::holds_alternative<PopTransform>(command) ||
+               std::holds_alternative<PopLayer>(command);
+    };
+    // The end of the overlay group that starts at `at` over this image, or `at` when none does.
+    const auto group = [&](std::size_t at, const Rect& image) {
+        auto next = at;
+        if (next < commands.size() && std::holds_alternative<PushLayer>(commands[next])) ++next;
+        if (next + 1 >= commands.size()) return at;
+        const auto* moved = std::get_if<PushTransform>(&commands[next]);
+        const auto* clip = std::get_if<PushClip>(&commands[next + 1]);
+        if (!moved || !clip || moved->transform != Affine2D{.tx = moved->transform.tx, .ty = moved->transform.ty} ||
+            clip->rect !=
+                Rect{{image.origin.x - moved->transform.tx, image.origin.y - moved->transform.ty}, image.size})
+            return at;
+        std::size_t depth = 0;
+        for (auto end = at; end < commands.size(); ++end) {
+            depth += push(commands[end]);
+            if (pop(commands[end]) && --depth == 0) return end + 1;
+        }
+        return at;
+    };
+    std::vector<DrawCommand> kept;
+    kept.reserve(commands.size());
+    for (std::size_t i = 0; i < commands.size();) {
+        const auto* image = std::get_if<DrawImage>(&commands[i]);
+        if (image && std::ranges::any_of(textures,
+                                         [&](const ExternalTexture& texture) { return texture.image == image->image; }))
+            i = group(i + 1, image->rect);
+        else
+            kept.push_back(commands[i++]);
+    }
+    list.commands = std::move(kept);
+}
+
 static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* transitions,
                                 const detail::PriorPaint* prior, detail::PaintPass* pass) {
     auto diagnostics = validate(input);
@@ -565,9 +627,19 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
             const auto binding = std::find_if(input.external_textures.begin(), input.external_textures.end(),
                                               [&](const ExternalTexture& texture) { return texture.name == name; });
             if (binding != input.external_textures.end())
-                if (const auto placed = place_external_texture(box.content_box(), external_texture_fit(node), *binding))
+                if (const auto placed =
+                        place_external_texture(box.content_box(), external_texture_fit(node), *binding)) {
                     commands.push_back(
                         DrawImage{placed->destination, binding->image, placed->source, Color{1, 1, 1, opacity}});
+                    const auto groups = detail::append_texture_overlay(*binding, box.content_box().origin,
+                                                                       placed->destination, opacity, commands);
+                    if (frames.size() - 1 + groups > max_draw_layer_depth)
+                        diagnostics.push_back({"layer_limit",
+                                               Severity::error,
+                                               "/nodes/" + std::to_string(box.node.index) + "/external_texture",
+                                               "Layer nesting exceeds the limit (8).",
+                                               {}});
+                }
         }
         if (const auto svg = node.properties.find(property_names::vector_image);
             svg != node.properties.end() && opacity > 0) {

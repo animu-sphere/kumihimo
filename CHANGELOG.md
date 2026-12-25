@@ -4,6 +4,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- A host paints diagnostics over an [external texture](docs/guides/external-texture.md#paint-over-the-image), such as a skeleton over a viewport: `ExternalTexture::overlay` holds draw commands that paint above the image, clipped to it, and below the view's overlay controls. `external_texture_point` places a texel for every fit.
 - **Fix:** the `.zip.sha256` files beside the binary SDK archives end their line with LF, so `sha256sum --check` reads them as they are in Git Bash too. The archives themselves were not affected.
 
 ## v0.10.0 — 2026-12-25

@@ -3320,14 +3320,9 @@ bool Runtime::replayed() const {
     if (external_textures_.empty()) {
         if (replay_->output().generations.back().paint != accepted_->paint) return false;
     } else {
-        // Recordings do not carry bindings, so playback paints the slots unbound: compare without their images.
+        // Recordings do not carry bindings, so playback paints the slots unbound: compare without what they paint.
         auto unbound = accepted_->paint;
-        std::erase_if(unbound.commands, [&](const auto& command) {
-            const auto* image = std::get_if<DrawImage>(&command);
-            return image && std::ranges::any_of(external_textures_, [&](const ExternalTexture& texture) {
-                       return texture.image == image->image;
-                   });
-        });
+        kumihimo::detail::erase_external_textures(unbound, external_textures_);
         if (replay_->output().generations.back().paint != unbound) return false;
     }
     auto captured = replay_->capture();
