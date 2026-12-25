@@ -4166,9 +4166,79 @@ void modal_routing(bool kept) {
           "A Dialog whose owner is hidden must close");
 }
 
+// A confirmation opens above a pause menu by gamepad alone: Cancel closes one at a time, each returning focus to its
+// opener, a confirmed quit closes both, and the recording plays back to the same end.
+void stacked_modal_routing(bool kept) {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {360, 360}, .text = &text});
+    std::int64_t tick = 0;
+    const auto paused = app.state("paused", false);
+    const auto asking = app.state("asking", false);
+    std::vector<std::string> closed;
+    const auto set = [&](const char* id, const char* label, Signal<bool> state, bool value) {
+        return take(app.command(Command(id, label).run([&closed, state, value](Change& change) {
+            if (!value) closed.push_back(change.control());
+            change.set(state, value);
+        })));
+    };
+    const auto pause = set("game.pause", "Pause", paused, true), resume = set("game.resume", "Resume", paused, false);
+    const auto ask = set("game.ask", "Quit", asking, true), stay = set("game.stay", "Stay", asking, false);
+    const auto quit = take(app.command(Command("game.quit", "Quit to title").run([&](Change& change) {
+        change.set(paused, false);
+        change.set(asking, false);
+    })));
+    take(app.mount([&] {
+        // The confirmation is declared first in the menu, and still stacks above it.
+        std::vector<Element> menu;
+        if (kept || asking.read())
+            menu.push_back(Dialog("Quit to title?", {Button("Stay", stay).id("stay"), Button("Quit", quit).id("leave")},
+                                  {.node = {.id = "confirm"}, .open = asking.read(), .close = stay.id()}));
+        menu.push_back(Button("Resume", resume).id("resume"));
+        menu.push_back(Button("Quit", ask).id("quit"));
+        std::vector<Element> root{Button("Options", pause).id("options"), Button("Pause", pause).id("pause")};
+        if (kept || paused.read())
+            root.push_back(Dialog("Paused", std::move(menu),
+                                  {.node = {.id = "menu"}, .open = paused.read(), .close = resume.id()}));
+        return Column(std::move(root)).id("game");
+    }));
+    const auto send = [&](auto data) {
+        return take(app.dispatch({std::chrono::microseconds{++tick}, data}, CommandSource::gamepad));
+    };
+    const auto open_both = [&] {
+        (void)send(Activate{});
+        check(app.focused() == "resume", "The pause menu must focus its first control");
+        (void)send(Navigate{Direction::down});
+        (void)send(Activate{});
+        check(asking.read() && paused.read() && app.focused() == "stay" && closed.empty(),
+              "The confirmation must open above the pause menu and take focus");
+    };
+    (void)take(app.update([&](Change& change) { change.focus("pause"); }));
+    check(app.record().empty(), "Recording must start");
+    open_both();
+    (void)send(FocusPrevious{});
+    check(app.focused() == "leave", "Focus must stay inside the confirmation");
+    check(send(Cancel{}).consumed && !asking.read() && paused.read() && app.focused() == "quit",
+          "Cancel must close the confirmation alone and return to its opener");
+    check(send(Cancel{}).consumed && !paused.read() && app.focused() == "pause" &&
+              closed == std::vector<std::string>{"confirm", "menu"},
+          "Cancel must then close the pause menu and return to its opener");
+    closed.clear();
+    open_both();
+    (void)send(FocusNext{});
+    (void)send(Activate{});
+    check(!asking.read() && !paused.read() && closed.empty() && app.focused() == "pause",
+          "Confirming must close both without their close commands and return focus past the menu");
+    open_both();
+    const auto output = take(play_replay(take(app.stop_recording()), text));
+    check(output.generations.back().paint == app.frame(), "Playback must end at the same stacked frame");
+}
+
 void modal_routing() {
     modal_routing(true);
     modal_routing(false);
+
+    stacked_modal_routing(true);
+    stacked_modal_routing(false);
 
     // The change that opens a Modal chooses its first focus, and an unregistered close command rejects.
     PlaceholderTextShaper text;

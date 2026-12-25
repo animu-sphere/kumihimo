@@ -21,7 +21,7 @@ auto form = ui::Column({
 
 The Popup sits beside its trigger inside the scroll view, yet opens past the scroll view's edge. `Portal(children, props)` is a Column placed against the window's content area as an absolute child would be against its parent: `left`, `top`, `right` and `bottom` offsets, sizes and limits apply, and without offsets it starts at the top-left corner. It takes no space where it is declared. Hide it with an ordinary `display: none` style; it has no open state of its own.
 
-A Portal is presented above all ordinary content, ignoring `z_index`. Layers stack in tree preorder, except that the Modal and the layers declared inside it are presented above every other layer, wherever the Modal is declared. Declare at most one Modal.
+A Portal is presented above all ordinary content, ignoring `z_index`. Layers stack in tree preorder, except that a Modal and the layers declared inside it are presented above every layer outside it, wherever it is declared. Several Modals [stack](modal-dialog.md#stack-a-confirmation) in tree preorder.
 
 ## What follows the declaration
 
@@ -40,4 +40,4 @@ cmake --build build --config Debug --target kumihimo_portal_tests --parallel 4
 ctest --test-dir build -C Debug -R '^portal$' --output-on-failure --no-tests=error
 ```
 
-The [owner fixture](../../tests/input/portal_tests.cpp) checks a popup declared in a clipped scroll area, a Portal inside clipped, transformed and translucent content, inherited style and disabled state, a Modal declared before other layers with a Portal inside it, nested layers, inspection and document validation. Anchoring a popup to content inside another layer, other than a submenu item, and nested or stacked Modals are not supported.
+The [owner fixture](../../tests/input/portal_tests.cpp) checks a popup declared in a clipped scroll area, a Portal inside clipped, transformed and translucent content, inherited style and disabled state, a Modal declared before other layers with a Portal inside it, nested layers, inspection and document validation. Anchoring a popup to content inside another layer, other than a submenu item, is not supported.

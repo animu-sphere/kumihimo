@@ -60,6 +60,7 @@ struct TargetingTable {
             const auto& own = facts[box.node.index];
             disabled_[i] = own.disabled || (logical_[i] != no_layout_parent && disabled_[logical_[i]]) ||
                            (own.tree_parent && tree_ancestor_disabled(*input.tree, *input.tree->get(box.node)));
+            // The last one in tree preorder is on top of the stack, and only its subtree takes input.
             if (own.modal && box.visible && !disabled_[i]) modal_ = i;
         }
         for (std::uint32_t i = 0; i < count; ++i) {

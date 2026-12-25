@@ -8,7 +8,6 @@ The reference application is a new window-free `examples/game-ui`, with simulate
 
 ### Title, settings and pause
 
-- **Stacked Modals.** A confirmation opens above the pause menu, and closing each returns focus to its opener, under the [overlays proposal](../proposals/overlays-and-portals.md#proposed-follow-ups).
 - **Directional navigation.** [Wrapping and explicit neighbors](../architecture/input.md#proposed-directional-navigation), each when a screen of this scenario needs it.
 
 ### Gameplay HUD

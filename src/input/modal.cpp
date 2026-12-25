@@ -28,12 +28,15 @@ ModalDispatchResult ModalDispatcher::update(const HitTestInput& input, std::opti
     ModalDispatchResult result;
     const detail::Targeting targeting(input);
     const auto node = input.tree->find(id_);
-    result.active = node && targeting.eligible(*node);
-    result.reset_pointer = result.active != open_;
-    if (result.active) {
+    const auto own = node ? targeting.box(*node) : no_layout_parent;
+    // Displayed, visible and enabled; one out of scope is covered by the Modal on top of the stack.
+    const bool open = own != no_layout_parent && input.layout->boxes[own].visible && !targeting.disabled(own);
+    result.active = open && targeting.in_scope(own);
+    result.reset_pointer = result.active != active_;
+    if (open) {
         if (!open_ && focused && !descendant(input, *focused, *node)) restore_ = input.tree->get(*focused)->id;
         const auto at = focused ? targeting.box(*focused) : no_layout_parent;
-        if (!open_ || at == no_layout_parent || !targeting.focusable(at)) {
+        if (result.active && (!entered_ || at == no_layout_parent || !targeting.focusable(at))) {
             // The first focusable control in tree preorder; scope leaves only the Modal's own.
             for (const auto i : targeting.logical_order())
                 if (targeting.focusable(i)) {
@@ -58,7 +61,9 @@ ModalDispatchResult ModalDispatcher::update(const HitTestInput& input, std::opti
         } else
             restore_.reset();
     }
-    open_ = result.active;
+    open_ = open;
+    active_ = result.active;
+    entered_ = open && (entered_ || active_);
     return result;
 }
 

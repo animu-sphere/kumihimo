@@ -226,7 +226,6 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
     std::vector<Layer> layers;
     // The menu items with expansion state directly inside a menu popup: a submenu anchors to one.
     std::set<std::uint32_t> submenu_items;
-    std::size_t modal_count = 0;
     struct TreeEntry {
         const UiNode* node;
         const UiNode* owner;
@@ -244,10 +243,7 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         const auto role = detail::collection_role(node);
         const auto parent_role = parent ? detail::collection_role(*parent) : std::string_view{};
         const auto add_layer = [&](bool menu = false) { layers.push_back({index, index + 1, menu}); };
-        if (declared_true(node, property_names::modal)) {
-            ++modal_count;
-            add_layer();
-        }
+        if (declared_true(node, property_names::modal)) add_layer();
         if (const auto found = node.properties.find(property_names::popup_anchor); found != node.properties.end()) {
             if (const auto* anchor = std::get_if<std::string>(&found->second)) anchors.emplace_back(*anchor, index);
             add_layer(role == "menu");
@@ -700,8 +696,6 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
     for (const auto& [id, path] : references) {
         if (!ids.contains(id)) error("invalid_reference", path, "No node has author ID '" + std::string(id) + "'.");
     }
-    if (modal_count > 1)
-        error("modal_count", "/root", "Compose at most one Modal; nested or stacked Modal lifetimes are unsupported.");
     for (const auto& [anchor, index] : anchors) {
         const auto found = ids.find(anchor);
         if (found == ids.end()) continue; // An unmounted anchor suppresses its popup during layout.

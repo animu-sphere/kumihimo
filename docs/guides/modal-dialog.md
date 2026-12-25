@@ -21,7 +21,7 @@ auto form = ui::Column({
 
 Register the three ordinary host actions. Open only changes `reset_open`; Cancel closes without changing settings; confirmation resets settings and closes through the ordinary command registry/executor. Put safe Cancel first so opening chooses it.
 
-Compose **one** Modal or Dialog anywhere below the root, such as beside the button that opens it. It is a [Portal](portal.md) presented above the content and every other layer, wherever it is declared; a Portal or Popup declared inside it is presented above it and stays in its scope. Give it a stable ID. `Dialog` generates `<id>-panel`, which carries the panel [look](../architecture/styling.md#implemented-widget-looks) (a `surface` card inside a 1-unit `border` border with `surface_radius` corners, `surface_padding`, `gap` between its children, `text` text and a soft shadow), and `<id>-title`, in the `heading` role's size and weight, labels its semantic `dialog` entry with that title and accepts ordinary children. `DialogProps::panel` supplies panel styles/classes/source and optionally a replacement panel ID. Default content is centered, maximum width 360 and scrollable; normal theme/instance styles can change appearance. `Modal(children, ModalProps)` exposes the same full-boundary layer for custom content, without a generated panel/title. Give custom dialogs an appropriate `labelled_by` relationship through the document vocabulary when needed.
+Compose a Modal or Dialog anywhere below the root, such as beside the button that opens it. It is a [Portal](portal.md) presented above the content and every other layer, wherever it is declared, except a Modal that [stacks](#stack-a-confirmation) above it; a Portal or Popup declared inside it is presented above it and stays in its scope. Give it a stable ID. `Dialog` generates `<id>-panel`, which carries the panel [look](../architecture/styling.md#implemented-widget-looks) (a `surface` card inside a 1-unit `border` border with `surface_radius` corners, `surface_padding`, `gap` between its children, `text` text and a soft shadow), and `<id>-title`, in the `heading` role's size and weight, labels its semantic `dialog` entry with that title and accepts ordinary children. `DialogProps::panel` supplies panel styles/classes/source and optionally a replacement panel ID. Default content is centered, maximum width 360 and scrollable; normal theme/instance styles can change appearance. `Modal(children, ModalProps)` exposes the same full-boundary layer for custom content, without a generated panel/title. Give custom dialogs an appropriate `labelled_by` relationship through the document vocabulary when needed.
 
 Both use controlled `open` (default false). The layer forces Stack/none display and clip overflow, with a default translucent black backdrop. Its border box fills the root-content/viewport intersection rather than using its own dimensions or margins. Its padding controls the content area. Automatic direct-child dimensions fit that area subject to their own minima and border/padding; explicit dimensions or impossible minima may overflow and are clipped. No automatic child scaling occurs.
 
@@ -44,6 +44,19 @@ The close command clears the open state, and the safe button can request the sam
 
 A dialog without a close command is presented and blocks its background all the same, but Escape and `Cancel` do nothing and focus does not return to the opener. A host without the runtime wires it as below.
 
+### Stack a confirmation
+
+A dialog may open above another, such as "Quit to title?" above a pause menu. Declare it after the menu, or inside it:
+
+```cpp
+root.push_back(ui::Dialog("Paused", std::move(menu),
+                          {.node = {.id = "pause"}, .open = paused.read(), .close = "game.resume"}));
+root.push_back(ui::Dialog("Quit to title?", std::move(answers),
+                          {.node = {.id = "confirm"}, .open = asking.read(), .close = "game.stay"}));
+```
+
+The order in the tree decides which is on top, not the order they open in. Only the top one takes input, so each `Cancel` closes one dialog and returns focus to the control that opened it. A command that clears both states closes both, and focus returns to what opened the first. Close the upper dialog before or together with the lower one. Each backdrop darkens what is below it; give the upper one a transparent `background` to avoid that.
+
 ## Wire the host
 
 1. Retain `ModalDispatcher("reset-dialog")`, `FocusDispatcher`, `PointerDispatcher` and controlled application state.
@@ -65,4 +78,4 @@ ctest --test-dir build -C Debug -R '^modal$' --output-on-failure --no-tests=erro
 
 The fixture checks pointer cancellation/confirmation, keyboard opening, gamepad navigation/confirmation/Cancel, Escape, background blocking, resize, scroll/focus reveal and opener recovery. The [runtime test](../../tests/ui/runtime_tests.cpp) checks the routing above. The [owner fixture](../../tests/input/modal_tests.cpp) adds CPU pixel/hit agreement, empty scope, replacement/unmount/hidden-owner recovery, invalid/stale input and UI/Semantic JSON and Replay v1/v2 preservation.
 
-No nested/stacked modals, Popups anchored to Modal content, native window/device, accessibility adapter, real-font capture, focus animation or automatic host-global command capture is included. The optional [latest-UI Vulkan regression](development.md#latest-ui-gpu-regression) captures the fixture's opening, confirmation and narrow scrolled dialog. Replay uses ordinary scope eligibility and explicit reload/host updates for controlled visibility; it does not instantiate the host-owned dismissal dispatcher. [Support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#modal-and-dialog-evidence--2026-11-04) owns configuration/evidence limits.
+No Popups anchored to Modal content, native window/device, accessibility adapter, real-font capture, focus animation or automatic host-global command capture is included. The optional [latest-UI Vulkan regression](development.md#latest-ui-gpu-regression) captures the fixture's opening, confirmation and narrow scrolled dialog. Replay uses ordinary scope eligibility and explicit reload/host updates for controlled visibility; it does not instantiate the host-owned dismissal dispatcher. [Support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#modal-and-dialog-evidence--2026-11-04) owns configuration/evidence limits.
