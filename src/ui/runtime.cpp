@@ -721,7 +721,7 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
         view.pass = std::move(restyled->pass);
     }
     view.validated.take(shown, view.tree.get(), view.styles, &view.layout);
-    view.paint = std::move(*paint);
+    spare_ = std::exchange(view.paint, std::move(*paint));
     view.painted = std::move(painted);
     return {true, {}};
 }
@@ -948,6 +948,7 @@ Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {
 }
 
 void Runtime::accept(std::unique_ptr<View> view) {
+    if (accepted_) spare_ = std::move(accepted_->paint);
     accepted_ = std::move(view);
     locals_.accept();
     // The generated commands of states that left with their component instances.
@@ -3072,7 +3073,7 @@ Result<RuntimeUpdate> Runtime::advance(double time) {
         if (accepted_->eased || shown.value->eased) accepted_->inspected = false;
         accepted_->eased = std::move(shown.value->eased);
         accepted_->moving.children = std::move(children);
-        if (update.replaced) accepted_->paint = std::move(paint);
+        spare_ = update.replaced ? std::exchange(accepted_->paint, std::move(paint)) : std::move(paint);
         accepted_->painted = std::move(shown.value->painted);
         // Only a changed frame needs a tick; what is recorded later moves playback's clock first.
         if (update.replaced) mirror_clock();
@@ -3121,7 +3122,7 @@ Result<RuntimeUpdate> Runtime::bind_external_textures(std::vector<ExternalTextur
         RuntimeUpdate update;
         update.replaced = *paint.value != accepted_->paint;
         accepted_->moving.children = std::move(children);
-        if (update.replaced) accepted_->paint = std::move(*paint.value);
+        spare_ = update.replaced ? std::exchange(accepted_->paint, std::move(*paint.value)) : std::move(*paint.value);
         accepted_->painted = std::move(painted);
         return recorded({std::move(update), {}});
     });
@@ -3212,7 +3213,10 @@ Result<Runtime::Shown> Runtime::present(const Moving& moving, PresenceTransition
         }
     }
     std::optional<kumihimo::detail::PriorPaint> follows;
-    if (prior) follows = prior->prior_paint(view);
+    if (prior) {
+        follows = prior->prior_paint(view);
+        follows->spare = &spare_;
+    }
     auto painted =
         shown.eased ? paint(*view.tree, shown.eased->styles, shown.eased->layout ? *shown.eased->layout : layout,
                             &children, time, follows ? &*follows : nullptr, shown.painted)

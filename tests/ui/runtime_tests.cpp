@@ -1083,7 +1083,7 @@ void frame_time() {
     check(moved.replaced && moved.executions.empty() && app.time() == 1.5 && shader_time() == 3.5f &&
               app.inspection() == before,
           "Advancing must repaint at the new time and keep every other observation");
-    check(!take(app.advance(1.5)).replaced, "The same time must not change the frame");
+    check(!take(app.advance(1.5)).replaced && shader_time() == 3.5f, "The same time must not change the frame");
     const auto invalid = app.advance(std::numeric_limits<double>::quiet_NaN());
     check(!invalid && has(invalid.diagnostics, "runtime_time", "") && app.time() == 1.5,
           "A time that is not finite must be rejected and keep the time");
@@ -1091,6 +1091,9 @@ void frame_time() {
           "A replacement must paint at the accepted time");
     (void)take(app.dispatch({1us, FocusNext{}}, CommandSource::keyboard));
     check(shader_time() == 3.5f, "Feedback must paint at the accepted time");
+    check(take(app.advance(100)).replaced && shader_time() == 200.5f, "Paint must follow a later time");
+    check(!take(app.advance(100.000002)).replaced && shader_time() == 200.5f,
+          "A repaint of the same frame must keep the frame");
 }
 
 // A host binds external textures for the runtime's own paint: the image sits above the view's background and

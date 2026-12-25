@@ -1206,6 +1206,7 @@ void repeated_paint() {
         step("unmasked", [](Step& s) { s.look.clip = ClipShape::box; }),
         step("raised", [](Step& s) { s.look.raised = 3; }),
         step("scrolled", [](Step& s) { s.look.scroll = 7; }),
+        step("scrolled on", [](Step& s) { s.look.scroll = 7.3f; }),
         step("turned", [](Step& s) { s.look.turn = .5f; }),
         step("hidden icon", [](Step& s) { s.look.icon = Visibility::hidden; }),
         step("corner", [](Step& s) { s.look.corner = 6; }),
@@ -1219,6 +1220,8 @@ void repeated_paint() {
         step("later", [](Step& s) { s.items = 1, s.time = 6, s.look.rate = 1; }),
         step("bound", [](Step& s) { s.items = 1, s.time = 6, s.textures = {{"scene", {7}, {16, 16}}}; }),
         step("bound still", [](Step& s) { s.items = 1, s.time = 7, s.textures = {{"scene", {7}, {16, 16}}}; }),
+        step("bound and moved",
+             [](Step& s) { s.items = 1, s.time = 7, s.look.size = 9.7f, s.textures = {{"scene", {7}, {16, 16}}}; }),
         step("rebound", [](Step& s) { s.items = 1, s.time = 7, s.textures = {{"scene", {8}, {16, 16}}}; }),
         step("unbound", [](Step& s) { s.items = 1, s.time = 7; }),
     };
@@ -1226,7 +1229,7 @@ void repeated_paint() {
         CountingShaper shaper;
         PresenceTransitions motion, reference;
         std::unique_ptr<Fixture> prior;
-        UiDrawList list;
+        UiDrawList list, spare;
         detail::PaintPass pass;
         for (const auto& s : steps) {
             auto next = std::make_unique<Fixture>(scene(s.title, s.items));
@@ -1254,6 +1257,22 @@ void repeated_paint() {
             styled("masked").corner_radius = 3;
             styled("list").overflow = Overflow::scroll;
             styled("list").height = Dimension::points(30);
+            if (const auto item = next->tree->find("item0")) {
+                next->styles[item->index].box_shadow = BoxShadow{{.7f, 1.3f}, 0, {0, 0, 0, .5f}, false, 3};
+                next->styles[item->index].extra_shadows = {{{.1f, 0}, 0, {1, 1, 1, .5f}, true, 0, 1}};
+            }
+            if (const auto item = next->tree->find("item1")) {
+                next->styles[item->index].outline = Outline{1.1f, .3f, {1, 0, 1, 1}};
+                next->styles[item->index].border = {1, 1, 1, 1};
+                next->styles[item->index].border_color = {1, 0, 0, 1};
+            }
+            if (const auto item = next->tree->find("item2")) {
+                next->styles[item->index].border = {1.5f, 0, 2, 0};
+                next->styles[item->index].border_color = {0, 0, 1, 1};
+                next->styles[item->index].padding = {1, .3f, 1, .7f};
+                next->styles[item->index].corner_radius = 2;
+                next->styles[item->index + 1].padding = {.4f, 0, 0, 2.1f};
+            }
             styled("list").child_presence = ChildPresence{{1.f, Easing::linear}, {2.f, Easing::linear}};
             ProceduralFill shader;
             shader.shader = "solid";
@@ -1275,7 +1294,7 @@ void repeated_paint() {
             std::optional<detail::PriorPaint> follows;
             if (prior) {
                 match.emplace(*prior->tree, *next->tree);
-                follows = {prior->tree.get(), prior->styles, &prior->layout, &list, &pass, match->from};
+                follows = {prior->tree.get(), prior->styles, &prior->layout, &list, &pass, match->from, &spare};
             }
             shaper.calls = 0;
             detail::PaintPass painted;
@@ -1287,7 +1306,8 @@ void repeated_paint() {
                   std::string("Following paint rejected: ") + s.name);
             check(*result.value == *fresh.value, std::string("Following paint differs: ") + s.name);
             const std::string_view name(s.name);
-            if (name == "same" || name == "color" || name == "scrolled" || name == "raised" || name == "bound still")
+            if (name == "same" || name == "color" || name == "scrolled" || name == "scrolled on" || name == "raised" ||
+                name == "bound still")
                 check(shaped == 0, std::string("Standing text was shaped again: ") + s.name);
             if (name == "text") check(shaped == 1, "Only the replaced text needs shaping");
             // The same tree and input again, from the recorded places.
@@ -1296,7 +1316,8 @@ void repeated_paint() {
             auto still = motion;
             const auto repeated = detail::build_paint_list(input, fades ? &still : nullptr, &same, again);
             check(repeated && *repeated.value == *fresh.value, std::string("Repeated paint differs: ") + s.name);
-            list = *result.value;
+            // The next paint takes over the storage of the list before this one, whatever that list held.
+            spare = std::exchange(list, *result.value);
             pass = std::move(painted);
             prior = std::move(next);
         }
