@@ -231,6 +231,7 @@ std::vector<Diagnostic> FontShaper::set_face(FontId id, std::vector<std::byte> d
     if (impl_->next_revision == std::numeric_limits<std::uint64_t>::max())
         return invalid_font("Font face revision space is exhausted; create a new text service.");
     face.revision = impl_->next_revision++;
+    impl_->registry.changed();
     hb_face_make_immutable(face.face.get());
     hb_font_make_immutable(face.font.get());
     const auto [at, inserted] = impl_->faces.try_emplace(id.value, std::move(face));
@@ -311,6 +312,11 @@ std::vector<Diagnostic> FontShaper::set_alias(FontId font, std::string name, std
 }
 
 std::optional<FontId> FontShaper::find_alias(std::string_view name) const { return impl_->registry.find_alias(name); }
+
+std::optional<std::uint64_t> FontShaper::shaping_revision() const {
+    if (!impl_) return std::nullopt;
+    return impl_->registry.revision();
+}
 
 Result<GlyphRun> FontShaper::shape(std::string_view utf8, const TextStyle& style, const TextConstraints& constraints) {
     auto errors = validate_text_input(utf8, style, constraints);

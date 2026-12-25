@@ -95,6 +95,10 @@ template<class Shaper> void family_alias_selection(std::vector<std::byte> (*read
           "Fallback families must select the requested weight and retain one missing-glyph warning");
     style.weight = 400;
     const auto revision = shaper.face_revision(latin);
+    // Every registration that is accepted may shape text differently, and no value comes back or is shared.
+    auto shaping = shaper.shaping_revision();
+    check(shaping && shaping != Shaper().shaping_revision(), "Two services share a shaping revision");
+    const auto registered = [&] { return std::exchange(shaping, shaper.shaping_revision()) != shaping; };
     const auto preserved = [&] {
         check(shaped<Shaper>(shaper, "Start スタート", style) == regular, "Rejected update changed selection");
     };
@@ -130,6 +134,7 @@ template<class Shaper> void family_alias_selection(std::vector<std::byte> (*read
               has(shaper.set_face(ui, read_font("NotoSans-Regular.ttf")), "font_id_conflict", "/font"),
           "Identity conflict accepted");
     preserved();
+    check(!registered(), "A rejected registration changed the shaping revision");
     check(shaper.face_revision(latin) == revision && shaper.find_alias("ui-sans") == ui && !shaper.find_alias("body"),
           "Selection registration must preserve face revisions and stable logical names");
 
@@ -140,7 +145,7 @@ template<class Shaper> void family_alias_selection(std::vector<std::byte> (*read
     check(has(shaper.rasterize({ui, glyph.id, 20 * 64}).diagnostics, "unknown_font", "/font"),
           "Logical alias rasterized directly");
     // Explicit alias stacks do not borrow the fallback policy of a shared primary face.
-    check(shaper.set_alias(heading, "heading", {"Latin"}).empty(), "Second alias rejected");
+    check(shaper.set_alias(heading, "heading", {"Latin"}).empty() && registered(), "Second alias rejected");
     auto heading_style = style;
     heading_style.font = heading;
     check(shaped<Shaper>(shaper, "メ", heading_style, 1).glyphs.front().id == 0,
@@ -162,17 +167,21 @@ template<class Shaper> void family_alias_selection(std::vector<std::byte> (*read
     check(shaper.face_revision(latin) == revision && cache.get({glyph.font, glyph.id, 20 * 64}).value == bitmap.value,
           "Alias rebind invalidated an unchanged raster face");
     check(shaper.set_family("日本語", {{latin, 400}}).empty(), "Family replacement rejected");
+    check(registered(), "A replaced family kept the shaping revision");
     auto updated = shaped<Shaper>(shaper, "Hello", style);
     updated.font = latin;
     expected_style.font = latin;
     check(updated == shaped<Shaper>(shaper, "Hello", expected_style),
           "Family replacement not visible to existing alias");
     check(shaper.set_face(latin, read_font("NotoSansJP-Regular.otf")).empty(), "Selected face replacement rejected");
+    check(registered(), "A replaced face kept the shaping revision");
     const auto replaced = shaped<Shaper>(shaper, "メ", style);
     check(replaced.glyphs.front().font == latin && replaced.glyphs.front().id == 1362 &&
               shaper.face_revision(latin) != revision,
           "Existing family must use replaced face and new revision");
+    check(shaper.set_fallback(latin, {}).empty() && registered(), "Another fallback stack kept the shaping revision");
     auto moved = std::move(shaper);
+    check(moved.shaping_revision() == shaping, "A moved service shapes as before");
     check(moved.find_alias("ui-sans") == ui && shaped<Shaper>(moved, "メ", style) == replaced,
           "Move lost family/alias bindings");
     Shaper default_alias;

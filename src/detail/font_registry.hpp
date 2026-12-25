@@ -7,6 +7,8 @@
 
 #include <kumihimo/text/text.hpp>
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <iterator>
 #include <optional>
@@ -39,6 +41,12 @@ public:
         FontId primary;
         std::vector<FontId> fallbacks;
     };
+
+    // TextShaper::shaping_revision of the service. No two registries of a process share a value, so a service that
+    // takes the place of another at the same address is told apart.
+    std::uint64_t revision() const { return revision_; }
+    // Another registration, here or of a face by the service, that can change what text shapes to.
+    void changed() { revision_ = next_revision(); }
 
     bool is_alias(FontId font) const { return aliases_.contains(font.value); }
 
@@ -79,6 +87,7 @@ public:
             fallbacks_.erase(font.value);
         else
             fallbacks_.insert_or_assign(font.value, std::move(fallbacks));
+        changed();
         return {};
     }
 
@@ -114,6 +123,7 @@ public:
         }
         if (!errors.empty()) return errors;
         families_.insert_or_assign(std::move(name), std::move(faces));
+        changed();
         return {};
     }
 
@@ -166,6 +176,7 @@ public:
         }
         if (!errors.empty()) return errors;
         aliases_.insert_or_assign(font.value, Alias{std::move(name), std::move(families)});
+        changed();
         return {};
     }
 
@@ -199,6 +210,11 @@ public:
     }
 
 private:
+    static std::uint64_t next_revision() {
+        static std::atomic<std::uint64_t> last{0};
+        return ++last;
+    }
+    std::uint64_t revision_ = next_revision();
     struct Alias {
         std::string name;
         std::vector<std::string> families;

@@ -1,5 +1,9 @@
 #include <kumihimo/render/paint.hpp>
+#include "../../src/detail/paint_pass.hpp"
+#include "../../src/detail/tree_match.hpp"
 #include "../check.hpp"
+#include <kumihimo/style/vector_image.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -1124,6 +1128,222 @@ void child_presence() {
           "A delayed entry must stay invisible through its delay");
 }
 
+// Counts what it shapes. `revision` is what it promises and `wide` what another font would change.
+class CountingShaper final : public kumihimo::TextShaper {
+public:
+    kumihimo::PlaceholderTextShaper placeholder;
+    std::optional<std::uint64_t> revision = 1;
+    bool wide = false, warns = false;
+    int calls = 0;
+    std::optional<std::uint64_t> shaping_revision() const override { return revision; }
+    kumihimo::Result<kumihimo::TextMetrics> measure(std::string_view text, const kumihimo::TextStyle& style,
+                                                    const kumihimo::TextConstraints& constraints) override {
+        return placeholder.measure(text, style, constraints);
+    }
+    kumihimo::Result<kumihimo::GlyphRun> shape(std::string_view text, const kumihimo::TextStyle& style,
+                                               const kumihimo::TextConstraints& constraints) override {
+        ++calls;
+        auto result = placeholder.shape(text, style, constraints);
+        if (wide)
+            for (auto& glyph : result.value->glyphs) glyph.id += 1000;
+        if (warns) result.diagnostics.push_back({"font_fallback", kumihimo::Severity::warning, "/text", "", {}});
+        return result;
+    }
+};
+
+// A paint that follows another one equals the paint of everything afresh, whatever changed between them.
+void repeated_paint() {
+    using namespace kumihimo;
+    const auto scene = [](std::string title, int items) {
+        const auto named = [](std::string id, std::vector<UiNode> children = {}) {
+            auto node = box(std::move(children));
+            node.id = std::move(id);
+            return node;
+        };
+        auto icon = named("icon");
+        icon.properties[std::string(property_names::vector_image)] = std::string(
+            R"(<svg viewBox="0 0 8 8"><g opacity=".5"><rect width="4" height="4"/><rect x="2" width="4" height="4"/></g></svg>)");
+        auto slot = named("slot");
+        slot.properties[std::string(property_names::external_texture)] = std::string("scene");
+        std::vector<UiNode> list;
+        for (int i = 0; i < items; ++i)
+            list.push_back(named("item" + std::to_string(i), {text("Item " + std::to_string(i))}));
+        return Fixture(named("root", {named("title", {text(std::move(title))}), std::move(icon), std::move(slot),
+                                      named("group", {named("inner", {text("Inner")}), named("masked", {text("M")})}),
+                                      named("list", std::move(list)), named("timed"), named("turned", {text("T")})}));
+    };
+    struct Look {
+        Color title{1, 1, 1, 1};
+        float opacity = .5f, corner = 4, scroll = 0, rate = 0, turn = 0;
+        Composition group = Composition::layer;
+        ClipShape clip = ClipShape::background;
+        std::int32_t raised = 0;
+        Visibility icon = Visibility::visible;
+    };
+    struct Step {
+        const char* name;
+        Look look;
+        std::string title = "Title";
+        int items = 3;
+        double time = 0;
+        std::vector<ExternalTexture> textures{};
+    };
+    const auto step = [](const char* name, auto set) {
+        Step result{name};
+        set(result);
+        return result;
+    };
+    const std::vector<Step> steps{
+        {"first"},
+        {"same"},
+        step("color", [](Step& s) { s.look.title = {1, 0, 0, 1}; }),
+        step("clear", [](Step& s) { s.look.title = {1, 0, 0, 0}; }),
+        step("text", [](Step& s) { s.title = "Other"; }),
+        step("hidden group", [](Step& s) { s.look.opacity = 0; }),
+        step("faded group", [](Step& s) { s.look.opacity = .25f; }),
+        step("direct group", [](Step& s) { s.look.group = Composition::direct; }),
+        step("unmasked", [](Step& s) { s.look.clip = ClipShape::box; }),
+        step("raised", [](Step& s) { s.look.raised = 3; }),
+        step("scrolled", [](Step& s) { s.look.scroll = 7; }),
+        step("turned", [](Step& s) { s.look.turn = .5f; }),
+        step("hidden icon", [](Step& s) { s.look.icon = Visibility::hidden; }),
+        step("corner", [](Step& s) { s.look.corner = 6; }),
+        step("fewer", [](Step& s) { s.items = 2; }),
+        step("more", [](Step& s) { s.items = 5; }),
+        step("fading", [](Step& s) { s.items = 5, s.time = .5; }),
+        step("fading and colored", [](Step& s) { s.items = 5, s.time = .75, s.look.title = {0, 1, 0, 1}; }),
+        step("leaving", [](Step& s) { s.items = 1, s.time = 1; }),
+        step("left", [](Step& s) { s.items = 1, s.time = 5; }),
+        step("timed", [](Step& s) { s.items = 1, s.time = 5, s.look.rate = 1; }),
+        step("later", [](Step& s) { s.items = 1, s.time = 6, s.look.rate = 1; }),
+        step("bound", [](Step& s) { s.items = 1, s.time = 6, s.textures = {{"scene", {7}, {16, 16}}}; }),
+        step("bound still", [](Step& s) { s.items = 1, s.time = 7, s.textures = {{"scene", {7}, {16, 16}}}; }),
+        step("rebound", [](Step& s) { s.items = 1, s.time = 7, s.textures = {{"scene", {8}, {16, 16}}}; }),
+        step("unbound", [](Step& s) { s.items = 1, s.time = 7; }),
+    };
+    for (const bool fades : {false, true}) {
+        CountingShaper shaper;
+        PresenceTransitions motion, reference;
+        std::unique_ptr<Fixture> prior;
+        UiDrawList list;
+        detail::PaintPass pass;
+        for (const auto& s : steps) {
+            auto next = std::make_unique<Fixture>(scene(s.title, s.items));
+            const auto styled = [&](std::string_view id) -> ResolvedStyle& {
+                return next->styles[next->tree->find(id)->index];
+            };
+            for (auto& style : next->styles) style.background = {.2f, .3f, .4f, 1};
+            next->styles[next->tree->find("title")->index + 1].color = s.look.title;
+            styled("title").corner_radius = s.look.corner;
+            styled("title").border = {1, 1, 1, 1};
+            styled("title").border_color = {1, 1, 0, 1};
+            for (const auto* id : {"icon", "slot", "timed"}) {
+                styled(id).width = Dimension::points(16);
+                styled(id).height = Dimension::points(16);
+            }
+            styled("icon").visibility = s.look.icon;
+            auto& group = styled("group");
+            group.opacity = s.look.opacity;
+            group.composition = s.look.group;
+            styled("inner").z_index = s.look.raised;
+            styled("masked").overflow = Overflow::clip;
+            styled("masked").clip_shape = s.look.clip;
+            styled("masked").corner_radius = 3;
+            styled("list").overflow = Overflow::scroll;
+            styled("list").height = Dimension::points(30);
+            styled("list").child_presence = ChildPresence{{1.f, Easing::linear}, {2.f, Easing::linear}};
+            ProceduralFill shader;
+            shader.shader = "solid";
+            shader.time_rate = s.look.rate;
+            styled("timed").background_procedural = shader;
+            styled("turned").transform = BoxTransform{{2, 0}, {1, 1}, s.look.turn};
+            std::vector<Point> offsets(next->tree->size());
+            offsets[next->tree->find("list")->index].y = s.look.scroll;
+            auto laid_out = compute_layout({next->tree.get(), next->styles, {120, 200}, &shaper, offsets});
+            for (const auto& d : laid_out.diagnostics) std::cerr << d.code << ' ' << d.path << ' ' << d.message << '\n';
+            check(static_cast<bool>(laid_out), std::string("Layout rejected: ") + s.name);
+            next->layout = std::move(*laid_out.value);
+
+            auto input = next->input();
+            input.text = &shaper;
+            input.host_time = s.time;
+            input.external_textures = s.textures;
+            std::optional<detail::TreeMatch> match;
+            std::optional<detail::PriorPaint> follows;
+            if (prior) {
+                match.emplace(*prior->tree, *next->tree);
+                follows = {prior->tree.get(), prior->styles, &prior->layout, &list, &pass, match->from};
+            }
+            shaper.calls = 0;
+            detail::PaintPass painted;
+            const auto result =
+                detail::build_paint_list(input, fades ? &motion : nullptr, follows ? &*follows : nullptr, painted);
+            const int shaped = shaper.calls;
+            const auto fresh = fades ? build_paint_list(input, reference) : build_paint_list(input);
+            check(result && fresh && result.diagnostics == fresh.diagnostics,
+                  std::string("Following paint rejected: ") + s.name);
+            check(*result.value == *fresh.value, std::string("Following paint differs: ") + s.name);
+            const std::string_view name(s.name);
+            if (name == "same" || name == "color" || name == "scrolled" || name == "raised" || name == "bound still")
+                check(shaped == 0, std::string("Standing text was shaped again: ") + s.name);
+            if (name == "text") check(shaped == 1, "Only the replaced text needs shaping");
+            // The same tree and input again, from the recorded places.
+            const detail::PriorPaint same{next->tree.get(), next->styles, &next->layout, &*result.value, &painted, {}};
+            detail::PaintPass again;
+            auto still = motion;
+            const auto repeated = detail::build_paint_list(input, fades ? &still : nullptr, &same, again);
+            check(repeated && *repeated.value == *fresh.value, std::string("Repeated paint differs: ") + s.name);
+            list = *result.value;
+            pass = std::move(painted);
+            prior = std::move(next);
+        }
+    }
+}
+
+// Glyph runs stand only while the shaper promises it, and a box that reports something reports it again.
+void repeated_glyphs() {
+    using namespace kumihimo;
+    Fixture f(box({text("abc")}));
+    f.compute();
+    CountingShaper shaper;
+    auto input = f.input();
+    input.text = &shaper;
+    detail::PaintPass pass;
+    UiDrawList list;
+    const auto follow = [&](std::string_view what, int calls, std::size_t reports = 0) {
+        const detail::PriorPaint prior{f.tree.get(), f.styles, &f.layout, &list, &pass, {}};
+        shaper.calls = 0;
+        detail::PaintPass next;
+        auto result = detail::build_paint_list(input, nullptr, pass.boxes.empty() ? nullptr : &prior, next);
+        const std::string at(what);
+        check(result && shaper.calls == calls && result.diagnostics.size() == reports, "Wrong work: " + at);
+        check(*result.value == *build_paint_list(input).value, "Paint differs: " + at);
+        list = std::move(*result.value);
+        pass = std::move(next);
+    };
+    follow("first", 1);
+    follow("standing", 0);
+    shaper.wide = true;
+    shaper.revision = 2;
+    follow("another font", 1);
+    follow("standing font", 0);
+    shaper.warns = true;
+    shaper.revision = 3;
+    follow("missing glyphs", 1, 1);
+    follow("glyphs still missing", 1, 1);
+    shaper.warns = false;
+    shaper.revision = std::nullopt;
+    follow("no promise", 1);
+    follow("still no promise", 1);
+    const TextEditingPaint caret{f.layout.boxes[1].node, {}, {}, Rect{{1, 1}, {1, 9}}};
+    shaper.revision = 4;
+    follow("promised again", 1);
+    input.text_editing = {&caret, 1};
+    follow("caret", 0);
+    input.text_editing = {};
+    follow("no caret", 1);
+}
+
 int main() {
     try {
         order_geometry_opacity_and_ownership();
@@ -1144,6 +1364,8 @@ int main() {
         invalid_input_and_topology();
         shaping_failures_and_warnings();
         text_editing();
+        repeated_paint();
+        repeated_glyphs();
         std::cout << "Paint order/geometry/opacity, ownership, topology, and shaping checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

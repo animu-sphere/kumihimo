@@ -2092,6 +2092,9 @@ struct TextService final : TextShaper {
     Result<GlyphRun> shape(std::string_view text, const TextStyle& style, const TextConstraints& constraints) override {
         return delegate.shape(text, style, constraints);
     }
+    std::optional<std::uint64_t> shaping_revision() const override {
+        return reject ? std::nullopt : delegate.shaping_revision();
+    }
 };
 // One host-normalized IME step for the focused text editor; UTF-8 bytes only.
 using ImeStep = ui::ImeStep;

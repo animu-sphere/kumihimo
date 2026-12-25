@@ -64,6 +64,7 @@ public:
     Result<GlyphBitmap> rasterize(const GlyphRasterRequest&) override;
     Result<TextMetrics> measure(std::string_view, const TextStyle&, const TextConstraints& = {}) override;
     Result<GlyphRun> shape(std::string_view, const TextStyle&, const TextConstraints& = {}) override;
+    std::optional<std::uint64_t> shaping_revision() const override;
 
 private:
     ProfileFontShaper(FontProfile, FontShaper);

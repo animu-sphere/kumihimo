@@ -11,6 +11,7 @@
 #include "../detail/semantic_projection.hpp"
 #include "../detail/style_resolution.hpp"
 #include "../detail/trusted_document.hpp"
+#include "../detail/paint_pass.hpp"
 #include "slider_stops.hpp"
 #include <algorithm>
 #include <array>
@@ -43,14 +44,6 @@ Result<LayoutResult> lay_out_profiled(FrameProfiler* profiler, const LayoutInput
         }
     if (profiler) profiler->count(WorkCounter::layout_passes);
     return kumihimo::detail::compute_layout(input, pass);
-}
-// Whether this style paints differently at another host time without a transition: a fill or shape whose shader time
-// advances or whose parameters are animated.
-bool paint_follows_time(const ResolvedStyle& style) {
-    const auto timed = [](const auto& request) {
-        return request && (request->time_rate != 0 || !request->parameter_animation.empty());
-    };
-    return timed(style.background_procedural) || timed(style.background_custom_shape);
 }
 // Checks everything capture_inspection checks and projects the semantic entries, so a snapshot captured later from the
 // same input cannot fail. `input` is held by a ValidatedLayout, which shares the entries with the later readers.
@@ -387,6 +380,7 @@ struct Runtime::Eased {
 struct Runtime::Shown {
     std::unique_ptr<Eased> eased; // None shows the targets.
     UiDrawList paint;
+    kumihimo::detail::PaintPass painted;
 };
 
 // One complete presentation candidate, with the focus and pointer state recovered against its tree.
@@ -471,14 +465,21 @@ struct Runtime::View {
     mutable InspectionSnapshot captured;
     mutable bool inspected = false;
     UiDrawList paint;
+    kumihimo::detail::PaintPass painted; // How `paint` was built from the shown styles and layout.
+    // The accepted presentation's node where each of this candidate's nodes stands, until the candidate is painted.
+    std::vector<std::uint32_t> counterparts;
     // Holds the tree, styles and layout once they pass validation, so the dispatchers, hit testing, inspection and
     // paint that read them do not check them again. Every replacement of the styles or layout holds them again.
     kumihimo::detail::ValidatedLayout validated;
     // Whether the targets paint differently at another host time.
-    bool follows_time() const { return std::ranges::any_of(styles, paint_follows_time); }
+    bool follows_time() const { return std::ranges::any_of(styles, kumihimo::detail::paint_follows_time); }
     void hold_snapshot() { validated.hold_computed(tree.get(), styles, &layout); }
     // This view's layout for one with a tree of the same shape to take.
     kumihimo::detail::PriorLayout prior_layout() const { return {tree.get(), styles, &layout, &pass}; }
+    // This view's paint for `next`, which is this view or a candidate that replaces it, to follow.
+    kumihimo::detail::PriorPaint prior_paint(const View& next) const {
+        return {tree.get(), shown_styles(), &shown_layout(), &paint, &painted, next.counterparts};
+    }
     std::span<const ResolvedStyle> shown_styles() const { return eased ? eased->styles : styles; }
     const LayoutResult& shown_layout() const { return eased && eased->layout ? *eased->layout : layout; }
     HitTestInput hit() const { return {tree.get(), shown_styles(), &shown_layout()}; }
@@ -676,15 +677,17 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
         }
     }
     std::optional<UiDrawList> paint;
+    kumihimo::detail::PaintPass painted;
     std::optional<Moving> moving;
     std::unique_ptr<Eased> eased;
     if (restyled) {
         moving = view.moving;
         if (auto started = ease(*moving, *view.tree, styles, layout); !started) return located<bool>(view, started);
-        auto built = present(*moving, moving->children, view, styles, layout, shown, time_);
+        auto built = present(*moving, moving->children, view, styles, layout, shown, &view, time_);
         if (!built) return located<bool>(view, built);
         if (auto prepared = prepared_paint(built.value->paint); !prepared) return fail<bool>(prepared);
         paint = std::move(built.value->paint);
+        painted = std::move(built.value->painted);
         eased = std::move(built.value->eased);
     }
     view.focus = std::move(focus);
@@ -707,6 +710,7 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     }
     view.validated.take(shown, view.tree.get(), view.styles, &view.layout);
     view.paint = std::move(*paint);
+    view.painted = std::move(painted);
     return {true, {}};
 }
 
@@ -1046,17 +1050,20 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     document.close();
     kumihimo::detail::StyleResolution resolution;
     bool same_shape = false;
+    std::vector<std::uint32_t> counterparts;
     auto styles = [&] {
         auto scope = profile_stage(options_.profiler, CpuStage::style);
         const StyleInput input{tree.get(), sheet_, {}, authored.value->styles, theme_, authored.value->defaults,
                                motion_};
         if (!accepted_) return checked(resolution.resolve(input));
         const auto& prior = *accepted_;
-        const kumihimo::detail::TreeMatch match(*prior.tree, *tree);
+        kumihimo::detail::TreeMatch match(*prior.tree, *tree);
         same_shape = match.same_shape;
-        return checked(resolution.follow(
+        auto followed = checked(resolution.follow(
             {&prior.resolution, prior.lowered.styles, prior.lowered.defaults, &prior.state, prior.styles}, match,
             input));
+        counterparts = std::move(match.from);
+        return followed;
     }();
     if (!styles) return reject(styles);
     const bool added = grown.has_value();
@@ -1074,6 +1081,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     view->lowered.styles = std::move(authored.value->styles);
     view->lowered.defaults = std::move(authored.value->defaults);
     view->same_shape = same_shape;
+    view->counterparts = std::move(counterparts);
     const auto prior = same_shape ? std::optional(accepted_->prior_layout()) : std::nullopt;
     std::vector<Point> requested(view->tree->size());
     for (const auto& [id, offset] : offsets)
@@ -1362,11 +1370,13 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
             if (const auto node = view->tree->find(id)) direct_boxes.push_back(*node);
     if (auto started = ease(view->moving, *view->tree, view->styles, view->layout, direct_boxes); !started)
         return located<R>(*view, started);
-    auto shown =
-        present(view->moving, view->moving.children, *view, view->styles, view->layout, view->validated, time_);
+    auto shown = present(view->moving, view->moving.children, *view, view->styles, view->layout, view->validated,
+                         accepted_.get(), time_);
     if (!shown) return located<R>(*view, shown);
     if (auto prepared = prepared_paint(shown.value->paint); !prepared) return fail<R>(prepared);
     view->paint = std::move(shown.value->paint);
+    view->painted = std::move(shown.value->painted);
+    view->counterparts = {};
     view->eased = std::move(shown.value->eased);
     return {std::move(view), {}};
 }
@@ -3033,7 +3043,7 @@ Result<RuntimeUpdate> Runtime::advance(double time) {
         // The targets, focus and pointer state stay as accepted; time moves what is shown on the way to them.
         auto children = accepted_->moving.children;
         auto shown = present(accepted_->moving, children, *accepted_, accepted_->styles, accepted_->layout,
-                             accepted_->validated, time);
+                             accepted_->validated, accepted_.get(), time);
         if (!shown) return located<RuntimeUpdate>(*accepted_, shown);
         auto& paint = shown.value->paint;
         if (paint != accepted_->paint)
@@ -3045,6 +3055,7 @@ Result<RuntimeUpdate> Runtime::advance(double time) {
         accepted_->eased = std::move(shown.value->eased);
         accepted_->moving.children = std::move(children);
         if (update.replaced) accepted_->paint = std::move(paint);
+        accepted_->painted = std::move(shown.value->painted);
         // Only a changed frame needs a tick; what is recorded later moves playback's clock first.
         if (update.replaced) mirror_clock();
         return recorded({std::move(update), {}});
@@ -3076,8 +3087,10 @@ Result<RuntimeUpdate> Runtime::bind_external_textures(std::vector<ExternalTextur
         // Bindings move paint only, at the accepted time: styles, layout, focus and pointer state stay as accepted.
         auto previous = std::exchange(external_textures_, std::move(textures));
         auto children = accepted_->moving.children;
-        auto paint =
-            this->paint(*accepted_->tree, accepted_->shown_styles(), accepted_->shown_layout(), &children, time_);
+        const auto prior = accepted_->prior_paint(*accepted_);
+        kumihimo::detail::PaintPass painted;
+        auto paint = this->paint(*accepted_->tree, accepted_->shown_styles(), accepted_->shown_layout(), &children,
+                                 time_, &prior, painted);
         if (!paint) {
             external_textures_ = std::move(previous);
             return located<RuntimeUpdate>(*accepted_, paint);
@@ -3091,6 +3104,7 @@ Result<RuntimeUpdate> Runtime::bind_external_textures(std::vector<ExternalTextur
         update.replaced = *paint.value != accepted_->paint;
         accepted_->moving.children = std::move(children);
         if (update.replaced) accepted_->paint = std::move(*paint.value);
+        accepted_->painted = std::move(painted);
         return recorded({std::move(update), {}});
     });
 }
@@ -3144,7 +3158,8 @@ Result<bool> Runtime::ease(Moving& moving, const UiTree& tree, std::span<const R
 // and its paint, which moves `children`.
 Result<Runtime::Shown> Runtime::present(const Moving& moving, PresenceTransitions& children, const View& view,
                                         std::span<const ResolvedStyle> styles, const LayoutResult& layout,
-                                        const kumihimo::detail::ValidatedLayout& held, double time) const {
+                                        const kumihimo::detail::ValidatedLayout& held, const View* prior,
+                                        double time) const {
     Shown shown;
     const bool boxes = moving.boxes.running(time), scrolls = moving.scrolls.running(time);
     if (options_.transitions && (boxes || scrolls || moving.fields.running(time))) {
@@ -3174,19 +3189,23 @@ Result<Runtime::Shown> Runtime::present(const Moving& moving, PresenceTransition
             eased.validated.hold_repainted(held, view.tree.get(), eased.styles, &layout, true);
         }
     }
-    auto painted = shown.eased ? paint(*view.tree, shown.eased->styles,
-                                       shown.eased->layout ? *shown.eased->layout : layout, &children, time)
-                               : paint(*view.tree, styles, layout, &children, time);
+    std::optional<kumihimo::detail::PriorPaint> follows;
+    if (prior) follows = prior->prior_paint(view);
+    auto painted =
+        shown.eased ? paint(*view.tree, shown.eased->styles, shown.eased->layout ? *shown.eased->layout : layout,
+                            &children, time, follows ? &*follows : nullptr, shown.painted)
+                    : paint(*view.tree, styles, layout, &children, time, follows ? &*follows : nullptr, shown.painted);
     if (!painted) return fail<Shown>(painted);
     shown.paint = std::move(*painted.value);
     return {std::move(shown), {}};
 }
 
 Result<UiDrawList> Runtime::paint(const UiTree& tree, std::span<const ResolvedStyle> styles, const LayoutResult& layout,
-                                  PresenceTransitions* children, double time) const {
+                                  PresenceTransitions* children, double time, const kumihimo::detail::PriorPaint* prior,
+                                  kumihimo::detail::PaintPass& pass) const {
     auto scope = profile_stage(options_.profiler, CpuStage::paint);
     const PaintInput input{&tree, styles, &layout, options_.text, time, {}, external_textures_};
-    auto built = options_.transitions ? build_paint_list(input, *children) : build_paint_list(input);
+    auto built = kumihimo::detail::build_paint_list(input, options_.transitions ? children : nullptr, prior, pass);
     if (options_.profiler && built) options_.profiler->count(WorkCounter::draw_commands, built.value->commands.size());
     return built;
 }
@@ -3391,7 +3410,9 @@ Result<UiDrawList> Runtime::frame_without(std::span<const NodeHandle> nodes) con
         }
     // Fades start afresh: a child that left is no node a caller could name, so what it painted is left out too.
     PresenceTransitions settled;
-    return paint(*accepted_->tree, styles, layout, &settled, time_);
+    const auto prior = accepted_->prior_paint(*accepted_);
+    kumihimo::detail::PaintPass painted;
+    return paint(*accepted_->tree, styles, layout, &settled, time_, &prior, painted);
 }
 const InspectionSnapshot& Runtime::inspection() const { return accepted_->inspection(); }
 RuntimePresentation Runtime::presentation() const {

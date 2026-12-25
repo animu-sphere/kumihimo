@@ -300,7 +300,12 @@ A replacement has a new tree, whose nodes the facade pairs with the accepted one
 - **Style.** A paired node keeps its style when its classes, ID, states, instance overrides, widget default, inherited values and, under a widget look, its parent's and owner's states are the same. The others are resolved. Another sheet, theme or motion preference, or a widget look the accepted tree did not have, resolves every node. A change that brings a sheet or theme equal to the one an earlier change brought replaces neither, so an application may derive them from its state for every change.
 - **Layout.** The accepted layout stands when the tree has the same shape and layout would read the same input: viewport, scroll offsets, layout fields of the styles and layout properties of the nodes. Every text is measured again and must have the same metrics, so a string of the same size keeps the layout and a replaced font does not. Anything else lays out the whole tree.
 
-A composition that makes new elements still lowers and validates the whole document. Every replacement projects its semantics, and paint is built for the whole tree whenever it runs. Further steps: [incremental evaluation](../proposals/incremental-evaluation.md#proposed-stage-invalidation).
+Whenever paint runs, in one tree or for a replacement, it follows the accepted frame:
+
+- **Paint.** A box's own commands stand when its properties, style, geometry, accumulated opacity and bound image are the same and, if its shader follows time, the host time too. Only the other boxes are painted and checked. Clips, layers and the stacking order are put together afresh, so scrolling, reordering and fading around a box do not repaint it unless it moved.
+- **Glyphs.** A Text whose string, text style and width are the same keeps its glyphs even when it moved or changed color. This and the kept commands of a Text need a `TextShaper` that reports a [shaping revision](text.md#implemented-boundary), which a newly registered font changes; under any other shaper every text is shaped each time.
+
+A composition that makes new elements still lowers and validates the whole document, and every replacement projects its semantics. Further steps: [incremental evaluation](../proposals/incremental-evaluation.md#proposed-stage-invalidation).
 
 ## Implemented property transitions
 

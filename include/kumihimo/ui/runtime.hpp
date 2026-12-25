@@ -32,6 +32,8 @@
 
 namespace kumihimo::detail {
 class ValidatedLayout;
+struct PaintPass;
+struct PriorPaint;
 } // namespace kumihimo::detail
 
 namespace kumihimo::authoring {
@@ -734,12 +736,14 @@ private:
                                           std::span<const std::string> reveals);
     Result<bool> ease(Moving&, const UiTree&, std::span<const ResolvedStyle> styles, const LayoutResult&,
                       std::span<const NodeHandle> direct = {}) const;
+    // `prior` is the accepted presentation this one follows, whose paint stands where nothing it reads changed.
     Result<Shown> present(const Moving&, PresenceTransitions& children, const View&,
                           std::span<const ResolvedStyle> styles, const LayoutResult&,
-                          const kumihimo::detail::ValidatedLayout& held, double time) const;
+                          const kumihimo::detail::ValidatedLayout& held, const View* prior, double time) const;
     // The paint of these styles at `time`, with children fading when the runtime eases transitions.
     Result<UiDrawList> paint(const UiTree&, std::span<const ResolvedStyle> styles, const LayoutResult&,
-                             PresenceTransitions* children, double time) const;
+                             PresenceTransitions* children, double time, const kumihimo::detail::PriorPaint* prior,
+                             kumihimo::detail::PaintPass&) const;
     // Nothing, or why RuntimeOptions::prepare cannot prepare this paint.
     Result<bool> prepared_paint(const UiDrawList&) const;
     Result<RuntimeUpdate> stage(Change&, Size viewport, RuntimeUpdate, bool reveal);
