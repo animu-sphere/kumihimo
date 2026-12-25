@@ -2,6 +2,7 @@
 #include <kumihimo/ui/property_metadata.hpp>
 #include <kumihimo/semantics/semantics.hpp>
 #include <kumihimo/style/widget_tokens.hpp>
+#include "../detail/trusted_document.hpp"
 #include "json_detail.hpp"
 #include "slider_stops.hpp"
 #include <array>
@@ -419,6 +420,8 @@ struct Lowerer {
     // The elements, which this keeps alive, and what the next lowering needs to reuse them; see Lowered.
     std::vector<std::shared_ptr<const ElementData>> elements, authored;
     std::vector<bool> independent;
+    std::vector<std::uint32_t> late; // See Lowered::late.
+    bool repeated = false;           // Whether the whole document is the previous one, apart from its bound values.
     std::vector<Diagnostic> errors;
     const ReactiveRuntime* presenting = nullptr; // The presentation runtime deferred bound controls read.
     const Lowered* previous = nullptr;
@@ -436,24 +439,32 @@ struct Lowerer {
             for (const auto& child : node.children) self(self, child);
             previous_ends[index] = previous_nodes.size();
         };
-        visit(visit, lowered.document.root);
+        visit(visit, lowered.document->root);
         elements.reserve(count);
         authored.reserve(count);
         result.styles.reserve(count);
         result.defaults.reserve(count);
         result.sources.nodes.reserve(count);
     }
-    // Takes what this reusable element lowered to in the previous lowering when it stood at the same place there. Its
-    // values are bound again after the whole document is lowered, as every element's are.
+    // Takes what this element lowered to in the previous lowering when it stood at the same place there: an element never
+    // changes, so only one composed while lowering, from states it read then, can lower to something else. A
+    // reusable_element stands for those states too. Its values are bound again after the whole document is lowered, as
+    // every element's are.
     bool reused(const std::shared_ptr<const ElementData>& element, UiNode& node, const std::string& path) {
         const auto index = elements.size();
-        if (!previous || !element->reusable.value || index >= previous->elements.size() ||
-            previous->authored[index] != element || !previous->independent[index] ||
-            previous->sources.nodes[index].pointer != path)
+        if (!previous || index >= previous->elements.size() || previous->authored[index] != element ||
+            !previous->independent[index] || previous->sources.nodes[index].pointer != path)
             return false;
         const auto end = previous_ends[index];
         if (end > max_document_nodes) return false;
+        const auto first = std::ranges::lower_bound(previous->late, index),
+                   last = std::ranges::lower_bound(previous->late, end);
+        if (first != last && !element->reusable.value) return false;
+        late.insert(late.end(), first, last);
         node = *previous_nodes[index];
+        kumihimo::detail::TrustedDocument::restore_eligibility(node, static_cast<std::uint32_t>(index),
+                                                               previous->ineligible);
+        repeated = index == 0;
         const auto take = [&](auto& to, const auto& from) {
             to.insert(to.end(), from.begin() + static_cast<std::ptrdiff_t>(index),
                       from.begin() + static_cast<std::ptrdiff_t>(end));
@@ -562,6 +573,8 @@ struct Lowerer {
                 error.path = path;
                 errors.push_back(std::move(error));
             }
+            if (late.empty() || late.back() != elements.size())
+                late.push_back(static_cast<std::uint32_t>(elements.size()));
             return describe(element.data_->deferred(*presenting), node, path, depth, checked, owner, owner_index);
         }
         const auto& data = *element.data_;
@@ -653,7 +666,8 @@ struct Lowerer {
                                  : data.part_classes ? std::optional(owner_index.value_or(index))
                                  : parts             ? owner_index
                                                      : std::nullopt;
-        // Do not reserve from an unbounded child count before the traversal guard.
+        // Growing would copy every subtree lowered so far. The traversal guard bounds how many nodes can follow.
+        node.children.reserve(std::min(data.children.size(), max_document_nodes - elements.size()));
         for (std::size_t i = 0; i < data.children.size(); ++i) {
             node.children.emplace_back();
             if (!describe(data.children[i], node.children.back(), path + "/children/" + std::to_string(i), depth + 1,
@@ -5901,8 +5915,9 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
     if (!lowering.describe(element, lowering.result.document.root, "/root", 1))
         return {std::nullopt, std::move(lowering.errors)};
     auto& result = lowering.result;
-    auto sources = validate_sources(result.document, result.sources);
-    if (!sources.empty()) return {std::nullopt, std::move(sources)};
+    if (!lowering.repeated)
+        if (auto sources = validate_sources(result.document, result.sources); !sources.empty())
+            return {std::nullopt, std::move(sources)};
     auto finish_errors = [&]() -> Result<Presentation> {
         // A diagnostic that already names its source, such as a .kumihimo view's composition error, keeps it when
         // the source map places it nowhere.
@@ -5920,8 +5935,12 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
         (void)command;
         actions.actions.insert(action);
     }
-    auto document_errors = validate(result.document, actions);
-    lowering.errors.insert(lowering.errors.end(), document_errors.begin(), document_errors.end());
+    // Bound values never decide whether a document is valid, beyond the text values() checks, so a repeated one is
+    // still valid while its actions are registered.
+    if (!lowering.repeated || !std::ranges::includes(actions.actions, previous->actions.actions)) {
+        auto document_errors = validate(result.document, actions);
+        lowering.errors.insert(lowering.errors.end(), document_errors.begin(), document_errors.end());
+    }
     if (!lowering.errors.empty()) return finish_errors();
     try {
         lowering.errors = runtime_.flush();
@@ -5938,6 +5957,8 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
         lowered->elements = std::move(lowering.elements);
         lowered->authored = std::move(lowering.authored);
         lowered->independent = std::move(lowering.independent);
+        lowered->late = std::move(lowering.late);
+        lowered->actions = std::move(actions);
     }
     return {std::move(result), {}};
 }

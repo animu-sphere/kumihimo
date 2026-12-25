@@ -1029,15 +1029,20 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     auto commands = CommandSnapshot::publish(grown ? *grown : *registry_, ++generation_, options_.mode,
                                              std::move(states), objects_.snapshot(session_.runtime_));
     if (!commands) return fail<R>(commands);
+    std::unique_ptr<View> view;
     const auto reject = [&](auto& result) {
-        return Result<R>{std::nullopt,
-                         locate(authored.value->document, authored.value->sources, std::move(result.diagnostics))};
+        // The sources describe the document as it was lowered.
+        const auto& made = view ? view->lowered : lowered;
+        auto document = *made.document;
+        kumihimo::detail::TrustedDocument::restore_eligibility(document.root, 0, made.ineligible);
+        return Result<R>{std::nullopt, locate(document, authored.value->sources, std::move(result.diagnostics))};
     };
     // Lowering validated the document against these actions, and eligibility only disables controls, so the tree
-    // takes one copy of it without validating it again.
-    auto eligible = authored.value->document;
-    kumihimo::detail::TrustedDocument::apply_eligibility(*commands.value, eligible);
-    auto tree = kumihimo::detail::TrustedDocument::tree(std::move(eligible));
+    // takes it without validating it again.
+    lowered.ineligible =
+        kumihimo::detail::TrustedDocument::apply_eligibility(*commands.value, authored.value->document);
+    auto tree = kumihimo::detail::TrustedDocument::tree(std::move(authored.value->document));
+    lowered.document = &tree->document();
     document.close();
     kumihimo::detail::StyleResolution resolution;
     bool same_shape = false;
@@ -1055,16 +1060,16 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     }();
     if (!styles) return reject(styles);
     const bool added = grown.has_value();
-    auto view = std::make_unique<View>(View{.commands = std::move(*commands.value),
-                                            .bound = std::move(bound),
-                                            .rebound = std::move(rebound),
-                                            .registry = std::move(grown),
-                                            .actions = added ? std::move(actions) : ValidationContext{},
-                                            .tree = std::move(tree),
-                                            .lowered = std::move(lowered),
-                                            .styles = std::move(*styles.value),
-                                            .resolution = std::move(resolution),
-                                            .viewport = viewport});
+    view = std::make_unique<View>(View{.commands = std::move(*commands.value),
+                                       .bound = std::move(bound),
+                                       .rebound = std::move(rebound),
+                                       .registry = std::move(grown),
+                                       .actions = added ? std::move(actions) : ValidationContext{},
+                                       .tree = std::move(tree),
+                                       .lowered = std::move(lowered),
+                                       .styles = std::move(*styles.value),
+                                       .resolution = std::move(resolution),
+                                       .viewport = viewport});
     view->retired = std::move(retired);
     view->lowered.styles = std::move(authored.value->styles);
     view->lowered.defaults = std::move(authored.value->defaults);
@@ -1239,7 +1244,6 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         view->layout = std::move(*layout.value);
         view->hold_snapshot();
     }
-    view->lowered.document = std::move(authored.value->document);
     view->lowered.sources = std::move(authored.value->sources);
     view->edits = std::move(authored.value->edits);
     view->sliders = std::move(authored.value->sliders);
