@@ -5,6 +5,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 ## Unreleased
 
 - **Fix:** the `.zip.sha256` files beside the binary SDK archives end their line with LF, so `sha256sum --check` reads them as they are in Git Bash too. The archives themselves were not affected.
+- **Fix:** `kumihimo_view check` reports an empty label written in a `.kumihimo` file where composition rejects one, such as `TableColumn { key: "name"  label: "" }`, at the label and with composition's code. It passed before, and the host's first update failed.
 
 ## v0.10.0 — 2026-12-25
 
