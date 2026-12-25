@@ -12,7 +12,7 @@ A paint-only value change should avoid measurement and layout. Geometry, inherit
 
 ## Proposed stage invalidation
 
-What remains is the document of a composition that makes new elements, and the semantics of a replacement.
+What remains is the document of a composition that makes new elements.
 
 The [reactive scheduler](#proposed-presentation-integration) consumes this stage mapping without importing renderer or component state into style resolution. Distinguish style resolution, text/intrinsic measurement, placement, paint, input targeting, and semantic projection. Measurement and placement can refine the layout stage; they do not change the implemented descriptor bits. Resolve inherited values and pseudo-state effects before deciding which outputs actually changed.
 

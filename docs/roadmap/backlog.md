@@ -313,7 +313,7 @@ Done when, for every performance row: a concrete consumer, a baseline, reference
 
 | Candidate | Remaining scope |
 | --- | --- |
-| Stage-based invalidation | Lowering of elements a composition makes anew, and semantics, across replacements, beyond [held elements, style and layout](../architecture/styling.md#implemented-stage-invalidation); measurement apart from placement |
+| Stage-based invalidation | Lowering of elements a composition makes anew, across replacements, beyond [held elements, style, layout and semantics](../architecture/styling.md#implemented-stage-invalidation); measurement apart from placement |
 | Incremental style resolution | Across theme or sheet changes, keeping the styles of nodes whose declarations and inherited values are unchanged |
 | Dirty scheduling | Instead of full scans, keeping lazy evaluation, dependency order, equality suppression and deterministic failure |
 | Keyed subtree reuse | Structural sharing where ownership, immutable snapshots and measurements justify it |

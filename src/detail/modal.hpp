@@ -90,37 +90,4 @@ inline bool tree_descendant(const UiTree& tree, NodeHandle node, NodeHandle ance
     return node.index >= ancestor.index && node.index - ancestor.index < subtree_size(*tree.get(ancestor));
 }
 
-// The tree parent of every node by index; the root's is no_layout_parent.
-inline std::vector<std::uint32_t> tree_parents(const UiTree& tree) {
-    std::vector<std::uint32_t> parents(tree.size(), no_layout_parent);
-    for (std::uint32_t i = 0; i < tree.size(); ++i)
-        for (const auto child : tree.children({tree.root().tree, i})) parents[child.index] = i;
-    return parents;
-}
-
-// The box of each box's logical parent: its tree parent's box, which every displayed node's parent has. It differs
-// from the presentation parent only for a layer declared below the root. Logical parents precede their children.
-inline std::vector<std::uint32_t> logical_parents(const UiTree& tree, const LayoutResult& layout) {
-    const auto& boxes = layout.boxes;
-    std::vector<std::uint32_t> by_node(tree.size(), no_layout_parent);
-    for (std::uint32_t i = 0; i < boxes.size(); ++i) by_node[boxes[i].node.index] = i;
-    const auto parents = tree_parents(tree);
-    std::vector<std::uint32_t> result(boxes.size(), no_layout_parent);
-    for (std::uint32_t i = 0; i < boxes.size(); ++i) {
-        const auto parent = parents[boxes[i].node.index];
-        result[i] = parent == no_layout_parent ? no_layout_parent : by_node[parent];
-    }
-    return result;
-}
-
-// Box indices in tree preorder: box order, except that layers declared below the root follow it among the boxes.
-inline std::vector<std::uint32_t> logical_order(const LayoutResult& layout) {
-    std::vector<std::uint32_t> order(layout.boxes.size());
-    for (std::uint32_t i = 0; i < order.size(); ++i) order[i] = i;
-    std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) {
-        return layout.boxes[a].node.index < layout.boxes[b].node.index;
-    });
-    return order;
-}
-
 } // namespace kumihimo::detail

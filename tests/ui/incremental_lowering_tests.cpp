@@ -204,6 +204,16 @@ private:
     Plan plan_;
 };
 
+// The semantic entries presented, whose handles name nodes by index alone, so two applications' compare.
+std::vector<SemanticNode> entries(const Runtime& runtime) {
+    auto nodes = runtime.inspection().semantics.nodes;
+    for (auto& node : nodes) {
+        node.node.tree = 0;
+        if (node.labelled_by) node.labelled_by->tree = 0;
+    }
+    return nodes;
+}
+
 // A held and an anew application that follow the same steps.
 struct Pair {
     PlaceholderTextShaper text;
@@ -216,6 +226,7 @@ struct Pair {
         const auto &a = holds.runtime(), &b = anew.runtime();
         check(a.presentation().tree.document() == b.presentation().tree.document(), "The document differs: " + at);
         check(a.inspection().elements == b.inspection().elements, "The inspected elements differ: " + at);
+        check(entries(a) == entries(b), "The semantic entries differ: " + at);
         check(holds.requested() == anew.requested(), "The requests differ: " + at);
         check(a.frame().commands == b.frame().commands, "The frame differs: " + at);
     }

@@ -35,7 +35,7 @@ ModalDispatchResult ModalDispatcher::update(const HitTestInput& input, std::opti
         const auto at = focused ? targeting.box(*focused) : no_layout_parent;
         if (!open_ || at == no_layout_parent || !targeting.focusable(at)) {
             // The first focusable control in tree preorder; scope leaves only the Modal's own.
-            for (const auto i : detail::logical_order(*input.layout))
+            for (const auto i : targeting.logical_order())
                 if (targeting.focusable(i)) {
                     result.focus = input.layout->boxes[i].node;
                     break;

@@ -190,9 +190,9 @@ std::vector<std::uint32_t> tab_stops(const HitTestInput& input, const std::vecto
 
 // Layout box indices of focusable nodes, in tree preorder: a layer's controls follow its declaration, wherever
 // it is presented.
-std::vector<std::uint32_t> candidates(const HitTestInput& input, const detail::Targeting& targeting) {
+std::vector<std::uint32_t> candidates(const detail::Targeting& targeting) {
     std::vector<std::uint32_t> result;
-    for (const auto i : detail::logical_order(*input.layout)) {
+    for (const auto i : targeting.logical_order()) {
         if (targeting.focusable(i)) result.push_back(i);
     }
     return result;
@@ -291,7 +291,7 @@ Result<FocusDispatchResult> FocusDispatcher::refresh(const HitTestInput& input) 
     auto errors = validate(input);
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
     const detail::Targeting targeting(input);
-    const auto focusable = candidates(input, targeting);
+    const auto focusable = candidates(targeting);
     const auto focused = reconcile(input, targeting, focusable, focused_, id_, preceding_, following_, tree_).focused;
     store(input, focusable, focused);
     return {FocusDispatchResult{focused, {}}, {}};
@@ -317,7 +317,7 @@ Result<FocusDispatchResult> FocusDispatcher::focus(const HitTestInput& input, No
     else if (!targeting.focusable(box))
         check.error("not_focusable", "/target", "Set the target's focusable property to true.");
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
-    store(input, candidates(input, targeting), target);
+    store(input, candidates(targeting), target);
     return {FocusDispatchResult{target, {}}, {}};
 }
 
@@ -334,7 +334,7 @@ Result<FocusDispatchResult> FocusDispatcher::dispatch(const HitTestInput& input,
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
 
     const detail::Targeting targeting(input);
-    const auto focusable = candidates(input, targeting);
+    const auto focusable = candidates(targeting);
     const auto& boxes = input.layout->boxes;
     const auto reconciled = reconcile(input, targeting, focusable, focused_, id_, preceding_, following_, tree_);
     auto focused = reconciled.focused;
