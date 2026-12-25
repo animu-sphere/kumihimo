@@ -465,11 +465,15 @@ struct DragPreviewProps {
 struct ModalProps {
     Props node; // Required stable ID; compose at most one Modal, anywhere below the root.
     bool open = false;
+    // The command the runtime facade requests to close it, for Escape, Cancel or its owner leaving; the host clears
+    // its open state. Empty when the host routes the Modal itself.
+    std::string close;
 };
 struct DialogProps {
     Props node;
     Props panel; // Defaults to centered, width-bounded, scrollable content.
     bool open = false;
+    std::string close; // As ModalProps::close.
 };
 struct CardProps {
     Props node;
@@ -1597,6 +1601,8 @@ struct Presentation {
     std::set<std::string, std::less<>> menu_bars;
     // The commands of each CommandPalette with actions, whose Modal and rows the runtime facade routes.
     std::map<std::string, CommandPaletteActions, std::less<>> palettes;
+    // The close command of each Modal and Dialog with one, whose input the runtime facade routes.
+    std::map<std::string, std::string, std::less<>> modals;
     // The row dragging of each ListView and TreeView with CollectionProps::reorder, under its author ID.
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace with DockSpaceProps::rearrange, under its author ID.

@@ -508,6 +508,13 @@ public:
     // request the active row's command while it is enabled; each goes no further. Typing stays ordinary text input in
     // the search box, and a click on a row runs its command. A presentation whose palette commands are not registered
     // is rejected with runtime_palette.
+    // A Modal or Dialog with a close command is routed by ModalDispatcher too: background controls take no input,
+    // opening ends ordinary presses and focuses its first control unless the change focuses another, and closing,
+    // or no longer composing it, returns focus to the control focused when it opened. Escape and Cancel request the
+    // close command, node-free, and go no further, unless a menu, list or drag inside it takes them first; while that
+    // command is disabled the Modal takes them and stays open. A Modal left open after its owner stopped taking input
+    // is closed through that command before the call returns. A presentation whose close command is not registered is
+    // rejected with runtime_modal.
     // Each MenuBar comes next, as MenuBarDispatcher routes it. F10 enters and leaves the bar; arrows,
     // Home, End and Tab move between its triggers; Left and Right switch the open menu and open or close submenus;
     // hovering or pressing another trigger switches to its menu. Opening or switching to a menu, or opening or
@@ -773,6 +780,10 @@ private:
     void bar(const InputEvent&, CommandSource, Popped&);
     // Each open CommandPalette's Modal and rows, which may move the active row, run it or close the palette.
     void palette(const InputEvent&, CommandSource, Popped&);
+    // Escape and Cancel in the open Modal or Dialog that names a close command, which request it.
+    std::optional<Result<RuntimeUpdate>> dismiss(const InputEvent&, CommandSource);
+    // Ends ordinary presses, so a later release activates nothing; whether that restyled the presentation.
+    Result<bool> release_presses();
     // Requests a menu's close or open command node-free, naming the menu as the control.
     Result<RuntimeUpdate> request_menu(const std::string& id, const std::string& command, std::optional<Point>,
                                        RuntimeUpdate, CommandSource, bool reveal);

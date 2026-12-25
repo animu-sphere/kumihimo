@@ -454,16 +454,19 @@ struct Runtime::View {
     std::map<std::string, SearchableComboBoxDispatcher, std::less<>> searches;
     std::map<std::string, std::string, std::less<>> actives;
     // Menu and ContextMenu routing by author ID, which keeps each menu's open state across replacements, the commands
-    // each requests and the menus whose refresh found them open without an anchor that takes input.
+    // each requests.
     std::map<std::string, MenuDispatcher, std::less<>> menus;
     std::map<std::string, authoring::MenuActions, std::less<>> menu_actions;
-    std::vector<std::string> stranded;
     // MenuBar routing by bar author ID, which keeps each bar's open menu, submenus and origin across replacements.
     std::map<std::string, MenuBarDispatcher, std::less<>> bars;
-    // CommandPalette Modal routing by author ID, which keeps the control focused when each opened, and the commands
-    // each palette requests.
+    // Modal routing by author ID, a CommandPalette's included, which keeps the control focused when each opened, with
+    // the commands each palette requests and the close command of every other Modal.
     std::map<std::string, ModalDispatcher, std::less<>> modals;
     std::map<std::string, authoring::CommandPaletteActions, std::less<>> palettes;
+    std::map<std::string, std::string, std::less<>> dialogs;
+    // The menus and Modals whose refresh found them open while their anchor or owner takes no input, with the command
+    // that closes each.
+    std::vector<std::pair<std::string, std::string>> stranded;
     // The row dragging of each ListView and TreeView that reorders, by author ID.
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace that rearranges, by author ID.
@@ -554,6 +557,11 @@ struct Runtime::View {
             if (&split != keep) split.reset();
         for (auto& [id, scrollbar] : scrollbars)
             if (&scrollbar != keep) scrollbar.reset();
+    }
+    // Whether a command this presentation registers is enabled in it.
+    bool available(std::string_view command) const {
+        const auto info = commands.lookup(command);
+        return info && info.value->state.enabled;
     }
     // Whether the semantic entry of this node takes input.
     bool enabled(NodeHandle node) const {
@@ -1122,8 +1130,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         view->focus = accepted_->focus;
         view->pointer = accepted_->pointer;
     }
-    // The control the accepted presentation focuses, which a palette that opens returns to when it closes; focus
-    // recovery below would already have moved it into the opened palette.
+    // The control the accepted presentation focuses, which a Modal that opens returns to when it closes; focus
+    // recovery below would already have moved it into the opened Modal.
     std::optional<NodeHandle> carried;
     if (accepted_ && accepted_->focused)
         if (const auto& id = accepted_->tree->get(*accepted_->focused)->id) carried = view->tree->find(*id);
@@ -1203,31 +1211,51 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         auto refreshed = menu.refresh(view->hit());
         if (!refreshed) return reject(refreshed);
         view->menus.emplace(id, std::move(menu));
-        if (refreshed.value->dismiss) view->stranded.push_back(id);
+        if (refreshed.value->dismiss) view->stranded.emplace_back(id, menu_commands.close);
         if (!refreshed.value->focus) continue;
         focus = view->focus.focus(view->hit(), *refreshed.value->focus);
         if (!focus) return reject(focus);
         reveal = true;
     }
-    // A palette that opened focuses its search box, and one that closed the control focused when it opened; opening
-    // or closing ends ordinary presses. It comes last, so its focus wins.
+    // A Modal that opened focuses its first control, a palette's its search box, and one that closed or is no longer
+    // composed the control focused when it opened; opening or closing ends ordinary presses. Modals come last, so
+    // their focus wins.
     view->palettes = std::move(authored.value->palettes);
+    view->dialogs = std::move(authored.value->modals);
+    const auto refresh_modal = [&](const std::string& id, const std::string* close) -> Result<bool> {
+        auto modal = ModalDispatcher(id);
+        if (accepted_)
+            if (const auto kept = accepted_->modals.find(id); kept != accepted_->modals.end()) modal = kept->second;
+        // While it stays open, focus recovery keeps focus inside it.
+        auto refreshed = modal.refresh(view->hit(), modal.open() ? focus.value->focused : carried);
+        if (!refreshed) return fail<bool>(refreshed);
+        if (close) {
+            view->modals.emplace(id, std::move(modal));
+            if (refreshed.value->dismiss) view->stranded.emplace_back(id, *close);
+        }
+        if (refreshed.value->reset_pointer) view->pointer.reset();
+        if (!refreshed.value->focus) return {true, {}};
+        focus = view->focus.focus(view->hit(), *refreshed.value->focus);
+        if (!focus) return fail<bool>(focus);
+        reveal = true;
+        return {true, {}};
+    };
+    if (accepted_)
+        for (const auto& [id, modal] : accepted_->modals)
+            if (modal.open() && !view->tree->find(id))
+                if (auto left = refresh_modal(id, nullptr); !left) return reject(left);
     for (const auto& [id, palette_commands] : view->palettes) {
         for (const auto* command : {&palette_commands.close, &palette_commands.active})
             if (!view->commands.lookup(*command))
                 return fail<R>(error("runtime_palette",
                                      "Register the command '" + *command + "' that palette '" + id + "' requests."));
-        auto modal = ModalDispatcher(id);
-        if (accepted_)
-            if (const auto kept = accepted_->modals.find(id); kept != accepted_->modals.end()) modal = kept->second;
-        auto refreshed = modal.refresh(view->hit(), carried);
-        if (!refreshed) return reject(refreshed);
-        view->modals.emplace(id, std::move(modal));
-        if (refreshed.value->reset_pointer) view->pointer.reset();
-        if (!refreshed.value->focus) continue;
-        focus = view->focus.focus(view->hit(), *refreshed.value->focus);
-        if (!focus) return reject(focus);
-        reveal = true;
+        if (auto routed = refresh_modal(id, &palette_commands.close); !routed) return reject(routed);
+    }
+    for (const auto& [id, close] : view->dialogs) {
+        if (!view->commands.lookup(close))
+            return fail<R>(
+                error("runtime_modal", "Register the command '" + close + "' that Modal '" + id + "' requests."));
+        if (auto routed = refresh_modal(id, &close); !routed) return reject(routed);
     }
     if (focus_request) {
         // A requested control takes focus before reveal, so the replacement scrolls it into view.
@@ -1799,6 +1827,7 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     if (popped.done) return std::move(*popped.done);
     if (auto captured = capture(event, source)) return after(std::move(popped.update), std::move(*captured));
     if (auto slid = slide(event, source)) return after(std::move(popped.update), std::move(*slid));
+    if (auto dismissed = dismiss(event, source)) return after(std::move(popped.update), std::move(*dismissed));
     if (auto stepped = step(event, source)) return after(std::move(popped.update), std::move(*stepped));
     if (auto placed = place(event, source)) return after(std::move(popped.update), std::move(*placed));
     if (const auto* wheel = std::get_if<Scroll>(&event.data)) {
@@ -2084,8 +2113,8 @@ void Runtime::search(const InputEvent& event, CommandSource source, Popped& popp
 // the active row and close it through the palette's own commands: the runtime owns no open state, query or active row.
 void Runtime::palette(const InputEvent& event, CommandSource source, Popped& popped) {
     std::vector<std::pair<std::string, ModalDispatchResult>> results;
-    for (auto& [id, modal] : accepted_->modals) {
-        auto result = modal.dispatch(accepted_->hit(), event, accepted_->focused);
+    for (const auto& [id, commands] : accepted_->palettes) {
+        auto result = accepted_->modals.at(id).dispatch(accepted_->hit(), event, accepted_->focused);
         if (!result) {
             popped.done = fail<RuntimeUpdate>(result);
             return;
@@ -2106,9 +2135,7 @@ void Runtime::palette(const InputEvent& event, CommandSource source, Popped& pop
         if (!result.active) continue;
         const auto& commands = accepted_->palettes.at(id);
         if (result.reset_pointer) {
-            auto pointer = accepted_->pointer;
-            pointer.reset();
-            auto shown = show(*accepted_, accepted_->focus, accepted_->focused, std::move(pointer), {});
+            auto shown = release_presses();
             if (!shown) {
                 popped.done = fail<RuntimeUpdate>(shown);
                 return;
@@ -2165,6 +2192,33 @@ void Runtime::palette(const InputEvent& event, CommandSource source, Popped& pop
         update.consumed = true;
         popped.done = Result<RuntimeUpdate>{std::move(update), {}};
     }
+}
+
+// Lists, menus and drags see the input before this, so Escape ends one inside the Modal and leaves the Modal open. The
+// Modal's own command closes it: the runtime owns no open state.
+std::optional<Result<RuntimeUpdate>> Runtime::dismiss(const InputEvent& event, CommandSource source) {
+    if (!escape(event)) return std::nullopt;
+    for (const auto& [id, close] : accepted_->dialogs) {
+        auto result = accepted_->modals.at(id).dispatch(accepted_->hit(), event, accepted_->focused);
+        if (!result) return fail<RuntimeUpdate>(result);
+        if (!result.value->active) continue;
+        auto shown = release_presses();
+        if (!shown) return fail<RuntimeUpdate>(shown);
+        RuntimeUpdate update;
+        update.consumed = true;
+        update.replaced = *shown.value;
+        // A Modal whose close command is disabled, such as one that shows work in progress, stays open.
+        if (!accepted_->available(close)) return Result<RuntimeUpdate>{std::move(update), {}};
+        // The command may replace the presentation that holds these names.
+        return request_palette(std::string(id), std::string(close), std::nullopt, std::move(update), source);
+    }
+    return std::nullopt;
+}
+
+Result<bool> Runtime::release_presses() {
+    auto pointer = accepted_->pointer;
+    pointer.reset();
+    return show(*accepted_, accepted_->focus, accepted_->focused, std::move(pointer), {});
 }
 
 Result<RuntimeUpdate> Runtime::request_palette(const std::string& id, const std::string& command,
@@ -2618,13 +2672,11 @@ Result<RuntimeUpdate> Runtime::follow(Result<RuntimeUpdate> result) {
     if (!result) return result;
     result = follow(row_drags_, std::move(result));
     if (!result) return result;
-    // A menu open without an anchor that takes input closes; each is asked once per call.
+    // A menu or Modal open while its anchor or owner takes no input closes; each is asked once per call.
     const auto stranded = accepted_->stranded;
-    for (const auto& id : stranded) {
-        const auto actions = accepted_->menu_actions.find(id);
-        if (actions == accepted_->menu_actions.end()) continue;
-        result = request_menu(id, actions->second.close, std::nullopt, std::move(*result.value), CommandSource::agent,
-                              false);
+    for (const auto& [id, close] : stranded) {
+        if (!accepted_->tree->find(id) || !accepted_->available(close)) continue;
+        result = request_menu(id, close, std::nullopt, std::move(*result.value), CommandSource::agent, false);
         if (!result) return result;
     }
     return result;

@@ -21,6 +21,7 @@ Try these before adding anything:
 | Need | Existing means |
 | --- | --- |
 | Gamepad | Host-normalized `Navigate`, `Activate` and `Cancel` with [geometric movement and focus recovery](../architecture/input.md#implemented-prototype-focus-dispatch), and [gamepad shortcuts](../architecture/commands.md#implemented-gamepad-shortcut-boundary); the [Win32 host](../architecture/input.md#host-boundary) shows dead zones and repeat |
+| Confirmations and pause menus | A [Modal or Dialog](../guides/modal-dialog.md#on-the-runtime-facade) that takes focus, closes on Cancel and returns focus to its opener |
 | Placement against screen edges | [Stack alignment](../architecture/layout.md#implemented-stack-placement), [absolute offsets](../architecture/layout.md#implemented-absolute-positioning) and [percentages](../architecture/layout.md#implemented-percentage-sizing) |
 | Aspect ratios | [Width layouts](../architecture/layout.md#implemented-width-layouts) |
 | Safe area | The host's insets as the root's padding |
@@ -51,7 +52,6 @@ The reference application, `examples/game-ui`, is a window-free host with simula
 
 The game owns which screen is open; the UI presents it from state and requests changes by command. Core gains no screen router. What the pause scenario lacks today:
 
-- The [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) routes the Modal of a CommandPalette but not an ordinary [Modal or Dialog](../guides/modal-dialog.md), whose host must run a dispatcher of its own.
 - A document holds one Modal, so a "Quit to title?" confirmation cannot open above a modal pause menu: [stacked Modals](../proposals/overlays-and-portals.md#proposed-follow-ups).
 - Directional movement neither wraps nor takes an author's exception: [proposed directional navigation](../architecture/input.md#proposed-directional-navigation).
 

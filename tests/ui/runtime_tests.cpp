@@ -4066,6 +4066,137 @@ void command_palette_routing() {
     check(!unregistered && code_of(unregistered, "runtime_palette"), "An unregistered palette command must reject");
 }
 
+// A Modal or Dialog with a close command is routed by the runtime: it takes focus, keeps the background from input,
+// closes through that command and returns focus to its opener, whether it stays composed while closed or not.
+void modal_routing(bool kept) {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {360, 360}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto open = app.state("open", false);
+    const auto hidden = app.state("hidden", false);
+    const auto may_close = app.state("may_close", true);
+    const auto retry = app.state("retry", true);
+    const auto level = app.state("level", 5);
+    std::vector<std::string> closed;
+    int opened = 0, quit = 0;
+    const auto ask = take(app.command(Command("game.ask_quit", "Quit").run([&](Change& change) {
+        ++opened;
+        change.set(open, true);
+    })));
+    const auto cancel = take(app.command(Command("game.stay", "Stay").enabled(may_close).run([&](Change& change) {
+        closed.push_back(change.control());
+        change.set(open, false);
+    })));
+    const auto confirm = take(app.command(Command("game.quit", "Quit to title").run([&](Change& change) {
+        ++quit;
+        change.set(open, false);
+    })));
+    take(app.mount([&] {
+        std::vector<Element> root{Button("Resume", ask).id("resume"), Button("Quit", ask).id("quit")};
+        if (kept || open.read()) {
+            std::vector<Element> content{Button("Stay", cancel).id("stay"),
+                                         Button("Quit to title", confirm).id("leave"),
+                                         Slider("Level", bind(level), {0, 10, 1}).id("level")};
+            if (retry.read()) content.push_back(Button("Retry", confirm).id("retry"));
+            root.push_back(Column({Dialog("Quit to title?", std::move(content),
+                                          {.node = {.id = "confirm"}, .open = open.read(), .close = cancel.id()})})
+                               .id("owner")
+                               .style({.display = hidden.read() ? Display::none : Display::flex}));
+        }
+        return Column(std::move(root)).id("form");
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::gamepad) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto show = [&] {
+        (void)take(app.update([&](Change& change) { change.focus("quit"); }));
+        (void)send(Activate{});
+        check(open.read() && app.focused() == "stay", "An opened Dialog must focus its first control");
+    };
+
+    // By gamepad alone: open, move inside, cancel, open again and confirm.
+    show();
+    const auto background = center(app, "resume");
+    const int asked = opened;
+    (void)send(PointerDown{{1}, background}, CommandSource::pointer);
+    (void)send(PointerUp{{1}, background}, CommandSource::pointer);
+    check(opened == asked && app.focused() == "stay", "The background must take no input");
+    (void)send(FocusPrevious{});
+    check(app.focused() == "retry", "Focus must wrap inside the Dialog");
+    const auto cancelled = send(Cancel{});
+    check(cancelled.consumed && cancelled.executions.size() == 1 && closed == std::vector<std::string>{"confirm"} &&
+              !open.read() && app.focused() == "quit",
+          "Cancel must request the close command once and return focus to the opener");
+    show();
+    (void)send(Navigate{Direction::down});
+    check(app.focused() == "leave", "Navigate must move inside the Dialog");
+    (void)send(Activate{});
+    check(quit == 1 && !open.read() && app.focused() == "quit", "Confirming must close and return focus");
+    check(!send(Cancel{}).consumed && closed.size() == 1, "A closed Dialog must leave Cancel alone");
+
+    // Focus stays inside when the focused control leaves the open Dialog.
+    show();
+    (void)take(app.update([&](Change& change) { change.focus("retry"); }));
+    (void)take(app.update([&](Change& change) { change.set(retry, false); }));
+    check(app.focused() == "level", "Focus must recover beside the control that left");
+    // Escape ends a drag inside the Dialog first, then closes it.
+    const auto track = center(app, "level-track");
+    (void)send(PointerDown{{1}, track}, CommandSource::pointer);
+    check(send(KeyDown{Key::escape}, CommandSource::keyboard).consumed && open.read(),
+          "Escape must end the drag and leave the Dialog open");
+    (void)send(PointerUp{{1}, track}, CommandSource::pointer);
+    // A close command that is disabled keeps it open; a held press then activates nothing.
+    (void)take(app.update([&](Change& change) { change.set(may_close, false); }));
+    const auto leave = center(app, "leave");
+    (void)send(PointerDown{{1}, leave}, CommandSource::pointer);
+    const auto refused = send(KeyDown{Key::escape}, CommandSource::keyboard);
+    (void)send(PointerUp{{1}, leave}, CommandSource::pointer);
+    check(refused.consumed && open.read() && quit == 1 && closed.size() == 1,
+          "A disabled close command must keep the Dialog open and end the press");
+    (void)take(app.update([&](Change& change) { change.set(may_close, true); }));
+    check(send(KeyDown{Key::escape}, CommandSource::keyboard).consumed && !open.read() && app.focused() == "quit",
+          "Escape must close the Dialog");
+
+    // An owner that is hidden closes the open Dialog through its command.
+    show();
+    const auto count = closed.size();
+    (void)take(app.update([&](Change& change) { change.set(hidden, true); }));
+    check(!open.read() && closed.size() == count + 1 && app.focused() == "quit",
+          "A Dialog whose owner is hidden must close");
+}
+
+void modal_routing() {
+    modal_routing(true);
+    modal_routing(false);
+
+    // The change that opens a Modal chooses its first focus, and an unregistered close command rejects.
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {360, 360}, .text = &text});
+    const auto open = app.state("open", false);
+    (void)app.command(Command("menu.close", "Close").run([&](Change& change) { change.set(open, false); }));
+    const auto form = [&](std::string close) {
+        return Column({Button("Pause", "menu.close").id("pause"),
+                       Modal({Column({Button("First", "menu.close").id("first"),
+                                      Button("Second", "menu.close").id("second")})},
+                             {.node = {.id = "menu"}, .open = open.read(), .close = std::move(close)})})
+            .id("form");
+    };
+    const auto unregistered = app.mount(form("menu.missing"));
+    check(!unregistered && std::any_of(unregistered.diagnostics.begin(), unregistered.diagnostics.end(),
+                                       [](const Diagnostic& error) { return error.code == "runtime_modal"; }),
+          "An unregistered close command must reject");
+    take(app.mount([&] { return form("menu.close"); }));
+    (void)take(app.update([&](Change& change) { change.focus("pause"); }));
+    (void)take(app.update([&](Change& change) {
+        change.set(open, true);
+        change.focus("second");
+    }));
+    check(app.focused() == "second", "The change that opens a Modal must choose its focus");
+    (void)take(app.dispatch({std::chrono::microseconds{1}, Cancel{}}, CommandSource::gamepad));
+    check(!open.read() && app.focused() == "pause", "Closing must return focus past the chosen control");
+}
+
 // Typed drags of a DragDropRoute stage the drag on its state, whose checks can clear a target, and a release over the
 // target the state holds requests the route's command once with the arguments the route makes.
 void typed_drag_drop() {
@@ -5255,6 +5386,7 @@ int main() {
         menu_routing();
         menu_bar_routing();
         command_palette_routing();
+        modal_routing();
         number_scrub();
         number_adjust();
         number_binding();

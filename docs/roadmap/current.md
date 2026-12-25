@@ -8,7 +8,6 @@ The reference application is a new window-free `examples/game-ui`, with simulate
 
 ### Title, settings and pause
 
-- **Dialogs in the runtime.** The [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) routes an ordinary [Modal or Dialog](../guides/modal-dialog.md), as it does a CommandPalette's, so a host needs no dispatcher of its own.
 - **Stacked Modals.** A confirmation opens above the pause menu, and closing each returns focus to its opener, under the [overlays proposal](../proposals/overlays-and-portals.md#proposed-follow-ups).
 - **Directional navigation.** [Wrapping and explicit neighbors](../architecture/input.md#proposed-directional-navigation), each when a screen of this scenario needs it.
 

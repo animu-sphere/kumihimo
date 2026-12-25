@@ -22,6 +22,8 @@ public:
     Result<ModalDispatchResult> refresh(const HitTestInput&, std::optional<NodeHandle> focused = {});
     Result<ModalDispatchResult> dispatch(const HitTestInput&, const InputEvent&,
                                          std::optional<NodeHandle> focused = {});
+    // Whether the last accepted view presented the Modal as active.
+    bool open() const { return open_; }
 
 private:
     ModalDispatchResult update(const HitTestInput&, std::optional<NodeHandle>);
