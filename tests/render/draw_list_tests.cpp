@@ -26,6 +26,11 @@ void valid_list() {
     }};
     check(kumihimo::validate(list).empty(), "Valid draw list rejected");
     check(kumihimo::validate(kumihimo::UiDrawList{}).empty(), "Empty draw list rejected");
+    run.value->glyphs[3].position.y = std::numeric_limits<float>::quiet_NaN();
+    const auto errors = kumihimo::validate(
+        kumihimo::UiDrawList{{list.commands[0], kumihimo::DrawGlyphRun{{20, 0}, *run.value, {1, 1, 1, 1}}}});
+    check(errors.size() == 1 && has(errors, "invalid_number", "/commands/1/run/glyphs/3/position/y"),
+          "An invalid glyph must be located in its run");
 }
 
 void invalid_lists() {

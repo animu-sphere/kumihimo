@@ -303,7 +303,7 @@ A replacement has a new tree, whose nodes the facade pairs with the accepted one
 
 Whenever paint runs, in one tree or for a replacement, it follows the accepted frame:
 
-- **Paint.** A box's own commands stand when its properties, style, geometry, accumulated opacity and bound image are the same and, if its shader follows time, the host time too. Only the other boxes are painted and checked. Clips, layers and the stacking order are put together afresh, so scrolling, reordering and fading around a box do not repaint it unless it moved.
+- **Paint.** A box's own commands stand when its properties, style, geometry, accumulated opacity and bound image are the same and, if its shader follows time, the host time too. A box that only moved, as scrolling moves it, keeps them at its new place when it paints a fill, a border and text alone; shadows, outlines, images and turned boxes are painted again where they lie. Only the other boxes are painted and checked. Clips, layers and the stacking order are put together afresh, so scrolling, reordering and fading around a box do not repaint it. The new list takes over the storage of the one before the accepted frame, which the runtime keeps for it.
 - **Glyphs.** A Text whose string, text style and width are the same keeps its glyphs even when it moved or changed color. This and the kept commands of a Text need a `TextShaper` that reports a [shaping revision](text.md#implemented-boundary), which a newly registered font changes; under any other shaper every text is shaped each time.
 
 Elements a composition makes anew are still lowered and validated, and have their properties read for semantics and input. Further steps: [incremental evaluation](../proposals/incremental-evaluation.md#proposed-stage-invalidation).

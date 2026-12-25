@@ -888,6 +888,8 @@ private:
     std::set<std::string, std::less<>> bound_;
     std::function<Element()> compose_;
     std::unique_ptr<View> accepted_;
+    // The paint before the accepted one, whose storage the next paint takes over.
+    mutable UiDrawList spare_;
     // Requested offsets under the scroll boxes' author IDs. Layout clamps them; an acceptance keeps what was
     // requested of each box it lays out, and stores the clamped offset of a box nothing requested.
     Offsets offsets_;

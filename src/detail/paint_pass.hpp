@@ -9,6 +9,9 @@
 
 namespace kumihimo::detail {
 
+// validate(UiDrawList) of a list of these commands.
+std::vector<Diagnostic> validate_commands(std::span<const DrawCommand>);
+
 // Whether this style paints differently at another host time without a transition: a fill or shape whose shader time
 // advances or whose parameters are animated.
 inline bool paint_follows_time(const ResolvedStyle& style) {
@@ -45,11 +48,13 @@ struct PriorPaint {
     const PaintPass* pass;
     // TreeMatch::from when the later paint has another tree; empty for the same tree.
     std::span<const std::uint32_t> from;
+    // A list nothing reads any more, whose storage the later paint may take over; what it holds does not matter.
+    UiDrawList* spare = nullptr;
 };
 
 // The list build_paint_list would give, taking from the prior paint, when there is one, the commands of every box whose
-// node, style, geometry, opacity and resources are the same, and the glyph runs of texts that would be shaped the
-// same. Glyph runs are taken only from a shaper with a shaping revision that did not change. Records the pass when it
+// node, style, size, opacity and resources are the same, at its new place when it moved, and the glyph runs of texts
+// that would be shaped the same. Glyph runs are taken only from a shaper with a shaping revision that did not change. Records the pass when it
 // succeeds. Without transitions, children neither enter nor leave.
 Result<UiDrawList> build_paint_list(const PaintInput&, PresenceTransitions*, const PriorPaint*, PaintPass&);
 

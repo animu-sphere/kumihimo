@@ -132,22 +132,42 @@ public:
         same_textures_ = std::ranges::equal(prior->pass->external_textures, input.external_textures);
     }
 
-    // The commands this box painted before, when it would paint them again; nothing otherwise.
-    std::optional<std::span<const DrawCommand>> commands(const LayoutBox& box, const ResolvedStyle& style,
-                                                         float opacity, std::size_t depth) const {
+    // The commands this box painted before, when it would paint them again, or again elsewhere; nothing otherwise.
+    struct Commands {
+        std::span<const DrawCommand> commands;
+        bool moved = false; // place() gives them the box's new place.
+    };
+    std::optional<Commands> commands(const LayoutBox& box, const ResolvedStyle& style, float opacity,
+                                     std::size_t depth) const {
         const auto earlier = find(box);
         if (!earlier || earlier->record->opacity != opacity || earlier->record->depth != depth) return std::nullopt;
         const auto& before = *earlier->box;
         const auto& node = *input_.tree->get(box.node);
-        if (before.visible != box.visible || before.border_box != box.border_box || before.border != box.border ||
-            before.padding != box.padding || before.transform != box.transform ||
+        const bool moved = before.border_box.origin != box.border_box.origin;
+        if (before.visible != box.visible || before.border_box.size != box.border_box.size ||
+            before.border != box.border || before.padding != box.padding || before.transform != box.transform ||
             (node.kind == NodeKind::text && !same_text_) ||
             (!same_textures_ && node.properties.contains(property_names::external_texture)) ||
             (prior_->tree != input_.tree && earlier->node->properties != node.properties) ||
             !detail::same_style(*earlier->style, style) ||
             (prior_->pass->host_time != input_.host_time && detail::paint_follows_time(style)))
             return std::nullopt;
-        return painted(*earlier);
+        const auto commands = painted(*earlier);
+        if (moved && !placeable(commands, box)) return std::nullopt;
+        return Commands{commands, moved};
+    }
+
+    // Moves a command of a placeable box to where the box is now.
+    static void place(DrawCommand& command, const LayoutBox& box) {
+        std::visit(
+            [&](auto& draw) {
+                using T = std::decay_t<decltype(draw)>;
+                if constexpr (std::is_same_v<T, DrawGlyphRun>)
+                    draw.origin = box.content_box().origin;
+                else if constexpr (std::is_same_v<T, DrawRect> || std::is_same_v<T, DrawBorder>)
+                    draw.rect.origin = box.border_box.origin;
+            },
+            command);
     }
 
     // The glyphs this Text painted before, when it would be shaped the same; they do not depend on where it is.
@@ -177,6 +197,16 @@ private:
         const ResolvedStyle* style;
         const UiNode* node;
     };
+    // Whether these commands of a box start at its border box or its content box. Shadows and outlines are rounded and
+    // checked where they lie, and images are fitted there.
+    static bool placeable(std::span<const DrawCommand> commands, const LayoutBox& box) {
+        const auto content = box.content_box().origin;
+        return std::isfinite(content.x) && std::isfinite(content.y) &&
+               std::ranges::all_of(commands, [](const DrawCommand& command) {
+                   return std::holds_alternative<DrawRect>(command) || std::holds_alternative<DrawBorder>(command) ||
+                          std::holds_alternative<DrawGlyphRun>(command);
+               });
+    }
     std::optional<Earlier> find(const LayoutBox& box) const {
         if (!prior_) return std::nullopt;
         const auto index = prior_->from.empty() ? box.node.index : prior_->from[box.node.index];
@@ -193,6 +223,38 @@ private:
     const PaintInput& input_;
     const detail::PriorPaint* prior_;
     bool same_text_ = false, same_textures_ = false;
+};
+
+// A command list written from its start over the commands of an older one, which keeps the storage they own.
+class CommandList {
+public:
+    CommandList() = default;
+    explicit CommandList(std::vector<DrawCommand> storage) : commands_(std::move(storage)) {}
+
+    std::size_t size() const { return size_; }
+    bool empty() const { return size_ == 0; }
+    void reserve(std::size_t size) { commands_.reserve(size); }
+    template<class Command> void push_back(Command&& command) {
+        if (size_ < commands_.size())
+            commands_[size_] = std::forward<Command>(command);
+        else
+            commands_.push_back(std::forward<Command>(command));
+        ++size_;
+    }
+    template<class Iterator> void append(Iterator first, Iterator last) {
+        for (; first != last; ++first) push_back(*first);
+    }
+    std::span<DrawCommand> written(std::size_t begin, std::size_t count) {
+        return std::span(commands_).subspan(begin, count);
+    }
+    std::vector<DrawCommand> take() && {
+        commands_.erase(commands_.begin() + std::ptrdiff_t(size_), commands_.end());
+        return std::move(commands_);
+    }
+
+private:
+    std::vector<DrawCommand> commands_;
+    std::size_t size_ = 0; // Commands past it are the older list's.
 };
 
 } // namespace
@@ -292,7 +354,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
     // One open surface: the root list or a layer collecting its node's subtree. `base` is the clip its parent
     // pushed around it; `clip` is the clip in effect for the commands appended last.
     struct Frame {
-        std::vector<DrawCommand> commands;
+        CommandList commands;
         std::optional<Rect> base, clip;
         std::size_t begin = 0, end = 0; // Paint-order positions of the boxes it collects.
         std::uint32_t box = 0;
@@ -300,6 +362,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
     };
     std::vector<Frame> frames(1);
     frames[0].end = boxes.size();
+    if (prior && prior->spare) frames[0].commands = CommandList(std::move(prior->spare->commands));
     if (prior) frames[0].commands.reserve(prior->list->commands.size() + 16);
     // The recorded commands of a closed layer's boxes moved to `at` in its parent, or nowhere.
     const auto move_records = [&](const Frame& layer, std::optional<std::size_t> at) {
@@ -326,7 +389,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         const bool grouped = isolate || layer.opacity < 1;
         if (grouped) frame.commands.push_back(std::move(layer));
         const auto at = frame.commands.size();
-        frame.commands.insert(frame.commands.end(), commands.begin(), commands.end());
+        frame.commands.append(commands.begin(), commands.end());
         if (grouped) frame.commands.push_back(PopLayer{});
         return at;
     };
@@ -341,7 +404,8 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
             switch_clip(parent, layer.base);
             parent.commands.push_back(PushLayer{1, std::nullopt, layer.mask});
             move_records(layer, parent.commands.size());
-            for (auto& command : layer.commands) parent.commands.push_back(std::move(command));
+            auto painted = std::move(layer.commands).take();
+            parent.commands.append(std::make_move_iterator(painted.begin()), std::make_move_iterator(painted.end()));
             parent.commands.push_back(PopLayer{});
             return;
         }
@@ -356,7 +420,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         if (managed(layer.box)) {
             const bool group = isolated[layer.box];
             const auto& item = presence->capture(layer.box, box.clip, group ? composed[layer.box] : 1, blur,
-                                                 std::move(layer.commands));
+                                                 std::move(layer.commands).take());
             move_records(layer, emit_group(parent, *item.commands, item.clip,
                                            {presence->opacity(item), item.backdrop_blur}, group));
             return;
@@ -364,29 +428,31 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         switch_clip(parent, box.clip);
         parent.commands.push_back(PushLayer{composed[layer.box], blur});
         move_records(layer, parent.commands.size());
-        for (auto& command : layer.commands) parent.commands.push_back(std::move(command));
+        auto painted = std::move(layer.commands).take();
+        parent.commands.append(std::make_move_iterator(painted.begin()), std::make_move_iterator(painted.end()));
         parent.commands.push_back(PopLayer{});
     };
     bool failed = false;
     std::vector<const TextEditingPaint*> editing(input.tree->size());
     for (const auto& entry : input.text_editing) editing[entry.node.index] = &entry;
     // Translates content-relative editing geometry; reports rectangles that leave float range.
-    const auto shifted = [&](Rect rect, Point origin, const std::string& path) -> std::optional<Rect> {
+    const auto shifted = [&](Rect rect, Point origin, const detail::Path& path) -> std::optional<Rect> {
         const double x = double(origin.x) + rect.origin.x, y = double(origin.y) + rect.origin.y;
         if (std::abs(x) + rect.size.width > std::numeric_limits<float>::max() ||
             std::abs(y) + rect.size.height > std::numeric_limits<float>::max()) {
             diagnostics.push_back({"geometry_overflow",
                                    Severity::error,
-                                   path,
+                                   path.str(),
                                    "Editing geometry must fit finite float coordinates.",
                                    {}});
             return std::nullopt;
         }
         return Rect{{float(x), float(y)}, rect.size};
     };
+    std::vector<DrawCommand> commands; // What paint_box painted last; kept to reuse its storage.
     const auto paint_box = [&](const LayoutBox& box, const ResolvedStyle& style, float opacity) {
-        UiDrawList commands;
-        if (!box.visible) return commands;
+        commands.clear();
+        if (!box.visible) return;
         // box_shadow, then extra_shadows: the shadow list, each painting beneath the ones before it, so paint
         // walks it from the end. Outer shadows precede the background and inset shadows follow it.
         const auto shadow_count = std::size_t(style.box_shadow ? 1 : 0) + style.extra_shadows.size();
@@ -421,15 +487,15 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                                        "Offset shadow origin must fit finite float coordinates.",
                                        {}});
             } else {
-                commands.commands.push_back(DrawShadow{{{float(x), float(y)}, box.border_box.size},
-                                                       faded(shadow.color, opacity),
-                                                       style.corner_radius,
-                                                       shadow.softness,
-                                                       false,
-                                                       {},
-                                                       shadow.blur,
-                                                       shadow.spread,
-                                                       style.background_antialias});
+                commands.push_back(DrawShadow{{{float(x), float(y)}, box.border_box.size},
+                                              faded(shadow.color, opacity),
+                                              style.corner_radius,
+                                              shadow.softness,
+                                              false,
+                                              {},
+                                              shadow.blur,
+                                              shadow.spread,
+                                              style.background_antialias});
             }
         }
         const auto background = faded(style.background, opacity);
@@ -491,7 +557,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
             valid_time = evaluate(shape.time, shape.time_rate, "background_custom_shape") && valid_time;
             fill.parameter_animation_active |= sample_parameters(shape, input.host_time);
         }
-        if (fill_visible && valid_time) commands.commands.push_back(std::move(fill));
+        if (fill_visible && valid_time) commands.push_back(std::move(fill));
         const auto& node = *input.tree->get(box.node);
         if (const auto slot = node.properties.find(property_names::external_texture);
             slot != node.properties.end() && opacity > 0) {
@@ -500,7 +566,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                                               [&](const ExternalTexture& texture) { return texture.name == name; });
             if (binding != input.external_textures.end())
                 if (const auto placed = place_external_texture(box.content_box(), external_texture_fit(node), *binding))
-                    commands.commands.push_back(
+                    commands.push_back(
                         DrawImage{placed->destination, binding->image, placed->source, Color{1, 1, 1, opacity}});
         }
         if (const auto svg = node.properties.find(property_names::vector_image);
@@ -519,19 +585,19 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                     diagnostics.push_back(
                         {"layer_limit", Severity::error, at, "Layer nesting exceeds the limit (8).", {}});
                 else
-                    commands.commands.insert(commands.commands.end(), std::make_move_iterator(vector.begin()),
-                                             std::make_move_iterator(vector.end()));
+                    commands.insert(commands.end(), std::make_move_iterator(vector.begin()),
+                                    std::make_move_iterator(vector.end()));
             }
         }
         for (std::size_t i = shadow_count; i-- > 0;) {
             const auto& shadow = shadow_at(i);
             if (!shadow.inset || shadow.color.a <= 0) continue;
-            commands.commands.push_back(DrawShadow{box.border_box, faded(shadow.color, opacity), style.corner_radius,
-                                                   shadow.softness, true, shadow.offset, shadow.blur, shadow.spread,
-                                                   style.background_antialias, border_over});
+            commands.push_back(DrawShadow{box.border_box, faded(shadow.color, opacity), style.corner_radius,
+                                          shadow.softness, true, shadow.offset, shadow.blur, shadow.spread,
+                                          style.background_antialias, border_over});
         }
         if (bordered)
-            commands.commands.push_back(DrawBorder{box.border_box, box.border, border, style.corner_radius, antialias});
+            commands.push_back(DrawBorder{box.border_box, box.border, border, style.corner_radius, antialias});
         if (style.outline && style.outline->width > 0 && style.outline->color.a > 0 && box.border_box.size.width > 0 &&
             box.border_box.size.height > 0) {
             const auto& outline = *style.outline;
@@ -549,19 +615,19 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                                        "Expanded outline geometry must fit finite float coordinates.",
                                        {}});
             else
-                commands.commands.push_back(DrawStroke{*rect, faded(outline.color, opacity), outline.width,
-                                                       float(radius), outline.dash_length, outline.gap_length,
-                                                       outline.dash_offset});
+                commands.push_back(DrawStroke{*rect, faded(outline.color, opacity), outline.width, float(radius),
+                                              outline.dash_length, outline.gap_length, outline.dash_offset});
         }
         const auto color = faded(style.color, opacity);
-        const auto path = "/nodes/" + std::to_string(box.node.index);
+        const detail::Path nodes = "/nodes/";
+        const auto path = nodes.at("", box.node.index);
         const auto* edit = editing[box.node.index];
         const auto origin = box.content_box().origin;
         if (edit && edit->selection_color.a * opacity > 0)
             for (const auto& rect : edit->selection)
                 if (rect.size.width > 0 && rect.size.height > 0)
                     if (const auto placed = shifted(rect, origin, path + "/text_editing/selection"))
-                        commands.commands.push_back(DrawRect{*placed, faded(edit->selection_color, opacity)});
+                        commands.push_back(DrawRect{*placed, faded(edit->selection_color, opacity)});
         if (node.kind == NodeKind::text && color.a > 0) {
             const auto property = node.properties.find(property_names::text);
             const auto* text =
@@ -580,22 +646,21 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                                                   {}});
             }
             for (auto& diagnostic : shaped.diagnostics) {
-                diagnostic.path = path + diagnostic.path;
+                diagnostic.path = path.str() + diagnostic.path;
                 diagnostics.push_back(std::move(diagnostic));
             }
             if (shaped && !shaped.value->glyphs.empty())
-                commands.commands.push_back(DrawGlyphRun{origin, std::move(*shaped.value), color});
+                commands.push_back(DrawGlyphRun{origin, std::move(*shaped.value), color});
         }
         if (edit && edit->caret && edit->caret_color.a * opacity > 0 && edit->caret->size.width > 0 &&
             edit->caret->size.height > 0)
             if (const auto placed = shifted(*edit->caret, origin, path + "/text_editing/caret"))
-                commands.commands.push_back(DrawRect{*placed, faded(edit->caret_color, opacity)});
+                commands.push_back(DrawRect{*placed, faded(edit->caret_color, opacity)});
         // Reject malformed runs from an injected shaper before exposing any commands.
-        for (auto& diagnostic : validate(commands)) {
-            diagnostic.path = path + diagnostic.path;
+        for (auto& diagnostic : detail::validate_commands(commands)) {
+            diagnostic.path = path.str() + diagnostic.path;
             diagnostics.push_back(std::move(diagnostic));
         }
-        return commands;
     };
 
     for (std::size_t position = 0; position < order.size(); ++position) {
@@ -640,7 +705,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
             const bool transformed = box.transform != Affine2D{};
             if (transformed) frame.commands.push_back(PushTransform{box.transform});
             const auto at = std::uint32_t(frame.commands.size());
-            frame.commands.insert(frame.commands.end(), first, last);
+            frame.commands.append(first, last);
             if (transformed) frame.commands.push_back(PopTransform{});
             return detail::PaintPass::Box{index, at, count, std::uint32_t(frames.size()), opacities[index]};
         };
@@ -649,9 +714,11 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         const auto reported = diagnostics.size();
         detail::PaintPass::Box record;
         if (kept) {
-            record = append(kept->begin(), kept->end());
+            record = append(kept->commands.begin(), kept->commands.end());
+            if (kept->moved)
+                for (auto& command : frame.commands.written(record.begin, record.count)) Repeats::place(command, box);
         } else {
-            auto commands = paint_box(box, style, opacities[index]).commands;
+            paint_box(box, style, opacities[index]);
             record = append(std::make_move_iterator(commands.begin()), std::make_move_iterator(commands.end()));
         }
         // A box that reports something reports it again, and editing state is not part of what a later pass compares.
@@ -686,7 +753,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
     }
     while (frames.size() > 1) close_layer();
     switch_clip(frames[0], std::nullopt);
-    UiDrawList list{std::move(frames[0].commands)};
+    UiDrawList list{std::move(frames[0].commands).take()};
     if (failed || has_error(diagnostics)) return {std::nullopt, std::move(diagnostics)};
     if (presence && presence->has_items()) {
         for (auto& diagnostic : validate(list)) diagnostics.push_back(std::move(diagnostic));
