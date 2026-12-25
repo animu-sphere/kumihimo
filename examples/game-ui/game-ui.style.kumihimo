@@ -1,0 +1,34 @@
+// The game's look: a night theme over the dark palette and the few styles its screens add to the widgets' own look.
+
+// Widget tokens the styles read, with the values they have without a theme.
+token canvas: color = #F7F7F9
+token text: color = #18181B
+token text_secondary: color = #52525B
+token accent: color = #5558D9
+
+theme Night from dark {
+    canvas: #0B1020
+    accent: #F2B84B
+    on_accent: #1B1405
+    focus: token(accent)
+    control_height: 40
+    control_radius: 6
+}
+
+// A whole screen and the text it inherits.
+style Screen {
+    background: token(canvas)
+    color: token(text)
+    font_size: 16
+}
+
+// The game's name on the title screen.
+style Title {
+    font_size: 44
+    color: token(accent)
+}
+
+// Supporting text, such as the play time.
+style Muted {
+    color: token(text_secondary)
+}

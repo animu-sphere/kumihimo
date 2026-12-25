@@ -17,6 +17,18 @@ kumihimo_add_check(renderer_diagnostics kumihimo_renderer_diagnostics smoke exam
 kumihimo_add_check(external_texture_host kumihimo_external_texture smoke examples)
 kumihimo_add_check(tool_panel kumihimo_tool_panel smoke examples)
 kumihimo_add_check(editor_prototype kumihimo_editor_prototype smoke examples)
+# The game UI: its scripted gamepad session, then one verified bundle per snapshot scenario.
+kumihimo_add_check(game_ui kumihimo_game_ui smoke examples)
+foreach(scenario IN ITEMS title settings pause confirm)
+    set(game_ui_bundle ${CMAKE_CURRENT_BINARY_DIR}/game-ui/${scenario})
+    kumihimo_add_check(game_ui_snapshot.${scenario} kumihimo_game_ui smoke examples
+        --snapshot ${scenario} ${game_ui_bundle})
+    set_tests_properties(game_ui_snapshot.${scenario} PROPERTIES FIXTURES_SETUP game_ui_${scenario})
+    if(TARGET kumihimo_snapshot_cli)
+        kumihimo_add_check(game_ui_verify.${scenario} kumihimo_snapshot_cli smoke examples verify ${game_ui_bundle})
+        set_tests_properties(game_ui_verify.${scenario} PROPERTIES FIXTURES_REQUIRED game_ui_${scenario})
+    endif()
+endforeach()
 # The UI Kit: its inventory against the view schema, then one bundle per snapshot scenario, each verified.
 # ui_kit_snapshot_scenarios fails when this list and the UI Kit's scenario table disagree.
 kumihimo_add_check(ui_kit kumihimo_ui_kit smoke examples)
