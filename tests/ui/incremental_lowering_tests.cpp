@@ -209,6 +209,8 @@ struct Pair {
     PlaceholderTextShaper text;
     App holds{text, true}, anew{text, false};
     int accepted = 0, rejected = 0;
+    // Copies of the last documents, which the next ones must not change.
+    UiDocument held, made;
 
     void compare(const std::string& at) {
         const auto &a = holds.runtime(), &b = anew.runtime();
@@ -222,6 +224,9 @@ struct Pair {
         check(errors == anew.present(plan, on, off, level), "The diagnostics differ: " + at);
         ++(errors.empty() ? accepted : rejected);
         compare(at);
+        check(held == made, "An earlier document changed: " + at);
+        held = holds.runtime().presentation().tree.document();
+        made = anew.runtime().presentation().tree.document();
         return errors.empty();
     }
 };

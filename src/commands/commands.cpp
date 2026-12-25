@@ -350,9 +350,10 @@ std::vector<detail::IneligibleNode> detail::TrustedDocument::apply_eligibility(c
                                                                                UiDocument& document) {
     const auto& data = *snapshot.data_;
     std::vector<IneligibleNode> changed;
-    std::uint32_t next = 0;
-    const auto lower = [&](auto&& self, UiNode& node) -> void {
-        const auto index = next++;
+    std::vector<std::uint32_t> ends;
+    const auto lower = [&](auto&& self, const UiNode& node) -> void {
+        const auto index = static_cast<std::uint32_t>(ends.size());
+        ends.push_back(0);
         for (const auto& [event, action] : node.events) {
             if (event != "activate" && event != "expand" && event != "collapse") continue;
             if (event == "expand" || event == "collapse") {
@@ -360,37 +361,36 @@ std::vector<detail::IneligibleNode> detail::TrustedDocument::apply_eligibility(c
                 if (!expanded || (event == "expand") == std::get<bool>(*expanded)) continue;
             }
             const auto binding = data.registry->bindings.find(action);
-            if (binding != data.registry->bindings.end()) {
-                const auto info = snapshot.lookup(binding->second);
-                if (!info || !info.value->state.enabled) {
-                    const auto [disabled, added] = node.properties.try_emplace("disabled", true);
-                    if (added || disabled->second != Property{true})
-                        changed.push_back({index, added ? std::nullopt : std::optional(disabled->second)});
-                    disabled->second = true;
-                }
-            }
+            if (binding == data.registry->bindings.end()) continue;
+            const auto info = snapshot.lookup(binding->second);
+            if (info && info.value->state.enabled) continue;
+            const auto disabled = node.properties.find("disabled");
+            const bool present = disabled != node.properties.end();
+            if (!present || disabled->second != Property{true})
+                changed.push_back({index, present ? std::optional(disabled->second) : std::nullopt});
+            break;
         }
-        for (auto& child : node.children) self(self, child);
+        for (const auto& child : node.children) self(self, child);
+        ends[index] = static_cast<std::uint32_t>(ends.size());
     };
     lower(lower, document.root);
+    auto changes = std::span<const IneligibleNode>(changed);
+    edit(document.root, 0, ends, changes,
+         [](UiNode& node, const IneligibleNode&) { node.properties.insert_or_assign("disabled", true); });
     return changed;
 }
 void detail::TrustedDocument::restore_eligibility(UiNode& root, std::uint32_t index,
+                                                  std::span<const std::uint32_t> ends,
                                                   std::span<const IneligibleNode> changed) {
-    auto at = std::ranges::lower_bound(changed, index, {}, &IneligibleNode::first);
-    if (at == changed.end()) return;
-    const auto restore = [&](auto&& self, UiNode& node) -> void {
-        if (at == changed.end()) return;
-        if (at->first == index++) {
-            if (at->second)
-                node.properties.insert_or_assign("disabled", *at->second);
-            else
-                node.properties.erase("disabled");
-            ++at;
-        }
-        for (auto& child : node.children) self(self, child);
-    };
-    restore(restore, root);
+    const auto first = std::ranges::lower_bound(changed, index, {}, &IneligibleNode::first),
+               last = std::ranges::lower_bound(changed, ends[index], {}, &IneligibleNode::first);
+    std::span<const IneligibleNode> changes(first, last);
+    edit(root, index, ends, changes, [](UiNode& node, const IneligibleNode& change) {
+        if (change.second)
+            node.properties.insert_or_assign("disabled", *change.second);
+        else
+            node.properties.erase("disabled");
+    });
 }
 Result<CommandInvocation> CommandSnapshot::resolve(const CommandRequest& request) const {
     std::vector<Diagnostic> errors;

@@ -210,15 +210,81 @@ void metadata_and_limits() {
     check(!kumihimo::save_document(wide), "Output byte limit missing");
     rejected(std::string(kumihimo::max_serialized_bytes + 1, ' '), "size_limit", "");
 }
+
+// A document copied from a tree shares its nodes until either is changed, which the other never shows.
+void node_lists() {
+    using kumihimo::NodeList;
+    using kumihimo::UiNode;
+    const auto ids = [](const NodeList& nodes) {
+        std::string result;
+        for (const auto& node : nodes) result += *node.id;
+        return result;
+    };
+    const NodeList none;
+    check(none.empty() && none.size() == 0 && none.begin() == none.end() && NodeList{} == none &&
+              NodeList(none).empty(),
+          "An empty list differs");
+    NodeList list{{.id = "a"}, {.id = "b"}, {.id = "c"}};
+    list.insert(list.begin() + 1, UiNode{.id = "d"});
+    list.push_back({.id = "e"});
+    list.emplace_back().id = "f";
+    check(ids(list) == "adbcef" && *list.front().id == "a" && *list.at(5).id == "f" && *list.rbegin()->id == "f",
+          "Added nodes differ");
+    const auto after = list.erase(list.begin() + 2);
+    check(*after->id == "c", "The node after a removed one differs");
+    const auto last = list.erase(list.begin() + 3, list.end());
+    check(last == list.end() && ids(list) == "adc", "Removed nodes differ");
+    list.pop_back();
+    check(erase_if(list, [](const UiNode& node) { return node.id == "a"; }) == 1 && ids(list) == "d",
+          "Nodes removed by a predicate differ");
+    list.resize(2);
+    check(list.size() == 2 && !list.back().id, "A resized list differs");
+    bool thrown = false;
+    try {
+        (void)std::as_const(list).at(2);
+    } catch (const std::out_of_range&) {
+        thrown = true;
+    }
+    check(thrown, "An index past the list must throw");
+    check(NodeList(std::vector<UiNode>(3)).size() == 3, "A list made from a vector differs");
+
+    // A copy of an ordinary document is its own at once, also for references taken before it was made.
+    kumihimo::UiDocument document;
+    document.root.children = {{.id = "one", .children = {{.id = "deep"}}}, {.id = "two"}};
+    auto& early = document.root.children[0].children[0];
+    const auto copied = document;
+    early.id = "changed";
+    check(copied.root.children[0].children[0].id == "deep", "A copy must not follow the original");
+    early.id = "deep";
+
+    const auto tree = std::move(*kumihimo::UiTree::create(document).value);
+    early.id = "later";
+    check(tree->document() == copied, "A tree must keep the document it was made from");
+    const auto& nodes = tree->document().root.children;
+    auto first = tree->document(), second = first;
+    check(std::as_const(first).root.children.begin() == nodes.begin(), "A tree's copies must share its nodes");
+    first.root.children[0].children[0].id = "mine";
+    check(tree->document() == copied && second == copied && first.root.children[0].children[0].id == "mine",
+          "Changing a copy must change nothing else");
+    auto& own = first.root.children[1];
+    const auto third = first;
+    own.id = "again";
+    check(third.root.children[1].id == "two", "A changed copy's own copies must not follow it");
+    second.root.children.clear();
+    second.root.children.push_back({.id = "new"});
+    check(tree->document() == copied && tree->get(*tree->find("deep")) == &nodes[0].children[0],
+          "A tree's nodes must stay where they are");
+}
 }
 
 int main() {
     try {
+        node_lists();
         round_trip_and_handles();
         semantic_errors();
         syntax_and_schema();
         metadata_and_limits();
-        std::cout << "Document, serialization, diagnostics, Unicode, limits and handle checks passed.\n";
+        std::cout << "Document, serialization, diagnostics, Unicode, limits and handle and node list checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

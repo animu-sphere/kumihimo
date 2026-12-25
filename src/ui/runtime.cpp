@@ -599,7 +599,7 @@ struct Runtime::Restyled {
 Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, const InteractionState& state,
                                                           View* candidate) const {
     using R = std::optional<Restyled>;
-    const StyleInput input{view.tree.get(), sheet_, state, view.lowered.styles, theme_, view.lowered.defaults, motion_};
+    const kumihimo::detail::StyleRequest input(view.tree.get(), sheet_, state, view.lowered.looks, theme_, motion_);
     Restyled restyled;
     {
         auto scope = profile_stage(options_.profiler, CpuStage::style);
@@ -619,7 +619,7 @@ Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, cons
                 if (auto mismatches = check_shaders(*shaders_, restyled.styles); !mismatches.empty())
                     return {std::nullopt, std::move(mismatches)};
         } else {
-            auto styles = checked(resolve_styles(input));
+            auto styles = checked(kumihimo::detail::StyleResolution().resolve(input));
             if (!styles) return fail<R>(styles);
             for (std::size_t i = 0; i < view.styles.size(); ++i)
                 restyled.stages =
@@ -1046,8 +1046,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     const auto reject = [&](auto& result) {
         // The sources describe the document as it was lowered.
         const auto& made = view ? view->lowered : lowered;
-        auto document = *made.document;
-        kumihimo::detail::TrustedDocument::restore_eligibility(document.root, 0, made.ineligible);
+        auto document = made.tree->document();
+        kumihimo::detail::TrustedDocument::restore_eligibility(document.root, 0, made.ends, made.ineligible);
         return Result<R>{std::nullopt, locate(document, made.source_map(document), std::move(result.diagnostics))};
     };
     // Lowering validated the document against these actions, and eligibility only disables controls, so the tree
@@ -1055,22 +1055,20 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     lowered.ineligible =
         kumihimo::detail::TrustedDocument::apply_eligibility(*commands.value, authored.value->document);
     auto tree = kumihimo::detail::TrustedDocument::tree(std::move(authored.value->document));
-    lowered.document = &tree->document();
+    lowered.tree = tree.get();
     document.close();
     kumihimo::detail::StyleResolution resolution;
     bool same_shape = false;
     std::vector<std::uint32_t> counterparts;
     auto styles = [&] {
         auto scope = profile_stage(options_.profiler, CpuStage::style);
-        const StyleInput input{tree.get(), sheet_, {}, authored.value->styles, theme_, authored.value->defaults,
-                               motion_};
+        const kumihimo::detail::StyleRequest input(tree.get(), sheet_, {}, lowered.looks, theme_, motion_);
         if (!accepted_) return checked(resolution.resolve(input));
         const auto& prior = *accepted_;
         kumihimo::detail::TreeMatch match(*prior.tree, *tree);
         same_shape = match.same_shape;
-        auto followed = checked(resolution.follow(
-            {&prior.resolution, prior.lowered.styles, prior.lowered.defaults, &prior.state, prior.styles}, match,
-            input));
+        auto followed = checked(
+            resolution.follow({&prior.resolution, prior.lowered.looks, &prior.state, prior.styles}, match, input));
         counterparts = std::move(match.from);
         return followed;
     }();
@@ -1087,8 +1085,6 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                        .resolution = std::move(resolution),
                                        .viewport = viewport});
     view->retired = std::move(retired);
-    view->lowered.styles = std::move(authored.value->styles);
-    view->lowered.defaults = std::move(authored.value->defaults);
     view->same_shape = same_shape;
     view->counterparts = std::move(counterparts);
     const auto prior = accepted_ ? std::optional(accepted_->prior_layout(*view)) : std::nullopt;

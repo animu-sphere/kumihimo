@@ -252,6 +252,18 @@ struct WidgetDefault {
     }
 };
 
+namespace detail {
+// What one node declares, borrowed from whoever composed it: its instance override and its widget default. Null where
+// it declares nothing.
+struct NodeStyles {
+    const StyleDeclarations* overrides = nullptr;
+    const StyleDeclarations* defaults = nullptr;
+    const std::shared_ptr<const WidgetLook>* look = nullptr;
+    std::optional<std::uint32_t> owner;
+    const WidgetLook* widget_look() const noexcept { return look ? look->get() : nullptr; }
+};
+} // namespace detail
+
 // Borrowed for one resolution pass.
 struct StyleInput {
     const UiTree* tree = nullptr;
