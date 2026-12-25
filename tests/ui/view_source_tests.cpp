@@ -386,6 +386,52 @@ void checked_grid_tracks() {
           "A file of styles and tokens must say that a view imports it, not that it is broken");
 }
 
+// check_view reports an empty label written where composition rejects one, at the label and with composition's code,
+// and leaves a label the host may fill to composition.
+void checked_labels() {
+    const auto checked = [](const std::string& source) {
+        return Result<bool>{std::nullopt, check_view(take(LoadedView::parse(source, "test.kumihimo")))};
+    };
+    const auto view = [](const std::string& element) {
+        return "view V {\n    input rows: list<record>\n    input title: string\n    binding choice: string\n"
+               "    binding open: bool\n    Column { id: root\n        " +
+               element + "\n    }\n}";
+    };
+    const auto table = [](const std::string& label, const std::string& column) {
+        return "Table { id: t label: " + label +
+               " rows: rows row_key: \"key\" TableColumn { key: \"name\" label: " + column + " } }";
+    };
+    const auto choice = [](const std::string& kind, const std::string& label, const std::string& entry) {
+        return kind + " { id: w label: " + label + " selected: bind(choice) " +
+               (kind == "ComboBox" ? "open: bind(open) " : "") + (kind == "Tabs" ? "Tab" : "Option") +
+               " { key: a label: " + entry + " } }";
+    };
+    const std::string empty = "\"\"", given = "\"A\"";
+    const std::pair<std::string, const char*> rejected[] = {
+        {table(empty, given), "table_label"},
+        {table(given, empty), "table_column_label"},
+        {choice("RadioGroup", empty, given), "radio_group_label"},
+        {choice("RadioGroup", given, empty), "radio_group_option_label"},
+        {choice("ComboBox", empty, given), "combobox_label"},
+        {choice("ComboBox", given, empty), "combobox_option_label"},
+        {choice("Tabs", empty, given), "tabs_label"},
+        {choice("Tabs", given, empty), "tabs_tab_label"},
+        {"Accordion { id: w Section { key: a label: \"\" expanded: bind(open) } }", "accordion_label"},
+        {"ExternalTextureView { id: w label: \"\" texture: \"scene\" }", "external_texture_label"},
+    };
+    for (const auto& [element, code] : rejected) {
+        const auto source = view(element);
+        const auto problems = checked(source);
+        check(problems.diagnostics.size() == 1 && reports(problems, code, source, empty),
+              "check_view must report an empty label once, where it is written, as composition names it");
+    }
+    const std::string dropdown =
+        "Dropdown { id: w label: \"\" selected: bind(choice) open: bind(open) Option { key: a label: \"\" } }";
+    for (const auto& element : {table(given, given), table("title", "title"), choice("Tabs", "title", given), dropdown})
+        check(checked(view(element)).diagnostics.empty(),
+              "A label composition takes, or the host supplies, must pass the check");
+}
+
 // A style module loads without a view into the rules a view importing it takes, so C++ elements with its classes
 // present what the view's elements do; anything but styles and tokens is rejected where it stands.
 void style_modules() {
@@ -6758,6 +6804,7 @@ int main() {
         table_parity();
         selectable_table();
         checked_grid_tracks();
+        checked_labels();
         radio_group_parity();
         disabled_parity();
         continuous_sliders();
