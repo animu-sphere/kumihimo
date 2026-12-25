@@ -74,6 +74,7 @@ add_library(kumihimo_core
     src/replay/replay.cpp
     src/replay/replay_serialization.cpp
     src/detail/sha256.cpp
+    src/semantics/node_facts.cpp
     src/semantics/semantics.cpp
     src/semantics/semantic_snapshot.cpp
     src/inspection/capabilities.cpp

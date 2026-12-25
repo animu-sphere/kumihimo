@@ -166,6 +166,21 @@ void nesting_fallback_and_missing_names() {
           "Unnamed buttons produce a located warning");
 }
 
+void paragraph_named_by_relationship() {
+    // 0 root, 1 paragraph, 2 "Body", 3 title.
+    kumihimo::UiDocument document;
+    auto paragraph = box({text("Body")});
+    paragraph.properties["collection_role"] = std::string("paragraph");
+    paragraph.properties["labelled_by"] = kumihimo::NodeReference{"title"};
+    auto title = text("Title");
+    title.id = "title";
+    document.root.children = {std::move(paragraph), std::move(title)};
+    const auto nodes = Fixture(document).project().nodes;
+    check(nodes.size() == 3 && nodes[1].role == kumihimo::SemanticRole::paragraph && nodes[1].name == "Title" &&
+              nodes[1].name_source == kumihimo::NameSource::relationship,
+          "A relationship names a paragraph in place of its text");
+}
+
 void separator_names() {
     // 0 root, 1 unnamed adjustable separator, 2 static separator.
     kumihimo::UiDocument document;
@@ -343,6 +358,7 @@ int main() {
     try {
         projection_derives_roles_names_states_and_actions();
         nesting_fallback_and_missing_names();
+        paragraph_named_by_relationship();
         separator_names();
         invocation_matches_pointer_activation();
         invocation_rejects_ineligible_and_stale_targets();

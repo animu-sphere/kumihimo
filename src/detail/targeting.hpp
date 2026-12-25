@@ -5,7 +5,10 @@
 #include "modal.hpp"
 #include "collection.hpp"
 #include "layout_snapshot.hpp"
+#include "node_facts.hpp"
 #include "paint_order.hpp"
+#include "tree_match.hpp"
+#include <algorithm>
 #include <memory>
 #include <string_view>
 
@@ -18,42 +21,63 @@ inline bool inside(const Rect& rect, Point point) {
     return x >= 0 && x < rect.size.width && y >= 0 && y < rect.size.height;
 }
 
-// What Targeting derives from a snapshot: box indices by node, inherited eligibility and paint order.
+// What Targeting derives from a snapshot: box indices by node, logical ancestry, inherited eligibility and paint order.
 struct TargetingTable {
     explicit TargetingTable(const HitTestInput& input)
-        : by_node_(input.tree->size(), no_layout_parent),
+        : facts_(std::static_pointer_cast<const TreeFacts>(
+              snapshot_memo(input.tree, input.styles, input.layout, SnapshotMemo::facts,
+                            [&] { return std::shared_ptr<const void>(tree_facts(*input.tree)); }))),
+          by_node_(input.tree->size(), no_layout_parent),
           paint_order_(paint_order(*input.tree, input.styles, *input.layout)) {
         const auto& boxes = input.layout->boxes;
-        disabled_.assign(boxes.size(), 0);
-        pointer_events_.assign(boxes.size(), 0);
-        scope_.assign(boxes.size(), 0);
+        const auto& facts = *facts_;
+        const auto count = static_cast<std::uint32_t>(boxes.size());
+        logical_.resize(count);
+        order_.resize(count);
+        bool layered = false;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto node = boxes[i].node.index;
+            by_node_[node] = i;
+            logical_[i] = boxes[i].parent;
+            order_[i] = i;
+            layered = layered || facts[node].layer;
+        }
+        if (layered) {
+            // Only a layer is presented away from the box of its tree parent, which every displayed node's parent has.
+            const auto parents = TreeShape(*input.tree).parents;
+            for (std::uint32_t i = 0; i < count; ++i)
+                if (const auto node = boxes[i].node.index; node != 0 && facts[node].layer)
+                    logical_[i] = by_node_[parents[node]];
+            std::ranges::sort(order_, {}, [&](std::uint32_t i) { return boxes[i].node.index; });
+        }
+        disabled_.assign(count, 0);
+        pointer_events_.assign(count, 0);
+        scope_.assign(count, 1);
         // Disabled state and modal scope follow the logical parent, so a layer keeps those of its declaration;
         // pointer transparency follows the presentation parent, which for a layer is the root.
-        const auto logical = logical_parents(*input.tree, *input.layout);
-        const auto order = logical_order(*input.layout);
-        for (const auto i : order) {
+        for (const auto i : order_) {
             const auto& box = boxes[i];
-            by_node_[box.node.index] = i;
-            const auto& node = *input.tree->get(box.node);
-            disabled_[i] = std::get<bool>(*effective_property(node, property_names::disabled)) ||
-                           tree_ancestor_disabled(*input.tree, node) ||
-                           (logical[i] != no_layout_parent && disabled_[logical[i]]);
-            if (modal(node) && box.visible && !disabled_[i]) modal_ = i;
+            const auto& own = facts[box.node.index];
+            disabled_[i] = own.disabled || (logical_[i] != no_layout_parent && disabled_[logical_[i]]) ||
+                           (own.tree_parent && tree_ancestor_disabled(*input.tree, *input.tree->get(box.node)));
+            if (own.modal && box.visible && !disabled_[i]) modal_ = i;
         }
-        for (std::size_t i = 0; i < boxes.size(); ++i) {
-            const auto& box = boxes[i];
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto& own = facts[boxes[i].node.index];
             // A drag preview never takes pointer input, so the targets under it stay reachable.
-            pointer_events_[i] =
-                std::get<bool>(*effective_property(*input.tree->get(box.node), property_names::pointer_events)) &&
-                !drag_preview(*input.tree->get(box.node)) &&
-                (box.parent == no_layout_parent || pointer_events_[box.parent]);
+            pointer_events_[i] = own.pointer_events && !own.drag_preview &&
+                                 (boxes[i].parent == no_layout_parent || pointer_events_[boxes[i].parent]);
         }
-        for (const auto i : order)
-            scope_[i] =
-                modal_ == no_layout_parent || i == modal_ || (logical[i] != no_layout_parent && scope_[logical[i]]);
+        if (modal_ == no_layout_parent) return;
+        for (const auto i : order_) scope_[i] = i == modal_ || (logical_[i] != no_layout_parent && scope_[logical_[i]]);
     }
 
+    std::shared_ptr<const TreeFacts> facts_;
     std::vector<std::uint32_t> by_node_;
+    // The box of each box's logical parent: its tree parent's box. Logical parents precede their children in order_.
+    std::vector<std::uint32_t> logical_;
+    // Box indices in tree preorder: box order, except that layers declared below the root follow it among the boxes.
+    std::vector<std::uint32_t> order_;
     // One byte per box rather than std::vector<bool>, whose bit proxies are slow in unoptimized builds.
     std::vector<unsigned char> disabled_;
     std::vector<unsigned char> pointer_events_;
@@ -100,10 +124,13 @@ public:
     bool in_scope(std::size_t box) const { return scope_[box]; }
     // Disabled by the node or an ancestor, regardless of visibility.
     bool disabled(std::size_t box) const { return disabled_[box]; }
-    bool focusable(std::size_t box) const {
-        return eligible(box) && std::get<bool>(*effective_property(*input_.tree->get(input_.layout->boxes[box].node),
-                                                                   property_names::focusable));
-    }
+    bool focusable(std::size_t box) const { return eligible(box) && facts(box).focusable; }
+    // What the node of a box declares.
+    const NodeFacts& facts(std::size_t box) const { return (*table_->facts_)[input_.layout->boxes[box].node.index]; }
+    // Box indices in tree preorder, so a layer's controls follow its declaration wherever it is presented.
+    const std::vector<std::uint32_t>& logical_order() const { return table_->order_; }
+    // The box of this box's tree parent, or no_layout_parent for the root's.
+    std::uint32_t logical_parent(std::size_t box) const { return table_->logical_[box]; }
     // Index into LayoutResult::boxes, or no_layout_parent for a display-none node.
     std::uint32_t box(NodeHandle node) const { return by_node_[node.index]; }
 

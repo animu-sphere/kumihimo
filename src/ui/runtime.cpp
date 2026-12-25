@@ -8,6 +8,7 @@
 #include "../detail/layout_inputs.hpp"
 #include "../detail/layout_pass.hpp"
 #include "../detail/layout_snapshot.hpp"
+#include "../detail/node_facts.hpp"
 #include "../detail/semantic_projection.hpp"
 #include "../detail/style_resolution.hpp"
 #include "../detail/trusted_document.hpp"
@@ -469,12 +470,14 @@ struct Runtime::View {
     kumihimo::detail::PaintPass painted; // How `paint` was built from the shown styles and layout.
     // The accepted presentation's node where each of this candidate's nodes stands, until the candidate is painted.
     std::vector<std::uint32_t> counterparts;
+    // What each node declares for targeting and semantics, which stands for as long as the tree does.
+    std::shared_ptr<const kumihimo::detail::TreeFacts> facts;
     // Holds the tree, styles and layout once they pass validation, so the dispatchers, hit testing, inspection and
     // paint that read them do not check them again. Every replacement of the styles or layout holds them again.
     kumihimo::detail::ValidatedLayout validated;
     // Whether the targets paint differently at another host time.
     bool follows_time() const { return std::ranges::any_of(styles, kumihimo::detail::paint_follows_time); }
-    void hold_snapshot() { validated.hold_computed(tree.get(), styles, &layout); }
+    void hold_snapshot() { validated.hold_computed(tree.get(), styles, &layout, facts); }
     // This view's layout for `next`, which is this view or a candidate that replaces it, to follow.
     kumihimo::detail::PriorLayout prior_layout(const View& next) const {
         return {tree.get(), styles, &layout, &pass, next.counterparts};
@@ -582,12 +585,12 @@ struct Runtime::Restyled {
     std::optional<LayoutResult> layout;
     kumihimo::detail::LayoutPass pass; // Of `layout`.
     // Holds this snapshot, whose layout is `accepted` unless the restyle has its own, over the one `from` holds.
-    void hold(kumihimo::detail::ValidatedLayout& into, const kumihimo::detail::ValidatedLayout& from,
-              const UiTree& tree, const LayoutResult& accepted) const {
+    void hold(kumihimo::detail::ValidatedLayout& into, const View& from) const {
         if (layout)
-            into.hold_computed(&tree, styles, &*layout);
+            into.hold_computed(from.tree.get(), styles, &*layout, from.facts);
         else
-            into.hold_repainted(from, &tree, styles, &accepted, !affects(stages, PropertyStages::input));
+            into.hold_repainted(from.validated, from.tree.get(), styles, &from.layout,
+                                !affects(stages, PropertyStages::input));
     }
 };
 
@@ -669,7 +672,7 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     const auto& styles = restyled ? restyled->styles : view.styles;
     const auto& layout = restyled && restyled->layout ? *restyled->layout : view.layout;
     kumihimo::detail::ValidatedLayout shown;
-    if (restyled) restyled->hold(shown, view.validated, *view.tree, view.layout);
+    if (restyled) restyled->hold(shown, view);
     // The inspection observes styles and focus, so it is captured again when either changes. The semantic entries read
     // neither, so they are projected again only for another layout.
     const bool observed = restyled || focused != view.focused;
@@ -1087,6 +1090,12 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     view->retired = std::move(retired);
     view->same_shape = same_shape;
     view->counterparts = std::move(counterparts);
+    {
+        auto scope = profile_stage(options_.profiler, CpuStage::semantics);
+        std::optional<kumihimo::detail::PriorFacts> earlier;
+        if (accepted_) earlier.emplace(accepted_->tree.get(), accepted_->facts, view->counterparts);
+        view->facts = kumihimo::detail::tree_facts(*view->tree, earlier ? &*earlier : nullptr);
+    }
     const auto prior = accepted_ ? std::optional(accepted_->prior_layout(*view)) : std::nullopt;
     std::vector<Point> requested(view->tree->size());
     for (const auto& [id, offset] : offsets)
@@ -1362,7 +1371,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
                 view->hold_snapshot();
             } else {
                 kumihimo::detail::ValidatedLayout repainted;
-                restyled->hold(repainted, view->validated, *view->tree, view->layout);
+                restyled->hold(repainted, *view);
                 view->styles = std::move(restyled->styles);
                 view->validated.take(repainted, view->tree.get(), view->styles, &view->layout);
             }
@@ -3192,7 +3201,7 @@ Result<Runtime::Shown> Runtime::present(const Moving& moving, PresenceTransition
             eased.layout = std::move(*laid_out.value);
         }
         if (eased.layout) {
-            eased.validated.hold(view.tree.get(), eased.styles, &*eased.layout);
+            eased.validated.hold(view.tree.get(), eased.styles, &*eased.layout, view.facts);
             if (auto observed =
                     observe(options_.profiler, {view.tree.get(), eased.styles, &*eased.layout, nullptr, view.focused});
                 !observed)

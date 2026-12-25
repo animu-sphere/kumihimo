@@ -20,8 +20,9 @@ inline std::optional<Rect> descendant_clip(const LayoutBox& parent, Overflow ove
 std::vector<Diagnostic> validate_layout_snapshot(const UiTree*, std::span<const ResolvedStyle>, const LayoutResult*);
 
 // Values derived from a snapshot's tree, styles and layout alone, each kind in its own slot.
-enum class SnapshotMemo : unsigned char { targeting, semantics };
-inline constexpr std::size_t snapshot_memo_count = 2;
+// `facts` is the TreeFacts of its tree.
+enum class SnapshotMemo : unsigned char { targeting, semantics, facts };
+inline constexpr std::size_t snapshot_memo_count = 3;
 
 // Holds one layout snapshot that passed validation, so that the consumers its owner passes it to do not check it
 // again. The owner keeps the tree, styles and layout alive and unchanged while it holds them: replacing any of them,
@@ -37,10 +38,13 @@ public:
     }
     ~ValidatedLayout() { release(); }
 
-    // Validates the snapshot and holds it when it passes; returns whether it does. Releases what it held before.
-    bool hold(const UiTree*, std::span<const ResolvedStyle>, const LayoutResult*);
+    // Validates the snapshot and holds it when it passes; returns whether it does. Releases what it held before. `facts`
+    // are the TreeFacts of the tree when the owner has them already.
+    bool hold(const UiTree*, std::span<const ResolvedStyle>, const LayoutResult*,
+              std::shared_ptr<const void> facts = nullptr);
     // Holds a layout that compute_layout has just made for this tree and styles, valid ones, without checking it again.
-    void hold_computed(const UiTree*, std::span<const ResolvedStyle>, const LayoutResult*);
+    void hold_computed(const UiTree*, std::span<const ResolvedStyle>, const LayoutResult*,
+                       std::shared_ptr<const void> facts = nullptr);
     // Holds the snapshot `from` holds after its styles and layout were moved, unchanged, into these parts: without
     // validating or deriving values again when their elements are the ones `from` holds, otherwise as hold() does.
     // `from` keeps its own.
@@ -52,6 +56,8 @@ public:
                         bool same_order);
     void release() noexcept;
 
+    // Derived values by SnapshotMemo; null where none is known.
+    using Memos = std::array<std::shared_ptr<const void>, snapshot_memo_count>;
     // The identity of a snapshot: the addresses of its parts and of their elements.
     struct Key {
         const UiTree* tree = nullptr;
@@ -64,7 +70,6 @@ public:
     };
 
 private:
-    using Memos = std::array<std::shared_ptr<const void>, snapshot_memo_count>;
     void enter(const Key&, Memos = {});
     Memos memos() const;
     bool held_ = false;

@@ -48,19 +48,27 @@ bool is_held(const SnapshotKey& key) {
                        [&](const auto& entry) { return entry.key == key; });
 }
 
+// What a new snapshot starts from, whose tree may have facts already.
+ValidatedLayout::Memos knowing(std::shared_ptr<const void> facts) {
+    ValidatedLayout::Memos memos{};
+    memos[static_cast<std::size_t>(SnapshotMemo::facts)] = std::move(facts);
+    return memos;
+}
+
 } // namespace
 
-bool ValidatedLayout::hold(const UiTree* tree, std::span<const ResolvedStyle> styles, const LayoutResult* layout) {
+bool ValidatedLayout::hold(const UiTree* tree, std::span<const ResolvedStyle> styles, const LayoutResult* layout,
+                           std::shared_ptr<const void> facts) {
     release();
     if (!tree || !layout || !validate_layout_snapshot(tree, styles, layout).empty()) return false;
-    enter(key_of(tree, styles, layout));
+    enter(key_of(tree, styles, layout), knowing(std::move(facts)));
     return true;
 }
 
 void ValidatedLayout::hold_computed(const UiTree* tree, std::span<const ResolvedStyle> styles,
-                                    const LayoutResult* layout) {
+                                    const LayoutResult* layout, std::shared_ptr<const void> facts) {
     release();
-    enter(key_of(tree, styles, layout));
+    enter(key_of(tree, styles, layout), knowing(std::move(facts)));
 }
 
 bool ValidatedLayout::take(const ValidatedLayout& from, const UiTree* tree, std::span<const ResolvedStyle> styles,

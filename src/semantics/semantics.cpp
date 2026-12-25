@@ -38,217 +38,151 @@ public:
 
     SemanticTree build() {
         const auto& boxes = input_.layout->boxes;
+        const auto& tree = *input_.tree;
+        tree_.nodes.reserve(boxes.size());
         // Nearest included entry for each box, or no_semantic_parent.
         std::vector<std::uint32_t> owner(boxes.size(), no_semantic_parent);
-        std::vector<std::uint32_t> by_node(input_.tree->size(), no_semantic_parent);
         // A drag preview only presents the drag; its subtree has no semantic entries.
-        std::vector<bool> presentation(boxes.size(), false);
-        std::vector<std::string> content;
-        // Nearest paragraph entry for each box, and each entry's text joined without separators: a paragraph is
-        // named by all of its Text in order, including the text of its links and inline elements.
+        std::vector<unsigned char> presentation(boxes.size(), 0);
+        // Nearest paragraph entry for each box: a paragraph is named by all of its Text in order, joined without
+        // separators and including the text of its links and inline elements.
         std::vector<std::uint32_t> paragraph(boxes.size(), no_semantic_parent);
-        std::vector<std::string> whole;
+        // The entry of each node a tree_parent reference names, filled once the first one is met.
+        std::vector<std::uint32_t> by_node;
         // Entries follow tree preorder and logical parents, so a layer belongs where it is declared rather than
         // where it is presented.
-        const auto declared = detail::logical_parents(*input_.tree, *input_.layout);
-        for (const auto i : detail::logical_order(*input_.layout)) {
+        for (const auto i : targeting_.logical_order()) {
             const auto& box = boxes[i];
-            const auto parent_box = declared[i];
-            const auto& node = *input_.tree->get(box.node);
+            const auto& facts = targeting_.facts(i);
+            const auto parent_box = targeting_.logical_parent(i);
+            const auto& node = *tree.get(box.node);
             auto inherited = parent_box == no_layout_parent ? no_semantic_parent : owner[parent_box];
-            auto logical = effective_property(node, property_names::tree_parent);
-            while (logical) {
-                const auto parent = *input_.tree->find(std::get<NodeReference>(*logical).id);
-                if (by_node[parent.index] != no_semantic_parent) {
-                    inherited = by_node[parent.index];
-                    break;
+            if (facts.tree_parent) {
+                if (by_node.empty()) {
+                    by_node.assign(tree.size(), no_semantic_parent);
+                    for (std::uint32_t entry = 0; entry < tree_.nodes.size(); ++entry)
+                        by_node[tree_.nodes[entry].node.index] = entry;
                 }
-                logical = effective_property(*input_.tree->get(parent), property_names::tree_parent);
+                for (auto logical = effective_property(node, property_names::tree_parent); logical;) {
+                    const auto parent = *tree.find(std::get<NodeReference>(*logical).id);
+                    if (by_node[parent.index] != no_semantic_parent) {
+                        inherited = by_node[parent.index];
+                        break;
+                    }
+                    logical = effective_property(*tree.get(parent), property_names::tree_parent);
+                }
             }
             owner[i] = inherited;
-            if (parent_box != no_layout_parent) paragraph[i] = paragraph[parent_box];
-            presentation[i] =
-                detail::drag_preview(node) || (parent_box != no_layout_parent && presentation[parent_box]);
+            if (parent_box != no_layout_parent) {
+                paragraph[i] = paragraph[parent_box];
+                presentation[i] = presentation[parent_box];
+            }
+            if (facts.drag_preview) presentation[i] = 1;
             if (!box.visible || presentation[i]) continue;
 
-            const auto binding = node.events.find("activate");
-            const auto* activate = binding == node.events.end() ? nullptr : &binding->second;
             const auto* text = text_of(node);
-            std::optional<SemanticRole> role;
-            const auto* separator = effective_property(node, property_names::separator);
-            const auto* scrollbar = effective_property(node, property_names::scrollbar);
-            const auto* toggle = effective_property(node, property_names::toggle_role);
-            const auto* edit = effective_property(node, property_names::edit_role);
-            const auto collection = detail::collection_role(node);
-            if (detail::modal(node))
-                role = SemanticRole::dialog;
-            else if (collection == "list")
-                role = SemanticRole::list;
-            else if (collection == "tree")
-                role = SemanticRole::tree;
-            else if (collection == "list_item")
-                role = SemanticRole::list_item;
-            else if (collection == "tree_item")
-                role = SemanticRole::tree_item;
-            else if (collection == "menu")
-                role = SemanticRole::menu;
-            else if (collection == "menu_item")
-                role = SemanticRole::menu_item;
-            else if (collection == "radio_group")
-                role = SemanticRole::radio_group;
-            else if (collection == "radio")
-                role = SemanticRole::radio;
-            else if (collection == "tab_list")
-                role = SemanticRole::tab_list;
-            else if (collection == "tab")
-                role = SemanticRole::tab;
-            else if (collection == "toolbar")
-                role = SemanticRole::toolbar;
-            else if (collection == "menu_bar")
-                role = SemanticRole::menu_bar;
-            else if (collection == "status_bar")
-                role = SemanticRole::status_bar;
-            else if (collection == "breadcrumb")
-                role = SemanticRole::breadcrumb;
-            else if (collection == "table")
-                role = SemanticRole::table;
-            else if (collection == "data_grid")
-                role = SemanticRole::data_grid;
-            else if (collection == "table_row")
-                role = SemanticRole::table_row;
-            else if (collection == "column_header")
-                role = SemanticRole::column_header;
-            else if (collection == "cell")
-                role = SemanticRole::cell;
-            else if (collection == "grid_cell")
-                role = SemanticRole::grid_cell;
-            else if (collection == "tree_table")
-                role = SemanticRole::tree_table;
-            else if (collection == "paragraph")
-                role = SemanticRole::paragraph;
-            else if (collection == "link")
-                role = SemanticRole::link;
-            else if (collection == "combobox")
-                role = SemanticRole::combobox;
-            else if (collection == "listbox")
-                role = SemanticRole::listbox;
-            else if (collection == "option")
-                role = SemanticRole::option;
-            else if (collection == "group")
-                role = SemanticRole::group;
-            else if (collection == "color_picker")
-                role = SemanticRole::color_picker;
-            else if (separator && std::get<bool>(*separator))
-                role = SemanticRole::separator;
-            else if (scrollbar && std::get<bool>(*scrollbar))
-                role = SemanticRole::scrollbar;
-            else if (toggle && std::get<std::string>(*toggle) == "checkbox")
-                role = SemanticRole::checkbox;
-            else if (toggle && std::get<std::string>(*toggle) == "switch")
-                role = SemanticRole::switch_;
-            else if (edit && std::get<std::string>(*edit) == "text_input")
-                role = SemanticRole::text_input;
-            else if (edit && std::get<std::string>(*edit) == "number_input")
-                role = SemanticRole::number_input;
-            else if (edit && std::get<std::string>(*edit) == "text_editor")
-                role = SemanticRole::text_editor;
-            else if (edit && std::get<std::string>(*edit) == "search_input")
-                role = SemanticRole::search_input;
-            else if (edit && std::get<std::string>(*edit) == "combobox")
-                role = SemanticRole::combobox;
-            else if (node.properties.contains(property_names::external_texture))
-                role = SemanticRole::image;
-            else if (const auto* progress = effective_property(node, property_names::progress_bar);
-                     progress && std::get<bool>(*progress))
-                role = SemanticRole::progress_bar;
-            else if (const auto* live = effective_property(node, property_names::live_region))
-                role = std::get<std::string>(*live) == "alert" ? SemanticRole::alert : SemanticRole::status;
-            else if (activate)
-                role = SemanticRole::button;
-            else if (text &&
-                     !(inherited != no_semantic_parent && (tree_.nodes[inherited].role == SemanticRole::button ||
-                                                           tree_.nodes[inherited].role == SemanticRole::separator ||
-                                                           tree_.nodes[inherited].role == SemanticRole::scrollbar ||
-                                                           tree_.nodes[inherited].role == SemanticRole::list_item ||
-                                                           tree_.nodes[inherited].role == SemanticRole::tree_item ||
-                                                           tree_.nodes[inherited].role == SemanticRole::menu_item ||
-                                                           tree_.nodes[inherited].role == SemanticRole::radio ||
-                                                           tree_.nodes[inherited].role == SemanticRole::tab ||
-                                                           tree_.nodes[inherited].role == SemanticRole::checkbox ||
-                                                           tree_.nodes[inherited].role == SemanticRole::switch_ ||
-                                                           tree_.nodes[inherited].role == SemanticRole::text_input ||
-                                                           tree_.nodes[inherited].role == SemanticRole::number_input ||
-                                                           tree_.nodes[inherited].role == SemanticRole::text_editor ||
-                                                           tree_.nodes[inherited].role == SemanticRole::search_input ||
-                                                           tree_.nodes[inherited].role == SemanticRole::combobox ||
-                                                           tree_.nodes[inherited].role == SemanticRole::color_picker ||
-                                                           tree_.nodes[inherited].role == SemanticRole::option ||
-                                                           tree_.nodes[inherited].role == SemanticRole::column_header ||
-                                                           tree_.nodes[inherited].role == SemanticRole::cell ||
-                                                           tree_.nodes[inherited].role == SemanticRole::grid_cell ||
-                                                           tree_.nodes[inherited].role == SemanticRole::progress_bar ||
-                                                           tree_.nodes[inherited].role == SemanticRole::status ||
-                                                           tree_.nodes[inherited].role == SemanticRole::alert ||
-                                                           tree_.nodes[inherited].role == SemanticRole::paragraph ||
-                                                           tree_.nodes[inherited].role == SemanticRole::link)))
+            if (text && paragraph[i] != no_semantic_parent) {
+                auto& whole = tree_.nodes[paragraph[i]];
+                if (whole.name_source == NameSource::none) whole.name += *text;
+            }
+            auto role = facts.role;
+            if (!role && text && (inherited == no_semantic_parent || !named_by_text(tree_.nodes[inherited].role)))
                 role = SemanticRole::text;
-            else if (box.parent == no_layout_parent && node.kind == NodeKind::box)
-                role = SemanticRole::root;
-            if (text && paragraph[i] != no_semantic_parent) whole[paragraph[i]] += *text;
+            if (!role && box.parent == no_layout_parent && node.kind == NodeKind::box) role = SemanticRole::root;
             if (!role) {
                 // Presentational text names its button; other Boxes are flattened.
-                if (text) append(content[inherited], *text);
+                if (text) contribute(tree_.nodes[inherited], *text);
                 continue;
             }
 
-            SemanticNode entry{box.node, node.id, inherited, i, *role};
+            owner[i] = static_cast<std::uint32_t>(tree_.nodes.size());
+            if (!by_node.empty()) by_node[box.node.index] = owner[i];
+            auto& entry = tree_.nodes.emplace_back(SemanticNode{box.node, node.id, inherited, i, *role});
             entry.enabled = targeting_.eligible(i);
             // Entries are displayed and visible, so this is exactly focus dispatch eligibility.
             entry.focusable = targeting_.focusable(i);
-            if (activate && entry.enabled) entry.actions.push_back({"activate", *activate});
-            if (const auto* selected = effective_property(node, property_names::selected))
-                entry.selected = std::get<bool>(*selected);
-            if (const auto* value = effective_property(node, property_names::edit_value))
-                entry.value = std::get<std::string>(*value);
-            if (const auto* fraction = effective_property(node, property_names::progress_value);
-                fraction && *role == SemanticRole::progress_bar)
-                entry.value = progress_percent_text(std::get<double>(*fraction));
-            if (const auto* count = effective_property(node, property_names::item_count))
-                entry.item_count = static_cast<std::uint64_t>(std::get<double>(*count));
-            if (const auto* position = effective_property(node, property_names::item_position))
-                entry.item_position = static_cast<std::uint64_t>(std::get<double>(*position));
-            if (const auto* multiple = effective_property(node, property_names::multiselectable))
-                entry.multiselectable = std::get<bool>(*multiple);
-            if (const auto* expanded = effective_property(node, property_names::expanded)) {
-                entry.expanded = std::get<bool>(*expanded);
-                const auto binding_name = *entry.expanded ? "collapse" : "expand";
-                const auto action = node.events.find(binding_name);
-                if (entry.enabled && action != node.events.end())
-                    entry.actions.push_back({binding_name, action->second});
-            }
-            if (const auto* reference = effective_property(node, property_names::labelled_by)) {
-                entry.labelled_by = input_.tree->find(std::get<NodeReference>(*reference).id);
-                subtree_text(*input_.tree->get(*entry.labelled_by), entry.name);
-                if (!entry.name.empty()) entry.name_source = NameSource::relationship;
-            }
-            owner[i] = static_cast<std::uint32_t>(tree_.nodes.size());
-            by_node[box.node.index] = owner[i];
-            if (*role == SemanticRole::paragraph) paragraph[i] = owner[i];
-            tree_.nodes.push_back(std::move(entry));
-            content.emplace_back(text ? *text : std::string());
-            whole.emplace_back();
+            if (entry.enabled)
+                if (const auto activate = node.events.find("activate"); activate != node.events.end())
+                    entry.actions.push_back({"activate", activate->second});
+            if (facts.described) describe(node, entry);
+            if (*role == SemanticRole::paragraph)
+                paragraph[i] = owner[i];
+            else if (text)
+                contribute(entry, *text);
         }
-        for (std::size_t i = 0; i < tree_.nodes.size(); ++i) {
-            auto& entry = tree_.nodes[i];
-            if (entry.role == SemanticRole::paragraph) content[i] = std::move(whole[i]);
-            if (entry.name_source != NameSource::none || content[i].empty()) continue;
-            entry.name = std::move(content[i]);
-            entry.name_source = NameSource::content;
-        }
+        for (auto& entry : tree_.nodes)
+            if (entry.name_source == NameSource::none && !entry.name.empty()) entry.name_source = NameSource::content;
         return std::move(tree_);
     }
 
 private:
+    // Whether Text inside an entry of this role names it instead of having an entry of its own.
+    static bool named_by_text(SemanticRole role) {
+        switch (role) {
+            case SemanticRole::button:
+            case SemanticRole::separator:
+            case SemanticRole::scrollbar:
+            case SemanticRole::list_item:
+            case SemanticRole::tree_item:
+            case SemanticRole::menu_item:
+            case SemanticRole::radio:
+            case SemanticRole::tab:
+            case SemanticRole::checkbox:
+            case SemanticRole::switch_:
+            case SemanticRole::text_input:
+            case SemanticRole::number_input:
+            case SemanticRole::text_editor:
+            case SemanticRole::search_input:
+            case SemanticRole::combobox:
+            case SemanticRole::color_picker:
+            case SemanticRole::option:
+            case SemanticRole::column_header:
+            case SemanticRole::cell:
+            case SemanticRole::grid_cell:
+            case SemanticRole::progress_bar:
+            case SemanticRole::status:
+            case SemanticRole::alert:
+            case SemanticRole::paragraph:
+            case SemanticRole::link:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // Text the entry presents names it, unless a relationship does or it is a paragraph, which joins its own.
+    static void contribute(SemanticNode& entry, const std::string& text) {
+        if (entry.name_source == NameSource::none && entry.role != SemanticRole::paragraph) append(entry.name, text);
+    }
+
+    // Fills what NodeFacts::described properties say.
+    void describe(const UiNode& node, SemanticNode& entry) const {
+        if (const auto* selected = effective_property(node, property_names::selected))
+            entry.selected = std::get<bool>(*selected);
+        if (const auto* value = effective_property(node, property_names::edit_value))
+            entry.value = std::get<std::string>(*value);
+        if (const auto* fraction = effective_property(node, property_names::progress_value);
+            fraction && entry.role == SemanticRole::progress_bar)
+            entry.value = progress_percent_text(std::get<double>(*fraction));
+        if (const auto* count = effective_property(node, property_names::item_count))
+            entry.item_count = static_cast<std::uint64_t>(std::get<double>(*count));
+        if (const auto* position = effective_property(node, property_names::item_position))
+            entry.item_position = static_cast<std::uint64_t>(std::get<double>(*position));
+        if (const auto* multiple = effective_property(node, property_names::multiselectable))
+            entry.multiselectable = std::get<bool>(*multiple);
+        if (const auto* expanded = effective_property(node, property_names::expanded)) {
+            entry.expanded = std::get<bool>(*expanded);
+            const auto binding = *entry.expanded ? "collapse" : "expand";
+            const auto action = node.events.find(binding);
+            if (entry.enabled && action != node.events.end()) entry.actions.push_back({binding, action->second});
+        }
+        if (const auto* reference = effective_property(node, property_names::labelled_by)) {
+            entry.labelled_by = input_.tree->find(std::get<NodeReference>(*reference).id);
+            subtree_text(*input_.tree->get(*entry.labelled_by), entry.name);
+            if (!entry.name.empty()) entry.name_source = NameSource::relationship;
+        }
+    }
+
     const SemanticInput& input_;
     HitTestInput snapshot_;
     detail::Targeting targeting_;
