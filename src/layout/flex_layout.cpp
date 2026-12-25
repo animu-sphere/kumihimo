@@ -60,7 +60,7 @@ struct ArrangedStyles {
         ResolvedStyle style;
         const WidthLayout* layout = nullptr; // Whose arrangement `style` has; none is the box's own.
     };
-    explicit ArrangedStyles(std::span<const ResolvedStyle> styles) : declared(styles) {
+    explicit ArrangedStyles(StyleView styles) : declared(styles) {
         const auto varies = [](const ResolvedStyle& style) { return !style.width_layouts.empty(); };
         const auto count = std::ranges::count_if(styles, varies);
         if (!count) return;
@@ -80,7 +80,7 @@ struct ArrangedStyles {
         return slots.empty() || slots[index] == none ? nullptr : &arranged[slots[index]];
     }
     static constexpr std::uint32_t none = std::numeric_limits<std::uint32_t>::max();
-    std::span<const ResolvedStyle> declared;
+    StyleView declared;
     std::vector<std::uint32_t> slots;
     std::vector<Arranged> arranged;
 };

@@ -117,7 +117,7 @@ struct SemanticTree {
 // Borrowed for one projection or invocation; use a coherent tree/styles/layout snapshot.
 struct SemanticInput {
     const UiTree* tree = nullptr;
-    std::span<const ResolvedStyle> styles;
+    StyleView styles;
     const LayoutResult* layout = nullptr;
     std::optional<NodeHandle> focused; // Host focus for this snapshot, e.g. FocusDispatchResult::focused.
 };

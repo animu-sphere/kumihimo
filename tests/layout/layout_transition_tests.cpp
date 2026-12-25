@@ -74,6 +74,12 @@ void moves() {
     check(f.transitions.running(1.5) && f.transitions.settles_at() == 2.0, "A running move reports its end");
     check(f.at(3, .5) == Rect{{0, 20}, {40, 20}}, "Times before the start present the start rectangle");
     check(f.transitions.present(f.styles, 2) == f.styles, "A settled presentation returns the styles unchanged");
+    SharedStyles targets;
+    for (const auto& style : f.styles) targets.push_back(std::make_shared<const ResolvedStyle>(style));
+    const auto shared = f.transitions.present_shared(targets, 1.5);
+    check(StyleView(shared) == f.transitions.present(f.styles, 1.5) && shared[2] != targets[2] &&
+              shared[3] != targets[3] && shared[0] == targets[0] && shared[1] == targets[1],
+          "A shared presentation copies only the styles of moving boxes");
     check(f.transitions.present(std::span(f.styles).first(2), 1.5).size() == 2,
           "Styles of another count are returned unchanged");
 

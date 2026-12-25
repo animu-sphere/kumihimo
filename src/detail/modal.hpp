@@ -44,7 +44,7 @@ struct DisplayedLayer {
 // The layers below displayed ancestors in presentation order: tree preorder, except that the Modal and the layers
 // declared inside it follow every other layer, so it stays above them wherever it is declared. A layer is presented
 // only while the layer around it is.
-inline std::vector<DisplayedLayer> displayed_layers(const UiTree& tree, std::span<const ResolvedStyle> styles) {
+inline std::vector<DisplayedLayer> displayed_layers(const UiTree& tree, StyleView styles) {
     std::vector<DisplayedLayer> layers;
     std::vector<bool> topmost; // The Modal or a layer inside it.
     if (styles.empty() || styles[0].display == Display::none) return layers;

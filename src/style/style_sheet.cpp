@@ -451,7 +451,7 @@ StyleResolution::~StyleResolution() = default;
 StyleResolution::StyleResolution(StyleResolution&&) noexcept = default;
 StyleResolution& StyleResolution::operator=(StyleResolution&&) noexcept = default;
 
-Result<std::vector<ResolvedStyle>> StyleResolution::resolve(const StyleRequest& input) {
+Result<std::vector<std::shared_ptr<ResolvedStyle>>> StyleResolution::resolve_anew(const StyleRequest& input) {
     kept_.reset();
     auto errors = validate_input_shape(input);
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
@@ -480,12 +480,13 @@ Result<std::vector<ResolvedStyle>> StyleResolution::resolve(const StyleRequest& 
     const auto& parents = kept->shape.parents;
     const auto states = kept->states(input.state);
     std::vector<std::uint32_t> candidates;
-    std::vector<ResolvedStyle> styles(tree.size());
+    std::vector<std::shared_ptr<ResolvedStyle>> styles;
+    styles.reserve(tree.size());
     for (std::uint32_t i = 0; i < tree.size(); ++i) {
-        auto& style = styles[i];
+        auto& style = *styles.emplace_back(std::make_shared<ResolvedStyle>());
         if (i != 0) {
-            style.text = styles[parents[i]].text;
-            style.color = styles[parents[i]].color;
+            style.text = styles[parents[i]]->text;
+            style.color = styles[parents[i]]->color;
         }
         kept->resolve(input, states, i, style, candidates, errors);
     }
@@ -494,8 +495,15 @@ Result<std::vector<ResolvedStyle>> StyleResolution::resolve(const StyleRequest& 
     return {std::move(styles), {}};
 }
 
-std::optional<std::vector<ResolvedStyle>> StyleResolution::followed(const PriorStyles& prior, const TreeMatch& match,
-                                                                    const StyleRequest& input) {
+Result<SharedStyles> StyleResolution::resolve(const StyleRequest& input) {
+    auto styles = resolve_anew(input);
+    if (!styles) return {std::nullopt, std::move(styles.diagnostics)};
+    return {SharedStyles(std::make_move_iterator(styles.value->begin()), std::make_move_iterator(styles.value->end())),
+            {}};
+}
+
+std::optional<SharedStyles> StyleResolution::followed(const PriorStyles& prior, const TreeMatch& match,
+                                                      const StyleRequest& input) {
     const auto* earlier = prior.resolution->kept_.get();
     const auto count = input.tree ? input.tree->size() : 0;
     if (!earlier || count == 0 || earlier->rules->sheet != input.sheet || earlier->rules->theme != input.theme ||
@@ -519,7 +527,7 @@ std::optional<std::vector<ResolvedStyle>> StyleResolution::followed(const PriorS
     // Nodes that take what they declare from the same element share it.
     const auto same = [](const StyleDeclarations* a, const StyleDeclarations* b) { return a == b || *a == *b; };
     // Whether nothing the style of node `i` depends on differs from its counterpart's.
-    const auto stands = [&](std::uint32_t i, const std::vector<ResolvedStyle>& styles) {
+    const auto stands = [&](std::uint32_t i, const SharedStyles& styles) {
         const auto from = match.from[i];
         if (from == no_counterpart || before[from] != states[i]) return false;
         const auto& node = *input.tree->get({input.tree->root().tree, i});
@@ -533,11 +541,12 @@ std::optional<std::vector<ResolvedStyle>> StyleResolution::followed(const PriorS
         if (look && (states[parent] != before[old_parent] ||
                      states[widget.owner.value_or(parent)] != before[old_widget.owner.value_or(old_parent)]))
             return false;
-        return i == 0 || (styles[parent].text == prior.styles[old_parent].text &&
-                          styles[parent].color == prior.styles[old_parent].color);
+        if (i == 0) return true;
+        const auto &above = *styles[parent], &old_above = prior.styles[old_parent];
+        return &above == &old_above || (above.text == old_above.text && above.color == old_above.color);
     };
     std::vector<std::uint32_t> candidates;
-    std::vector<ResolvedStyle> styles;
+    SharedStyles styles;
     styles.reserve(count);
     for (std::uint32_t i = 0; i < count; ++i) {
         const auto parent = parents[i];
@@ -547,25 +556,32 @@ std::optional<std::vector<ResolvedStyle>> StyleResolution::followed(const PriorS
             if (at != *owner || *owner == i) return std::nullopt;
         }
         if (stands(i, styles)) {
-            styles.push_back(prior.styles[match.from[i]]);
+            styles.push_back(prior.styles.share(match.from[i]));
             continue;
         }
         if (!validate(*input.nodes[i].overrides, {}).empty() || !validate(*input.nodes[i].defaults, {}).empty())
             return std::nullopt;
-        auto& style = styles.emplace_back();
+        auto resolved = std::make_shared<ResolvedStyle>();
+        auto& style = *resolved;
         if (i != 0) {
-            style.text = styles[parent].text;
-            style.color = styles[parent].color;
+            style.text = styles[parent]->text;
+            style.color = styles[parent]->color;
         }
         kept->resolve(input, states, i, style, candidates, errors);
         if (!errors.empty()) return std::nullopt;
+        // Later stages compare styles, which costs nothing for one the presentations share.
+        const auto from = match.from[i];
+        if (from != no_counterpart && style == prior.styles[from])
+            styles.push_back(prior.styles.share(from));
+        else
+            styles.push_back(std::move(resolved));
     }
     kept_ = std::move(kept);
     return styles;
 }
 
-Result<std::vector<ResolvedStyle>> StyleResolution::follow(const PriorStyles& prior, const TreeMatch& match,
-                                                           const StyleRequest& input) {
+Result<SharedStyles> StyleResolution::follow(const PriorStyles& prior, const TreeMatch& match,
+                                             const StyleRequest& input) {
     // A rejected input is resolved in full, which reports every one of its diagnostics.
     if (auto styles = followed(prior, match, input)) return {std::move(*styles), {}};
     return resolve(input);
@@ -577,7 +593,7 @@ bool StyleResolution::keeps(const StyleRequest& input) const noexcept {
 }
 
 Result<std::vector<RestyledNode>> StyleResolution::restyle(const StyleRequest& input, const InteractionState& from,
-                                                           std::span<const ResolvedStyle> current) const {
+                                                           StyleView current) const {
     std::vector<Diagnostic> errors;
     check_state(*input.tree, input.state, errors);
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
@@ -598,7 +614,7 @@ Result<std::vector<RestyledNode>> StyleResolution::restyle(const StyleRequest& i
             reached = (i != 0 && changed(parent)) || (input.nodes[i].owner && changed(*input.nodes[i].owner));
         const auto* inherited = i == 0 ? nullptr : &current[parent];
         if (i != 0 && place[parent] != 0) {
-            const auto& style = restyled[place[parent] - 1].style;
+            const auto& style = *restyled[place[parent] - 1].style;
             reached = reached || style.text != inherited->text || style.color != inherited->color;
             inherited = &style;
         }
@@ -610,7 +626,7 @@ Result<std::vector<RestyledNode>> StyleResolution::restyle(const StyleRequest& i
         }
         kept_->resolve(input, states, i, style, candidates, errors);
         if (style == current[i]) continue;
-        restyled.push_back({i, std::move(style)});
+        restyled.push_back({i, std::make_shared<const ResolvedStyle>(std::move(style))});
         place[i] = static_cast<std::uint32_t>(restyled.size());
     }
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
@@ -620,7 +636,12 @@ Result<std::vector<RestyledNode>> StyleResolution::restyle(const StyleRequest& i
 } // namespace detail
 
 Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput& input) {
-    return detail::StyleResolution().resolve(input);
+    auto resolved = detail::StyleResolution().resolve_anew(input);
+    if (!resolved) return {std::nullopt, std::move(resolved.diagnostics)};
+    std::vector<ResolvedStyle> styles;
+    styles.reserve(resolved.value->size());
+    for (auto& style : *resolved.value) styles.push_back(std::move(*style));
+    return {std::move(styles), {}};
 }
 
 } // namespace kumihimo

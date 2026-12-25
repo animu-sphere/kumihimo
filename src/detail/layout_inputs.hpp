@@ -32,9 +32,12 @@ inline void clear_paint_fields(ResolvedStyle& style) {
     style.child_presence.reset();
 }
 
+// Whether two styles are equal. Presentations share the styles that stand, which are one object.
+inline bool same_style(const ResolvedStyle& a, const ResolvedStyle& b) { return &a == &b || a == b; }
+
 // Whether compute_layout gives the same result for both styles of one node.
 inline bool same_layout_inputs(const ResolvedStyle& a, const ResolvedStyle& b) {
-    if (a == b) return true;
+    if (same_style(a, b)) return true;
     auto left = a, right = b;
     clear_paint_fields(left);
     clear_paint_fields(right);
@@ -46,13 +49,13 @@ inline bool same_layout_inputs(const ResolvedStyle& a, const ResolvedStyle& b) {
 // layout.
 inline PropertyStages affected_stages(const ResolvedStyle& from, const ResolvedStyle& to) {
     using enum PropertyStages;
-    if (from == to) return none;
+    if (same_style(from, to)) return none;
     if (!same_layout_inputs(from, to)) return layout | paint | input | semantics;
     return from.z_index != to.z_index ? paint | input : paint;
 }
 
 // Whether a layout computed from `a` is the layout of the same tree, viewport and offsets with `b`.
-inline bool same_layout_inputs(std::span<const ResolvedStyle> a, std::span<const ResolvedStyle> b) {
+inline bool same_layout_inputs(StyleView a, StyleView b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(),
                       [](const ResolvedStyle& x, const ResolvedStyle& y) { return same_layout_inputs(x, y); });
 }

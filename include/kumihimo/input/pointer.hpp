@@ -16,7 +16,7 @@ class Targeting;
 // Borrowed for a query/dispatch; use a coherent tree/styles/layout snapshot.
 struct HitTestInput {
     const UiTree* tree = nullptr;
-    std::span<const ResolvedStyle> styles;
+    StyleView styles;
     const LayoutResult* layout = nullptr;
 };
 

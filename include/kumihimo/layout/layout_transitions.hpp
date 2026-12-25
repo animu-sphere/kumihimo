@@ -31,13 +31,14 @@ public:
     // (`transition_style_count` at /styles), a box outside the tree (`transition_layout` at
     // /layout/boxes/<index>), or a non-finite time or one earlier than the previous accepted update
     // (`transition_time` at /now).
-    std::vector<Diagnostic> update(const UiTree&, std::span<const ResolvedStyle> targets, const LayoutResult& layout,
-                                   double now);
+    std::vector<Diagnostic> update(const UiTree&, StyleView targets, const LayoutResult& layout, double now);
     // `styles` (by NodeHandle::index of the accepted tree) with each moving box's transform preceded by
     // the mapping from its allocation to its presented rectangle. Styles of another count, and every
     // style once motion has ended, are returned unchanged. Times before a transition's start present its
     // start rectangle; non-finite times present the allocations.
-    std::vector<ResolvedStyle> present(std::span<const ResolvedStyle> styles, double now) const;
+    std::vector<ResolvedStyle> present(StyleView styles, double now) const;
+    // The same styles, sharing the ones no move changes when `styles` views SharedStyles.
+    SharedStyles present_shared(StyleView styles, double now) const;
     // Host time when the last transition ends; empty when the accepted boxes have none.
     std::optional<double> settles_at() const;
     // Whether a presentation at `now` moves any box, i.e. the host should lay out and schedule a frame.

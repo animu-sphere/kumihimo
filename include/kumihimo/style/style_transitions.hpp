@@ -3,8 +3,8 @@
 #include <kumihimo/style/resolved_style.hpp>
 #include <kumihimo/ui/tree.hpp>
 #include <array>
+#include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -28,13 +28,15 @@ public:
     // Rejects without changing state for a style count that differs from the tree's node count
     // (`transition_style_count` at /styles), a non-finite time or one earlier than the previous
     // accepted update (`transition_time` at /now), or an invalid target style (/styles/<index>).
-    std::vector<Diagnostic> update(const UiTree&, std::span<const ResolvedStyle> targets, double now);
+    std::vector<Diagnostic> update(const UiTree&, StyleView targets, double now);
 
     // Presented styles at `now` for the last accepted generation, by NodeHandle::index. Equal to the
     // targets once every transition has ended or before any update. Times before a transition's start
     // present its start value; non-finite times present the targets. While opacity eases, a node whose
     // start presented Composition::layer keeps presenting it, so a group fades back as a group too.
     std::vector<ResolvedStyle> present(double now) const;
+    // The same styles, sharing the target of every node that presents it.
+    SharedStyles present_shared(double now) const;
 
     // Host time when the last transition ends; empty when none was started by the last updates.
     std::optional<double> settles_at() const;
@@ -62,9 +64,9 @@ private:
         ResolvedStyle from; // Start values of the tracked fields.
         std::array<std::optional<Track>, property_count> tracks;
     };
-    std::vector<ResolvedStyle> targets_;
-    // By NodeHandle::index of the accepted tree; empty for nodes without running tracks.
-    std::vector<std::optional<Node>> nodes_;
+    SharedStyles targets_;
+    // By NodeHandle::index of the accepted tree; null for nodes without running tracks.
+    std::vector<std::shared_ptr<const Node>> nodes_;
     std::unordered_map<std::string, std::size_t> ids_; // Author ID to index in the accepted tree.
     std::optional<double> last_;
 };

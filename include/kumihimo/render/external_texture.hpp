@@ -61,7 +61,7 @@ std::optional<ExternalTexturePlacement> place_external_texture(Rect content, Ext
 // Borrowed for one call; use the same tree/styles/layout snapshot that paint uses.
 struct ExternalTextureInput {
     const UiTree* tree = nullptr;
-    std::span<const ResolvedStyle> styles;
+    StyleView styles;
     const LayoutResult* layout = nullptr;
     float device_scale = 1; // Physical pixels per logical unit, as FrameInfo carries it.
 };

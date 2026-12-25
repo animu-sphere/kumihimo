@@ -17,7 +17,7 @@ inline std::optional<Rect> descendant_clip(const LayoutBox& parent, Overflow ove
 
 // Shared layout-consumer validation. No renderer or input implementation dependency. A snapshot a
 // ValidatedLayout holds passes without its checks being repeated.
-std::vector<Diagnostic> validate_layout_snapshot(const UiTree*, std::span<const ResolvedStyle>, const LayoutResult*);
+std::vector<Diagnostic> validate_layout_snapshot(const UiTree*, StyleView, const LayoutResult*);
 
 // Values derived from a snapshot's tree, styles and layout alone, each kind in its own slot.
 // `facts` is the TreeFacts of its tree.
@@ -40,20 +40,17 @@ public:
 
     // Validates the snapshot and holds it when it passes; returns whether it does. Releases what it held before. `facts`
     // are the TreeFacts of the tree when the owner has them already.
-    bool hold(const UiTree*, std::span<const ResolvedStyle>, const LayoutResult*,
-              std::shared_ptr<const void> facts = nullptr);
+    bool hold(const UiTree*, StyleView, const LayoutResult*, std::shared_ptr<const void> facts = nullptr);
     // Holds a layout that compute_layout has just made for this tree and styles, valid ones, without checking it again.
-    void hold_computed(const UiTree*, std::span<const ResolvedStyle>, const LayoutResult*,
-                       std::shared_ptr<const void> facts = nullptr);
+    void hold_computed(const UiTree*, StyleView, const LayoutResult*, std::shared_ptr<const void> facts = nullptr);
     // Holds the snapshot `from` holds after its styles and layout were moved, unchanged, into these parts: without
     // validating or deriving values again when their elements are the ones `from` holds, otherwise as hold() does.
     // `from` keeps its own.
-    bool take(const ValidatedLayout& from, const UiTree*, std::span<const ResolvedStyle>, const LayoutResult*);
+    bool take(const ValidatedLayout& from, const UiTree*, StyleView, const LayoutResult*);
     // Holds the snapshot `from` holds with other styles for the same tree and layout, valid ones that differ only in
     // fields layout does not read, without validating again. The derived values carry over: the semantics, and the
     // targeting too when `same_order` says no z_index differs. Holds as hold() does when `from` holds another snapshot.
-    bool hold_repainted(const ValidatedLayout& from, const UiTree*, std::span<const ResolvedStyle>, const LayoutResult*,
-                        bool same_order);
+    bool hold_repainted(const ValidatedLayout& from, const UiTree*, StyleView, const LayoutResult*, bool same_order);
     void release() noexcept;
 
     // Derived values by SnapshotMemo; null where none is known.
@@ -61,7 +58,7 @@ public:
     // The identity of a snapshot: the addresses of its parts and of their elements.
     struct Key {
         const UiTree* tree = nullptr;
-        const ResolvedStyle* styles = nullptr;
+        const void* styles = nullptr;
         std::size_t style_count = 0;
         const LayoutResult* layout = nullptr;
         const LayoutBox* boxes = nullptr;
@@ -79,7 +76,7 @@ private:
 // The value `build` derives from this snapshot. While a ValidatedLayout holds the snapshot, the first call for a slot
 // builds the value and later ones share it until the holder releases the snapshot; a snapshot none holds is built
 // for every call. `build` runs without the registry locked, so it may validate other snapshots.
-std::shared_ptr<const void> snapshot_memo(const UiTree*, std::span<const ResolvedStyle>, const LayoutResult*,
-                                          SnapshotMemo, const std::function<std::shared_ptr<const void>()>& build);
+std::shared_ptr<const void> snapshot_memo(const UiTree*, StyleView, const LayoutResult*, SnapshotMemo,
+                                          const std::function<std::shared_ptr<const void>()>& build);
 
 } // namespace kumihimo::detail

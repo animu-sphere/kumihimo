@@ -15,7 +15,7 @@
 
 namespace kumihimo {
 
-struct ResolvedStyle;
+class StyleView;
 
 // Shader ABI profiles whose shaders declare typed parameters: procedural fills without textures
 // (fill-v1), custom shapes (sdf-v1) and procedural fills that sample host images (fill-texture-v1).
@@ -118,6 +118,6 @@ struct ShaderCatalog {
 // backend without it paints the declared fallback. Paths are /nodes/<index>/background_procedural or
 // /nodes/<index>/background_custom_shape, then /parameters/...; a declaration of the wrong profile reports the
 // request's mismatch code at its /shader.
-std::vector<Diagnostic> check_shaders(const ShaderCatalog&, std::span<const ResolvedStyle>);
+std::vector<Diagnostic> check_shaders(const ShaderCatalog&, StyleView);
 
 } // namespace kumihimo

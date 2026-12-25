@@ -2002,7 +2002,7 @@ struct View {
     // The runtime's accepted tree, styles and layout, borrowed until the next sync. The runtime holds them validated,
     // so the host's own dispatchers and paint do not check them again.
     const UiTree* tree = nullptr;
-    std::span<const ResolvedStyle> styles;
+    StyleView styles;
     const LayoutResult* layout = nullptr;
     InspectionSnapshot inspection;
     UiDrawList paint;
@@ -2010,9 +2010,7 @@ struct View {
     std::optional<NodeHandle> focused;
     std::optional<MotionFrame> motion;
     const LayoutResult& presented_layout() const { return motion ? motion->layout : *layout; }
-    std::span<const ResolvedStyle> presented_styles() const {
-        return motion ? std::span<const ResolvedStyle>(motion->styles) : styles;
-    }
+    StyleView presented_styles() const { return motion ? StyleView(motion->styles) : styles; }
     const InspectionSnapshot& presented_inspection() const { return motion ? motion->inspection : inspection; }
     // Hit testing and semantics follow the presented frame, eased geometry included.
     HitTestInput hit() const { return {tree, presented_styles(), &presented_layout()}; }
@@ -2047,9 +2045,8 @@ struct View {
 // The focused text field's selection under its presented text and its caret above it, or, while a
 // composition is open, the preedit underlined with the caret at the preedit caret. Fields without
 // focus present no editing state.
-std::vector<TextEditingPaint> editing_paint(const View& view, const LayoutResult& layout,
-                                            std::span<const ResolvedStyle> styles, const State& state,
-                                            std::optional<NodeHandle> focused, TextShaper& text) {
+std::vector<TextEditingPaint> editing_paint(const View& view, const LayoutResult& layout, StyleView styles,
+                                            const State& state, std::optional<NodeHandle> focused, TextShaper& text) {
     for (const auto field : all_text_fields) {
         if (!focused || focused != view.tree->find(info(field).id)) continue;
         const auto value = view.tree->find(std::string(info(field).id) + "-value");
@@ -7366,7 +7363,7 @@ void stacking_smoke() {
                 sphere.origin.y - (cube.origin.y + cube.size.height) == 4,
             "The selected row must be raised with an elevation shadow above a 4-unit gap");
     CpuFrameCapture frames;
-    const auto capture = [&](std::span<const ResolvedStyle> styles) {
+    const auto capture = [&](StyleView styles) {
         auto paint = take(build_paint_list({app.view.tree, styles, app.view.layout, &app.text}));
         std::erase_if(paint.commands,
                       [](const auto& command) { return std::holds_alternative<DrawGlyphRun>(command); });
@@ -7993,7 +7990,7 @@ void help_smoke() {
 // follow each accepted view immediately; an interrupted fade reverses from the presented color.
 void transition_smoke() {
     App app;
-    const auto style = [&](std::span<const ResolvedStyle> styles, std::string_view id) -> const ResolvedStyle& {
+    const auto style = [&](StyleView styles, std::string_view id) -> const ResolvedStyle& {
         return styles[app.view.tree->find(id)->index];
     };
     double now = 100;

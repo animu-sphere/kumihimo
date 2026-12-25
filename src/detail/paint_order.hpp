@@ -55,8 +55,7 @@ inline std::pair<bool, std::int32_t> stacking_key(bool root_child, bool layer, s
 // are stably ordered by ascending z_index, each child followed by its whole subtree. Layers, children of the root box
 // in presentation order, keep following the ordinary root children. Hit testing visits the reverse. Equals box order
 // when every z_index is zero.
-inline std::vector<std::uint32_t> paint_order(const UiTree& tree, std::span<const ResolvedStyle> styles,
-                                              const LayoutResult& layout) {
+inline std::vector<std::uint32_t> paint_order(const UiTree& tree, StyleView styles, const LayoutResult& layout) {
     const auto& boxes = layout.boxes;
     if (std::all_of(boxes.begin(), boxes.end(),
                     [&](const LayoutBox& box) { return styles[box.node.index].z_index == 0; })) {

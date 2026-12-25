@@ -7,6 +7,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <random>
 #include <tuple>
 
 using namespace kumihimo;
@@ -44,6 +45,52 @@ std::unique_ptr<UiTree> tree(bool with_extra = false) {
     auto created = UiTree::create(document);
     check(bool(created), "Transition fixture document is valid");
     return std::move(*created.value);
+}
+
+// Generations that share the styles that stand ease exactly as generations of copies do, and the presented styles share
+// every target shown as it is.
+void shared_generations() {
+    const auto small = tree(), large = tree(true);
+    const auto made = [](float opacity) {
+        ResolvedStyle style;
+        style.opacity = opacity;
+        style.transition = Transition{{.opacity = true}, 1, Easing::linear};
+        return std::make_shared<const ResolvedStyle>(style);
+    };
+    std::mt19937 random(5);
+    int rejected = 0, eased = 0;
+    StyleTransitions sharing, copying;
+    SharedStyles accepted;
+    for (int step = 0; step < 400; ++step) {
+        const auto& next = random() % 2 ? large : small;
+        // Another count takes nodes away from the front, or adds them there.
+        SharedStyles styles = accepted;
+        while (styles.size() > next->size()) styles.erase(styles.begin());
+        while (styles.size() < next->size()) styles.insert(styles.begin(), made(float(random() % 5) / 4));
+        if (random() % 2) styles[random() % styles.size()] = made(float(random() % 5) / 4);
+        if (random() % 6 == 0) styles[random() % styles.size()] = made(2);
+        const StyleView view(styles);
+        const std::vector<ResolvedStyle> copies(view.begin(), view.end());
+        const double now = step * .3;
+        const auto errors = sharing.update(*next, styles, now);
+        check(errors == copying.update(*next, copies, now), "A shared generation is accepted as its copies are");
+        if (!errors.empty()) {
+            check(errors[0].path.ends_with("/opacity"), "Only the invalid style is reported");
+            ++rejected;
+        } else {
+            accepted = styles;
+        }
+        for (const double at : {now, now + .15, now + 5}) {
+            const auto shown = sharing.present_shared(at);
+            check(StyleView(shown) == copying.present(at), "A shared presentation equals that of copies");
+            for (std::size_t i = 0; i < shown.size(); ++i) {
+                check((shown[i] == accepted[i]) == (*shown[i] == *accepted[i]) || sharing.running(at),
+                      "A settled target is shared");
+                eased += shown[i] != accepted[i];
+            }
+        }
+    }
+    check(rejected > 20 && eased > 100, "The generations must be rejected and eased too");
 }
 
 void easing_curves() {
@@ -582,6 +629,7 @@ void motion_preference() {
 
 int main() {
     try {
+        shared_generations();
         motion_preference();
         layer_composition();
         easing_curves();

@@ -299,7 +299,7 @@ struct RuntimeOptions {
 // next call that changes the presentation.
 struct RuntimePresentation {
     const UiTree& tree;
-    std::span<const ResolvedStyle> styles;
+    StyleView styles;
     const LayoutResult& layout;
     const CommandSnapshot& commands;
     std::optional<NodeHandle> focused;
@@ -722,7 +722,7 @@ private:
     template<class Work> Result<RuntimeUpdate> profiled(Work&&);
     Result<std::optional<Restyled>> restyle(const View&, const InteractionState&, View* candidate = nullptr) const;
     // Resolved styles whose shader requests the declarations accept; the mismatches otherwise.
-    Result<std::vector<ResolvedStyle>> checked(Result<std::vector<ResolvedStyle>>) const;
+    Result<SharedStyles> checked(Result<SharedStyles>) const;
     // Marks the dragged Slider and SplitPane handle active, so a drag shows its feedback while it holds still.
     void hold(const View&, InteractionState&) const;
     Result<bool> show(View&, FocusDispatcher, std::optional<NodeHandle> focused, PointerDispatcher,
@@ -735,15 +735,15 @@ private:
     Result<std::unique_ptr<View>> lay_out(Size viewport, const Offsets&, bool reveal,
                                           const std::optional<std::string>& focus,
                                           std::span<const std::string> reveals);
-    Result<bool> ease(Moving&, const UiTree&, std::span<const ResolvedStyle> styles, const LayoutResult&,
+    Result<bool> ease(Moving&, const UiTree&, StyleView styles, const LayoutResult&,
                       std::span<const NodeHandle> direct = {}) const;
     // `prior` is the accepted presentation this one follows, whose paint stands where nothing it reads changed.
     Result<Shown> present(const Moving&, PresenceTransitions& children, const View&,
                           const kumihimo::detail::PriorLayout& targets, const kumihimo::detail::ValidatedLayout& held,
                           const View* prior, double time) const;
     // The paint of these styles at `time`, with children fading when the runtime eases transitions.
-    Result<UiDrawList> paint(const UiTree&, std::span<const ResolvedStyle> styles, const LayoutResult&,
-                             PresenceTransitions* children, double time, const kumihimo::detail::PriorPaint* prior,
+    Result<UiDrawList> paint(const UiTree&, StyleView styles, const LayoutResult&, PresenceTransitions* children,
+                             double time, const kumihimo::detail::PriorPaint* prior,
                              kumihimo::detail::PaintPass&) const;
     // Nothing, or why RuntimeOptions::prepare cannot prepare this paint.
     Result<bool> prepared_paint(const UiDrawList&) const;
@@ -958,7 +958,7 @@ private:
     std::optional<Diagnostic> replay_error_;
     ReplayArguments replayed_arguments_; // The control arguments the recording's current view declares.
     // The target styles playback was last given, which can differ from the accepted ones while both show the same.
-    std::vector<ResolvedStyle> replayed_styles_;
+    SharedStyles replayed_styles_;
     std::map<std::string, Point> replayed_offsets_; // Of the scroll boxes that ease, as last recorded.
     CommandExecutor executor_;
     std::uint64_t generation_ = 0, sequence_ = 0;

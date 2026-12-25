@@ -28,8 +28,8 @@ public:
     // (`transition_style_count` at /styles), a box outside the tree (`transition_layout` at
     // /layout/boxes/<index>), or a non-finite time or one earlier than the previous accepted update
     // (`transition_time` at /now).
-    std::vector<Diagnostic> update(const UiTree&, std::span<const ResolvedStyle> targets, const LayoutResult& layout,
-                                   double now, std::span<const NodeHandle> direct = {});
+    std::vector<Diagnostic> update(const UiTree&, StyleView targets, const LayoutResult& layout, double now,
+                                   std::span<const NodeHandle> direct = {});
     // `offsets` (by NodeHandle::index of the accepted tree, as LayoutInput takes them) with each moving box's
     // replaced by the one presented at `now`. A curve can pass either end; layout clamps the result. Offsets of
     // another count are returned unchanged, and non-finite times present the accepted offsets.

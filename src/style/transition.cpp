@@ -160,8 +160,7 @@ double ease(const CubicBezier& curve, double t) noexcept {
     return cubic(t, curve.x1, curve.y1, curve.x2, curve.y2);
 }
 
-std::vector<Diagnostic> StyleTransitions::update(const UiTree& tree, std::span<const ResolvedStyle> targets,
-                                                 double now) {
+std::vector<Diagnostic> StyleTransitions::update(const UiTree& tree, StyleView targets, double now) {
     std::vector<Diagnostic> errors;
     if (targets.size() != tree.size())
         errors.push_back({"transition_style_count",
@@ -175,12 +174,19 @@ std::vector<Diagnostic> StyleTransitions::update(const UiTree& tree, std::span<c
                           "/now",
                           "Use a finite host time no earlier than the previous update.",
                           {}});
+    // A style shared with the accepted generation passed then. It stands as far from the start as before, or from the end
+    // when nodes were added or removed ahead of it.
+    const auto accepted_at = [&](std::size_t at, std::size_t i) {
+        return at < targets_.size() && targets_[at].get() == &targets[i];
+    };
     for (std::size_t i = 0; i < targets.size(); ++i)
-        for (auto& d : validate(targets[i], "/styles/" + std::to_string(i))) errors.push_back(std::move(d));
+        if (!accepted_at(i, i) && !accepted_at(i + targets_.size() - targets.size(), i) &&
+            !validate(targets[i]).empty())
+            for (auto& d : validate(targets[i], "/styles/" + std::to_string(i))) errors.push_back(std::move(d));
     if (!errors.empty()) return errors;
 
-    const auto presented = present(now);
-    std::vector<std::optional<Node>> nodes(targets.size());
+    const auto presented = present_shared(now);
+    std::vector<std::shared_ptr<const Node>> nodes(targets.size());
     std::unordered_map<std::string, std::size_t> ids;
     for (std::size_t i = 0; i < targets.size(); ++i) {
         const auto* node = tree.get({tree.root().tree, static_cast<std::uint32_t>(i)});
@@ -188,41 +194,44 @@ std::vector<Diagnostic> StyleTransitions::update(const UiTree& tree, std::span<c
         ids.emplace(*node->id, i);
         const auto previous = ids_.find(*node->id);
         if (previous == ids_.end()) continue;
-        const auto& old_target = targets_[previous->second];
-        const auto& old_shown = presented[previous->second];
+        const auto& old_target = *targets_[previous->second];
+        const auto& old_shown = *presented[previous->second];
         const auto& old_node = nodes_[previous->second];
         const auto& target = targets[i];
         const auto* transition = target.transition ? &*target.transition : nullptr;
+        if (!transition) continue;
         Node next;
         next.from = target;
         bool tracked = false;
-        each_property(transition ? transition->properties : TransitionProperties{},
-                      [&](std::size_t p, bool named, auto field) {
-                          if (!named) return;
-                          const auto timing = transition->timing(timing_fields[p]);
-                          const double wait = timing.delay, takes = wait + timing.duration;
-                          if (takes <= 0) return;
-                          if (!(old_target.*field == target.*field)) {
-                              if (now + takes <= now || old_shown.*field == target.*field ||
-                                  !interpolates(old_shown.*field, target.*field))
-                                  return;
-                              next.from.*field = old_shown.*field;
-                              // A group keeps fading as a group while opacity eases away from its layer.
-                              if (p == 0) next.from.composition = old_shown.composition;
-                              next.tracks[p] = Track{now + wait, timing.duration, timing.easing, timing.curve};
-                              tracked = true;
-                          } else if (old_node && old_node->tracks[p] &&
-                                     now < old_node->tracks[p]->start + old_node->tracks[p]->duration) {
-                              // Unchanged target: the running transition continues toward it.
-                              next.from.*field = old_node->from.*field;
-                              if (p == 0) next.from.composition = old_node->from.composition;
-                              next.tracks[p] = old_node->tracks[p];
-                              tracked = true;
-                          }
-                      });
-        if (tracked) nodes[i] = std::move(next);
+        each_property(transition->properties, [&](std::size_t p, bool named, auto field) {
+            if (!named) return;
+            const auto timing = transition->timing(timing_fields[p]);
+            const double wait = timing.delay, takes = wait + timing.duration;
+            if (takes <= 0) return;
+            if (!(old_target.*field == target.*field)) {
+                if (now + takes <= now || old_shown.*field == target.*field ||
+                    !interpolates(old_shown.*field, target.*field))
+                    return;
+                next.from.*field = old_shown.*field;
+                // A group keeps fading as a group while opacity eases away from its layer.
+                if (p == 0) next.from.composition = old_shown.composition;
+                next.tracks[p] = Track{now + wait, timing.duration, timing.easing, timing.curve};
+                tracked = true;
+            } else if (old_node && old_node->tracks[p] &&
+                       now < old_node->tracks[p]->start + old_node->tracks[p]->duration) {
+                // Unchanged target: the running transition continues toward it.
+                next.from.*field = old_node->from.*field;
+                if (p == 0) next.from.composition = old_node->from.composition;
+                next.tracks[p] = old_node->tracks[p];
+                tracked = true;
+            }
+        });
+        if (tracked) nodes[i] = std::make_shared<const Node>(std::move(next));
     }
-    targets_.assign(targets.begin(), targets.end());
+    SharedStyles accepted;
+    accepted.reserve(targets.size());
+    for (std::size_t i = 0; i < targets.size(); ++i) accepted.push_back(targets.share(i));
+    targets_ = std::move(accepted);
     nodes_ = std::move(nodes);
     ids_ = std::move(ids);
     last_ = now;
@@ -230,24 +239,35 @@ std::vector<Diagnostic> StyleTransitions::update(const UiTree& tree, std::span<c
 }
 
 std::vector<ResolvedStyle> StyleTransitions::present(double now) const {
+    const auto shared = present_shared(now);
+    const StyleView shown(shared);
+    return {shown.begin(), shown.end()};
+}
+
+SharedStyles StyleTransitions::present_shared(double now) const {
     auto result = targets_;
     if (!std::isfinite(now)) return result;
     for (std::size_t i = 0; i < nodes_.size(); ++i) {
         if (!nodes_[i]) continue;
         const auto& node = *nodes_[i];
-        auto& shown = result[i];
+        if (std::ranges::none_of(node.tracks,
+                                 [&](const auto& track) { return track && now < track->start + track->duration; }))
+            continue;
+        auto eased = std::make_shared<ResolvedStyle>(*targets_[i]);
+        auto& shown = *eased;
         each_property(TransitionProperties::all(), [&](std::size_t p, bool, auto field) {
             const auto& track = node.tracks[p];
             if (!track || now >= track->start + track->duration) return;
             const double linear = (now - track->start) / track->duration;
             const double progress = track->curve ? ease(*track->curve, linear) : ease(track->easing, linear);
-            shown.*field = mix(node.from.*field, targets_[i].*field, progress);
+            shown.*field = mix(node.from.*field, (*targets_[i]).*field, progress);
             if (p == 0) shown.opacity = std::clamp(shown.opacity, 0.f, 1.f);
             // Lengths without a type of their own; offsets such as `left` can be negative.
             if (p == 4) shown.corner_radius = std::max(0.f, shown.corner_radius);
             if (p == 12) shown.gap = std::max(0.f, shown.gap);
             if (p == 0 && node.from.composition == Composition::layer) shown.composition = Composition::layer;
         });
+        result[i] = std::move(eased);
     }
     return result;
 }

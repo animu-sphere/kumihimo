@@ -408,7 +408,7 @@ std::vector<Diagnostic> check_shader_values(const CustomShape& request, const Sh
     return errors;
 }
 
-std::vector<Diagnostic> check_shaders(const ShaderCatalog& catalog, std::span<const ResolvedStyle> styles) {
+std::vector<Diagnostic> check_shaders(const ShaderCatalog& catalog, StyleView styles) {
     std::vector<Diagnostic> errors;
     for (std::size_t i = 0; i < styles.size(); ++i) {
         const auto& fill = styles[i].background_procedural;
