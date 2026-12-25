@@ -6,6 +6,7 @@
 #include "../detail/layout_pass.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/modal.hpp"
+#include "../detail/tree_match.hpp"
 #include "../detail/width_layout.hpp"
 #include <algorithm>
 #include <array>
@@ -54,11 +55,12 @@ std::string_view node_text(const UiNode& node) {
 
 class Engine {
 public:
-    explicit Engine(const LayoutInput& input)
+    explicit Engine(const LayoutInput& input, const detail::PriorLayout* prior = nullptr)
         : tree_(*input.tree), styles_(input.styles), offsets_(input.scroll_offsets), text_(*input.text),
           basis_(tree_.size()), assigned_(tree_.size()), reference_(tree_.size(), indefinite), measured_(tree_.size()),
           placed_(tree_.size()), displayed_(tree_.size()), intrinsic_(tree_.size()), least_(tree_.size()),
-          explain_(input.explain), measures_(tree_.size()) {
+          prior_(prior && prior->pass->stands_for(*input.text) ? prior : nullptr), explain_(input.explain),
+          measures_(tree_.size()) {
         // Width layouts rearrange a copy of the styles as boxes are measured and placed at different widths.
         if (std::any_of(styles_.begin(), styles_.end(), [](const auto& s) { return !s.width_layouts.empty(); })) {
             base_ = styles_;
@@ -112,9 +114,14 @@ public:
 
     // What a successful run() read.
     detail::LayoutPass pass() const {
-        detail::LayoutPass pass{viewport_, {offsets_.begin(), offsets_.end()}, {}};
-        for (std::uint32_t index = 0; index < measured_.size(); ++index)
+        detail::LayoutPass pass{viewport_, {offsets_.begin(), offsets_.end()}, {}, {}};
+        pass.starts.reserve(measured_.size() + 1);
+        for (std::uint32_t index = 0; index < measured_.size(); ++index) {
+            pass.starts.push_back(std::uint32_t(pass.texts.size()));
             for (const auto& [width, metrics] : measured_[index]) pass.texts.push_back({index, width, metrics});
+        }
+        pass.starts.push_back(std::uint32_t(pass.texts.size()));
+        pass.measured_by(text_);
         return pass;
     }
 
@@ -803,6 +810,10 @@ private:
         auto& kept = measured_[index];
         for (const auto& [at, metrics] : kept)
             if (at == width) return metrics;
+        if (const auto* earlier = earlier_metrics(index, node, width)) {
+            kept.emplace_back(width, *earlier);
+            return *earlier;
+        }
         ++measures_[index];
         auto measured = text_.measure(node_text(node), styles_[index].text, {width});
         if (measured) {
@@ -814,6 +825,21 @@ private:
             errors_.push_back(std::move(diagnostic));
         }
         return {};
+    }
+    // What the prior pass measured this text to at this width, when the shaper would give the same again.
+    const TextMetrics* earlier_metrics(std::uint32_t index, const UiNode& node, std::optional<float> width) const {
+        if (!prior_) return nullptr;
+        const auto at = prior_->from.empty() ? index : prior_->from[index];
+        if (at == detail::no_counterpart) return nullptr;
+        const auto& pass = *prior_->pass;
+        for (auto i = pass.starts[at]; i < pass.starts[at + 1]; ++i) {
+            if (pass.texts[i].width != width) continue;
+            const bool same = prior_->styles[at].text == styles_[index].text &&
+                              (prior_->tree == &tree_ ||
+                               node_text(*prior_->tree->get({prior_->tree->root().tree, at})) == node_text(node));
+            return same ? &pass.texts[i].metrics : nullptr;
+        }
+        return nullptr;
     }
     Size measure(std::uint32_t index, const UiNode& node, std::optional<float> width = std::nullopt) {
         return metrics(index, node, width).size;
@@ -1457,7 +1483,8 @@ private:
     std::vector<std::vector<std::uint32_t>> placed_, displayed_;
     // Per box whose width asks for them, its min-content and max-content border-box widths.
     std::vector<std::optional<std::pair<float, float>>> intrinsic_;
-    std::vector<std::optional<float>> least_; // Min-content widths fitted_width measured, by box.
+    std::vector<std::optional<float>> least_;    // Min-content widths fitted_width measured, by box.
+    const detail::PriorLayout* prior_ = nullptr; // Whose measurements stand, if any does.
     bool explain_ = false;
     // Per node, text shaper measurements; per box when explaining, the reference it was placed with.
     std::vector<std::uint32_t> measures_;
@@ -1479,10 +1506,10 @@ Result<LayoutResult> compute_layout(const LayoutInput& input) {
 
 namespace detail {
 
-Result<LayoutResult> compute_layout(const LayoutInput& input, LayoutPass& pass) {
+Result<LayoutResult> compute_layout(const LayoutInput& input, LayoutPass& pass, const PriorLayout* prior) {
     auto errors = validate_arrangement(input);
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
-    Engine engine(input);
+    Engine engine(input, prior);
     auto result = engine.run(input.viewport);
     if (result) pass = engine.pass();
     return result;
@@ -1517,16 +1544,19 @@ std::optional<LayoutResult> repeat_layout(const PriorLayout& prior, const Layout
     const auto node = [](const UiTree& tree, std::uint32_t index) -> const UiNode& {
         return *tree.get({tree.root().tree, index});
     };
-    for (std::uint32_t i = 0; i < count; ++i)
+    for (std::uint32_t i = 0; prior.tree != input.tree && i < count; ++i)
         if (!same_layout_properties(node(*prior.tree, i), node(*input.tree, i))) return std::nullopt;
-    // The strings that differ are measured first, since they are the likeliest to have another size.
-    for (const bool differing : {true, false})
+    // The strings that differ are measured first, since they are the likeliest to have another size. The others stand
+    // with the shaper's revision.
+    for (const bool differing : {true, false}) {
+        if (!differing && prior.pass->stands_for(*input.text)) break;
         for (const auto& [index, width, metrics] : prior.pass->texts) {
             const auto text = node_text(node(*input.tree, index));
             if ((text != node_text(node(*prior.tree, index))) != differing) continue;
             const auto measured = input.text->measure(text, input.styles[index].text, {width});
             if (!measured || *measured.value != metrics) return std::nullopt;
         }
+    }
     auto layout = *prior.layout;
     for (auto& box : layout.boxes) box.node.tree = input.tree->root().tree;
     return layout;

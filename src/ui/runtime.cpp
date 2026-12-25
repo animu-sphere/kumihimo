@@ -27,23 +27,21 @@ Diagnostic error(std::string code, std::string message) {
 template<class T, class U> Result<T> fail(Result<U>& result) { return {std::nullopt, std::move(result.diagnostics)}; }
 template<class T> Result<T> fail(Diagnostic diagnostic) { return {std::nullopt, {std::move(diagnostic)}}; }
 // Stages a profiler times and counts, when the host supplied one.
-Result<LayoutResult> lay_out_profiled(FrameProfiler* profiler, const LayoutInput& input) {
-    auto scope = profile_stage(profiler, CpuStage::layout);
-    if (profiler) profiler->count(WorkCounter::layout_passes);
-    return compute_layout(input);
-}
-// Lays out styles that passed validation, or takes the prior result when it is this input's too.
+// Lays out styles that passed validation, keeping the measurements of the prior layout that stand. A prior tree of the
+// same shape gives its whole result when it is this input's too.
 Result<LayoutResult> lay_out_profiled(FrameProfiler* profiler, const LayoutInput& input,
                                       kumihimo::detail::LayoutPass& pass,
-                                      const std::optional<kumihimo::detail::PriorLayout>& prior) {
+                                      const std::optional<kumihimo::detail::PriorLayout>& prior,
+                                      bool same_shape = false) {
     auto scope = profile_stage(profiler, CpuStage::layout);
-    if (prior)
+    if (prior && same_shape)
         if (auto repeated = kumihimo::detail::repeat_layout(*prior, input)) {
             pass = *prior->pass;
+            pass.measured_by(*input.text);
             return {std::move(*repeated), {}};
         }
     if (profiler) profiler->count(WorkCounter::layout_passes);
-    return kumihimo::detail::compute_layout(input, pass);
+    return kumihimo::detail::compute_layout(input, pass, prior ? &*prior : nullptr);
 }
 // Checks everything capture_inspection checks and projects the semantic entries, so a snapshot captured later from the
 // same input cannot fail. `input` is held by a ValidatedLayout, which shares the entries with the later readers.
@@ -474,8 +472,10 @@ struct Runtime::View {
     // Whether the targets paint differently at another host time.
     bool follows_time() const { return std::ranges::any_of(styles, kumihimo::detail::paint_follows_time); }
     void hold_snapshot() { validated.hold_computed(tree.get(), styles, &layout); }
-    // This view's layout for one with a tree of the same shape to take.
-    kumihimo::detail::PriorLayout prior_layout() const { return {tree.get(), styles, &layout, &pass}; }
+    // This view's layout for `next`, which is this view or a candidate that replaces it, to follow.
+    kumihimo::detail::PriorLayout prior_layout(const View& next) const {
+        return {tree.get(), styles, &layout, &pass, next.counterparts};
+    }
     // This view's paint for `next`, which is this view or a candidate that replaces it, to follow.
     kumihimo::detail::PriorPaint prior_paint(const View& next) const {
         return {tree.get(), shown_styles(), &shown_layout(), &paint, &painted, next.counterparts};
@@ -628,7 +628,10 @@ Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, cons
         if (box.scroll) offsets[box.node.index] = box.scroll->offset;
     auto layout = lay_out_profiled(
         options_.profiler, {view.tree.get(), restyled.styles, view.viewport, options_.text, offsets}, restyled.pass,
-        candidate && candidate->same_shape ? std::optional(accepted_->prior_layout()) : std::nullopt);
+        !candidate  ? std::optional(view.prior_layout(view))
+        : accepted_ ? std::optional(accepted_->prior_layout(view))
+                    : std::nullopt,
+        candidate && candidate->same_shape);
     if (!layout) return fail<R>(layout);
     restyled.layout = std::move(*layout.value);
     return {std::move(restyled), {}};
@@ -683,7 +686,9 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     if (restyled) {
         moving = view.moving;
         if (auto started = ease(*moving, *view.tree, styles, layout); !started) return located<bool>(view, started);
-        auto built = present(*moving, moving->children, view, styles, layout, shown, &view, time_);
+        const auto& pass = restyled->layout ? restyled->pass : view.pass;
+        auto built =
+            present(*moving, moving->children, view, {view.tree.get(), styles, &layout, &pass}, shown, &view, time_);
         if (!built) return located<bool>(view, built);
         if (auto prepared = prepared_paint(built.value->paint); !prepared) return fail<bool>(prepared);
         paint = std::move(built.value->paint);
@@ -1082,15 +1087,16 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     view->lowered.defaults = std::move(authored.value->defaults);
     view->same_shape = same_shape;
     view->counterparts = std::move(counterparts);
-    const auto prior = same_shape ? std::optional(accepted_->prior_layout()) : std::nullopt;
+    const auto prior = accepted_ ? std::optional(accepted_->prior_layout(*view)) : std::nullopt;
     std::vector<Point> requested(view->tree->size());
     for (const auto& [id, offset] : offsets)
         if (const auto node = view->tree->find(id)) {
             requested[node->index] = offset;
             view->requested[id] = offset;
         }
-    auto layout = lay_out_profiled(
-        options_.profiler, {view->tree.get(), view->styles, viewport, options_.text, requested}, view->pass, prior);
+    auto layout =
+        lay_out_profiled(options_.profiler, {view->tree.get(), view->styles, viewport, options_.text, requested},
+                         view->pass, prior, same_shape);
     if (!layout) return reject(layout);
     view->layout = std::move(*layout.value);
     view->hold_snapshot();
@@ -1215,6 +1221,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                  "'" + *focus_request + "' names no control in the replacement that can take focus."));
     }
     view->focused = focus.value->focused;
+    // Revealing changes offsets alone, so every text of the candidate's own layout stands.
+    const kumihimo::detail::PriorLayout measured{view->tree.get(), view->styles, &view->layout, &view->pass};
     if (reveal) {
         // Lays the same tree out again with the offsets that bring focus into view.
         auto revealed = view->reveal();
@@ -1226,7 +1234,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
             }
             layout = lay_out_profiled(options_.profiler,
                                       {view->tree.get(), view->styles, viewport, options_.text, requested}, view->pass,
-                                      prior);
+                                      measured);
             if (!layout) return reject(layout);
             view->layout = std::move(*layout.value);
             view->hold_snapshot();
@@ -1246,8 +1254,9 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                 moved = true;
             }
         if (!moved) continue;
-        layout = lay_out_profiled(
-            options_.profiler, {view->tree.get(), view->styles, viewport, options_.text, requested}, view->pass, prior);
+        layout =
+            lay_out_profiled(options_.profiler, {view->tree.get(), view->styles, viewport, options_.text, requested},
+                             view->pass, measured);
         if (!layout) return reject(layout);
         view->layout = std::move(*layout.value);
         view->hold_snapshot();
@@ -1370,8 +1379,9 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
             if (const auto node = view->tree->find(id)) direct_boxes.push_back(*node);
     if (auto started = ease(view->moving, *view->tree, view->styles, view->layout, direct_boxes); !started)
         return located<R>(*view, started);
-    auto shown = present(view->moving, view->moving.children, *view, view->styles, view->layout, view->validated,
-                         accepted_.get(), time_);
+    auto shown =
+        present(view->moving, view->moving.children, *view,
+                {view->tree.get(), view->styles, &view->layout, &view->pass}, view->validated, accepted_.get(), time_);
     if (!shown) return located<R>(*view, shown);
     if (auto prepared = prepared_paint(shown.value->paint); !prepared) return fail<R>(prepared);
     view->paint = std::move(shown.value->paint);
@@ -3042,7 +3052,7 @@ Result<RuntimeUpdate> Runtime::advance(double time) {
         }
         // The targets, focus and pointer state stay as accepted; time moves what is shown on the way to them.
         auto children = accepted_->moving.children;
-        auto shown = present(accepted_->moving, children, *accepted_, accepted_->styles, accepted_->layout,
+        auto shown = present(accepted_->moving, children, *accepted_, accepted_->prior_layout(*accepted_),
                              accepted_->validated, accepted_.get(), time);
         if (!shown) return located<RuntimeUpdate>(*accepted_, shown);
         auto& paint = shown.value->paint;
@@ -3157,9 +3167,11 @@ Result<bool> Runtime::ease(Moving& moving, const UiTree& tree, std::span<const R
 // What the view shows at `time` on the way to these targets, which `held` holds: its styles and layout where they ease,
 // and its paint, which moves `children`.
 Result<Runtime::Shown> Runtime::present(const Moving& moving, PresenceTransitions& children, const View& view,
-                                        std::span<const ResolvedStyle> styles, const LayoutResult& layout,
+                                        const kumihimo::detail::PriorLayout& targets,
                                         const kumihimo::detail::ValidatedLayout& held, const View* prior,
                                         double time) const {
+    const auto styles = targets.styles;
+    const auto& layout = *targets.layout;
     Shown shown;
     const bool boxes = moving.boxes.running(time), scrolls = moving.scrolls.running(time);
     if (options_.transitions && (boxes || scrolls || moving.fields.running(time))) {
@@ -3173,8 +3185,10 @@ Result<Runtime::Shown> Runtime::present(const Moving& moving, PresenceTransition
             for (const auto& box : layout.boxes)
                 if (box.scroll) offsets[box.node.index] = box.scroll->offset;
             if (scrolls) offsets = moving.scrolls.present(offsets, time);
-            auto laid_out = lay_out_profiled(options_.profiler,
-                                             {view.tree.get(), eased.styles, view.viewport, options_.text, offsets});
+            const LayoutInput input{view.tree.get(), eased.styles, view.viewport, options_.text, offsets};
+            if (auto errors = kumihimo::validate(input); !errors.empty()) return {std::nullopt, std::move(errors)};
+            kumihimo::detail::LayoutPass pass;
+            auto laid_out = lay_out_profiled(options_.profiler, input, pass, targets);
             if (!laid_out) return fail<Shown>(laid_out);
             eased.layout = std::move(*laid_out.value);
         }
