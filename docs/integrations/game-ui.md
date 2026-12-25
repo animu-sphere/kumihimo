@@ -24,7 +24,7 @@ Try these before adding anything:
 | Confirmations and pause menus | A [Modal or Dialog](../guides/modal-dialog.md#on-the-runtime-facade) that takes focus, closes on Cancel and returns focus to its opener; a confirmation [stacks](../guides/modal-dialog.md#stack-a-confirmation) above the menu that asks it |
 | Placement against screen edges | [Stack alignment](../architecture/layout.md#implemented-stack-placement), [absolute offsets](../architecture/layout.md#implemented-absolute-positioning) and [percentages](../architecture/layout.md#implemented-percentage-sizing) |
 | Aspect ratios | [Width layouts](../architecture/layout.md#implemented-width-layouts) |
-| Safe area | The host's insets as the root's padding |
+| Safe area | The host's insets as the root's padding, such as an `edges` [theme token](../architecture/styling.md#implemented-theme-variable-boundary) a style reads |
 | Reference resolution | The host chooses the logical viewport and the device scale together |
 | Linear and circular gauges | [ProgressBar](../guides/progress-bar.md); a [conic gradient](../architecture/rendering.md#implemented-conic-gradients) with a hard stop on a round box |
 | Easing and reduced motion | [Transitions](../architecture/styling.md#implemented-property-transitions), [fades](../architecture/styling.md#implemented-enter-and-exit-animation), [parameter tracks](../architecture/rendering.md#implemented-procedural-parameter-animation) and the [motion preference](../architecture/styling.md#implemented-motion-preference) on host time |
@@ -39,7 +39,7 @@ These are building blocks with evidence of their own. Combining them into a game
 
 [`examples/game-ui`](../../examples/game-ui/main.cpp) is a window-free host with simulated game state, explicit time and scripted input: a world that keeps its own state and clock, stops while a menu runs and takes the input the UI leaves. It is not a game or an engine, and it grows [scenario by scenario](#proposed-scenarios).
 
-It has the title, settings and pause screens. The game owns which are open; the settings, the pause menu and the question to quit are [Dialogs](../guides/modal-dialog.md#on-the-runtime-facade) composed only while open, which fade and stack. The settings edit a draft that only Apply gives to the game, and reduced motion reaches the runtime. The look is a [theme and a few styles](../../examples/game-ui/game-ui.style.kumihimo) over the widgets' own. The screens are written twice, as a [view](../../examples/game-ui/game-ui.kumihimo) and in C++, over the same states and commands.
+It has the title, settings and pause screens and a HUD: health, the objective and notices along the top, and two skills with their cooldowns at the bottom right. The HUD is Boxes and Text over plain states and lists of records, which the game projects from its world each frame it runs; the host gives the safe area as the `safe_area` theme token. The game owns which are open; the settings, the pause menu and the question to quit are [Dialogs](../guides/modal-dialog.md#on-the-runtime-facade) composed only while open, which fade and stack. The settings edit a draft that only Apply gives to the game, and reduced motion reaches the runtime. The look is a [theme and a few styles](../../examples/game-ui/game-ui.style.kumihimo) over the widgets' own. The screens are written twice, as a [view](../../examples/game-ui/game-ui.kumihimo) and in C++, over the same states and commands.
 
 ```powershell
 cmake --build build --config Release --target kumihimo_game_ui
@@ -47,7 +47,7 @@ cmake --build build --config Release --target kumihimo_game_ui
 & .\build\Release\kumihimo_game_ui.exe --snapshot confirm build\game-ui\confirm
 ```
 
-Without arguments it plays the scenario by gamepad presses at 4:3, 16:9 and 21:9, and fails unless focus is on the expected control after every press, the world holds still while the menus move, no press meant for a menu reaches the world, and the recording plays back to the same frames. It plays both forms and fails unless they give equal frames and semantics after every step, fades included. `--snapshot` writes the `title`, `settings`, `pause` or `confirm` screen as a [snapshot bundle](../guides/inspector-hierarchy.md#snapshot-bundles).
+Without arguments it plays the scenario by gamepad presses at 4:3, 16:9 and 21:9, and fails unless focus is on the expected control after every press, the world holds still while the menus move, no press meant for a menu reaches the world, and the recording plays back to the same frames. It plays both forms and fails unless they give equal frames and semantics after every step, fades included. It then checks the HUD at the same aspect ratios, with title-safe margins and with a notch and a home bar, and with a long and a Japanese objective: every element stands inside the safe area, no part covers another, and at device scales 1, 1.5 and 2 the panels paint exactly where the pointer hits them. `--snapshot` writes the `title`, `settings`, `hud`, `pause` or `confirm` screen as a [snapshot bundle](../guides/inspector-hierarchy.md#snapshot-bundles).
 
 ## Proposed scenarios
 
@@ -67,6 +67,14 @@ The game owns which screen is open; the UI presents it from state and requests c
 - Geometric movement reaches every control of these screens, so they need neither wrapping nor [explicit neighbors](../architecture/input.md#proposed-directional-navigation).
 - A [RadioGroup](../guides/radio-group.md) takes Up and Down for its own options and wraps, so a gamepad without a Tab-like button cannot leave it by direction. Until that changes, offer a choice in a gamepad menu through another control, such as a Slider.
 - A view cannot declare [enter and exit fades](../architecture/styling.md#implemented-enter-and-exit-animation), so the host's sheet gives both forms the fade of their dialogs.
+
+### HUD composition
+
+What the first HUD showed:
+
+- Ordinary flex layout keeps the parts apart at every aspect ratio without anchors: a row of vitals, objective and notices, and a row of skills. The objective needs `shrink: 1` to wrap between its neighbors.
+- A gauge is two Boxes that `grow` by the value and by what is missing. It has no gauge role, so a Text beside it states the value.
+- A view cannot write a [ProgressBar](../guides/progress-bar.md) or a [Toast](../guides/toast.md), whose roles say what a gauge and a notice are, clip children to a [rounded background](../architecture/rendering.md#implemented-shape-clipping), or give a gradient's angle or stops a value, which a round cooldown needs. This HUD does without; the [backlog](../roadmap/backlog.md#kumihimo-language-candidates) has the candidate.
 
 ### Input shared with the world
 

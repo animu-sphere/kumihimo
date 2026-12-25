@@ -19,7 +19,7 @@ kumihimo_add_check(tool_panel kumihimo_tool_panel smoke examples)
 kumihimo_add_check(editor_prototype kumihimo_editor_prototype smoke examples)
 # The game UI: its scripted gamepad session, then one verified bundle per snapshot scenario.
 kumihimo_add_check(game_ui kumihimo_game_ui smoke examples)
-foreach(scenario IN ITEMS title settings pause confirm)
+foreach(scenario IN ITEMS title settings hud pause confirm)
     set(game_ui_bundle ${CMAKE_CURRENT_BINARY_DIR}/game-ui/${scenario})
     kumihimo_add_check(game_ui_snapshot.${scenario} kumihimo_game_ui smoke examples
         --snapshot ${scenario} ${game_ui_bundle})
