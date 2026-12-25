@@ -25,6 +25,25 @@ Compose **one** Modal or Dialog anywhere below the root, such as beside the butt
 
 Both use controlled `open` (default false). The layer forces Stack/none display and clip overflow, with a default translucent black backdrop. Its border box fills the root-content/viewport intersection rather than using its own dimensions or margins. Its padding controls the content area. Automatic direct-child dimensions fit that area subject to their own minima and border/padding; explicit dimensions or impossible minima may overflow and are clipped. No automatic child scaling occurs.
 
+## On the runtime facade
+
+On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) the runtime routes a Modal or Dialog given a close command; register it, or the presentation is rejected with `runtime_modal`:
+
+```cpp
+ui::Dialog("Reset settings?", std::move(content),
+           {.node = {.id = "reset-dialog"}, .open = reset_open.read(), .close = "settings.cancel_reset"});
+```
+
+The close command clears the open state, and the safe button can request the same one. The runtime then:
+
+- focuses the first control when the dialog opens, or the one the opening change names with `Change::focus`, and keeps focus, presses and the wheel inside it;
+- requests the close command for Escape and `Cancel`, with `Change::control()` naming the dialog, after any drag inside the dialog that Escape ends first. A press on the backdrop closes nothing;
+- keeps the dialog open while that command is disabled, such as during a save;
+- returns focus to the control focused when it opened, whether the dialog stays composed with `open` false or is composed only while open;
+- requests the close command when the dialog's owner is hidden or disabled while it is open.
+
+A dialog without a close command is presented and blocks its background all the same, but Escape and `Cancel` do nothing and focus does not return to the opener. A host without the runtime wires it as below.
+
 ## Wire the host
 
 1. Retain `ModalDispatcher("reset-dialog")`, `FocusDispatcher`, `PointerDispatcher` and controlled application state.
@@ -44,6 +63,6 @@ cmake --build build --config Debug --target kumihimo_modal_tests --parallel 4
 ctest --test-dir build -C Debug -R '^modal$' --output-on-failure --no-tests=error
 ```
 
-The fixture checks pointer cancellation/confirmation, keyboard opening, gamepad navigation/confirmation/Cancel, Escape, background blocking, resize, scroll/focus reveal and opener recovery. The [owner fixture](../../tests/input/modal_tests.cpp) adds CPU pixel/hit agreement, empty scope, replacement/unmount/hidden-owner recovery, invalid/stale input and UI/Semantic JSON and Replay v1/v2 preservation.
+The fixture checks pointer cancellation/confirmation, keyboard opening, gamepad navigation/confirmation/Cancel, Escape, background blocking, resize, scroll/focus reveal and opener recovery. The [runtime test](../../tests/ui/runtime_tests.cpp) checks the routing above. The [owner fixture](../../tests/input/modal_tests.cpp) adds CPU pixel/hit agreement, empty scope, replacement/unmount/hidden-owner recovery, invalid/stale input and UI/Semantic JSON and Replay v1/v2 preservation.
 
 No nested/stacked modals, Popups anchored to Modal content, native window/device, accessibility adapter, real-font capture, focus animation or automatic host-global command capture is included. The optional [latest-UI Vulkan regression](development.md#latest-ui-gpu-regression) captures the fixture's opening, confirmation and narrow scrolled dialog. Replay uses ordinary scope eligibility and explicit reload/host updates for controlled visibility; it does not instantiate the host-owned dismissal dispatcher. [Support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#modal-and-dialog-evidence--2026-11-04) owns configuration/evidence limits.

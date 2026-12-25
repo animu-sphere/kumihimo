@@ -16,7 +16,7 @@ Dispatch before ordinary input. Logical Cancel or unmodified Escape sets `dismis
 
 If dispatch itself first observes an open/close transition, that event is consumed rather than activating a newly recovered control or the background. Normal hosts refresh before routing so ordinary inside events pass through unchanged.
 
-`active` exposes host arbitration state, not OS capture or a global command filter. Hosts must gate world input, owner-free shortcuts and other transient UI themselves, and route panel scroll/focus reveal through the ordinary APIs. The [guide](../guides/modal-dialog.md), [owner fixture](../../tests/input/modal_tests.cpp) and [settings-reset fixture](../../tests/render/latest_ui/modal_dialog.cpp) define usage and checks. Nested/stacked modal lifetimes remain unsupported.
+The [runtime facade](ui-model.md#implemented-c-runtime-facade) runs this dispatcher for a Modal or Dialog with a close command. For other hosts, `active` exposes arbitration state, not OS capture or a global command filter. Hosts must gate world input, owner-free shortcuts and other transient UI themselves, and route panel scroll/focus reveal through the ordinary APIs. The [guide](../guides/modal-dialog.md), [owner fixture](../../tests/input/modal_tests.cpp) and [settings-reset fixture](../../tests/render/latest_ui/modal_dialog.cpp) define usage and checks. Nested/stacked modal lifetimes remain unsupported.
 
 ## Implemented Popup and Tooltip interaction
 

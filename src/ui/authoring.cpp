@@ -123,6 +123,7 @@ struct ElementData {
     std::optional<MenuActions> menu;              // A routed Menu's or ContextMenu's commands, under its author ID.
     bool menu_bar = false;                        // A MenuBar's bar, recorded under its author ID.
     std::optional<CommandPaletteActions> palette; // A routed CommandPalette's commands, under its author ID.
+    std::string modal_close;                      // A routed Modal's or Dialog's close command, under its author ID.
     std::optional<HsvColor> color_picker;         // A ColorPicker trigger's presented color, under its author ID.
     std::optional<CollectionReorder> reorder;     // A ListView's or TreeView's row dragging, under its author ID.
     std::optional<DockControl> dock;              // A DockSpace's tab dragging, under its author ID.
@@ -534,8 +535,8 @@ struct Lowerer {
         const auto& [kind, props, text, checked, checked_styles, checked_defaults, disabled, editing, edit_part,
                      presence_styles, edit_lines, action, events, properties, children, diagnostics, part, owns_parts,
                      part_classes, defaults, look, again, reusable, slider, scrollbar, split, combobox, searchable,
-                     menu, menu_bar, palette, color_picker, reorder, dock, arguments, bindings, deferred, extensions,
-                     loaded] = a;
+                     menu, menu_bar, palette, modal_close, color_picker, reorder, dock, arguments, bindings, deferred,
+                     extensions, loaded] = a;
         (void)children, (void)again, (void)reusable;
         return !deferred && !b.deferred && kind == b.kind && same(text, b.text) && action == b.action &&
                properties == b.properties && same(props, b.props) && same(checked, b.checked) &&
@@ -546,8 +547,8 @@ struct Lowerer {
                part_classes == b.part_classes && defaults == b.defaults && same(look, b.look) &&
                same(slider, b.slider) && same(scrollbar, b.scrollbar) && split == b.split && combobox == b.combobox &&
                searchable == b.searchable && same(menu, b.menu) && menu_bar == b.menu_bar && same(palette, b.palette) &&
-               color_picker == b.color_picker && same(reorder, b.reorder) && same(dock, b.dock) &&
-               arguments == b.arguments &&
+               modal_close == b.modal_close && color_picker == b.color_picker && same(reorder, b.reorder) &&
+               same(dock, b.dock) && arguments == b.arguments &&
                std::ranges::equal(
                    bindings, b.bindings,
                    [](const auto& x, const auto& y) { return x.first == y.first && same(x.second, y.second); }) &&
@@ -733,9 +734,10 @@ struct Lowerer {
     // `path` gives the node's pointer, for an error.
     static bool registers(const ElementData& data) {
         return !data.bindings.empty() ||
-               (data.props.id && (data.slider || data.scrollbar || data.split || data.combobox ||
-                                  !data.searchable.empty() || data.menu || data.menu_bar || data.palette ||
-                                  data.color_picker || data.reorder || data.dock || !data.arguments.empty()));
+               (data.props.id &&
+                (data.slider || data.scrollbar || data.split || data.combobox || !data.searchable.empty() ||
+                 data.menu || data.menu_bar || data.palette || !data.modal_close.empty() || data.color_picker ||
+                 data.reorder || data.dock || !data.arguments.empty()));
     }
     template<class Path> void record(const ElementData& data, const Path& path) {
         for (const auto& [action, command] : data.bindings) {
@@ -755,6 +757,7 @@ struct Lowerer {
             if (data.menu) result.menus[*data.props.id] = *data.menu;
             if (data.menu_bar) result.menu_bars.insert(*data.props.id);
             if (data.palette) result.palettes[*data.props.id] = *data.palette;
+            if (!data.modal_close.empty()) result.modals[*data.props.id] = data.modal_close;
             if (data.color_picker) result.color_pickers[*data.props.id] = *data.color_picker;
             if (data.reorder) result.reorders.emplace(*data.props.id, *data.reorder);
             if (data.dock) result.docks.emplace(*data.props.id, *data.dock);
@@ -1426,6 +1429,7 @@ Element Modal(std::vector<Element> children, ModalProps props) {
     data->props.style.overflow = Overflow::clip;
     if (!data->props.style.background) data->props.style.background = Color{0, 0, 0, 0.4f};
     data->properties["modal"] = true;
+    data->modal_close = std::move(props.close);
     data->children = std::move(children);
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
@@ -1444,7 +1448,7 @@ Element Dialog(Value<std::string> title, std::vector<Element> children, DialogPr
                                                               dialog_title_look()));
     auto layer =
         Modal({detail::Lowerer::looked(Column(std::move(children), std::move(props.panel)), dialog_panel_look())},
-              {.node = std::move(props.node), .open = props.open});
+              {.node = std::move(props.node), .open = props.open, .close = std::move(props.close)});
     auto data = std::make_shared<detail::ElementData>(*layer.data_);
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
     return detail::Lowerer::attach(again, Element(std::move(data)));
