@@ -35,9 +35,21 @@ Try these before adding anything:
 
 These are building blocks with evidence of their own. Combining them into a game screen is what the scenarios check.
 
-## Proposed scenarios
+## Reference application
 
-The reference application, `examples/game-ui`, is a window-free host with simulated game state, explicit time and scripted input. No existing example has that kind of host: a world that keeps its own state and clock, stops while a menu runs and takes the input the UI leaves. It is not a game or an engine, and it grows scenario by scenario.
+[`examples/game-ui`](../../examples/game-ui/main.cpp) is a window-free host with simulated game state, explicit time and scripted input: a world that keeps its own state and clock, stops while a menu runs and takes the input the UI leaves. It is not a game or an engine, and it grows [scenario by scenario](#proposed-scenarios).
+
+It has the title, settings and pause screens. The game owns which are open; the settings, the pause menu and the question to quit are [Dialogs](../guides/modal-dialog.md#on-the-runtime-facade) composed only while open, which fade and stack. The settings edit a draft that only Apply gives to the game, and reduced motion reaches the runtime. The look is a [theme and a few styles](../../examples/game-ui/game-ui.style.kumihimo) over the widgets' own.
+
+```powershell
+cmake --build build --config Release --target kumihimo_game_ui
+& .\build\Release\kumihimo_game_ui.exe
+& .\build\Release\kumihimo_game_ui.exe --snapshot confirm build\game-ui\confirm
+```
+
+Without arguments it plays the scenario by gamepad presses at 4:3, 16:9 and 21:9, and fails unless focus is on the expected control after every press, the world holds still while the menus move, no press meant for a menu reaches the world, and the recording plays back to the same frames. `--snapshot` writes the `title`, `settings`, `pause` or `confirm` screen as a [snapshot bundle](../guides/inspector-hierarchy.md#snapshot-bundles).
+
+## Proposed scenarios
 
 | Scenario | What it exercises |
 | --- | --- |
@@ -50,9 +62,11 @@ The reference application, `examples/game-ui`, is a window-free host with simula
 
 ### Screens and focus
 
-The game owns which screen is open; the UI presents it from state and requests changes by command. Core gains no screen router. What the pause scenario lacks today:
+The game owns which screen is open; the UI presents it from state and requests changes by command. Core gains no screen router. What the menus showed:
 
-- Directional movement neither wraps nor takes an author's exception: [proposed directional navigation](../architecture/input.md#proposed-directional-navigation).
+- Geometric movement reaches every control of these screens, so they need neither wrapping nor [explicit neighbors](../architecture/input.md#proposed-directional-navigation).
+- A [RadioGroup](../guides/radio-group.md) takes Up and Down for its own options and wraps, so a gamepad without a Tab-like button cannot leave it by direction. Until that changes, offer a choice in a gamepad menu through another control, such as a Slider.
+- A view cannot write a Dialog, so these screens are composed in C++.
 
 ### Input shared with the world
 

@@ -4,11 +4,11 @@
 
 Make the menus and HUD of a game practical on the same runtime as desktop UI, and let what they need improve navigation, overlays, time and update cost for every consumer. The [game UI consumer design](../integrations/game-ui.md) owns the scenarios, the ownership split and the adoption rules; this page names only outcomes. Each slice is its own pull request.
 
-The reference application is a new window-free `examples/game-ui`, with simulated game state, explicit time and scripted gamepad input.
+The reference application is [`examples/game-ui`](../integrations/game-ui.md#reference-application), with simulated game state, explicit time and scripted gamepad input.
 
 ### Title, settings and pause
 
-- **Directional navigation.** [Wrapping and explicit neighbors](../architecture/input.md#proposed-directional-navigation), each when a screen of this scenario needs it.
+- **Menus in `.kumihimo`.** A view writes a Dialog and its close command, and the screens of this scenario are written in it as well as in C++.
 
 ### Gameplay HUD
 
@@ -19,8 +19,7 @@ The reference application is a new window-free `examples/game-ui`, with simulate
 
 ### Exit criteria
 
-- With gamepad input alone, a script starts the game from the title, changes and applies a setting, pauses, cancels and then confirms quitting, and returns to the title. Focus is on the expected control after every step, and hidden, disabled and background controls never take it.
-- While the game is paused, HUD motion holds still and menu motion continues. The recorded session replays to the same frames.
+- While the game is paused, HUD motion holds still and menu motion continues. The recorded session with the HUD replays to the same frames.
 - No scripted press acts on both the UI and the world.
 - The HUD keeps its elements inside the safe area, and paint agrees with hit testing, at 4:3, 16:9 and 21:9 and at several device scales.
 - The screens written in both authoring paths present alike.
