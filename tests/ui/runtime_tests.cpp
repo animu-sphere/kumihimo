@@ -4868,6 +4868,146 @@ void stage_invalidation() {
     }
 }
 
+// Replacements take the styles and layout that stand from the accepted presentation, and present what the full stages do.
+void replacement_invalidation() {
+    PlaceholderTextShaper text;
+    TickingClock clock;
+    auto profiler = take(FrameProfiler::create({.enabled = true, .clock = &clock}));
+    StyleDeclarations hot;
+    hot.padding = Edges{6, 6, 6, 6};
+    const StyleSheet sheet{{{StyleSelector::of_id("grow", {.hover = true}), hot, {}}}};
+    for (const bool eases : {false, true}) {
+        Runtime app(
+            {.viewport = {200, 150}, .text = &text, .sheet = &sheet, .transitions = eases, .profiler = &profiler});
+        const auto label = app.state("label", std::string("Count 10"));
+        const auto rows = app.state("rows", 6);
+        const auto off = app.state("off", false);
+        const auto wide = app.state("wide", false);
+        (void)take(app.command(Command("app.go", "Go").run([](Change&) {})));
+        take(app.mount([=] {
+            std::vector<Element> items;
+            for (int i = 0; i < rows.read(); ++i)
+                items.push_back(
+                    Row({Text("Row " + std::to_string(i)), Button("Go", "app.go").id("go" + std::to_string(i))}));
+            return Column({Text(label).id("label"), Button("Grow", "app.go", {.disabled = off}).id("grow"),
+                           Column(std::move(items)).id("list").style([] {
+                               StyleDeclarations scrolls;
+                               scrolls.overflow = Overflow::scroll;
+                               scrolls.height = Dimension::points(60);
+                               return scrolls;
+                           }())})
+                .id("root")
+                .padding(wide.read() ? 8.f : 2.f);
+        }));
+        const auto passes = [&] {
+            const auto frame = profiler.snapshot(1).frames.back();
+            return frame.counter(WorkCounter::layout_passes).value_or(0);
+        };
+        const auto change = [&](const auto& signal, auto value) {
+            (void)take(app.update([&](Change& change) { change.set(signal, value); }));
+        };
+        std::int64_t now = 0;
+        const auto hover = [&](Point position) {
+            (void)take(
+                app.dispatch({std::chrono::microseconds(++now), PointerMove{{1}, position}}, CommandSource::pointer));
+        };
+        const auto run = [&](std::string_view held) {
+            const std::string at(held);
+            if (eases) take(app.advance(app.time() + 5));
+            change(label, std::string("Count 10"));
+            change(label, std::string("Count 11"));
+            check(passes() == 0, "Text of the same size must keep the layout: " + at);
+            check_full_stages(app, text, "same size, " + at);
+            change(label, std::string("Count 1000"));
+            check(passes() > 0, "Text of another size must be laid out: " + at);
+            check_full_stages(app, text, "another size, " + at);
+            change(off, true);
+            check(passes() == 0, "A disabled control must keep the layout: " + at);
+            check_full_stages(app, text, "disabled, " + at);
+            change(off, false);
+            check_full_stages(app, text, "enabled, " + at);
+            change(rows, 9);
+            check(passes() > 0, "Added rows must be laid out: " + at);
+            check_full_stages(app, text, "added, " + at);
+            change(rows, 6);
+            check_full_stages(app, text, "removed, " + at);
+            change(wide, true);
+            check(passes() > 0, "Another padding must be laid out: " + at);
+            check_full_stages(app, text, "padded, " + at);
+            change(wide, false);
+            check_full_stages(app, text, "unpadded, " + at);
+            (void)take(app.update([](Change& change) { change.scroll("list", {0, 20}); }));
+            check(passes() > 0 && app.scroll("list")->geometry.offset.y == 20,
+                  "A scrolled box must be laid out: " + at);
+            check_full_stages(app, text, "scrolled, " + at);
+            (void)take(app.update([](Change&) {}));
+            check(passes() == 0, "An unchanged presentation must keep the layout: " + at);
+            check_full_stages(app, text, "unchanged, " + at);
+            (void)take(app.update([](Change& change) { change.theme(dark_theme()); }));
+            check_full_stages(app, text, "another theme, " + at);
+            (void)take(app.update([](Change& change) {
+                change.scroll("list", {0, 0});
+                change.theme({});
+            }));
+            check_full_stages(app, text, "no theme, " + at);
+        };
+        run("at rest");
+        hover(center(app, "go1"));
+        run("hovering");
+        hover(center(app, "grow"));
+        (void)take(app.dispatch({std::chrono::microseconds(++now), FocusNext{}}, CommandSource::keyboard));
+        change(label, std::string("Count 12"));
+        check_full_stages(app, text, "hovering a control that grows");
+        change(rows, 8);
+        check_full_stages(app, text, "added while a control grows");
+        // A rejected replacement leaves what the next one follows.
+        check(!app.update([](Change& change) { change.reveal("missing"); }), "An unknown target must be rejected");
+        change(label, std::string("Count 13"));
+        check_full_stages(app, text, "after a rejection");
+    }
+}
+
+// A change may bring the sheet and theme it already has each time, as an application that derives them from its state does.
+void equal_appearance() {
+    PlaceholderTextShaper text;
+    const auto recolored = [](Color color) {
+        StyleDeclarations hot;
+        hot.background = color;
+        return StyleSheet{{{StyleSelector::of_id("go", {.hover = true}), hot, {}}}};
+    };
+    const Color red{1, 0, 0, 1}, blue{0, 0, 1, 1};
+    auto sheet = std::make_unique<StyleSheet>(recolored(red));
+    auto theme = std::make_unique<Theme>(dark_theme());
+    Runtime app({.viewport = viewport, .text = &text, .sheet = sheet.get(), .theme = theme.get()});
+    const auto label = app.state("label", std::string("Go"));
+    (void)take(app.command(Command("app.go", "Go").run([](Change&) {})));
+    take(app.mount(Column({Text(label), Button("Go", "app.go").id("go")})));
+    (void)take(
+        app.dispatch({std::chrono::microseconds(1), PointerMove{{1}, center(app, "go")}}, CommandSource::pointer));
+    const auto shown = [&] {
+        const auto node = take(resolve_target(app.inspection(), AuthorIdTarget{"go"}));
+        return app.presentation().styles[node.index].background;
+    };
+    const auto bring = [&](Color color, std::string value) {
+        (void)take(app.update([&](Change& change) {
+            change.sheet(recolored(color));
+            change.theme(dark_theme());
+            change.set(label, value);
+        }));
+        check(shown() == color, "The brought sheet must style the control");
+        check_full_stages(app, text, value);
+    };
+    // The lent sheet and theme may go once a change that brings their equals is accepted.
+    bring(red, "First");
+    sheet.reset();
+    theme.reset();
+    bring(red, "Second");
+    bring(red, "Third");
+    bring(blue, "Fourth");
+    bring(blue, "Fifth");
+    bring(red, "Sixth");
+}
+
 int main() {
     try {
         commands_and_routes();
@@ -4925,6 +5065,8 @@ int main() {
         lazy_inspection();
         profiling();
         stage_invalidation();
+        replacement_invalidation();
+        equal_appearance();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
                "interaction style, appearance, click offset, frame time, document, binding, command handle, command argument, state rule, decimal, tab and radio binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub, adjustment and binding, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording, host integration, profiling and stage invalidation "

@@ -313,8 +313,8 @@ Done when, for every performance row: a concrete consumer, a baseline, reference
 
 | Candidate | Remaining scope |
 | --- | --- |
-| Stage-based invalidation | Across replacements, whose tree is new, beyond [interaction and time](../architecture/styling.md#implemented-stage-invalidation); measurement apart from placement |
-| Incremental style resolution | Across replacements and theme or sheet changes, keeping the styles of nodes whose declarations and inherited values are unchanged |
+| Stage-based invalidation | Document lowering, validation and semantics across replacements, beyond [style and layout](../architecture/styling.md#implemented-stage-invalidation); measurement apart from placement |
+| Incremental style resolution | Across theme or sheet changes, keeping the styles of nodes whose declarations and inherited values are unchanged |
 | Retained box paint | The commands of boxes whose style, box and opacity are unchanged, for updates that repaint a few boxes |
 | Dirty scheduling | Instead of full scans, keeping lazy evaluation, dependency order, equality suppression and deterministic failure |
 | Keyed subtree reuse | Structural sharing where ownership, immutable snapshots and measurements justify it |

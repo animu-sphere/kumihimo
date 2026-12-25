@@ -294,7 +294,12 @@ Within one accepted tree, the [runtime facade](ui-model.md#implemented-c-runtime
 - **Shared results.** Without a new layout, the accepted layout and its semantic projection stand, and input eligibility stands unless `z_index` differs. A focus move that changes no style runs no later stage; inspection and semantics still report the new focus.
 - **Time.** A frame in which only paint fields ease runs paint alone. A frame that shows its targets, with no advancing shader time or animated parameters, stands at any later time without running a stage.
 
-A replacement still composes, resolves and lays out its whole tree, and paint is built for the whole tree whenever it runs. Further steps: [incremental evaluation](../proposals/incremental-evaluation.md#proposed-stage-invalidation).
+A replacement has a new tree, whose nodes the facade pairs with the accepted ones: children in order when there are as many as before, and otherwise from both ends of the list while their kind and author ID agree.
+
+- **Style.** A paired node keeps its style when its classes, ID, states, instance overrides, widget default, inherited values and, under a widget look, its parent's and owner's states are the same. The others are resolved. Another sheet, theme or motion preference, or a widget look the accepted tree did not have, resolves every node. A change that brings a sheet or theme equal to the one an earlier change brought replaces neither, so an application may derive them from its state for every change.
+- **Layout.** The accepted layout stands when the tree has the same shape and layout would read the same input: viewport, scroll offsets, layout fields of the styles and layout properties of the nodes. Every text is measured again and must have the same metrics, so a string of the same size keeps the layout and a replaced font does not. Anything else lays out the whole tree.
+
+A replacement still composes and validates its whole document and projects its semantics, and paint is built for the whole tree whenever it runs. Further steps: [incremental evaluation](../proposals/incremental-evaluation.md#proposed-stage-invalidation).
 
 ## Implemented property transitions
 

@@ -6,6 +6,7 @@
 #include <kumihimo/ui/property_metadata.hpp>
 #include <kumihimo/ui/tree.hpp>
 #include "../detail/layout_inputs.hpp"
+#include "../detail/layout_pass.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/semantic_projection.hpp"
 #include "../detail/style_resolution.hpp"
@@ -29,6 +30,19 @@ Result<LayoutResult> lay_out_profiled(FrameProfiler* profiler, const LayoutInput
     auto scope = profile_stage(profiler, CpuStage::layout);
     if (profiler) profiler->count(WorkCounter::layout_passes);
     return compute_layout(input);
+}
+// Lays out styles that passed validation, or takes the prior result when it is this input's too.
+Result<LayoutResult> lay_out_profiled(FrameProfiler* profiler, const LayoutInput& input,
+                                      kumihimo::detail::LayoutPass& pass,
+                                      const std::optional<kumihimo::detail::PriorLayout>& prior) {
+    auto scope = profile_stage(profiler, CpuStage::layout);
+    if (prior)
+        if (auto repeated = kumihimo::detail::repeat_layout(*prior, input)) {
+            pass = *prior->pass;
+            return {std::move(*repeated), {}};
+        }
+    if (profiler) profiler->count(WorkCounter::layout_passes);
+    return kumihimo::detail::compute_layout(input, pass);
 }
 // Whether this style paints differently at another host time without a transition: a fill or shape whose shader time
 // advances or whose parameters are animated.
@@ -395,11 +409,13 @@ struct Runtime::View {
     // The composition's lowering: its instance styles and widget defaults, to resolve again, its source map, and what
     // the next lowering reuses.
     authoring::detail::Lowered lowered;
+    bool same_shape = false; // Whether the tree has the shape of the accepted one this candidate was prepared after.
     std::vector<ResolvedStyle> styles;
     // How `styles` were resolved, which resolves them again for another interaction state.
     kumihimo::detail::StyleResolution resolution;
     Size viewport;
     LayoutResult layout;
+    kumihimo::detail::LayoutPass pass; // What `layout` was computed from beside the tree and styles.
     FocusDispatcher focus;
     PointerDispatcher pointer{PointerSnapshotPolicy::compatible_author_ids};
     std::vector<PointerState> pointers; // The pointer state the dispatcher last returned.
@@ -460,7 +476,9 @@ struct Runtime::View {
     kumihimo::detail::ValidatedLayout validated;
     // Whether the targets paint differently at another host time.
     bool follows_time() const { return std::ranges::any_of(styles, paint_follows_time); }
-    void validate_snapshot() { validated.hold(tree.get(), styles, &layout); }
+    void hold_snapshot() { validated.hold_computed(tree.get(), styles, &layout); }
+    // This view's layout for one with a tree of the same shape to take.
+    kumihimo::detail::PriorLayout prior_layout() const { return {tree.get(), styles, &layout, &pass}; }
     std::span<const ResolvedStyle> shown_styles() const { return eased ? eased->styles : styles; }
     const LayoutResult& shown_layout() const { return eased && eased->layout ? *eased->layout : layout; }
     HitTestInput hit() const { return {tree.get(), shown_styles(), &shown_layout()}; }
@@ -555,11 +573,12 @@ struct Runtime::Restyled {
     std::vector<ResolvedStyle> styles;
     PropertyStages stages = PropertyStages::none;
     std::optional<LayoutResult> layout;
+    kumihimo::detail::LayoutPass pass; // Of `layout`.
     // Holds this snapshot, whose layout is `accepted` unless the restyle has its own, over the one `from` holds.
     void hold(kumihimo::detail::ValidatedLayout& into, const kumihimo::detail::ValidatedLayout& from,
               const UiTree& tree, const LayoutResult& accepted) const {
         if (layout)
-            into.hold(&tree, styles, &*layout);
+            into.hold_computed(&tree, styles, &*layout);
         else
             into.hold_repainted(from, &tree, styles, &accepted, !affects(stages, PropertyStages::input));
     }
@@ -568,7 +587,10 @@ struct Runtime::Restyled {
 // Resolves the view's styles for an interaction state; absent when they are the styles it has. Only the nodes the
 // change reaches are resolved, and the stages their fields affect say what else has to follow. Styles that change
 // layout inputs lay the same tree out again at the offsets its layout clamped, so feedback never scrolls.
-Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, const InteractionState& state) const {
+// `candidate` is the view itself when it is one still being prepared: its styles move into the result, and it can take
+// the accepted layout.
+Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, const InteractionState& state,
+                                                          View* candidate) const {
     using R = std::optional<Restyled>;
     const StyleInput input{view.tree.get(), sheet_, state, view.lowered.styles, theme_, view.lowered.defaults, motion_};
     Restyled restyled;
@@ -578,7 +600,7 @@ Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, cons
             auto changed = view.resolution.restyle(input, view.state, view.styles);
             if (!changed) return fail<R>(changed);
             if (changed.value->empty()) return {R{}, {}};
-            restyled.styles = view.styles;
+            restyled.styles = candidate ? std::move(candidate->styles) : view.styles;
             bool shaded = false;
             for (auto& [node, style] : *changed.value) {
                 auto& current = restyled.styles[node];
@@ -603,8 +625,9 @@ Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, cons
     std::vector<Point> offsets(view.tree->size());
     for (const auto& box : view.layout.boxes)
         if (box.scroll) offsets[box.node.index] = box.scroll->offset;
-    auto layout =
-        lay_out_profiled(options_.profiler, {view.tree.get(), restyled.styles, view.viewport, options_.text, offsets});
+    auto layout = lay_out_profiled(
+        options_.profiler, {view.tree.get(), restyled.styles, view.viewport, options_.text, offsets}, restyled.pass,
+        candidate && candidate->same_shape ? std::optional(accepted_->prior_layout()) : std::nullopt);
     if (!layout) return fail<R>(layout);
     restyled.layout = std::move(*layout.value);
     return {std::move(restyled), {}};
@@ -678,7 +701,10 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     view.moving = std::move(*moving);
     view.eased = std::move(eased);
     view.styles = std::move(restyled->styles);
-    if (restyled->layout) view.layout = std::move(*restyled->layout);
+    if (restyled->layout) {
+        view.layout = std::move(*restyled->layout);
+        view.pass = std::move(restyled->pass);
+    }
     view.validated.take(shown, view.tree.get(), view.styles, &view.layout);
     view.paint = std::move(*paint);
     return {true, {}};
@@ -1014,10 +1040,18 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     auto tree = kumihimo::detail::TrustedDocument::tree(std::move(eligible));
     document.close();
     kumihimo::detail::StyleResolution resolution;
+    bool same_shape = false;
     auto styles = [&] {
         auto scope = profile_stage(options_.profiler, CpuStage::style);
-        return checked(resolution.resolve(
-            {tree.get(), sheet_, {}, authored.value->styles, theme_, authored.value->defaults, motion_}));
+        const StyleInput input{tree.get(), sheet_, {}, authored.value->styles, theme_, authored.value->defaults,
+                               motion_};
+        if (!accepted_) return checked(resolution.resolve(input));
+        const auto& prior = *accepted_;
+        const kumihimo::detail::TreeMatch match(*prior.tree, *tree);
+        same_shape = match.same_shape;
+        return checked(resolution.follow(
+            {&prior.resolution, prior.lowered.styles, prior.lowered.defaults, &prior.state, prior.styles}, match,
+            input));
     }();
     if (!styles) return reject(styles);
     const bool added = grown.has_value();
@@ -1034,17 +1068,19 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     view->retired = std::move(retired);
     view->lowered.styles = std::move(authored.value->styles);
     view->lowered.defaults = std::move(authored.value->defaults);
+    view->same_shape = same_shape;
+    const auto prior = same_shape ? std::optional(accepted_->prior_layout()) : std::nullopt;
     std::vector<Point> requested(view->tree->size());
     for (const auto& [id, offset] : offsets)
         if (const auto node = view->tree->find(id)) {
             requested[node->index] = offset;
             view->requested[id] = offset;
         }
-    auto layout =
-        lay_out_profiled(options_.profiler, {view->tree.get(), view->styles, viewport, options_.text, requested});
+    auto layout = lay_out_profiled(
+        options_.profiler, {view->tree.get(), view->styles, viewport, options_.text, requested}, view->pass, prior);
     if (!layout) return reject(layout);
     view->layout = std::move(*layout.value);
-    view->validate_snapshot();
+    view->hold_snapshot();
     // Focus and pointer state move to the candidate only on acceptance, so they start from copies.
     if (accepted_) {
         view->focus = accepted_->focus;
@@ -1176,10 +1212,11 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                 view->requested[id] = offset;
             }
             layout = lay_out_profiled(options_.profiler,
-                                      {view->tree.get(), view->styles, viewport, options_.text, requested});
+                                      {view->tree.get(), view->styles, viewport, options_.text, requested}, view->pass,
+                                      prior);
             if (!layout) return reject(layout);
             view->layout = std::move(*layout.value);
-            view->validate_snapshot();
+            view->hold_snapshot();
         }
     }
     // Controls the change asks to see, after focus, each laid out again in the boxes that keep their offsets.
@@ -1196,11 +1233,11 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                 moved = true;
             }
         if (!moved) continue;
-        layout =
-            lay_out_profiled(options_.profiler, {view->tree.get(), view->styles, viewport, options_.text, requested});
+        layout = lay_out_profiled(
+            options_.profiler, {view->tree.get(), view->styles, viewport, options_.text, requested}, view->pass, prior);
         if (!layout) return reject(layout);
         view->layout = std::move(*layout.value);
-        view->validate_snapshot();
+        view->hold_snapshot();
     }
     view->lowered.document = std::move(authored.value->document);
     view->lowered.sources = std::move(authored.value->sources);
@@ -1295,13 +1332,14 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     if (options_.marks) options_.marks(*view->tree, state);
     // The candidate's styles were resolved without any interaction, so they stand while there is none.
     if (state != view->state) {
-        auto result = restyle(*view, state);
+        auto result = restyle(*view, state, view.get());
         if (!result) return located<R>(*view, result);
         if (auto& restyled = *result.value) {
             if (restyled->layout) {
                 view->styles = std::move(restyled->styles);
                 view->layout = std::move(*restyled->layout);
-                view->validate_snapshot();
+                view->pass = std::move(restyled->pass);
+                view->hold_snapshot();
             } else {
                 kumihimo::detail::ValidatedLayout repainted;
                 restyled->hold(repainted, view->validated, *view->tree, view->layout);
@@ -1336,6 +1374,10 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     });
     // A replaced sheet, theme or motion preference styles the candidate; the accepted ones return unless it is accepted, even when
     // a stage throws.
+    // A sheet or theme equal to the one an earlier change brought replaces nothing, so the candidate keeps the styles that
+    // stand. One the host lends is replaced even by its equal, since the host may let it go once the change is accepted.
+    if (change.sheet_ && owned_sheet_ && *change.sheet_ == *owned_sheet_) change.sheet_.reset();
+    if (change.theme_ && owned_theme_ && *change.theme_ == *owned_theme_) change.theme_.reset();
     auto sheet = change.sheet_ ? std::make_unique<const StyleSheet>(std::move(*change.sheet_)) : nullptr;
     // A mounted view's styles follow the replaced sheet.
     auto merged_sheet = sheet ? merged(*sheet, view_sheet_.get()) : nullptr;

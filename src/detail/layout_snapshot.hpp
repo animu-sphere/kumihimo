@@ -39,6 +39,8 @@ public:
 
     // Validates the snapshot and holds it when it passes; returns whether it does. Releases what it held before.
     bool hold(const UiTree*, std::span<const ResolvedStyle>, const LayoutResult*);
+    // Holds a layout that compute_layout has just made for this tree and styles, valid ones, without checking it again.
+    void hold_computed(const UiTree*, std::span<const ResolvedStyle>, const LayoutResult*);
     // Holds the snapshot `from` holds after its styles and layout were moved, unchanged, into these parts: without
     // validating or deriving values again when their elements are the ones `from` holds, otherwise as hold() does.
     // `from` keeps its own.
