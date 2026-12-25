@@ -37,6 +37,13 @@ struct ReactiveRef {
     std::weak_ptr<ReactiveState> state;
     std::uint64_t id = 0;
 };
+// Tells whether two signals, or two computed values, are the same one, whatever it holds. No ID is used again.
+struct ReactiveIdentity {
+    template<class Handle> static bool same(const Handle& a, const Handle& b) noexcept {
+        return a.ref_.id == b.ref_.id && !a.ref_.state.owner_before(b.ref_.state) &&
+               !b.ref_.state.owner_before(a.ref_.state);
+    }
+};
 using ReactiveEqual = std::function<bool(const std::any&, const std::any&)>;
 using ReactiveApply = std::function<std::function<void()>(const std::any&)>;
 std::any reactive_read(const ReactiveRef&);
@@ -85,6 +92,7 @@ public:
 private:
     explicit Signal(detail::ReactiveRef ref) : ref_(std::move(ref)) {}
     detail::ReactiveRef ref_;
+    friend struct detail::ReactiveIdentity;
     friend class ReactiveRuntime;
 };
 template<class T> class Computed final {
@@ -101,6 +109,7 @@ public:
 private:
     explicit Computed(detail::ReactiveRef ref) : ref_(std::move(ref)) {}
     detail::ReactiveRef ref_;
+    friend struct detail::ReactiveIdentity;
     friend class ReactiveRuntime;
 };
 
