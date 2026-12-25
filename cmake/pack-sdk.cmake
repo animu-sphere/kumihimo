@@ -51,5 +51,6 @@ foreach(entry IN LISTS listing)
 endforeach()
 
 file(SHA256 "${archive}" digest)
-file(WRITE "${archive}.sha256" "${digest}  ${name}.zip\n")
+# LF on every host: sha256sum may read the CR of a CRLF as part of the name.
+file(CONFIGURE OUTPUT "${archive}.sha256" CONTENT "${digest}  ${name}.zip\n" @ONLY NEWLINE_STYLE LF)
 message(STATUS "Packed ${archive} (sha256 ${digest})")
