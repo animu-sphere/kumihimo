@@ -4073,7 +4073,7 @@ void latest_ui_fixtures(Host& host) {
     std::filesystem::create_directories(artifact_directory());
     std::ofstream summary(artifact_directory() / "latest-ui.tsv");
     summary
-        << "state\tscale\twidth\theight\tboundary_pixels\tmax_cpu_linear_error\tmax_cpu_encoded_error\tmax_batch_encoded_error\n";
+        << "state\tscale\twidth\theight\tboundary_pixels\tmax_cpu_linear_error\tmax_cpu_encoded_error\tmax_batch_encoded_error\tmax_layer_encoded_error\n";
     check(bool(summary), "Cannot create latest UI comparison summary");
     const auto decode = [](std::uint8_t byte) {
         const double value = byte / 255.0;
@@ -4106,9 +4106,10 @@ void latest_ui_fixtures(Host& host) {
                       "UI batch atlas binding failed");
             }
             host.resize({extent.width, extent.height});
-            auto render = [&](kumihimo::VulkanRenderer& renderer, std::uint64_t& frame, const char* suffix) {
+            auto render = [&](kumihimo::VulkanRenderer& renderer, std::uint64_t& frame, const char* suffix,
+                              const kumihimo::UiDrawList& list) {
                 host.begin(renderer);
-                const auto diagnostics = renderer.submit({++frame, size, scale}, atlas.draw_list);
+                const auto diagnostics = renderer.submit({++frame, size, scale}, list);
                 for (const auto& error : diagnostics)
                     std::cerr << name << ": " << error.code << " at " << error.path << ": " << error.message << '\n';
                 check(diagnostics.empty(), "Latest UI GPU submission failed");
@@ -4116,13 +4117,26 @@ void latest_ui_fixtures(Host& host) {
                 renderer.retire(frame);
                 return pixels;
             };
-            const auto actual = render(reference, reference_frame, "-reference");
-            const auto batched = render(adjacent, batch_frame, "-batch");
-            check(batched == render(adjacent, batch_frame, "-repeat"), "Repeated latest UI GPU capture differs");
+            // An sRGB attachment is encoded and rounded after every blend, by the CPU to the nearest code and by a
+            // device within its own precision, so what overlaps adds up their differences. One layer around the frame
+            // blends in unquantized linear light and encodes once, which leaves what the commands cover to compare.
+            const auto layered = [](kumihimo::UiDrawList list) {
+                list.commands.insert(list.commands.begin(), kumihimo::PushLayer{});
+                list.commands.push_back(kumihimo::PopLayer{});
+                return list;
+            };
+            const auto layered_source = layered(source), layered_atlas = layered(atlas.draw_list);
+            const auto layer_expected = ui_take(cpu.capture({captures, size, scale, extent, &layered_source}));
+            const auto layer_actual = render(reference, reference_frame, "-layer", layered_atlas);
+            const auto actual = render(reference, reference_frame, "-reference", atlas.draw_list);
+            const auto batched = render(adjacent, batch_frame, "-batch", atlas.draw_list);
+            check(batched == render(adjacent, batch_frame, "-repeat", atlas.draw_list),
+                  "Repeated latest UI GPU capture differs");
             double cpu_error = 0;
-            int cpu_encoded_error = 0, batch_error = 0;
+            int cpu_encoded_error = 0, batch_error = 0, layer_error = 0;
             std::size_t worst = 0;
-            check(actual.size() == expected.pixels.size() && batched.size() == actual.size(),
+            check(actual.size() == expected.pixels.size() && batched.size() == actual.size() &&
+                      layer_actual.size() == layer_expected.pixels.size() && layer_actual.size() == actual.size(),
                   "UI capture extent differs");
             for (std::size_t i = 0; i < actual.size(); ++i) {
                 const double a = i % 4 == 3 ? actual[i] / 255.0 : decode(actual[i]);
@@ -4133,6 +4147,7 @@ void latest_ui_fixtures(Host& host) {
                         worst = i;
                     }
                     cpu_encoded_error = std::max(cpu_encoded_error, std::abs(int(actual[i]) - int(expected.pixels[i])));
+                    layer_error = std::max(layer_error, std::abs(int(layer_actual[i]) - int(layer_expected.pixels[i])));
                 }
                 batch_error = std::max(batch_error, std::abs(int(actual[i]) - int(batched[i])));
             }
@@ -4147,13 +4162,15 @@ void latest_ui_fixtures(Host& host) {
                              static_cast<std::streamsize>(boundary.size()));
             check(bool(mask_image), "Cannot write UI boundary mask");
             summary << name << '\t' << scale << '\t' << extent.width << '\t' << extent.height << '\t' << boundary_count
-                    << '\t' << cpu_error << '\t' << cpu_encoded_error << '\t' << batch_error << std::endl;
+                    << '\t' << cpu_error << '\t' << cpu_encoded_error << '\t' << batch_error << '\t' << layer_error
+                    << std::endl;
             check(bool(summary), "Cannot write latest UI comparison summary");
             std::cout << prefix << ": CPU linear error=" << cpu_error << " at (" << (worst / 4) % extent.width << ','
                       << (worst / 4) / extent.width << ") channel=" << worst % 4
                       << ", CPU encoded error=" << cpu_encoded_error << ", batch encoded error=" << batch_error
-                      << ", boundary pixels=" << boundary_count << '\n';
-            check(cpu_encoded_error <= 2, "Latest UI GPU differs from scalar CPU (encoded tolerance 2/255)");
+                      << ", layer encoded error=" << layer_error << ", boundary pixels=" << boundary_count << '\n';
+            check(layer_error <= 1, "Latest UI GPU differs from scalar CPU in one layer (encoded tolerance 1/255)");
+            check(cpu_encoded_error <= 3, "Latest UI GPU differs from scalar CPU (encoded tolerance 3/255)");
             check(batch_error <= 2, "Latest UI batch differs from reference (encoded tolerance 2/255)");
             const auto initial_key =
                 std::string(name.substr(0, name.find('-'))) + "-" + std::to_string(static_cast<int>(scale * 100));
