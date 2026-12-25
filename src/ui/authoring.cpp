@@ -243,8 +243,9 @@ struct Lowerer {
     static Element collection(std::string, ChosenKeys, std::vector<TreeItem>, CollectionProps, std::string_view);
     static Element flat_collection(std::string, ChosenKeys, std::vector<ListItem>, CollectionProps, std::string_view);
     static Element table(std::string, std::vector<TableColumn>, std::vector<DataGridRow>, TableProps, bool);
+    // `flat` rows have no branches, so their names start at the cell's edge instead of after a disclosure's space.
     static Element tree_table(std::string, ChosenKeys, std::vector<TableColumn>, std::vector<TreeTableRow>,
-                              TreeTableProps);
+                              TreeTableProps, bool flat = false);
     static std::vector<GridTrack> table_tracks(ElementData& owner, const std::string& label,
                                                const std::vector<TableColumn>&);
     static std::shared_ptr<ElementData> table_cell(std::string id, StyleDeclarations,
@@ -3515,6 +3516,36 @@ Element Table(std::string label, std::vector<TableColumn> columns, std::vector<T
                                                                  std::move(display), std::move(props), false));
 }
 
+Element Table(std::string label, Binding<std::string> selected, std::vector<TableColumn> columns,
+              std::vector<TableRow> rows, TableProps props) {
+    using L = detail::Lowerer;
+    return L::deferred(std::move(props), [label, selected, columns, rows](const ReactiveRuntime& runtime,
+                                                                          TableProps p) {
+        std::vector<Diagnostic> errors;
+        const auto key = L::read(selected, runtime, errors);
+        if (!errors.empty()) return L::rejected(std::move(errors), p.node);
+        const auto action = L::action(selected);
+        std::optional<std::string> chosen;
+        std::vector<TreeTableRow> shown;
+        shown.reserve(rows.size());
+        for (const auto& row : rows) {
+            // The rows are the host's and may leave with their key still in the state.
+            if (!key->empty() && row.key == *key) chosen = *key;
+            std::vector<DataGridCell> cells;
+            cells.reserve(row.cells.size());
+            for (const auto& text : row.cells) cells.push_back({text});
+            shown.push_back({.key = row.key,
+                             .cells = std::move(cells),
+                             .action = action,
+                             .arguments = {{"key", CommandValue(row.key)}}});
+        }
+        TreeTableProps table{
+            .node = std::move(p.node), .header = std::move(p.header), .cell = std::move(p.cell), .striped = p.striped};
+        return L::bound_to(L::tree_table(label, std::move(chosen), columns, std::move(shown), std::move(table), true),
+                           {{action, BoundCommand{.state = L::state(selected)}}});
+    });
+}
+
 Element DataGrid(std::string label, std::vector<TableColumn> columns, std::vector<DataGridRow> rows, TableProps props) {
     const auto again = detail::again(props, [=](TableProps p) { return DataGrid(label, columns, rows, std::move(p)); });
     return detail::Lowerer::attach(
@@ -3522,7 +3553,7 @@ Element DataGrid(std::string label, std::vector<TableColumn> columns, std::vecto
 }
 
 Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::vector<TableColumn> columns,
-                                    std::vector<TreeTableRow> rows, TreeTableProps props) {
+                                    std::vector<TreeTableRow> rows, TreeTableProps props, bool flat) {
     auto owner = std::make_shared<ElementData>();
     owner->props = std::move(props.node);
     const auto prefix = owner->props.id.value_or("");
@@ -3600,6 +3631,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
         row->properties["labelled_by"] = NodeReference{prefix + "-label-" + value.key};
         if (parent) row->properties["tree_parent"] = NodeReference{*parent};
         if (!value.action.empty()) row->action = value.action;
+        row->arguments = std::move(value.arguments);
         row->disabled = disabled;
         const bool branch = !value.children.empty();
         if (branch) {
@@ -3630,7 +3662,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
                 if (branch) {
                     line->children.push_back(
                         Element(disclosure_toggle(prefix, value.key, value.expanded, value.toggle_action, source)));
-                } else {
+                } else if (!flat) {
                     line->children.push_back(Element(line_part(marker)));
                 }
                 Props name{.id = prefix + "-label-" + value.key, .source = source};

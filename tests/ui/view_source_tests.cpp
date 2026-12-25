@@ -5550,6 +5550,99 @@ view Viewport {
 
 // A striped Table written in a view over records presents what the same striped C++ Table presents, with header
 // columns sized by their declarations, and follows its records when they change each frame.
+// A Table whose `selected` is bound selects the row a press or a key activates, whatever text its key is, in C++ and
+// in a view alike, and shows none while the state holds no row's key.
+void selectable_table() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {420, 240}, .text = &text}), view({.viewport = {420, 240}, .text = &text});
+    const auto joint = [](std::string path, double depth) {
+        return ViewRecord{{"path", std::move(path)}, {"depth", depth}};
+    };
+    const std::vector<ViewRecord> rig{joint("Hips", 0), joint("Hips/Spine 1", 1), joint("Hips/左足", 1)};
+    const auto rows_of = [](const std::vector<ViewRecord>& records) {
+        std::vector<TableRow> rows;
+        for (const auto& record : records)
+            rows.push_back(
+                {std::get<std::string>(record.at("path")),
+                 {std::get<std::string>(record.at("path")), format_number(std::get<double>(record.at("depth")))}});
+        return rows;
+    };
+    const auto shown = cpp.state("shown", rig);
+    const auto cpp_chosen = cpp.state("joint", std::string{});
+    take(cpp.mount([&] {
+        return Column({Table("Joints", bind(cpp_chosen), {{"path", "Joint"}, {"depth", "Depth", GridTrack::points(60)}},
+                             rows_of(shown.read()), {.node = {.id = "joints"}})})
+            .id("root");
+    }));
+    const auto joints = view.state("joints", rig);
+    const auto chosen = view.state("joint", std::string{});
+    take(view.mount(take(Runtime::load_view(R"view(
+view Rig {
+    Column {
+        id: root
+        Table {
+            id: joints
+            label: "Joints"
+            rows: joints
+            row_key: path
+            selected: bind(joint)
+            TableColumn { key: path label: "Joint" }
+            TableColumn { key: depth label: "Depth" width: 60 }
+        }
+    }
+}
+)view",
+                                            "rig.kumihimo"))));
+    same(cpp, view, "A view's selectable Table must present what the C++ one presents");
+    const auto selected = [&](std::string_view key) {
+        return take(view.semantic("joints-item-" + std::string(key))).selected == true;
+    };
+    check(!selected("Hips") && !selected("Hips/Spine 1"), "An empty state must select no row");
+    const auto box = [&](std::string_view id) {
+        return view.inspection()
+            .elements[take(resolve_target(view.inspection(), AuthorIdTarget{std::string(id)})).index]
+            .geometry->border_box;
+    };
+    // The cells line up under their headers, without the space a TreeTable's disclosure takes.
+    check(box("joints-label-Hips").origin.x == box("joints-column-path").origin.x + 8,
+          "A selectable Table's first cell must start where a plain Table's does");
+
+    std::int64_t time = 0;
+    const auto send = [&](Runtime& app, auto data, CommandSource source) {
+        (void)take(app.dispatch({std::chrono::microseconds(++time), data}, source));
+    };
+    const auto spine = box(table_cell_id("joints", "Hips/Spine 1", "depth"));
+    const Point middle{spine.origin.x + spine.size.width / 2, spine.origin.y + spine.size.height / 2};
+    for (auto* app : {&cpp, &view}) {
+        send(*app, PointerDown{{1}, middle}, CommandSource::pointer);
+        send(*app, PointerUp{{1}, middle}, CommandSource::pointer);
+    }
+    check(chosen.read() == "Hips/Spine 1" && cpp_chosen.read() == "Hips/Spine 1" && selected("Hips/Spine 1") &&
+              !selected("Hips"),
+          "A press on any cell must select its row by a key that is no command segment");
+    same(cpp, view, "Both Tables must show the pressed row alike");
+    for (auto* app : {&cpp, &view}) {
+        send(*app, Navigate{Direction::down, false}, CommandSource::keyboard);
+        send(*app, Activate{}, CommandSource::keyboard);
+    }
+    check(chosen.read() == "Hips/左足" && cpp_chosen.read() == "Hips/左足" && selected("Hips/左足"),
+          "The arrow keys and Activate must select the next row");
+    (void)take(view.invoke("state.joint", {{"key", CommandValue(std::string("Hips"))}}));
+    check(chosen.read() == "Hips" && selected("Hips") && !view.invoke("state.joint"),
+          "The generated command must take the key by name and need one");
+
+    // The selected row leaves with its key still in the state, and shows again when it is back.
+    (void)take(view.update([&](Change& change) { change.set(joints, std::vector<ViewRecord>{rig[1]}); }));
+    check(chosen.read() == "Hips" && !selected("Hips/Spine 1"), "Rows without the selected key must select none");
+    (void)take(view.update([&](Change& change) { change.set(joints, rig); }));
+    check(selected("Hips"), "A selected row that comes back must show as selected");
+
+    const std::string source = R"(view V { input rows: list<record>  binding on: bool
+        Table { id: t label: "T" rows: rows row_key: a selected: bind(on) TableColumn { key: a label: "A" } } })";
+    check(!check_view(take(LoadedView::parse(source, "test.kumihimo"))).empty(),
+          "A Table's `selected` must take a string state only");
+}
+
 void table_parity() {
     PlaceholderTextShaper text;
     Runtime cpp({.viewport = {420, 200}, .text = &text}), view({.viewport = {420, 200}, .text = &text});
@@ -6709,6 +6802,7 @@ int main() {
         grid_parity();
         stack_parity();
         table_parity();
+        selectable_table();
         checked_grid_tracks();
         checked_labels();
         radio_group_parity();
