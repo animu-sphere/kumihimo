@@ -28,6 +28,19 @@ style Title {
     color: token(accent)
 }
 
+// The panels of the pause menu and the settings, as wide as their screens need.
+style Menu {
+    part panel {
+        width: 320
+    }
+}
+
+style SettingsMenu {
+    part panel {
+        width: 360
+    }
+}
+
 // Supporting text, such as the play time.
 style Muted {
     color: token(text_secondary)

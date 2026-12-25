@@ -1439,17 +1439,23 @@ Element Dialog(Value<std::string> title, std::vector<Element> children, DialogPr
     if (!props.panel.id) props.panel.id = prefix + "-panel";
     if (!props.panel.source) props.panel.source = props.node.source;
     auto& style = props.panel.style;
-    if (!style.max_width) style.max_width = 360.f;
     if (!style.stack_horizontal) style.stack_horizontal = Align::center;
     if (!style.stack_vertical) style.stack_vertical = Align::center;
     if (!style.overflow) style.overflow = Overflow::scroll;
-    children.insert(children.begin(), detail::Lowerer::looked(Text(std::move(title), {.id = prefix + "-title",
-                                                                                      .source = props.node.source}),
-                                                              dialog_title_look()));
-    auto layer =
-        Modal({detail::Lowerer::looked(Column(std::move(children), std::move(props.panel)), dialog_panel_look())},
-              {.node = std::move(props.node), .open = props.open, .close = std::move(props.close)});
+    // The panel and title are the Dialog's parts, which a style's `part` blocks style over their look and width.
+    children.insert(children.begin(),
+                    detail::Lowerer::part(detail::Lowerer::looked(Text(std::move(title), {.id = prefix + "-title",
+                                                                                          .source = props.node.source}),
+                                                                  dialog_title_look()),
+                                          "title"));
+    auto panel = std::make_shared<detail::ElementData>(*Column(std::move(children), std::move(props.panel)).data_);
+    panel->part = "panel";
+    panel->look = dialog_panel_look();
+    panel->defaults = StyleDeclarations{.max_width = 360.f};
+    auto layer = Modal({Element(std::move(panel))},
+                       {.node = std::move(props.node), .open = props.open, .close = std::move(props.close)});
     auto data = std::make_shared<detail::ElementData>(*layer.data_);
+    data->owns_parts = true;
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }

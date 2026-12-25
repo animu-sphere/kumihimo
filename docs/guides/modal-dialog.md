@@ -1,6 +1,6 @@
 # Modal and Dialog
 
-Modal and Dialog confirm a destructive operation with public `kumihimo::core` APIs. The [settings-reset fixture](../../tests/render/latest_ui/modal_dialog.cpp) of the [latest-UI GPU regression](development.md#latest-ui-gpu-regression) scripts that operation; no application uses a Dialog yet, and the [command palette](command-palette.md) builds on Modal. [Authoring](../architecture/ui-model.md#implemented-c-form-authoring), [layout](../architecture/layout.md#implemented-modal-placement), [input](../architecture/input.md#implemented-modal-interaction) and [semantics](../architecture/semantics.md#implemented-prototype-projection) own the contracts.
+Modal and Dialog confirm a destructive operation with public `kumihimo::core` APIs. The [settings-reset fixture](../../tests/render/latest_ui/modal_dialog.cpp) of the [latest-UI GPU regression](development.md#latest-ui-gpu-regression) scripts that operation, the [game UI](../integrations/game-ui.md#reference-application) uses Dialogs for its menus, and the [command palette](command-palette.md) builds on Modal. [Authoring](../architecture/ui-model.md#implemented-c-form-authoring), [layout](../architecture/layout.md#implemented-modal-placement), [input](../architecture/input.md#implemented-modal-interaction) and [semantics](../architecture/semantics.md#implemented-prototype-projection) own the contracts.
 
 ## Compose a controlled confirmation
 
@@ -43,6 +43,37 @@ The close command clears the open state, and the safe button can request the sam
 - requests the close command when the dialog's owner is hidden or disabled while it is open.
 
 A dialog without a close command is presented and blocks its background all the same, but Escape and `Cancel` do nothing and focus does not return to the opener. A host without the runtime wires it as below.
+
+### In a `.kumihimo` view
+
+A view writes the same Dialog with its close command as `on close`:
+
+```text
+style Menu {
+    part panel { width: 320 }
+}
+
+view Game {
+    input paused: bool
+    command game.resume
+
+    Stack {
+        id: game
+        if paused {
+            Dialog {
+                id: pause
+                style: Menu
+                title: "Paused"
+                open: true
+                on close: game.resume
+                Button { id: resume  label: "Resume"  on activate: game.resume }
+            }
+        }
+    }
+}
+```
+
+`id`, `title`, `open` and `on close` are required. `open` reads a bool, so `open: paused` without the `if` keeps the dialog composed while closed. The command is requested without arguments. The Dialog's own style and layout properties apply to the layer and its backdrop; a style's `part panel` and `part title` blocks style the card, whose maximum width is 360 unless the panel part gives another. Its place in the center and its scrolling are fixed in a view; `DialogProps::panel` changes them in C++. A Dialog cannot be the view's root.
 
 ### Stack a confirmation
 

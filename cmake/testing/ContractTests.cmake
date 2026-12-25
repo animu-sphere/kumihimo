@@ -116,6 +116,7 @@ if(KUMIHIMO_BUILD_TOOLS)
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.style.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/themes.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/game-ui/game-ui.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/game-ui/game-ui.style.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo
@@ -134,6 +135,7 @@ if(KUMIHIMO_BUILD_TOOLS)
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.style.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/themes.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/game-ui/game-ui.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/game-ui/game-ui.style.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo

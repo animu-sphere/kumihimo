@@ -916,7 +916,7 @@ struct detail::ViewLoader {
                                             : "No host data the view reaches is named '" + written.text + "'.");
         return nullptr;
     }
-    // The command `on activate:` requests: a command name, a command prop, or a prop, item or expression that makes
+    // The command an event requests: a command name, a command prop, or a prop, item or expression that makes
     // a name, or a command named with arguments, `<command>(<parameter>: <value>, ...)`, which are checked against
     // its parameters. The handle carries the arguments it is requested with; `resolved` receives the name the
     // command has in the scope.
@@ -943,7 +943,7 @@ struct detail::ViewLoader {
         else if (written.form == Written::Form::name || written.form == Written::Form::expression)
             name = typed<std::string>(property, "a command name");
         else
-            report("view_value", written.span, "Name a command after `on activate:`.");
+            report("view_value", written.span, "Name a command after `on " + property.name + ":`.");
         if (!name) return std::nullopt;
         if (!reaches(*name, written.span, Reach::command)) return std::nullopt;
         const auto& names = scope(*name);
@@ -3620,6 +3620,30 @@ struct detail::ViewLoader {
         if (const auto* title = arguments.get<Value<std::string>>("title")) card.title = *title;
         return Card(std::move(composed), std::move(card));
     }
+    std::optional<Element> lower_dialog(const Node& node, Props&& props, Arguments& arguments, bool root) {
+        std::vector<Element> composed;
+        children(node.children, composed);
+        // The runtime keeps what opened a Dialog, and finds its panel and title, by its ID.
+        if (!props.id && std::none_of(node.properties.begin(), node.properties.end(),
+                                      [](const Property& property) { return property.name == "id"; })) {
+            report("view_property", node.span, "Dialog needs `id`.");
+            return std::nullopt;
+        }
+        if (root) {
+            report("view_property", node.span,
+                   "A Dialog is a layer above other content: make the view's root a container, such as a Stack.");
+            return std::nullopt;
+        }
+        if (!arguments.valid) return std::nullopt;
+        const auto& close = *arguments.get<CommandHandle>("close");
+        if (!close.arguments().empty()) {
+            report("view_value", arguments["close"].property->value.span,
+                   "A Dialog requests its close command without arguments; name one that needs none.");
+            return std::nullopt;
+        }
+        return Dialog(*arguments.get<Value<std::string>>("title"), std::move(composed),
+                      {.node = std::move(props), .open = *arguments.get<bool>("open"), .close = close.id()});
+    }
     std::optional<Element> lower_text(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
         return Text(*arguments.get<Value<std::string>>("text"), std::move(props));
@@ -3937,6 +3961,7 @@ constexpr Lowering lowerings[] = {
     {"Center", &Loader::lower_container},
     {"Surface", &Loader::lower_container},
     {"Card", &Loader::lower_card},
+    {"Dialog", &Loader::lower_dialog},
     {"Text", &Loader::lower_text},
     {"Button", &Loader::lower_button},
     {"Checkbox", &Loader::lower_checkbox},

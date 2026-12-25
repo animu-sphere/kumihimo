@@ -172,7 +172,7 @@ Every widget is listed below: the view kinds `kumihimo_view schema` lists and th
 | [Popup](../guides/popup-tooltip.md) | none | `surface`, `border`, `text`, `surface_radius` |
 | [Tooltip](../guides/popup-tooltip.md) | none | `surface`, `border`, `text`, `control_radius`; the `caption` role |
 | [Modal](../guides/modal-dialog.md) | none | none |
-| [Dialog](../guides/modal-dialog.md) | none | `surface`, `border`, `text`, `surface_radius`, `surface_padding` and `gap` on the panel; the `heading` role on the title |
+| [Dialog](../guides/modal-dialog.md) | `panel` and in it `title`; the content takes none | `surface`, `border`, `text`, `surface_radius`, `surface_padding` and `gap` on the panel; the `heading` role on the title |
 | [CommandPalette](../guides/command-palette.md) | none | `surface`, `border`, `text`, `surface_radius` on the panel; the SearchBox's; `control`, `selection` and `text_disabled` on rows; `text_muted` |
 | [Breadcrumb](../guides/breadcrumb.md) | none | `accent`, `control_hover`, `control_pressed`, `text_disabled`, `text_muted`, `focus` |
 | [StatusBar](../guides/status-bar.md) | its [look](#implemented-widget-looks) is on the root; `leading` and `trailing` (the item groups), and in them each `item` (an item's Text, after the classes `StatusBarProps::item` gives it) | `surface`, `border`, `text_secondary`, `gap_large`; the `caption` role |

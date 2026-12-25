@@ -95,9 +95,11 @@ constexpr CppWidget cpp_widgets[] = {
     {"DragPreview", "overlays"},
     {"Portal", "overlays"},
     {"Modal", "modal"},
-    {"Dialog", "dialog"},
     {"CommandPalette", "palette"},
 };
+
+// The view widget kinds that cover the screen, shown on the screen of the scenario that opens them.
+constexpr CppWidget view_overlays[] = {{"Dialog", "dialog"}};
 
 constexpr Size viewport{1360, 1500};
 
@@ -147,6 +149,7 @@ public:
             const bool choices = overlays == "choices";
             change.set(theme_open_, choices);
             change.set(density_open_, choices);
+            change.set(dialog_open_, overlays == "dialog");
             change.set(overlay_, std::move(overlays));
             change.set(context_, context);
             change.set(drag_, drag);
@@ -187,6 +190,7 @@ private:
         theme_open_ = state("theme_open", false);
         state("density", std::string("standard"));
         density_open_ = state("density_open", false);
+        dialog_open_ = state("dialog_open", false);
         state("quality", std::string("final"));
         state("tint", HsvColor{245, .6, .85});
         state("tint_open", false);
@@ -341,8 +345,8 @@ private:
         return ui::Column(std::move(root)).id("ui-kit").classes({style("Kit")});
     }
 
-    // The overlays `shown` opens, composed only while open: an open Modal covers the screen, so the Modal, the
-    // Dialog and the CommandPalette each have a screen of their own.
+    // The C++-only overlays `shown` opens, composed only while open: an open Modal covers the screen, so the Modal,
+    // the view's Dialog and the CommandPalette each have a screen of their own.
     std::vector<ui::Element> overlays(const std::string& shown) {
         const std::string act = activate_.id();
         std::vector<ui::Element> layers;
@@ -376,14 +380,6 @@ private:
                                                     .stack_horizontal = Align::center,
                                                     .stack_vertical = Align::center})},
                                        {.node = {.id = "modal"}, .open = true}));
-        } else if (shown == "dialog") {
-            layers.push_back(
-                ui::Dialog("Save changes?",
-                           {ui::Text("Save the changes to theme.kumihimo before closing?"),
-                            ui::Row({ui::Spacer(), ui::Button("Discard", act).id("dialog-discard"),
-                                     ui::Button("Save", act).id("dialog-save").classes({style("Primary")})})
-                                .classes({style("Inline")})},
-                           {.node = {.id = "dialog"}, .open = true}));
         } else if (shown == "palette") {
             layers.push_back(ui::CommandPalette(
                 "Commands", take(app_.text_edit_state("")), act,
@@ -404,7 +400,7 @@ private:
     ui::CommandHandle activate_, scroll_;
     Signal<TextEditState> notes_, search_;
     Signal<std::string> overlay_;
-    Signal<bool> theme_open_, density_open_;
+    Signal<bool> theme_open_, density_open_, dialog_open_;
     Signal<Point> context_, drag_;
 };
 
@@ -861,14 +857,16 @@ int check_focus() {
     return 0;
 }
 
-// Every schema kind is on the launch screen, and every C++-only widget on its screen, under its kebab-case ID.
+// Every schema kind is on the launch screen or its overlay's, and every C++-only widget on its screen, under its
+// kebab-case ID.
 int check_inventory() {
     const auto ids = screen_ids("");
     std::size_t kinds = 0;
     for (const auto& widget : ui::view_widgets()) {
-        require(ids.contains(kebab(widget.kind)), "The UI Kit view shows no " + std::string(widget.kind) +
-                                                      ": add a sample with the ID \"" + kebab(widget.kind) +
-                                                      "\" to ui-kit.kumihimo");
+        const auto overlay = std::ranges::find(view_overlays, widget.kind, &CppWidget::name);
+        require((overlay == std::end(view_overlays) ? ids : screen_ids(overlay->scenario)).contains(kebab(widget.kind)),
+                "The UI Kit view shows no " + std::string(widget.kind) + ": add a sample with the ID \"" +
+                    kebab(widget.kind) + "\" to ui-kit.kumihimo");
         ++kinds;
     }
     std::cout << "UI Kit: " << kinds << " view widget kinds shown.\n";

@@ -1,0 +1,99 @@
+// The game's title, settings and pause screens. main.cpp owns the states and commands they name, composes the same
+// screens in C++ and checks that both present the same after every press of the scenario.
+
+import "game-ui.style.kumihimo"
+
+view GameMenus {
+    input playing: bool
+    input paused: bool
+    input editing: bool
+    input leaving: bool
+    input played: string
+    binding volume: int
+    binding reduce_motion: bool
+    command game.continue
+    command game.start
+    command game.resume
+    command game.ask_quit
+    command game.stay
+    command game.quit
+    command settings.open
+    command settings.close
+    command settings.apply
+
+    Stack {
+        id: game
+        style: Screen
+        width: 100%
+        height: 100%
+
+        if playing {
+            Column {
+                id: play
+                padding: 24 32
+                Text { id: objective  text: "Reach the north gate" }
+            }
+        } else {
+            Column {
+                id: title
+                align: center
+                gap: 32
+                stack_horizontal: center
+                stack_vertical: center
+                Text { text: "Lantern Road"  style: Title }
+                Column {
+                    width: 280
+                    gap: 8
+                    Button { id: continue  label: "Continue"  on activate: game.continue }
+                    Button { id: "new-game"  label: "New game"  on activate: game.start }
+                    Button { id: "title-settings"  label: "Settings"  on activate: settings.open }
+                }
+            }
+        }
+
+        // Each dialog is composed only while it is open, so it fades in and out, and stacks above those before it.
+        if paused {
+            Dialog {
+                id: pause
+                style: Menu
+                title: "Paused"
+                open: true
+                on close: game.resume
+                Text { id: played  text: played  style: Muted }
+                Button { id: resume  label: "Resume"  on activate: game.resume }
+                Button { id: "pause-settings"  label: "Settings"  on activate: settings.open }
+                Button { id: quit  label: "Quit to title"  on activate: game.ask_quit }
+            }
+        }
+        if editing {
+            Dialog {
+                id: settings
+                style: SettingsMenu
+                title: "Settings"
+                open: true
+                on close: settings.close
+                Slider { id: volume  label: "Music volume"  value: bind(volume)  min: 0  max: 100  step: 5 }
+                Switch { id: "reduce-motion"  label: "Reduce motion"  on: bind(reduce_motion) }
+                Row {
+                    gap: 8
+                    Button { id: "settings-back"  label: "Back"  on activate: settings.close }
+                    Button { id: "settings-apply"  label: "Apply"  on activate: settings.apply }
+                }
+            }
+        }
+        if leaving {
+            Dialog {
+                id: "quit-question"
+                title: "Quit to title?"
+                open: true
+                on close: game.stay
+                Text { text: "The game continues from here next time." }
+                Row {
+                    gap: 8
+                    Button { id: stay  label: "Keep playing"  on activate: game.stay }
+                    Button { id: "confirm-quit"  label: "Quit"  on activate: game.quit }
+                }
+            }
+        }
+    }
+}

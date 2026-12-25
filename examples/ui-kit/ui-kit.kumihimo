@@ -85,6 +85,7 @@ style Primary {
 view UiKit {
     input table_rows: list<record>
     input frames: data
+    input dialog_open: bool
     binding notify: bool
     binding beta: bool
     binding wifi: bool
@@ -430,6 +431,22 @@ view UiKit {
                     id: surface
                     Text { text: "Surface"  style: Heading }
                     Text { text: "A panel on the canvas, without a border"  style: Note }
+                }
+            }
+        }
+        // Covers the screen, so only the dialog scenario opens it.
+        if dialog_open {
+            Dialog {
+                id: dialog
+                title: "Save changes?"
+                open: true
+                on close: ui_kit.activate
+                Text { text: "Save the changes to theme.kumihimo before closing?" }
+                Row {
+                    style: Inline
+                    justify: end
+                    Button { id: "dialog-discard"  label: "Discard"  on activate: ui_kit.activate }
+                    Button { id: "dialog-save"  label: "Save"  style: Primary  on activate: ui_kit.activate }
                 }
             }
         }
