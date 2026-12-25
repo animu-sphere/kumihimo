@@ -139,8 +139,8 @@ public:
     ui::Runtime& app() { return app_; }
     TextShaper& text() { return text_; }
     // Opens the named overlays: "overlays" for the anchored and floating ones, at most one of which is a menu at
-    // a position, "choices" for the choice lists and a submenu, or "modal", "dialog" or "palette" for the one Modal
-    // a document can hold. A Popup's anchor and a pointer are positions on the accepted screen, so the overlays open
+    // a position, "choices" for the choice lists and a submenu, or "modal", "dialog" or "palette" for one
+    // Modal. A Popup's anchor and a pointer are positions on the accepted screen, so the overlays open
     // after it is laid out.
     void open(std::string overlays, Point context = {}, Point drag = {}) {
         take(app_.update([&](ui::Change& change) {
@@ -341,7 +341,7 @@ private:
         return ui::Column(std::move(root)).id("ui-kit").classes({style("Kit")});
     }
 
-    // The overlays `shown` opens, composed only while open: a document holds at most one Modal, so the Modal, the
+    // The overlays `shown` opens, composed only while open: an open Modal covers the screen, so the Modal, the
     // Dialog and the CommandPalette each have a screen of their own.
     std::vector<ui::Element> overlays(const std::string& shown) {
         const std::string act = activate_.id();

@@ -463,7 +463,7 @@ struct DragPreviewProps {
     float offset = 14; // Logical units right of and below the pointer, or left of and above it once flipped.
 };
 struct ModalProps {
-    Props node; // Required stable ID; compose at most one Modal, anywhere below the root.
+    Props node; // Required stable ID; compose it anywhere below the root.
     bool open = false;
     // The command the runtime facade requests to close it, for Escape, Cancel or its owner leaving; the host clears
     // its open state. Empty when the host routes the Modal itself.
@@ -1168,7 +1168,8 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
 // recomposing at every pointer move while the host's drag dispatcher reports a position.
 Element DragPreview(Point pointer, std::vector<Element> children, DragPreviewProps = {});
 // Controlled Portal filling the root-content boundary, above every other layer wherever it is declared. Background
-// input/semantic actions are ineligible while shown; ordinary focus traversal stays inside. At most one per document.
+// input/semantic actions are ineligible while shown; ordinary focus traversal stays inside. Several open ones
+// stack in tree order: the last, or one declared inside another, is on top and alone takes input.
 Element Modal(std::vector<Element> children, ModalProps = {});
 // Title-labelled Modal; generated IDs are <id>-panel and <id>-title.
 Element Dialog(Value<std::string> title, std::vector<Element> children, DialogProps = {});

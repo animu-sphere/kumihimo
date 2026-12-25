@@ -43,12 +43,12 @@ template<class Parent, class Key> std::vector<std::uint32_t> stacking_order(std:
     return order;
 }
 
-// Sort key of one child: root layers follow every ordinary root child in presentation order, ignoring z_index, with
-// the topmost (the Modal and the layers inside it) last; other children order by ascending z_index.
+// Sort key of one child: root layers follow every ordinary root child in presentation order, ignoring z_index, by
+// ascending Modal level, 0 for a layer outside every Modal; other children order by ascending z_index.
 inline std::pair<bool, std::int32_t> stacking_key(bool root_child, bool layer, std::int32_t z_index,
-                                                  bool topmost = false) {
+                                                  std::int32_t level = 0) {
     const bool raised = root_child && layer;
-    return {raised, raised ? std::int32_t{topmost} : z_index};
+    return {raised, raised ? level : z_index};
 }
 
 // Box indices in paint order over a validated snapshot: presentation preorder in which each box's displayed children

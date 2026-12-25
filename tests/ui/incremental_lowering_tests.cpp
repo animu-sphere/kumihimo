@@ -281,7 +281,7 @@ void directed() {
     step(column({part(14)}), true, "modal");
     step(column({part(15)}), true, "another modal");
     step(column({part(14), part(2)}), true, "a modal again");
-    step(column({part(15), part(14)}), false, "two modals");
+    step(column({part(15), part(14)}), true, "two modals");
     step(column({part(2), part(10)}), true, "label");
     step(column({part(0), part(10)}), false, "a label without its control");
     step(column({part(3), part(16)}), true, "an action of a bound control");

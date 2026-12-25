@@ -174,12 +174,14 @@ Result<NodeHandle> resolve_target(const InspectionSnapshot& snapshot, const Insp
                 return property.name == property_names::modal && flag && *flag;
             });
         };
-        // Layers, and the Modal with the layers declared inside it, which are presented above the others.
-        std::vector<bool> layers(elements.size()), topmost(elements.size());
+        // Layers, and the preorder number of each element's nearest Modal, by which layers stack.
+        std::vector<bool> layers(elements.size());
+        std::vector<std::int32_t> levels(elements.size());
+        std::int32_t modals = 0;
         for (std::size_t i = 0; i < elements.size(); ++i) {
             layers[i] = layer(elements[i]);
             const auto above = elements[i].parent;
-            topmost[i] = modal(elements[i]) || (above != no_inspection_parent && above < i && topmost[above]);
+            levels[i] = modal(elements[i]) ? ++modals : above != no_inspection_parent && above < i ? levels[above] : 0;
         }
         // Stacking follows presentation: a layer below the root is presented as a child of the root.
         const auto parent = [&](std::uint32_t i) {
@@ -189,7 +191,7 @@ Result<NodeHandle> resolve_target(const InspectionSnapshot& snapshot, const Insp
         const auto order = detail::stacking_order(elements.size(), parent, [&](std::uint32_t i) {
             const auto at = parent(i);
             return detail::stacking_key(at != detail::no_order_parent && elements[at].parent == no_inspection_parent,
-                                        layers[i], elements[i].style.z_index, topmost[i]);
+                                        layers[i], elements[i].style.z_index, levels[i]);
         });
         for (auto it = order.rbegin(); it != order.rend(); ++it) {
             const auto i = *it;

@@ -4,6 +4,7 @@
 #include <kumihimo/style/resolved_style.hpp>
 #include <algorithm>
 #include <limits>
+#include <numeric>
 #include <span>
 #include <vector>
 
@@ -41,12 +42,15 @@ struct DisplayedLayer {
     std::uint32_t enclosing = no_enclosing_layer;
 };
 
-// The layers below displayed ancestors in presentation order: tree preorder, except that the Modal and the layers
-// declared inside it follow every other layer, so it stays above them wherever it is declared. A layer is presented
-// only while the layer around it is.
+// The layers below displayed ancestors in presentation order. Modals stack in tree preorder, each with the layers whose
+// nearest Modal it is: a later Modal, or one declared inside another, stays above every earlier Modal's layers, and
+// all of them above the layers outside any Modal. Layers of one Modal keep tree preorder. A layer is presented only
+// while the layer around it is.
 inline std::vector<DisplayedLayer> displayed_layers(const UiTree& tree, StyleView styles) {
     std::vector<DisplayedLayer> layers;
-    std::vector<bool> topmost; // The Modal or a layer inside it.
+    std::vector<std::uint32_t>
+        levels; // The preorder number of each layer's nearest Modal, itself included; 0 for none.
+    std::uint32_t modals = 0;
     if (styles.empty() || styles[0].display == Display::none) return layers;
     const auto visit = [&](const auto& self, NodeHandle node, std::uint32_t enclosing) -> void {
         for (const auto child : tree.children(node)) {
@@ -54,24 +58,25 @@ inline std::vector<DisplayedLayer> displayed_layers(const UiTree& tree, StyleVie
             auto inner = enclosing;
             if (const auto& item = *tree.get(child); root_layer(item)) {
                 inner = static_cast<std::uint32_t>(layers.size());
-                topmost.push_back(modal(item) || (enclosing != no_enclosing_layer && topmost[enclosing]));
+                levels.push_back(modal(item) ? ++modals : enclosing != no_enclosing_layer ? levels[enclosing] : 0);
                 layers.push_back({child.index, enclosing});
             }
             self(self, child, inner);
         }
     };
     visit(visit, tree.root(), no_enclosing_layer);
-    if (std::none_of(topmost.begin(), topmost.end(), [](bool top) { return top; })) return layers;
+    if (modals == 0) return layers;
+    std::vector<std::uint32_t> order(layers.size());
+    std::iota(order.begin(), order.end(), std::uint32_t{0});
+    std::ranges::stable_sort(order, {}, [&](std::uint32_t i) { return levels[i]; });
     std::vector<std::uint32_t> moved(layers.size());
     std::vector<DisplayedLayer> ordered;
     ordered.reserve(layers.size());
-    for (const bool top : {false, true})
-        for (std::uint32_t i = 0; i < layers.size(); ++i)
-            if (topmost[i] == top) {
-                moved[i] = static_cast<std::uint32_t>(ordered.size());
-                ordered.push_back(layers[i]);
-            }
-    // A layer inside a topmost layer is topmost too, so its enclosing layer stays earlier.
+    for (const auto i : order) {
+        moved[i] = static_cast<std::uint32_t>(ordered.size());
+        ordered.push_back(layers[i]);
+    }
+    // A layer's level is never below that of the layer around it, so its enclosing layer stays earlier.
     for (auto& layer : ordered)
         if (layer.enclosing != no_enclosing_layer) layer.enclosing = moved[layer.enclosing];
     return ordered;

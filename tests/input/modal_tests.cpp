@@ -278,6 +278,91 @@ void transitions_and_rejection() {
           "Disabling an open owner must dismiss without routing stale activation to the background");
 }
 
+// Open Modals stack in tree preorder, wherever each is declared: the top one covers the other's layers and alone takes
+// input, and the covered one stays open with its opener.
+void stacked_modals() {
+    ui::Session session;
+    PlaceholderTextShaper text;
+    std::unique_ptr<UiTree> tree;
+    std::vector<ResolvedStyle> styles;
+    LayoutResult layout;
+    for (const bool nested : {false, true}) {
+        const auto build = [&](bool pause, bool quit, bool disabled = false) {
+            auto confirm = ui::Dialog("Quit?", {ui::Button("Stay", "cancel").id("stay")},
+                                      {.node = {.id = "confirm-quit"}, .open = quit});
+            std::vector<ui::Element> menu{
+                ui::Button("Resume", "cancel").id("resume"), ui::Button("Quit", "confirm").id("quit"),
+                ui::Portal(
+                    {ui::Button("Hint", "under").id("hint")},
+                    {.id = "portal", .style = {.width = Dimension::points(200), .height = Dimension::points(120)}})};
+            if (nested) menu.insert(menu.begin(), confirm);
+            std::vector<ui::Element> root{
+                ui::Button("Pause", "open").id("pause"),
+                ui::Modal({ui::Column(std::move(menu))}, {.node = {.id = "pause-menu"}, .open = pause})};
+            if (!nested) root.push_back(confirm);
+            auto authored = take(session.lower(ui::Column(std::move(root), {.id = "root"}), actions));
+            if (disabled)
+                for (auto& child : authored.document.root.children)
+                    if (child.id == "pause-menu") child.properties["disabled"] = true;
+            tree = take(UiTree::create(authored.document, actions));
+            const StyleSheet sheet;
+            styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+            layout = take(compute_layout({tree.get(), styles, {200, 120}, &text, {}}));
+        };
+        const auto hit = [&] { return HitTestInput{tree.get(), styles, &layout}; };
+        const auto node = [&](const char* id) { return *tree->find(id); };
+        ModalDispatcher lower("pause-menu"), top("confirm-quit");
+        const auto refresh = [&](std::optional<NodeHandle> focused) {
+            return std::pair{take(lower.refresh(hit(), focused)), take(top.refresh(hit(), focused))};
+        };
+
+        build(false, false);
+        (void)refresh(node("pause"));
+        build(true, false);
+        check(refresh(node("pause")).first.focus == node("resume"), "The first Modal must focus its first control");
+        check(take(hit_test(hit(), {1, 119})).target == node("portal"), "A Modal's own Portal must cover it");
+        build(true, true);
+        const auto covered = refresh(node("quit"));
+        check(!covered.first.active && !covered.first.dismiss && !covered.first.focus && covered.first.reset_pointer &&
+                  lower.open() && covered.second.active && covered.second.focus == node("stay"),
+              "The top Modal must take focus and leave the one below open");
+        check(take(hit_test(hit(), {1, 119})).target == node("confirm-quit"),
+              "The top Modal must cover the lower one's layers");
+        const auto inspected = take(capture_inspection({tree.get(), styles, &layout}));
+        check(take(resolve_target(inspected, PointTarget{{1, 119}})).index == node("confirm-quit").index,
+              "An inspected point must find the top Modal");
+        const auto semantics = take(build_semantic_tree({tree.get(), styles, &layout}));
+        for (const auto& entry : semantics.nodes)
+            if (entry.id == "resume" || entry.id == "stay" || entry.id == "hint" || entry.id == "pause")
+                check(entry.enabled == (entry.id == "stay"), "Only the top Modal's controls may take actions");
+        check(!take(lower.dispatch(hit(), {1us, Cancel{}}, node("stay"))).consumed &&
+                  take(top.dispatch(hit(), {1us, Cancel{}}, node("stay"))).dismiss,
+              "Cancel must reach the top Modal alone");
+        // The covered Modal still asks to close when its owner stops taking input.
+        if (!nested) {
+            build(true, true, true);
+            auto copy = lower;
+            check(take(copy.refresh(hit())).dismiss, "A covered Modal that is disabled must ask to close");
+        }
+        build(true, false);
+        const auto closed = refresh(node("resume"));
+        check(closed.first.active && !closed.first.focus && closed.second.focus == node("quit"),
+              "Closing the top Modal must return focus to its opener inside the lower one");
+        build(false, false);
+        check(refresh(std::nullopt).first.focus == node("pause"),
+              "Closing the lower Modal must return focus to its own opener");
+
+        // Opened together, the lower one takes focus the first time it is uncovered.
+        (void)refresh(node("pause"));
+        build(true, true);
+        check(refresh(node("pause")).second.focus == node("stay"), "The top of two opened Modals must take focus");
+        build(true, false);
+        check(refresh(node("quit")).first.focus == node("resume"), "An uncovered Modal must focus its first control");
+        build(false, false);
+        check(refresh(std::nullopt).first.focus == node("pause"), "It must still remember its opener");
+    }
+}
+
 void documents_and_replay() {
     Fixture f;
     f.build();
@@ -304,7 +389,7 @@ void documents_and_replay() {
     second.id = "second";
     second.properties["modal"] = true;
     document.root.children.push_back(std::move(second));
-    check(has(validate(document, actions), "modal_count", "/root"), "Multiple Modal lifetimes are not supported");
+    check(validate(document, actions).empty(), "A document may hold several Modals");
     document = f.document;
     document.root.children.back().events["activate"] = "under";
     check(has(validate(document, actions), "modal_action", "/root/children/1/events/activate"),
@@ -375,6 +460,7 @@ int main() {
         geometry_paint_and_semantics();
         focus_scope_and_pointer_lifetime();
         transitions_and_rejection();
+        stacked_modals();
         documents_and_replay();
         dialog_look();
         std::cout << "Modal layout, scope, lifetime, semantics, replay and Dialog look checks passed.\n";
