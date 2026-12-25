@@ -4,6 +4,7 @@
 #include "../detail/targeting.hpp"
 #include "../detail/collection.hpp"
 #include <algorithm>
+#include <iterator>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -144,6 +145,86 @@ bool navigate_toolbar(const HitTestInput& input, const detail::Targeting& target
     return true;
 }
 
+// Geometry-based movement between border boxes. A candidate must lie wholly beyond the focused box's
+// edge in the direction (touching allowed). Lower (unaligned, edge distance, orthogonal gap, preorder)
+// wins, so boxes whose orthogonal projections overlap are preferred. There is no wrapping.
+std::optional<std::uint32_t> neighbor(const LayoutResult& layout, const std::vector<std::uint32_t>& candidates,
+                                      std::uint32_t from, Direction direction) {
+    struct Span {
+        double start, end;
+    };
+    const auto horizontal = [](const Rect& r) {
+        return Span{r.origin.x, static_cast<double>(r.origin.x) + r.size.width};
+    };
+    const auto vertical = [](const Rect& r) {
+        return Span{r.origin.y, static_cast<double>(r.origin.y) + r.size.height};
+    };
+    const auto current = layout.boxes[from].visual_bounds();
+    const bool along_x = direction == Direction::left || direction == Direction::right;
+    const auto main = along_x ? horizontal(current) : vertical(current);
+    const auto cross = along_x ? vertical(current) : horizontal(current);
+    std::optional<std::tuple<bool, double, double, std::uint32_t>> best;
+    for (const auto index : candidates) {
+        if (index == from) continue;
+        const auto rect = layout.boxes[index].visual_bounds();
+        const auto main_other = along_x ? horizontal(rect) : vertical(rect);
+        const auto cross_other = along_x ? vertical(rect) : horizontal(rect);
+        const double distance = direction == Direction::right || direction == Direction::down
+                                    ? main_other.start - main.end
+                                    : main.start - main_other.end;
+        if (distance < 0) continue;
+        const bool aligned = cross_other.start < cross.end && cross.start < cross_other.end;
+        const double gap = std::max({0.0, cross_other.start - cross.end, cross.start - cross_other.end});
+        const std::tuple score{!aligned, distance, gap, index};
+        if (!best || score < *best) best = score;
+    }
+    if (!best) return {};
+    return std::get<3>(*best);
+}
+
+// Navigate::leave_groups: a direction moves inside the focused control's group only to what lies there. Returns
+// false when nothing does, with the group's members taken out of the candidates so that geometric movement
+// continues outside it. Menus and open option lists keep their own rules: Cancel leaves them.
+bool navigate_or_leave(const HitTestInput& input, const detail::Targeting& targeting,
+                       std::vector<std::uint32_t>& candidates, const InputEvent& event,
+                       std::optional<NodeHandle>& focused, std::vector<ActionRequest>& actions) {
+    const auto from = focused ? targeting.box(*focused) : no_layout_parent;
+    if (from == no_layout_parent) return false;
+    const auto& boxes = input.layout->boxes;
+    const auto role = detail::collection_role(*input.tree->get(*focused));
+    const bool row = role == "list_item" || role == "tree_item";
+    const bool roving = detail::roving_item(role);
+    if (detail::collection_item(role) && !row && !roving)
+        return navigate_collection(input, targeting, candidates, event, focused, actions);
+    const auto owner = row || roving ? collection_owner(input, from) : toolbar_owner(input, from);
+    if (owner == no_layout_parent) return false;
+    if (detail::collection_role(*input.tree->get(boxes[owner].node)) == "menu_bar")
+        return navigate_toolbar(input, targeting, candidates, event, focused);
+    const auto member = [&](std::uint32_t box) {
+        if (!row && !roving) return toolbar_owner(input, box) == owner;
+        return detail::collection_item(detail::collection_role(*input.tree->get(boxes[box].node))) &&
+               collection_owner(input, box) == owner;
+    };
+    const auto direction = std::get<Navigate>(event.data).direction;
+    if (row) {
+        const auto start = focused;
+        (void)navigate_collection(input, targeting, candidates, event, focused, actions);
+        if (focused != start || !actions.empty()) return true;
+    } else {
+        std::vector<std::uint32_t> members;
+        std::copy_if(candidates.begin(), candidates.end(), std::back_inserter(members), member);
+        if (const auto next = neighbor(*input.layout, members, from, direction)) {
+            focused = boxes[*next].node;
+            const auto& node = *input.tree->get(*focused);
+            if (const auto action = node.events.find("activate"); roving && action != node.events.end())
+                actions.push_back({"activate", action->second, *focused});
+            return true;
+        }
+    }
+    std::erase_if(candidates, member);
+    return false;
+}
+
 // Sequential focus enters each roving group once. Radio groups and tab lists enter at their selected
 // focusable item, else their first one; toolbars at their first focusable control. The focused node's
 // own group contributes no stop, so Tab and Shift+Tab leave the group.
@@ -196,43 +277,6 @@ std::vector<std::uint32_t> candidates(const detail::Targeting& targeting) {
         if (targeting.focusable(i)) result.push_back(i);
     }
     return result;
-}
-
-// Geometry-based movement between border boxes. A candidate must lie wholly beyond the focused box's
-// edge in the direction (touching allowed). Lower (unaligned, edge distance, orthogonal gap, preorder)
-// wins, so boxes whose orthogonal projections overlap are preferred. There is no wrapping.
-std::optional<std::uint32_t> neighbor(const LayoutResult& layout, const std::vector<std::uint32_t>& candidates,
-                                      std::uint32_t from, Direction direction) {
-    struct Span {
-        double start, end;
-    };
-    const auto horizontal = [](const Rect& r) {
-        return Span{r.origin.x, static_cast<double>(r.origin.x) + r.size.width};
-    };
-    const auto vertical = [](const Rect& r) {
-        return Span{r.origin.y, static_cast<double>(r.origin.y) + r.size.height};
-    };
-    const auto current = layout.boxes[from].visual_bounds();
-    const bool along_x = direction == Direction::left || direction == Direction::right;
-    const auto main = along_x ? horizontal(current) : vertical(current);
-    const auto cross = along_x ? vertical(current) : horizontal(current);
-    std::optional<std::tuple<bool, double, double, std::uint32_t>> best;
-    for (const auto index : candidates) {
-        if (index == from) continue;
-        const auto rect = layout.boxes[index].visual_bounds();
-        const auto main_other = along_x ? horizontal(rect) : vertical(rect);
-        const auto cross_other = along_x ? vertical(rect) : horizontal(rect);
-        const double distance = direction == Direction::right || direction == Direction::down
-                                    ? main_other.start - main.end
-                                    : main.start - main_other.end;
-        if (distance < 0) continue;
-        const bool aligned = cross_other.start < cross.end && cross.start < cross_other.end;
-        const double gap = std::max({0.0, cross_other.start - cross.end, cross.start - cross_other.end});
-        const std::tuple score{!aligned, distance, gap, index};
-        if (!best || score < *best) best = score;
-    }
-    if (!best) return {};
-    return std::get<3>(*best);
 }
 
 struct Reconciled {
@@ -364,12 +408,17 @@ Result<FocusDispatchResult> FocusDispatcher::dispatch(const HitTestInput& input,
                         });
                     focused = boxes[previous == stops.rend() ? stops.back() : *previous].node;
                 } else if constexpr (std::is_same_v<T, Navigate>) {
-                    if (navigate_collection(input, targeting, focusable, event, focused, actions)) return;
-                    if (navigate_toolbar(input, targeting, focusable, event, focused)) return;
+                    auto reachable = focusable;
+                    if (data.leave_groups) {
+                        if (navigate_or_leave(input, targeting, reachable, event, focused, actions)) return;
+                    } else if (navigate_collection(input, targeting, focusable, event, focused, actions) ||
+                               navigate_toolbar(input, targeting, focusable, event, focused)) {
+                        return;
+                    }
                     if (!focused) {
                         if (!focusable.empty()) focused = boxes[focusable.front()].node;
                     } else if (const auto next =
-                                   neighbor(*input.layout, focusable, targeting.box(*focused), data.direction)) {
+                                   neighbor(*input.layout, reachable, targeting.box(*focused), data.direction)) {
                         focused = boxes[*next].node;
                     }
                 } else if constexpr (std::is_same_v<T, KeyDown>) {

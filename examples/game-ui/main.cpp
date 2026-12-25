@@ -59,6 +59,7 @@ constexpr double dash_cooldown = 4, flare_cooldown = 10;
 struct Settings {
     int volume = 80;
     bool reduce_motion = false;
+    std::string difficulty = "normal";
     bool operator==(const Settings&) const = default;
 };
 
@@ -249,7 +250,7 @@ public:
           editing_(app_.state("editing", false)), played_(app_.state("played", std::string())),
           volume_(app_.state("volume", settings_.volume)),
           reduce_motion_(app_.state("reduce_motion", settings_.reduce_motion)),
-          applied_(app_.state("applied", settings_)) {
+          difficulty_(app_.state("difficulty", settings_.difficulty)), applied_(app_.state("applied", settings_)) {
         if (source == Source::view)
             take(app_.mount(Look::view(GAME_UI_VIEW, "game-ui.kumihimo")));
         else
@@ -332,7 +333,7 @@ private:
         return text;
     }
     std::string style(std::string_view name) const { return look_.style(name); }
-    Settings draft() const { return {volume_.read(), reduce_motion_.read()}; }
+    Settings draft() const { return {volume_.read(), reduce_motion_.read(), difficulty_.read()}; }
 
     // The screens of game-ui.kumihimo in C++.
     ui::Element compose() const {
@@ -375,6 +376,9 @@ private:
             "Settings",
             {ui::Slider("Music volume", ui::bind(volume_), {0, 100, 5}).id("volume"),
              ui::Switch("Reduce motion", ui::bind(reduce_motion_)).id("reduce-motion"),
+             ui::RadioGroup("Difficulty", ui::bind(difficulty_),
+                            {{"story", "Story"}, {"normal", "Normal"}, {"hard", "Hard"}})
+                 .id("difficulty"),
              ui::Row({ui::Button("Back", close_).id("settings-back"), ui::Button("Apply", apply_).id("settings-apply")})
                  .gap(8)},
             {.node = {.id = "settings", .classes = {style("SettingsMenu")}}, .open = true, .close = close_.id()});
@@ -400,6 +404,7 @@ private:
     Signal<std::string> played_;
     Signal<int> volume_;
     Signal<bool> reduce_motion_;
+    Signal<std::string> difficulty_;
     Signal<Settings> applied_;
 
     // The commands are the only way the menus reach the game, and it registers each once.
@@ -433,6 +438,7 @@ private:
     ui::CommandHandle edit_ = add({"settings.open", "Settings"}, [this](ui::Change& c) {
         c.set(volume_, settings_.volume);
         c.set(reduce_motion_, settings_.reduce_motion);
+        c.set(difficulty_, settings_.difficulty);
         c.set(editing_, true);
     });
     ui::CommandHandle close_ = add({"settings.close", "Back"}, [this](ui::Change& c) { c.set(editing_, false); });
@@ -527,10 +533,19 @@ std::vector<std::array<Shown, 2>> play_scenario(Size size, Source source) {
     player.press(down, "reduce-motion");
     player.press(a, "reduce-motion");
     require(game.settings() == Settings{}, "A draft must not apply itself");
+    // Directions alone enter the difficulty, choose in it and leave it at either end.
+    player.press(down, "difficulty-option-story");
+    require(take(app.semantic("difficulty-option-normal")).selected == true, "Entering a group must choose nothing");
+    player.press(up, "reduce-motion");
+    player.press(down, "difficulty-option-story");
+    player.press(down, "difficulty-option-normal");
+    player.press(down, "difficulty-option-hard");
+    player.press(down, "settings-back");
+    player.press(up, "difficulty-option-hard");
     player.press(down, "settings-back");
     player.press(right, "settings-apply");
     player.press(a, "settings-back");
-    require(game.settings() == Settings{90, true} && app.motion() == Motion::reduced,
+    require(game.settings() == Settings{90, true, "hard"} && app.motion() == Motion::reduced,
             "Apply must give the game its settings and the runtime its motion preference");
     player.press(a, "title-settings");
 

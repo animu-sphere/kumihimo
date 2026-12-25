@@ -781,10 +781,12 @@ ReplayStep step(const JsonValue& value, const std::string& path, const Validatio
                                  modifiers(o.at("modifiers"), path + "/modifiers")}};
     }
     if (type == "navigate") {
-        const auto& o = fields({"type", "timestamp", "direction", "repeat"});
-        return InputEvent{timestamp(o, path),
-                          Navigate{choice<Direction>(o.at("direction"), path + "/direction", direction_key_names),
-                                   boolean(o.at("repeat"), path + "/repeat")}};
+        const auto& o = object(value, path, {"type", "timestamp", "direction", "repeat"}, {"leave_groups"});
+        return InputEvent{
+            timestamp(o, path),
+            Navigate{choice<Direction>(o.at("direction"), path + "/direction", direction_key_names),
+                     boolean(o.at("repeat"), path + "/repeat"),
+                     o.contains("leave_groups") && boolean(o.at("leave_groups"), path + "/leave_groups")}};
     }
     if (type == "focus_next") return InputEvent{timestamp(fields({"type", "timestamp"}), path), FocusNext{}};
     if (type == "focus_previous") return InputEvent{timestamp(fields({"type", "timestamp"}), path), FocusPrevious{}};
@@ -1418,6 +1420,8 @@ JsonValue event_json(const InputEvent& event) {
                 result["type"] = text("navigate");
                 result["direction"] = name(data.direction, direction_key_names);
                 result["repeat"] = JsonValue{data.repeat};
+                // Absent means false, so recordings without it keep their bytes.
+                if (data.leave_groups) result["leave_groups"] = JsonValue{true};
             } else if constexpr (std::is_same_v<T, FocusNext>)
                 result["type"] = text("focus_next");
             else if constexpr (std::is_same_v<T, FocusPrevious>)

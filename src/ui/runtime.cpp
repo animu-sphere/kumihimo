@@ -1788,8 +1788,12 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
                          Result<int>{static_cast<int>(std::clamp<std::int64_t>(value, minimum, maximum)), {}}, false);
 }
 
-Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource source) {
+Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& input, CommandSource source) {
     return profiled([&]() -> Result<RuntimeUpdate> {
+        InputEvent event = input;
+        // A gamepad has no Tab to leave a group with. The recording keeps the flag, as it does not keep the source.
+        if (auto* navigate = std::get_if<Navigate>(&event.data); navigate && source == CommandSource::gamepad)
+            navigate->leave_groups = true;
         if (!accepted_) return unmounted();
         auto result = settle(route(event, source), source);
         if (replay_ && result && !std::holds_alternative<KeyDown>(event.data) &&
