@@ -1,6 +1,7 @@
 #include <kumihimo/layout/layout_box.hpp>
 #include <kumihimo/input/pointer.hpp>
 #include "../../src/detail/layout_pass.hpp"
+#include "../../src/detail/tree_match.hpp"
 #include "../../src/detail/layout_snapshot.hpp"
 #include "../check.hpp"
 #include <algorithm>
@@ -240,6 +241,8 @@ class ScaledShaper final : public kumihimo::TextShaper {
 public:
     float scale = 1;
     int measured = 0;
+    std::optional<std::uint64_t> revision;
+    std::optional<std::uint64_t> shaping_revision() const override { return revision; }
     kumihimo::Result<kumihimo::TextMetrics> measure(std::string_view text, const kumihimo::TextStyle& style,
                                                     const kumihimo::TextConstraints& constraints) override {
         ++measured;
@@ -324,6 +327,116 @@ void repeated_layouts() {
     check(!over(*build("Count 100")) && text.measured == 1, "The changed text must be measured first");
     text.scale = 2;
     check(!stands(input), "Another font of the same strings must be laid out");
+
+    // Under a shaping revision only the strings that differ are measured.
+    text.scale = 1;
+    text.revision = 1;
+    kumihimo::detail::LayoutPass promised;
+    (void)kumihimo::detail::compute_layout(input, promised);
+    const kumihimo::detail::PriorLayout follows{tree.get(), styles, &layout, &promised};
+    text.measured = 0;
+    check(kumihimo::detail::repeat_layout(follows, input) && text.measured == 0, "Standing texts were measured");
+    const auto renamed = build("Count 11");
+    auto next = input;
+    next.tree = renamed.get();
+    check(kumihimo::detail::repeat_layout(follows, next) && text.measured > 0, "Another string must be measured");
+    text.scale = 2;
+    text.revision = 2;
+    check(!kumihimo::detail::repeat_layout(follows, input), "Another revision must be measured");
+}
+
+// A layout that follows another equals the one computed afresh and measures only the texts that can differ.
+void kept_measurements() {
+    using namespace kumihimo;
+    struct Scene {
+        std::unique_ptr<UiTree> tree;
+        std::vector<ResolvedStyle> styles;
+    };
+    const auto build = [](std::string title, int rows, int first = 0) {
+        UiDocument document;
+        document.root.id = "root";
+        const auto text = [](std::string value) {
+            UiNode node;
+            node.kind = NodeKind::text;
+            node.properties["text"] = std::move(value);
+            return node;
+        };
+        document.root.children.push_back(text(std::move(title)));
+        UiNode list;
+        list.id = "list";
+        for (int i = first; i < rows; ++i) {
+            UiNode row;
+            row.id = "row" + std::to_string(i);
+            row.children = {text("Row " + std::to_string(i) + " has text that wraps when it is narrow")};
+            list.children.push_back(std::move(row));
+        }
+        document.root.children.push_back(std::move(list));
+        Scene scene;
+        scene.tree = std::move(*UiTree::create(document).value);
+        scene.styles.resize(scene.tree->size());
+        scene.styles[2].overflow = Overflow::scroll;
+        scene.styles[2].height = Dimension::points(50);
+        return scene;
+    };
+    ScaledShaper text;
+    text.revision = 1;
+    Scene prior;
+    LayoutResult layout;
+    detail::LayoutPass pass;
+    const auto follow = [&](std::string_view name, Scene next, Size viewport, float scrolled) {
+        std::vector<Point> offsets(next.tree->size());
+        offsets[2].y = scrolled;
+        const LayoutInput input{next.tree.get(), next.styles, viewport, &text, offsets};
+        std::optional<detail::TreeMatch> match;
+        std::optional<detail::PriorLayout> earlier;
+        if (prior.tree) {
+            match.emplace(*prior.tree, *next.tree);
+            earlier = {prior.tree.get(), prior.styles, &layout, &pass, match->from};
+        }
+        detail::LayoutPass followed;
+        text.measured = 0;
+        const auto result = detail::compute_layout(input, followed, earlier ? &*earlier : nullptr);
+        const int measured = text.measured;
+        detail::LayoutPass whole;
+        const auto fresh = detail::compute_layout(input, whole);
+        const std::string at(name);
+        check(result && *result.value == *fresh.value, "A following layout differs: " + at);
+        check(followed.texts.size() == whole.texts.size() && followed.starts == whole.starts,
+              "A following layout must keep every measurement it used: " + at);
+        for (std::size_t i = 0; i < whole.texts.size(); ++i)
+            check(followed.texts[i].node == whole.texts[i].node && followed.texts[i].width == whole.texts[i].width &&
+                      followed.texts[i].metrics == whole.texts[i].metrics,
+                  "A kept measurement differs: " + at);
+        layout = *result.value;
+        pass = std::move(followed);
+        prior = std::move(next);
+        return measured;
+    };
+    const Size wide{300, 200}, narrow{90, 200};
+    const int all = follow("first", build("Title", 4), wide, 0);
+    check(all > 0 && follow("same", build("Title", 4), wide, 0) == 0, "Standing texts were measured again");
+    check(follow("scrolled", build("Title", 4), wide, 9) == 0, "Scrolling measured texts");
+    const int titled = follow("title", build("Other title", 4), wide, 9);
+    check(titled > 0 && titled < all, "Only the replaced string needs measuring");
+    const int added = follow("added", build("Other title", 5), wide, 9);
+    check(added > 0 && added < all, "Only the added row needs measuring");
+    check(follow("removed", build("Other title", 3), wide, 0) == 0, "Removing rows measured texts");
+    check(follow("removed first", build("Other title", 3, 1), wide, 0) == 0, "Moving rows up measured texts");
+    const int narrowed = follow("narrow", build("Other title", 3), narrow, 0);
+    check(narrowed > 0 && narrowed < all, "Another width must keep the natural widths");
+    auto padded = build("Other title", 3);
+    padded.styles[0].padding = {5, 5, 5, 5};
+    (void)follow("padded", std::move(padded), narrow, 0);
+    auto larger = build("Other title", 3);
+    larger.styles[1].text.size = 20;
+    check(follow("larger", std::move(larger), narrow, 0) > 0, "Another text size must be measured");
+    text.scale = 2;
+    text.revision = 2;
+    check(follow("another font", build("Other title", 3), narrow, 0) >= narrowed, "Another font must be measured");
+    text.revision = std::nullopt;
+    const int unknown = follow("no promise", build("Other title", 3), narrow, 0);
+    check(unknown > 0 && follow("still none", build("Other title", 3), narrow, 0) == unknown,
+          "A shaper that promises nothing must measure every text");
 }
 
 } // namespace
@@ -336,6 +449,7 @@ int main() {
         validated_snapshots();
         snapshot_memos();
         repeated_layouts();
+        kept_measurements();
         std::cout << "Resolved-style, layout input, and LayoutBox geometry checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

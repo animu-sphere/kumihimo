@@ -71,9 +71,10 @@ public:
     virtual ~TextShaper() = default;
     virtual Result<TextMetrics> measure(std::string_view utf8, const TextStyle&, const TextConstraints& = {}) = 0;
     virtual Result<GlyphRun> shape(std::string_view utf8, const TextStyle&, const TextConstraints& = {}) = 0;
-    // Calls made under equal values give equal results for equal arguments, so a runtime may keep a glyph run instead
-    // of shaping its text again. Anything that can change a result, such as registering a font, must change the value
-    // to one that never stood for other results. None promises nothing, and every text is shaped each time.
+    // Calls made under equal values give equal results for equal arguments, so a runtime may keep metrics and glyph
+    // runs instead of measuring and shaping again. Anything that can change a result, such as registering a font, must
+    // change the value to one that never stood for other results. None promises nothing, and every text is measured and
+    // shaped each time.
     virtual std::optional<std::uint64_t> shaping_revision() const { return std::nullopt; }
 
 protected:

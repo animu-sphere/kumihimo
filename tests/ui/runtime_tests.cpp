@@ -5008,6 +5008,88 @@ void equal_appearance() {
     bring(red, "Sixth");
 }
 
+// Texts are measured and shaped again only when they or their widths differ, or the shaper's revision does.
+void kept_text() {
+    struct Shaper final : TextShaper {
+        PlaceholderTextShaper text;
+        std::optional<std::uint64_t> revision = 1;
+        float scale = 1;
+        int measured = 0, shaped = 0;
+        std::optional<std::uint64_t> shaping_revision() const override { return revision; }
+        TextStyle scaled(TextStyle style) const {
+            style.size *= scale;
+            return style;
+        }
+        Result<TextMetrics> measure(std::string_view value, const TextStyle& style,
+                                    const TextConstraints& constraints) override {
+            ++measured;
+            return text.measure(value, scaled(style), constraints);
+        }
+        Result<GlyphRun> shape(std::string_view value, const TextStyle& style,
+                               const TextConstraints& constraints) override {
+            ++shaped;
+            return text.shape(value, scaled(style), constraints);
+        }
+    } text;
+    StyleDeclarations hot, scrolls;
+    hot.padding = Edges{9, 9, 9, 9};
+    scrolls.overflow = Overflow::scroll;
+    scrolls.height = Dimension::points(60);
+    const StyleSheet sheet{{{StyleSelector::of_id("grow", {.hover = true}), hot, {}}}};
+    Runtime app({.viewport = {200, 150}, .text = &text, .sheet = &sheet, .transitions = true});
+    const auto label = app.state("label", std::string("Label"));
+    const auto rows = app.state("rows", 8);
+    (void)take(app.command(Command("app.go", "Go").run([](Change&) {})));
+    take(app.mount([=] {
+        std::vector<Element> items;
+        for (int i = 0; i < rows.read(); ++i) items.push_back(Text("Row " + std::to_string(i)));
+        return Column({Text(label),
+                       Button("Grow", "app.go").id("grow").transition({.properties = {.padding = true}, .duration = 1}),
+                       Column(std::move(items)).id("list").style(scrolls)})
+            .id("root");
+    }));
+    // How often the work measured and shaped, once its frame proves equal to a full one.
+    const auto count = [&](std::string_view name, auto work) {
+        text.measured = text.shaped = 0;
+        work();
+        const std::pair counts{text.measured, text.shaped};
+        check_full_stages(app, text, name);
+        return counts;
+    };
+    using Counts = std::pair<int, int>;
+    const auto scroll = [&](float y) {
+        return [&app, y] { (void)take(app.update([&](Change& change) { change.scroll("list", {0, y}); })); };
+    };
+    const auto change = [&](const auto& signal, auto value) {
+        return [&app, &signal, value] { (void)take(app.update([&](Change& c) { c.set(signal, value); })); };
+    };
+    check(count("scrolled text", scroll(10)) == Counts{0, 0}, "Scrolling measured or shaped a text");
+    // Once to see that the accepted layout does not stand, then at each width it is laid out with.
+    const auto renamed = count("renamed text", change(label, std::string("Longer label")));
+    check(renamed.first > 0 && renamed.first <= 4 && renamed.second == 1, "Only the renamed text is measured");
+    const auto added = count("added text", change(rows, 9));
+    check(added.first > 0 && added.first <= 3 && added.second == 1, "Only the added text is measured");
+    check(count("removed text", change(rows, 6)) == Counts{0, 0}, "Removing texts measured one");
+    count("revealed text", [&] { (void)take(app.update([](Change& c) { c.reveal("grow"); })); });
+    const auto grown = count("grown text", [&] {
+        (void)take(app.dispatch({std::chrono::microseconds(1), PointerMove{{1}, center(app, "grow")}},
+                                CommandSource::pointer));
+    });
+    check(grown.first <= 4, "A hovered control measured the texts around it");
+    for (const double time : {.25, .5}) {
+        const auto eased = count("eased text", [&] { take(app.advance(time)); });
+        check(eased.first <= 4, "An easing control measured the texts around it");
+    }
+    take(app.advance(3));
+    text.scale = 1.5f;
+    text.revision = 2;
+    check(count("another font", scroll(5)).first >= 8, "Another font must be measured");
+    text.scale = 1;
+    text.revision = std::nullopt;
+    check(count("no promise", scroll(7)).first >= 8 && count("still none", scroll(9)).first >= 8,
+          "A shaper that promises nothing must measure every text");
+}
+
 // An element the composition holds again lowers to what it lowered to before, with its values bound again: the
 // presentation equals that of a runtime that composes every element afresh.
 void repeated_elements() {
@@ -5165,6 +5247,7 @@ int main() {
         stage_invalidation();
         replacement_invalidation();
         equal_appearance();
+        kept_text();
         repeated_elements();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
