@@ -8,6 +8,7 @@
 #include "../detail/layout_inputs.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/semantic_projection.hpp"
+#include "../detail/style_resolution.hpp"
 #include "../detail/trusted_document.hpp"
 #include "slider_stops.hpp"
 #include <algorithm>
@@ -28,6 +29,14 @@ Result<LayoutResult> lay_out_profiled(FrameProfiler* profiler, const LayoutInput
     auto scope = profile_stage(profiler, CpuStage::layout);
     if (profiler) profiler->count(WorkCounter::layout_passes);
     return compute_layout(input);
+}
+// Whether this style paints differently at another host time without a transition: a fill or shape whose shader time
+// advances or whose parameters are animated.
+bool paint_follows_time(const ResolvedStyle& style) {
+    const auto timed = [](const auto& request) {
+        return request && (request->time_rate != 0 || !request->parameter_animation.empty());
+    };
+    return timed(style.background_procedural) || timed(style.background_custom_shape);
 }
 // Checks everything capture_inspection checks and projects the semantic entries, so a snapshot captured later from the
 // same input cannot fail. `input` is held by a ValidatedLayout, which shares the entries with the later readers.
@@ -387,6 +396,8 @@ struct Runtime::View {
     // the next lowering reuses.
     authoring::detail::Lowered lowered;
     std::vector<ResolvedStyle> styles;
+    // How `styles` were resolved, which resolves them again for another interaction state.
+    kumihimo::detail::StyleResolution resolution;
     Size viewport;
     LayoutResult layout;
     FocusDispatcher focus;
@@ -447,6 +458,8 @@ struct Runtime::View {
     // Holds the tree, styles and layout once they pass validation, so the dispatchers, hit testing, inspection and
     // paint that read them do not check them again. Every replacement of the styles or layout holds them again.
     kumihimo::detail::ValidatedLayout validated;
+    // Whether the targets paint differently at another host time.
+    bool follows_time() const { return std::ranges::any_of(styles, paint_follows_time); }
     void validate_snapshot() { validated.hold(tree.get(), styles, &layout); }
     std::span<const ResolvedStyle> shown_styles() const { return eased ? eased->styles : styles; }
     const LayoutResult& shown_layout() const { return eased && eased->layout ? *eased->layout : layout; }
@@ -537,33 +550,64 @@ Result<std::vector<ResolvedStyle>> Runtime::checked(Result<std::vector<ResolvedS
     return styles;
 }
 
-// Styles resolved for another interaction state, and the tree laid out again for them; absent when only paint
-// fields changed and the view's layout stands.
+// Styles resolved for another interaction state, the stages they reach, and the tree laid out again when layout is one.
 struct Runtime::Restyled {
     std::vector<ResolvedStyle> styles;
+    PropertyStages stages = PropertyStages::none;
     std::optional<LayoutResult> layout;
+    // Holds this snapshot, whose layout is `accepted` unless the restyle has its own, over the one `from` holds.
+    void hold(kumihimo::detail::ValidatedLayout& into, const kumihimo::detail::ValidatedLayout& from,
+              const UiTree& tree, const LayoutResult& accepted) const {
+        if (layout)
+            into.hold(&tree, styles, &*layout);
+        else
+            into.hold_repainted(from, &tree, styles, &accepted, !affects(stages, PropertyStages::input));
+    }
 };
 
-// Resolves the view's styles for an interaction state; absent when they are the styles it has. Styles that change
+// Resolves the view's styles for an interaction state; absent when they are the styles it has. Only the nodes the
+// change reaches are resolved, and the stages their fields affect say what else has to follow. Styles that change
 // layout inputs lay the same tree out again at the offsets its layout clamped, so feedback never scrolls.
 Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, const InteractionState& state) const {
     using R = std::optional<Restyled>;
-    auto styles = [&] {
+    const StyleInput input{view.tree.get(), sheet_, state, view.lowered.styles, theme_, view.lowered.defaults, motion_};
+    Restyled restyled;
+    {
         auto scope = profile_stage(options_.profiler, CpuStage::style);
-        return checked(resolve_styles(
-            {view.tree.get(), sheet_, state, view.lowered.styles, theme_, view.lowered.defaults, motion_}));
-    }();
-    if (!styles) return fail<R>(styles);
-    if (*styles.value == view.styles) return {R{}, {}};
-    if (kumihimo::detail::same_layout_inputs(*styles.value, view.styles))
-        return {Restyled{std::move(*styles.value), std::nullopt}, {}};
+        if (view.resolution.keeps(input)) {
+            auto changed = view.resolution.restyle(input, view.state, view.styles);
+            if (!changed) return fail<R>(changed);
+            if (changed.value->empty()) return {R{}, {}};
+            restyled.styles = view.styles;
+            bool shaded = false;
+            for (auto& [node, style] : *changed.value) {
+                auto& current = restyled.styles[node];
+                restyled.stages = restyled.stages | kumihimo::detail::affected_stages(current, style);
+                shaded = shaded || style.background_procedural || style.background_custom_shape;
+                current = std::move(style);
+            }
+            if (shaded && shaders_)
+                if (auto mismatches = check_shaders(*shaders_, restyled.styles); !mismatches.empty())
+                    return {std::nullopt, std::move(mismatches)};
+        } else {
+            auto styles = checked(resolve_styles(input));
+            if (!styles) return fail<R>(styles);
+            for (std::size_t i = 0; i < view.styles.size(); ++i)
+                restyled.stages =
+                    restyled.stages | kumihimo::detail::affected_stages(view.styles[i], (*styles.value)[i]);
+            if (restyled.stages == PropertyStages::none) return {R{}, {}};
+            restyled.styles = std::move(*styles.value);
+        }
+    }
+    if (!affects(restyled.stages, PropertyStages::layout)) return {std::move(restyled), {}};
     std::vector<Point> offsets(view.tree->size());
     for (const auto& box : view.layout.boxes)
         if (box.scroll) offsets[box.node.index] = box.scroll->offset;
     auto layout =
-        lay_out_profiled(options_.profiler, {view.tree.get(), *styles.value, view.viewport, options_.text, offsets});
+        lay_out_profiled(options_.profiler, {view.tree.get(), restyled.styles, view.viewport, options_.text, offsets});
     if (!layout) return fail<R>(layout);
-    return {Restyled{std::move(*styles.value), std::move(*layout.value)}, {}};
+    restyled.layout = std::move(*layout.value);
+    return {std::move(restyled), {}};
 }
 
 void Runtime::hold(const View& view, InteractionState& state) const {
@@ -592,21 +636,29 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     const auto& styles = restyled ? restyled->styles : view.styles;
     const auto& layout = restyled && restyled->layout ? *restyled->layout : view.layout;
     kumihimo::detail::ValidatedLayout shown;
-    if (restyled) shown.hold(view.tree.get(), styles, &layout);
-    // The inspection observes focus, so it is captured again when focus moves.
+    if (restyled) restyled->hold(shown, view.validated, *view.tree, view.layout);
+    // The inspection observes styles and focus, so it is captured again when either changes. The semantic entries read
+    // neither, so they are projected again only for another layout.
     const bool observed = restyled || focused != view.focused;
-    if (observed)
+    if (restyled && restyled->layout) {
         if (auto checked =
                 observe(options_.profiler, {view.tree.get(), styles, &layout, &view.lowered.sources, focused});
             !checked)
             return located<bool>(view, checked);
+    } else if (observed) {
+        if (auto errors = kumihimo::validate(SemanticInput{view.tree.get(), styles, &layout, focused});
+            !errors.empty()) {
+            Result<bool> rejected{std::nullopt, std::move(errors)};
+            return located<bool>(view, rejected);
+        }
+    }
     std::optional<UiDrawList> paint;
     std::optional<Moving> moving;
     std::unique_ptr<Eased> eased;
     if (restyled) {
         moving = view.moving;
         if (auto started = ease(*moving, *view.tree, styles, layout); !started) return located<bool>(view, started);
-        auto built = present(*moving, view, styles, layout, time_);
+        auto built = present(*moving, moving->children, view, styles, layout, shown, time_);
         if (!built) return located<bool>(view, built);
         if (auto prepared = prepared_paint(built.value->paint); !prepared) return fail<bool>(prepared);
         paint = std::move(built.value->paint);
@@ -961,9 +1013,10 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     kumihimo::detail::TrustedDocument::apply_eligibility(*commands.value, eligible);
     auto tree = kumihimo::detail::TrustedDocument::tree(std::move(eligible));
     document.close();
+    kumihimo::detail::StyleResolution resolution;
     auto styles = [&] {
         auto scope = profile_stage(options_.profiler, CpuStage::style);
-        return checked(resolve_styles(
+        return checked(resolution.resolve(
             {tree.get(), sheet_, {}, authored.value->styles, theme_, authored.value->defaults, motion_}));
     }();
     if (!styles) return reject(styles);
@@ -976,6 +1029,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                             .tree = std::move(tree),
                                             .lowered = std::move(lowered),
                                             .styles = std::move(*styles.value),
+                                            .resolution = std::move(resolution),
                                             .viewport = viewport});
     view->retired = std::move(retired);
     view->lowered.styles = std::move(authored.value->styles);
@@ -1236,18 +1290,26 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     for (auto& [id, scrollbar] : view->scrollbars)
         if (auto refreshed = scrollbar.refresh(view->hit()); !refreshed) return located<R>(*view, refreshed);
     // Focus and pointers were recovered against the candidate's layout; their interaction rules apply now.
-    view->state = interaction(view->pointers, view->focused);
-    hold(*view, view->state);
-    if (options_.marks) options_.marks(*view->tree, view->state);
+    auto state = interaction(view->pointers, view->focused);
+    hold(*view, state);
+    if (options_.marks) options_.marks(*view->tree, state);
     // The candidate's styles were resolved without any interaction, so they stand while there is none.
-    if (view->state != InteractionState{}) {
-        auto restyled = restyle(*view, view->state);
-        if (!restyled) return located<R>(*view, restyled);
-        if (*restyled.value) {
-            view->styles = std::move((*restyled.value)->styles);
-            if ((*restyled.value)->layout) view->layout = std::move(*(*restyled.value)->layout);
-            view->validate_snapshot();
+    if (state != view->state) {
+        auto result = restyle(*view, state);
+        if (!result) return located<R>(*view, result);
+        if (auto& restyled = *result.value) {
+            if (restyled->layout) {
+                view->styles = std::move(restyled->styles);
+                view->layout = std::move(*restyled->layout);
+                view->validate_snapshot();
+            } else {
+                kumihimo::detail::ValidatedLayout repainted;
+                restyled->hold(repainted, view->validated, *view->tree, view->layout);
+                view->styles = std::move(restyled->styles);
+                view->validated.take(repainted, view->tree.get(), view->styles, &view->layout);
+            }
         }
+        view->state = std::move(state);
     }
     if (auto observed = observe(options_.profiler, view->inspection_input()); !observed)
         return located<R>(*view, observed);
@@ -1258,7 +1320,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
             if (const auto node = view->tree->find(id)) direct_boxes.push_back(*node);
     if (auto started = ease(view->moving, *view->tree, view->styles, view->layout, direct_boxes); !started)
         return located<R>(*view, started);
-    auto shown = present(view->moving, *view, view->styles, view->layout, time_);
+    auto shown =
+        present(view->moving, view->moving.children, *view, view->styles, view->layout, view->validated, time_);
     if (!shown) return located<R>(*view, shown);
     if (auto prepared = prepared_paint(shown.value->paint); !prepared) return fail<R>(prepared);
     view->paint = std::move(shown.value->paint);
@@ -2916,9 +2979,15 @@ Result<RuntimeUpdate> Runtime::advance(double time) {
         if (options_.transitions && time < time_)
             return fail<RuntimeUpdate>(
                 error("runtime_time", "Advance to a time no earlier than time() while the runtime eases transitions."));
+        // A frame that shows the targets already, none of which follows time, stands at any later time.
+        if (!accepted_->eased && !accepted_->moving.running(time_) && !accepted_->follows_time()) {
+            time_ = time;
+            return recorded({RuntimeUpdate{}, {}});
+        }
         // The targets, focus and pointer state stay as accepted; time moves what is shown on the way to them.
-        auto moving = accepted_->moving;
-        auto shown = present(moving, *accepted_, accepted_->styles, accepted_->layout, time);
+        auto children = accepted_->moving.children;
+        auto shown = present(accepted_->moving, children, *accepted_, accepted_->styles, accepted_->layout,
+                             accepted_->validated, time);
         if (!shown) return located<RuntimeUpdate>(*accepted_, shown);
         auto& paint = shown.value->paint;
         if (paint != accepted_->paint)
@@ -2928,7 +2997,7 @@ Result<RuntimeUpdate> Runtime::advance(double time) {
         update.replaced = paint != accepted_->paint;
         if (accepted_->eased || shown.value->eased) accepted_->inspected = false;
         accepted_->eased = std::move(shown.value->eased);
-        accepted_->moving = std::move(moving);
+        accepted_->moving.children = std::move(children);
         if (update.replaced) accepted_->paint = std::move(paint);
         // Only a changed frame needs a tick; what is recorded later moves playback's clock first.
         if (update.replaced) mirror_clock();
@@ -3025,9 +3094,11 @@ Result<bool> Runtime::ease(Moving& moving, const UiTree& tree, std::span<const R
     return {true, {}};
 }
 
-// What the view shows at `time` on the way to these targets: its styles and layout where they ease, and its paint.
-Result<Runtime::Shown> Runtime::present(Moving& moving, const View& view, std::span<const ResolvedStyle> styles,
-                                        const LayoutResult& layout, double time) const {
+// What the view shows at `time` on the way to these targets, which `held` holds: its styles and layout where they ease,
+// and its paint, which moves `children`.
+Result<Runtime::Shown> Runtime::present(const Moving& moving, PresenceTransitions& children, const View& view,
+                                        std::span<const ResolvedStyle> styles, const LayoutResult& layout,
+                                        const kumihimo::detail::ValidatedLayout& held, double time) const {
     Shown shown;
     const bool boxes = moving.boxes.running(time), scrolls = moving.scrolls.running(time);
     if (options_.transitions && (boxes || scrolls || moving.fields.running(time))) {
@@ -3046,16 +3117,20 @@ Result<Runtime::Shown> Runtime::present(Moving& moving, const View& view, std::s
             if (!laid_out) return fail<Shown>(laid_out);
             eased.layout = std::move(*laid_out.value);
         }
-        const auto& laid_out = eased.layout ? *eased.layout : layout;
-        eased.validated.hold(view.tree.get(), eased.styles, &laid_out);
-        if (auto observed = observe(options_.profiler,
-                                    {view.tree.get(), eased.styles, &laid_out, &view.lowered.sources, view.focused});
-            !observed)
-            return fail<Shown>(observed);
+        if (eased.layout) {
+            eased.validated.hold(view.tree.get(), eased.styles, &*eased.layout);
+            if (auto observed = observe(options_.profiler, {view.tree.get(), eased.styles, &*eased.layout,
+                                                            &view.lowered.sources, view.focused});
+                !observed)
+                return fail<Shown>(observed);
+        } else {
+            // Only paint fields ease, none of them the stacking order, and every value on the way is a valid one.
+            eased.validated.hold_repainted(held, view.tree.get(), eased.styles, &layout, true);
+        }
     }
     auto painted = shown.eased ? paint(*view.tree, shown.eased->styles,
-                                       shown.eased->layout ? *shown.eased->layout : layout, &moving.children, time)
-                               : paint(*view.tree, styles, layout, &moving.children, time);
+                                       shown.eased->layout ? *shown.eased->layout : layout, &children, time)
+                               : paint(*view.tree, styles, layout, &children, time);
     if (!painted) return fail<Shown>(painted);
     shown.paint = std::move(*painted.value);
     return {std::move(shown), {}};

@@ -30,6 +30,10 @@
 #include <memory>
 #include <type_traits>
 
+namespace kumihimo::detail {
+class ValidatedLayout;
+} // namespace kumihimo::detail
+
 namespace kumihimo::authoring {
 
 class Change;
@@ -233,7 +237,7 @@ private:
 };
 
 // Borrowed services and the first viewport. The text service outlives the runtime; the sheet and theme outlive
-// it or the accepted change that replaces them.
+// it or the accepted change that replaces them, and stay unchanged until then.
 // The platform clipboard's plain text, as the host supplies it in UTF-8. A read returns the text or why it could
 // not; a write returns why it could not, or nothing. Either may run host work that calls the runtime, such as input
 // of its own; the shortcut then edits only while the same field keeps focus with the state it read, and otherwise
@@ -730,8 +734,9 @@ private:
                                           std::span<const std::string> reveals);
     Result<bool> ease(Moving&, const UiTree&, std::span<const ResolvedStyle> styles, const LayoutResult&,
                       std::span<const NodeHandle> direct = {}) const;
-    Result<Shown> present(Moving&, const View&, std::span<const ResolvedStyle> styles, const LayoutResult&,
-                          double time) const;
+    Result<Shown> present(const Moving&, PresenceTransitions& children, const View&,
+                          std::span<const ResolvedStyle> styles, const LayoutResult&,
+                          const kumihimo::detail::ValidatedLayout& held, double time) const;
     // The paint of these styles at `time`, with children fading when the runtime eases transitions.
     Result<UiDrawList> paint(const UiTree&, std::span<const ResolvedStyle> styles, const LayoutResult&,
                              PresenceTransitions* children, double time) const;

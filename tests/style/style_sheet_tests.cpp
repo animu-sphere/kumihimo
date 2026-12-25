@@ -1,4 +1,6 @@
 #include <kumihimo/style/style_sheet.hpp>
+#include "../../src/detail/layout_inputs.hpp"
+#include "../../src/detail/style_resolution.hpp"
 #include "../check.hpp"
 #include <cmath>
 #include <iostream>
@@ -662,6 +664,119 @@ void test_placement_declarations() {
           "Placement declarations must validate once per declared value");
 }
 
+// Resolving another interaction state from a kept resolution finds what comparing two full resolutions finds, through
+// rules on kinds, classes and IDs, the looks of parts, inherited values, disabled nodes, overrides and reduced motion.
+void test_restyle_matches_full_resolution() {
+    using kumihimo::StyleSelector;
+    auto off = box("off", {"button"}, {label("off-label")});
+    off.properties["disabled"] = true;
+    auto on = box("on", {"button"}, {label("on-label")});
+    on.properties["toggle_role"] = std::string("switch");
+    on.properties["selected"] = true;
+    on.events["activate"] = "on.toggle";
+    kumihimo::UiDocument document;
+    document.root =
+        box("root", {},
+            {box("panel", {"panel"}, {box("a", {"button"}, {label("a-label")}), std::move(off), std::move(on)}),
+             box("slider", {}, {box("track", {}, {box("row", {}, {box("thumb", {})})}), label("value")}),
+             box("still", {}, {label("still-label")})});
+    auto created = kumihimo::UiTree::create(document, {{"on.toggle"}});
+    check(static_cast<bool>(created), "Restyle tree rejected");
+    const auto& tree = **created.value;
+
+    const auto declared = [](auto set) {
+        kumihimo::StyleDeclarations result;
+        set(result);
+        return result;
+    };
+    const kumihimo::StyleSheet sheet{{
+        {StyleSelector::of_class("panel", {.hover = true}), declared([](auto& d) { d.color = blue; }), {}},
+        {StyleSelector::of_class("button", {.hover = true}), background(green), {}},
+        {StyleSelector::of_class("button", {.active = true}), declared([](auto& d) { d.z_index = 2; }), {}},
+        {StyleSelector::of_class("button", {.hover = true, .selected = true}), background(white), {}},
+        {StyleSelector::of_id("slider", {.focus = true}), declared([](auto& d) { d.text.size = 20.f; }), {}},
+        {StyleSelector::of_type(kumihimo::NodeKind::text, {.active = true}),
+         declared([](auto& d) { d.opacity = .5f; }),
+         {}},
+        {StyleSelector::of_id("a", {.drop_over = true}),
+         declared([](auto& d) { d.padding = kumihimo::Edges{4, 4, 4, 4}; }),
+         {}},
+        {StyleSelector::of_class("button", {.drop_target = true}), declared([](auto& d) { d.border_color = red; }), {}},
+        {StyleSelector::of_id("a", {.focus = true}),
+         declared([](auto& d) {
+             d.transition = std::optional<kumihimo::Transition>{{.properties = {.background = true}, .duration = 1}};
+         }),
+         {}},
+    }};
+    kumihimo::Theme theme;
+    theme.defaults.rules = {{StyleSelector::of_class("button", {.focus = true}), background(red), {}}};
+    // The thumb follows its owner, two levels up, and the row its parent.
+    auto look = std::make_shared<kumihimo::WidgetLook>();
+    look->declarations = background(white);
+    look->states = {
+        {{.hover = true}, background(green), {}, kumihimo::StateSubject::owner},
+        {{.focus = true}, background(blue), {}, kumihimo::StateSubject::parent},
+        {{.active = true}, declared([](auto& d) { d.corner_radius = 3.f; }), {}, kumihimo::StateSubject::self}};
+    std::vector<kumihimo::WidgetDefault> defaults(tree.size());
+    defaults[tree.find("thumb")->index] = {{}, look, tree.find("slider")->index};
+    defaults[tree.find("row")->index] = {{}, look};
+    std::vector<kumihimo::StyleDeclarations> overrides(tree.size());
+    overrides[tree.find("on")->index] = background(red);
+
+    std::uint32_t seed = 7;
+    const auto next = [&](std::uint32_t bound) {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 16) % bound;
+    };
+    const auto node = [&] {
+        return kumihimo::NodeHandle{tree.root().tree, next(static_cast<std::uint32_t>(tree.size()))};
+    };
+    bool painted = false, ordered = false, laid_out = false, unchanged = false;
+    for (const auto motion : {kumihimo::Motion::full, kumihimo::Motion::reduced}) {
+        kumihimo::StyleInput input{&tree, &sheet, {}, overrides, &theme, defaults, motion};
+        kumihimo::detail::StyleResolution resolution;
+        check(!resolution.keeps(input), "An empty resolution must keep nothing");
+        auto current = *resolution.resolve(input).value;
+        check(current == *kumihimo::resolve_styles(input).value && resolution.keeps(input),
+              "A kept resolution must resolve as resolve_styles does");
+        kumihimo::StyleSheet other;
+        auto replaced = input;
+        replaced.sheet = &other;
+        check(!resolution.keeps(replaced), "A resolution must not stand for another sheet");
+        for (int step = 0; step < 300; ++step) {
+            const auto from = input.state;
+            input.state = {};
+            for (auto count = next(3); count > 0; --count) input.state.hovered.push_back(node());
+            if (next(2)) input.state.active.push_back(node());
+            if (next(2)) input.state.focused = node();
+            if (next(3) == 0) input.state.drop_targets.push_back(node());
+            if (next(3) == 0) input.state.drop_over = node();
+            const auto full = *kumihimo::resolve_styles(input).value;
+            const auto restyled = resolution.restyle(input, from, current);
+            check(static_cast<bool>(restyled), "A valid state must restyle");
+            auto stages = kumihimo::PropertyStages::none;
+            for (const auto& [index, style] : *restyled.value) {
+                check(style != current[index], "Restyling must report only nodes whose style changed");
+                stages = stages | kumihimo::detail::affected_stages(current[index], style);
+            }
+            check(kumihimo::affects(stages, kumihimo::PropertyStages::layout) !=
+                      kumihimo::detail::same_layout_inputs(current, full),
+                  "The layout stage must be affected exactly when a layout input changed");
+            unchanged = unchanged || stages == kumihimo::PropertyStages::none;
+            painted = painted || stages == kumihimo::PropertyStages::paint;
+            ordered = ordered || stages == (kumihimo::PropertyStages::paint | kumihimo::PropertyStages::input);
+            laid_out = laid_out || kumihimo::affects(stages, kumihimo::PropertyStages::layout);
+            for (const auto& [index, style] : *restyled.value) current[index] = style;
+            check(current == full, "A restyle must give the styles a full resolution gives");
+        }
+        auto stale = input;
+        stale.state.focused = kumihimo::NodeHandle{tree.root().tree + 1, 0};
+        check(has(resolution.restyle(stale, input.state, current).diagnostics, "stale_target", "/state/focused"),
+              "Restyling must reject a node of another tree");
+    }
+    check(painted && ordered && laid_out && unchanged, "The states must reach every kind of change");
+}
+
 } // namespace
 
 int main() {
@@ -683,6 +798,7 @@ int main() {
         test_selected_state();
         test_diagnostics();
         test_placement_declarations();
+        test_restyle_matches_full_resolution();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
