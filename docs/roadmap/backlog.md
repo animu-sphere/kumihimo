@@ -310,6 +310,16 @@ Done when, for every performance row: a concrete consumer, a baseline, reference
 | Performance Inspector | Asynchronous Vulkan timestamps, then a combined CPU/GPU view in the [PerformancePanel](../guides/performance-panel.md), as [proposal slices](../proposals/performance-inspector.md#remaining-slices); timing stays outside replay equality |
 | Regression comparisons | Deterministic work-count checks and environment-aware timing baselines, outside required PR checks unless evidence justifies promotion |
 
+#### Startup and footprint
+
+From process launch to the first completed operation, under the [startup proposal](../proposals/startup.md), which owns the measurement points, provisional targets and slices. The measurement row comes first; the others wait for what it finds.
+
+| Candidate | Remaining scope |
+| --- | --- |
+| Startup measurement | Launch, host, device, first update, first present and first operation of representative native applications, beyond the in-process `launch` workload; warm and cold baselines, memory and shipped size |
+| Unnecessary startup work | Initialization, linked dependencies and resources that the first view does not need, where the baseline shows their cost |
+| Startup caches | A Vulkan pipeline cache with a safe fallback, only if pipeline creation proves expensive; views prepared at build time are under [distribution and host parity](#kumihimo-language-candidates) |
+
 #### Reactive evaluation and presentation
 
 | Candidate | Remaining scope |

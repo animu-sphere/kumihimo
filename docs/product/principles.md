@@ -22,3 +22,4 @@ Durable principles constrain design without scheduling features. Technical owner
 18. The component is the unit of reuse and the widget the unit of drawing and input. A component starts as one file and is split into structure, style and C++ logic only when its author chooses; composition, props and slots come before inheritance.
 19. Local by default. A component's styles, names and state do not reach other components unless it exposes them, and its public parts, tokens and variants are how others change it.
 20. Discoverable is not permitted. Types, meaning and operations are machine-readable, while the host decides which of them each outside caller sees and may run.
+21. Ready to work at once, and pay only for what is used. Startup is judged by the first correct frame that takes input, not by the first window, and a capability an application does not use adds no startup work, thread or connection.
