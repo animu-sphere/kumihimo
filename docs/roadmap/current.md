@@ -6,10 +6,6 @@ Make the menus and HUD of a game practical on the same runtime as desktop UI, an
 
 The reference application is [`examples/game-ui`](../integrations/game-ui.md#reference-application), with simulated game state, explicit time and scripted gamepad input.
 
-### Title, settings and pause
-
-- **Menus in `.kumihimo`.** A view writes a Dialog and its close command, and the screens of this scenario are written in it as well as in C++.
-
 ### Gameplay HUD
 
 - **Composition.** Health, cooldowns, an objective and notifications at the screen's edges, from existing primitives first. The host supplies the safe area.

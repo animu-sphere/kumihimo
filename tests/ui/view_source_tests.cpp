@@ -2446,6 +2446,7 @@ std::string smallest(std::string_view kind) {
     const std::map<std::string_view, std::string> bodies{
         {"Text", "text: \"T\""},
         {"Grid", "id: w grid_columns: auto grid_rows: auto"},
+        {"Dialog", "id: w title: \"D\" open: on on close: app.press"},
         {"Button", "id: w label: \"B\" on activate: app.press"},
         {"Checkbox", "id: w label: \"C\" checked: bind(on)"},
         {"Switch", "id: w label: \"S\" on: bind(on)"},
@@ -2487,7 +2488,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 30 && find_view_widget("Box") == &view_widgets().front() &&
+    check(view_widgets().size() == 31 && find_view_widget("Box") == &view_widgets().front() &&
               find_view_widget("LinePlot") == &view_widgets().back() && !find_view_widget("TreeTable") &&
               !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
@@ -5199,6 +5200,100 @@ view Workspace {
           "A Section must need its expanded state");
 }
 
+// A Dialog composes with its close command and panel and title parts: the runtime opens it, moves focus into it, asks
+// the command to close it and returns focus as it does for the C++ Dialog.
+void dialog_parity() {
+    PlaceholderTextShaper text;
+    const Color red{1, 0, 0, 1};
+    const StyleSheet host{
+        {{StyleSelector::of_class("Menu::panel"), {.width = Dimension::points(380), .max_width = 380.f}, {}},
+         {StyleSelector::of_class("Menu::title"), {.color = red}, {}}}};
+    struct Run {
+        Runtime app;
+        Signal<bool> paused = app.state("paused", false);
+        Signal<std::string> title = app.state("title", std::string("Paused"));
+        CommandHandle pause =
+            take(app.command(Command("game.pause", "Pause").run([this](Change& c) { c.set(paused, true); })));
+        CommandHandle resume =
+            take(app.command(Command("game.resume", "Resume").run([this](Change& c) { c.set(paused, false); })));
+        Run(PlaceholderTextShaper& text, const StyleSheet* sheet)
+            : app({.viewport = {480, 320}, .text = &text, .sheet = sheet}) {}
+    };
+    Run cpp(text, &host), view(text, nullptr);
+    take(cpp.app.mount([&] {
+        return Stack({Button("Pause", cpp.pause).id("pause"),
+                      Dialog(cpp.title, {Text("The game waits."), Button("Resume", cpp.resume).id("resume")},
+                             {.node = {.id = "menu", .classes = {"Menu"}},
+                              .open = cpp.paused.read(),
+                              .close = cpp.resume.id()})})
+            .id("root");
+    }));
+    take(view.app.mount(take(Runtime::load_view(R"view(
+style Menu {
+    part panel { width: 380  max_width: 380 }
+    part title { color: #FF0000 }
+}
+view Game {
+    input title: string
+    input paused: bool
+    command game.pause
+    command game.resume
+    Stack {
+        id: root
+        Button { id: pause  label: "Pause"  on activate: game.pause }
+        Dialog {
+            id: menu
+            style: Menu
+            title: title
+            open: paused
+            on close: game.resume
+            Text { text: "The game waits." }
+            Button { id: resume  label: "Resume"  on activate: game.resume }
+        }
+    }
+}
+)view",
+                                                "game.kumihimo"))));
+    same(cpp.app, view.app, "A closed Dialog of a view must present what the C++ Dialog presents");
+    std::int64_t time = 0;
+    const auto both = [&](auto event, std::string_view focus, const char* message) {
+        ++time;
+        for (auto* run : {&cpp, &view})
+            (void)take(run->app.dispatch({std::chrono::microseconds(time), event}, CommandSource::gamepad));
+        same(cpp.app, view.app, message);
+        check(cpp.app.focused() == focus && view.app.focused() == focus, message);
+    };
+    for (auto* run : {&cpp, &view}) take(run->app.update([](Change& c) { c.focus("pause"); }));
+    both(Activate{}, "resume", "An opened Dialog must take focus alike");
+    const auto shown = [&](std::string_view id) {
+        return view.app.inspection()
+            .elements[take(resolve_target(view.app.inspection(), AuthorIdTarget{std::string(id)})).index];
+    };
+    check(shown("menu-panel").geometry->border_box.size.width == 380 && shown("menu-title").style.color == red &&
+              shown("resume").style.color != red,
+          "The parts must style the panel past its default width and the title alone");
+    for (auto* run : {&cpp, &view})
+        take(run->app.update([&](Change& c) { c.set(run->title, std::string("On hold")); }));
+    same(cpp.app, view.app, "The title must follow its state alike");
+    check(take(view.app.semantic("menu")).name == "On hold", "The title must name the Dialog");
+    both(Cancel{}, "pause", "Cancel must request the close command and return focus alike");
+    check(!view.paused.read(), "The close command must clear the open state");
+
+    const auto expect = [&](const std::string& source, std::string_view code, std::string_view covered,
+                            const char* message) { check(reports(load(source), code, source, covered), message); };
+    const std::string unnamed = R"(Dialog { title: "D" open: true on close: app.add })";
+    expect("view V { Column { " + unnamed + " } }", "view_property", unnamed, "A Dialog must need its ID");
+    const std::string named = R"(Dialog { id: d title: "D" open: true on close: app.add })";
+    expect("view V { " + named + " }", "view_property", named, "A Dialog must not be a view's root");
+    SchemaRun run;
+    take(run.app.command(
+        Command("app.remove", "Remove").parameter({.name = "id", .type = CommandParameterType::string})));
+    check(mentions(
+              run.mount(in_view(R"(Dialog { id: d title: "D" open: on on close: app.remove(id: "a") })")).diagnostics,
+              "view_value", "without arguments"),
+          "A Dialog must reject a close command given arguments");
+}
+
 // A replacement composes only what an Accordion and Tabs show: a problem host data brings to hidden content rejects the
 // change that shows it, not the ones before, while mount and reload check the whole view. A component's Slot inside
 // hidden content is placed all the same.
@@ -6810,6 +6905,7 @@ int main() {
         continuous_sliders();
         narrow_vector_input();
         accordion_parity();
+        dialog_parity();
         reused_content();
         hidden_content();
         number_input_parity();

@@ -161,6 +161,21 @@ inline constexpr P card_properties[] = {
      .type = text,
      .accepts = "a string, an expression or a text the view follows, above the children"},
 };
+inline constexpr P dialog_properties[] = {
+    {.name = "title",
+     .type = text,
+     .required = true,
+     .accepts = "a string, an expression or a text the view follows, above the children"},
+    {.name = "open",
+     .type = boolean,
+     .required = true,
+     .accepts = "a bool, or a name or expression that reads one; true shows the dialog"},
+    {.name = "close",
+     .type = command,
+     .required = true,
+     .event = true,
+     .accepts = "a registered command without arguments, which clears what `open` reads"},
+};
 inline constexpr P button_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "activate", .type = command, .required = true, .event = true, .accepts = "a registered command"},
@@ -337,6 +352,7 @@ inline constexpr P line_plot_properties[] = {
 // The public parts of the kinds that compose them; each lowers with the class `<class>::<part>` for every class of
 // its widget. A part of a part is named by its path, such as `component::field`.
 inline constexpr std::string_view card_parts[] = {"title"};
+inline constexpr std::string_view dialog_parts[] = {"panel", "title"};
 inline constexpr std::string_view button_parts[] = {"icon", "label"};
 inline constexpr std::string_view checkbox_parts[] = {"marker", "label"};
 inline constexpr std::string_view switch_parts[] = {"track", "thumb", "label"};
@@ -368,6 +384,7 @@ inline constexpr W widgets[] = {
     {"Center", {}, elements},
     {"Surface", {}, elements},
     {"Card", card_properties, elements, card_parts},
+    {"Dialog", dialog_properties, elements, dialog_parts},
     {"Text", text_properties, none},
     {"Button", button_properties, none, button_parts},
     {"Checkbox", checkbox_properties, none, checkbox_parts},
