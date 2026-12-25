@@ -5,6 +5,11 @@ token canvas: color = #F7F7F9
 token text: color = #18181B
 token text_secondary: color = #52525B
 token accent: color = #5558D9
+token surface: color = #FFFFFF
+token surface_radius: number = 8
+
+// The host's distance from the screen's edges to where the HUD may stand.
+token safe_area: edges = 24
 
 theme Night from dark {
     canvas: #0B1020
@@ -44,4 +49,41 @@ style SettingsMenu {
 // Supporting text, such as the play time.
 style Muted {
     color: token(text_secondary)
+}
+
+// The whole HUD, inside the safe area.
+style Hud {
+    padding: token(safe_area)
+}
+
+// One group of the HUD, opaque so it reads above any world.
+style HudPanel {
+    background: token(surface)
+    corner_radius: token(surface_radius)
+    padding: 10 14
+    gap: 6
+}
+
+// What is left of the health, on the track of what is gone.
+style Gauge {
+    background: token(canvas)
+    corner_radius: 5
+    overflow: clip
+}
+
+style Health {
+    background: #D9534F
+    corner_radius: 5
+}
+
+// A skill's square, and the shade that leaves it as the skill gets ready.
+style Slot {
+    background: token(surface)
+    corner_radius: token(surface_radius)
+    overflow: clip
+}
+
+style Cooling {
+    background: #3B4468
+    corner_radius: token(surface_radius)
 }
