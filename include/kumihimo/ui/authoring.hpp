@@ -1035,6 +1035,12 @@ struct TableProps {
 // A labelled, scrollable table. Each row supplies one cell per column in column order.
 // Use point or fractional column widths so every row uses the same tracks.
 Element Table(std::string label, std::vector<TableColumn>, std::vector<TableRow>, TableProps = {});
+// A Table whose rows select: activating a row, or moving to it with the arrow keys and activating it, sets the bound
+// state to the row's key. The row whose key the state holds shows as selected, and no row does while it holds the
+// empty string or a key no row has, as when the rows change under it. Lowers to a TreeTable without branches, so rows
+// are its tree items with IDs <id>-item-<key>, and every row requests the generated state.<name> with its key.
+Element Table(std::string label, Binding<std::string> selected, std::vector<TableColumn>, std::vector<TableRow>,
+              TableProps = {});
 // A table with interactive cells. The host owns values, command execution and editor lifetime.
 // Static, actionable and edited cells all keep the same address and semantic value.
 Element DataGrid(std::string label, std::vector<TableColumn>, std::vector<DataGridRow>, TableProps = {});
@@ -1052,6 +1058,7 @@ struct TreeTableRow {
     bool expanded = false;
     bool disabled = false; // Also disables the row's logical descendants.
     std::vector<TreeTableRow> children;
+    CommandArguments arguments; // What the row requests `action` with; empty for none.
 };
 struct TreeTableProps {
     Props node; // Stable ID required. Its width sizes all columns and its height constrains scrolling.
@@ -1554,7 +1561,8 @@ struct BoundCommand {
     // A decimal Slider's range. Its presented stops, `range`, are the indices 0..n of minimum + index * step.
     std::optional<NumberRange> decimal;
     // A Dropdown option's key and the open state it closes, and the author ID a Dropdown option or trigger
-    // focuses when the choices close, empty for none.
+    // focuses when the choices close, empty for none. A string state without a key takes the one the request's `key`
+    // argument names, as a selectable Table's rows do.
     std::string key;
     std::optional<Signal<bool>> closes;
     std::string focus;
