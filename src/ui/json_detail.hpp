@@ -1,13 +1,25 @@
 #pragma once
 
 #include <kumihimo/ui/document.hpp>
+#include <cstdint>
+#include <span>
 #include <string_view>
 
 namespace kumihimo::detail {
 bool valid_utf8(std::string_view);
+// A subtree of a document, from the preorder index of its root to the one after its last node, that stood as it is at
+// the same depth or deeper in a document which is valid against a context with no other actions than this one's.
+struct StandingSubtree {
+    std::uint32_t index;
+    std::uint32_t end;
+};
+// Validates a document. Subtrees that stand, in preorder and none inside another, are not checked again beyond what
+// their place in this document decides; the result is the same without naming them.
 std::vector<Diagnostic> validate_document_parts(std::uint32_t, const UiNode&, const JsonValue::Object&,
-                                                const ValidationContext&);
+                                                const ValidationContext&, std::span<const StandingSubtree> = {});
 std::string pointer_token(std::string_view);
+// The JSON pointer of the node at preorder `index` of the document with this root.
+std::string node_pointer(const UiNode& root, std::uint32_t index);
 
 // Shared private JSON machinery. Each format supplies its own byte bound and schema.
 struct ParsedJson {

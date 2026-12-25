@@ -6,7 +6,9 @@
 #include "json_detail.hpp"
 #include "slider_stops.hpp"
 #include <array>
+#include <bit>
 #include <charconv>
+#include <cstdint>
 #include <set>
 #include <algorithm>
 #include <cmath>
@@ -425,65 +427,108 @@ struct Lowerer {
     std::vector<Diagnostic> errors;
     const ReactiveRuntime* presenting = nullptr; // The presentation runtime deferred bound controls read.
     const Lowered* previous = nullptr;
-    std::vector<const UiNode*> previous_nodes; // The previous document's nodes,
-    std::vector<std::size_t> previous_ends;    // and the index after each one's subtree.
+    // The previous document's nodes, with the index after each one's subtree and each one's depth.
+    std::vector<const UiNode*> previous_nodes;
+    std::vector<std::uint32_t> previous_ends;
+    std::vector<std::uint8_t> previous_depths;
+    // Where the previous lowering has each element that takes nothing from above it, hashed by address, once an element
+    // is not at the index it is looked for at. An index past the last node marks an empty slot.
+    std::vector<std::uint32_t> places;
+    std::vector<kumihimo::detail::StandingSubtree> standing; // The subtrees taken from the previous lowering.
+    bool sources_valid = true; // Whether every source an element names is a valid location.
 
     void reuse(const Lowered& lowered) {
         previous = &lowered;
         const auto count = lowered.elements.size();
         previous_nodes.reserve(count);
         previous_ends.resize(count);
-        const auto visit = [&](const auto& self, const UiNode& node) -> void {
+        previous_depths.reserve(count);
+        const auto visit = [&](const auto& self, const UiNode& node, std::uint8_t depth) -> void {
             const auto index = previous_nodes.size();
             previous_nodes.push_back(&node);
-            for (const auto& child : node.children) self(self, child);
-            previous_ends[index] = previous_nodes.size();
+            previous_depths.push_back(depth);
+            for (const auto& child : node.children) self(self, child, static_cast<std::uint8_t>(depth + 1));
+            previous_ends[index] = static_cast<std::uint32_t>(previous_nodes.size());
         };
-        visit(visit, lowered.document->root);
+        visit(visit, lowered.document->root, 1);
         elements.reserve(count);
         authored.reserve(count);
         result.styles.reserve(count);
         result.defaults.reserve(count);
-        result.sources.nodes.reserve(count);
     }
-    // Takes what this element lowered to in the previous lowering when it stood at the same place there: an element never
-    // changes, so only one composed while lowering, from states it read then, can lower to something else. A
-    // reusable_element stands for those states too. Its values are bound again after the whole document is lowered, as
-    // every element's are.
-    bool reused(const std::shared_ptr<const ElementData>& element, UiNode& node, const std::string& path) {
+    // The index this element was lowered at in the previous lowering without taking anything from above it, looking at
+    // `index` first.
+    std::optional<std::uint32_t> place(const ElementData* element, std::size_t index) {
+        const auto count = previous->elements.size();
+        const auto at = [&](std::size_t i) {
+            return i < count && previous->independent[i] && previous->authored[i].get() == element;
+        };
+        if (at(index)) return static_cast<std::uint32_t>(index);
+        const auto slot = [&](const ElementData* key) {
+            return static_cast<std::size_t>((reinterpret_cast<std::uintptr_t>(key) >> 4) * 0x9E3779B97F4A7C15ull >>
+                                            32) &
+                   (places.size() - 1);
+        };
+        const auto next = [&](std::size_t i) { return (i + 1) & (places.size() - 1); };
+        if (places.empty()) {
+            places.assign(std::bit_ceil(count * 2), static_cast<std::uint32_t>(count));
+            for (std::uint32_t i = 0; i < count; ++i) {
+                if (!previous->independent[i]) continue;
+                auto to = slot(previous->authored[i].get());
+                while (places[to] < count && previous->authored[places[to]] != previous->authored[i]) to = next(to);
+                if (places[to] == count) places[to] = i;
+            }
+        }
+        for (auto i = slot(element); places[i] < count; i = next(i))
+            if (previous->authored[places[i]].get() == element) return places[i];
+        return std::nullopt;
+    }
+    // Takes what this element lowered to in the previous lowering, wherever it stood there: an element never changes,
+    // so only one composed while lowering, from states it read then, can lower to something else. A reusable_element
+    // stands for those states too. Its values are bound again after the whole document is lowered, as every element's
+    // are.
+    bool reused(const std::shared_ptr<const ElementData>& element, UiNode& node, std::size_t depth) {
+        if (!previous) return false;
         const auto index = elements.size();
-        if (!previous || index >= previous->elements.size() || previous->authored[index] != element ||
-            !previous->independent[index] || previous->sources.nodes[index].pointer != path)
-            return false;
-        const auto end = previous_ends[index];
-        if (end > max_document_nodes) return false;
-        const auto first = std::ranges::lower_bound(previous->late, index),
+        const auto found = place(element.get(), index);
+        if (!found) return false;
+        const auto from = *found, end = previous_ends[from];
+        // No deeper than it stood, it is within the document's depth.
+        if (index + (end - from) > max_document_nodes || depth > previous_depths[from]) return false;
+        const auto first = std::ranges::lower_bound(previous->late, from),
                    last = std::ranges::lower_bound(previous->late, end);
         if (first != last && !element->reusable.value) return false;
-        late.insert(late.end(), first, last);
-        node = *previous_nodes[index];
-        kumihimo::detail::TrustedDocument::restore_eligibility(node, static_cast<std::uint32_t>(index),
-                                                               previous->ineligible);
-        repeated = index == 0;
-        const auto take = [&](auto& to, const auto& from) {
-            to.insert(to.end(), from.begin() + static_cast<std::ptrdiff_t>(index),
-                      from.begin() + static_cast<std::ptrdiff_t>(end));
+        const auto moved = [&](std::uint32_t at) { return static_cast<std::uint32_t>(at - from + index); };
+        for (auto at = first; at != last; ++at) late.push_back(moved(*at));
+        node = *previous_nodes[from];
+        kumihimo::detail::TrustedDocument::restore_eligibility(node, from, previous->ineligible);
+        repeated = index == 0 && from == 0;
+        const auto take = [&](auto& to, const auto& list) {
+            to.insert(to.end(), list.begin() + from, list.begin() + end);
         };
         take(elements, previous->elements);
         take(authored, previous->authored);
         take(independent, previous->independent);
         take(result.styles, previous->styles);
         take(result.defaults, previous->defaults);
-        take(result.sources.nodes, previous->sources.nodes);
-        for (auto i = index; i < end; ++i) record(*elements[i], result.sources.nodes[i].pointer);
+        // Parts name their owner, which is in the subtree, by its index.
+        if (from != index)
+            for (auto i = index; i < result.defaults.size(); ++i)
+                if (auto& owner = result.defaults[i].owner) owner = moved(*owner);
+        standing.push_back({static_cast<std::uint32_t>(index), moved(end)});
+        for (auto i = index; i < elements.size(); ++i) record(*elements[i], [&] { return pointer(i); });
         return true;
     }
+    std::string pointer(std::size_t index) const {
+        return kumihimo::detail::node_pointer(result.document.root, static_cast<std::uint32_t>(index));
+    }
     // Records what the element registers beside its node: its bindings and the controls the runtime facade routes.
-    void record(const ElementData& data, const std::string& path) {
+    // `path` gives the node's pointer, for an error.
+    template<class Path> void record(const ElementData& data, const Path& path) {
         for (const auto& [action, command] : data.bindings) {
             const auto [bound, added] = result.bindings.emplace(action, command);
             if (!added && !same_binding(bound->second, command))
-                errors.push_back({"binding_conflict", Severity::error, path,
+                errors.push_back({"binding_conflict", Severity::error, path(),
                                   "Controls request '" + action +
                                       "' for different work, such as Sliders with different ranges or Dropdowns "
                                       "with different open states or IDs; bind them to separate state."});
@@ -511,7 +556,8 @@ struct Lowerer {
         return display && !display.value->text.empty();
     }
 
-    bool editing_value(const ElementData& data, const TextEditState& state, UiNode& node, const std::string& path) {
+    template<class Path>
+    bool editing_value(const ElementData& data, const TextEditState& state, UiNode& node, const Path& path) {
         // Reuse the logical editor's complete observation validation. Lowering
         // never mutates editing state; an open composition presents its preedit.
         using Part = ElementData::EditPart;
@@ -521,13 +567,13 @@ struct Lowerer {
             // The generated value/selection Text report the failure once each; the owner is silent.
             if (data.edit_part != Part::owner)
                 for (auto& error : display.diagnostics) {
-                    error.path = path + "/properties/text";
+                    error.path = path() + "/properties/text";
                     errors.push_back(std::move(error));
                 }
             return data.edit_part == Part::owner;
         }
         if (data.edit_part != Part::owner && state.lines != data.edit_lines) {
-            errors.push_back({"edit_lines", Severity::error, path + "/properties/text",
+            errors.push_back({"edit_lines", Severity::error, path() + "/properties/text",
                               data.edit_lines == TextLines::multiple
                                   ? "TextEditor presents a multiple-line editing state."
                                   : "TextInput, NumberInput and SearchBox present a single-line editing state."});
@@ -561,8 +607,11 @@ struct Lowerer {
                 {"authoring_limit", Severity::error, path, "Keep the form within document depth and node bounds."});
             return false;
         }
-        const bool takes_nothing = !checked && !owner && !owner_index;
-        if (takes_nothing && reused(element.data_, node, path)) return true;
+        // Only a part reads its owner, such as content a Card places does not. A deferred element may compose one.
+        const auto& authors = *element.data_;
+        const bool part = !authors.part.empty() || authors.part_classes || authors.deferred;
+        const bool takes_nothing = !checked && (!part || (!owner && !owner_index));
+        if (takes_nothing && reused(element.data_, node, depth)) return true;
         if (authored.size() == elements.size()) {
             authored.push_back(element.data_);
             independent.push_back(takes_nothing);
@@ -585,7 +634,8 @@ struct Lowerer {
         }
         const auto index = static_cast<std::uint32_t>(elements.size());
         elements.push_back(element.data_);
-        record(data, path);
+        const auto located = [&] { return path; };
+        record(data, located);
         node.kind = data.kind;
         node.id = data.props.id;
         node.classes = data.props.classes;
@@ -612,7 +662,7 @@ struct Lowerer {
             data.editing ? std::get_if<TextEditState>(&data.editing->value_) : nullptr;
         if (data.editing && data.edit_part != ElementData::EditPart::presence) {
             node.properties[data.edit_part == ElementData::EditPart::owner ? "edit_value" : "text"] = std::string{};
-            if (literal_editing) (void)editing_value(data, *literal_editing, node, path);
+            if (literal_editing) (void)editing_value(data, *literal_editing, node, located);
         }
         if (data.action) {
             node.events["activate"] = *data.action;
@@ -621,26 +671,9 @@ struct Lowerer {
         }
         // Owners without their own action, such as groups, still present the disabled state values() settles.
         if (data.disabled) node.properties.try_emplace("disabled", false);
-        NodeSource source;
-        if (data.loaded)
-            source = *data.loaded;
-        else {
-            source.mapped = false;
-            source.invocation = data.props.source;
-            source.style_argument = data.props.source;
-            for (const auto& [name, value] : node.properties) {
-                (void)value;
-                source.unmapped_properties.insert(name);
-                if (data.props.source) source.property_arguments[name] = *data.props.source;
-            }
-            if (data.props.source)
-                for (const auto& [event, action] : node.events) {
-                    (void)action;
-                    source.event_arguments[event] = *data.props.source;
-                }
-        }
-        source.pointer = path;
-        result.sources.nodes.push_back(std::move(source));
+        // A loaded node's source was checked with its document.
+        if (data.props.source && !data.loaded && !validate_source_location(*data.props.source, {}).empty())
+            sources_valid = false;
         const auto& style = data.presence_styles
                                 ? (*data.presence_styles)[literal_editing && presented(*literal_editing)]
                             : data.checked_styles ? (*data.checked_styles)[checked.value_or(false)]
@@ -680,23 +713,24 @@ struct Lowerer {
     // Document validation before binding saw every bound property with a placeholder of its type, and binding writes
     // only those properties. A bound string's text is all that validation reads of the bound values, so it is
     // checked here as validation checks it instead of validating the document again.
-    void check_bound_text(const UiNode& node, const std::string& name, const std::string& pointer) {
+    void check_bound_text(const UiNode& node, const std::string& name, std::size_t index) {
         const auto found = node.properties.find(name);
         const auto* text = found == node.properties.end() ? nullptr : std::get_if<std::string>(&found->second);
         if (text && !kumihimo::detail::valid_utf8(*text))
             errors.push_back(
-                {"invalid_utf8", Severity::error, pointer + "/properties/" + name, "Use valid UTF-8 text.", {}});
+                {"invalid_utf8", Severity::error, pointer(index) + "/properties/" + name, "Use valid UTF-8 text.", {}});
     }
 
     bool values(const ReactiveRuntime& runtime, UiNode& node, std::size_t& index, std::optional<bool> checked = {}) {
         const auto current = index++;
         const auto& data = *elements[current];
+        const auto located = [&] { return pointer(current); };
         std::string property;
         try {
             if (data.text) {
                 property = "text";
                 node.properties["text"] = data.text->snapshot(runtime);
-                check_bound_text(node, "text", result.sources.nodes[current].pointer);
+                check_bound_text(node, "text", current);
             }
             if (data.checked) {
                 property = "selected";
@@ -715,14 +749,13 @@ struct Lowerer {
                 result.styles[current] = (*data.presence_styles)[presented(data.editing->snapshot(runtime))];
             } else if (data.editing && data.edit_part != ElementData::EditPart::owner) {
                 property = "text";
-                if (!editing_value(data, data.editing->snapshot(runtime), node, result.sources.nodes[current].pointer))
-                    return false;
-                check_bound_text(node, "text", result.sources.nodes[current].pointer);
+                if (!editing_value(data, data.editing->snapshot(runtime), node, located)) return false;
+                check_bound_text(node, "text", current);
             }
         } catch (const ReactiveError& failure) {
             auto error = failure.diagnostic();
             error.message += " Binding graph location: " + error.path;
-            error.path = result.sources.nodes[current].pointer + "/properties/" + property;
+            error.path = pointer(current) + "/properties/" + property;
             errors.push_back(std::move(error));
             return false;
         }
@@ -731,13 +764,45 @@ struct Lowerer {
         // The owner's value is read after its generated Text, which locates any binding failure.
         if (data.editing && data.edit_part == ElementData::EditPart::owner) {
             auto state = data.editing->snapshot(runtime);
-            (void)editing_value(data, state, node, result.sources.nodes[current].pointer);
-            check_bound_text(node, "edit_value", result.sources.nodes[current].pointer);
+            (void)editing_value(data, state, node, located);
+            check_bound_text(node, "edit_value", current);
             if (data.props.id) result.edits[*data.props.id] = std::move(state);
         }
         return true;
     }
 };
+
+DocumentSourceMap Lowered::source_map(const UiDocument& document,
+                                      std::span<const std::shared_ptr<const ElementData>> elements) {
+    DocumentSourceMap map;
+    map.nodes.reserve(elements.size());
+    const auto visit = [&](const auto& self, const UiNode& node, const std::string& pointer) -> void {
+        const auto& data = *elements[map.nodes.size()];
+        NodeSource source;
+        if (data.loaded) {
+            source = *data.loaded;
+            // Such as `disabled`, which command eligibility adds.
+            for (const auto& [name, value] : node.properties)
+                if (!source.properties.contains(name)) source.unmapped_properties.insert(name);
+        } else {
+            source.mapped = false;
+            source.invocation = data.props.source;
+            source.style_argument = data.props.source;
+            for (const auto& [name, value] : node.properties) {
+                source.unmapped_properties.insert(name);
+                if (data.props.source) source.property_arguments[name] = *data.props.source;
+            }
+            if (data.props.source)
+                for (const auto& [event, action] : node.events) source.event_arguments[event] = *data.props.source;
+        }
+        source.pointer = pointer;
+        map.nodes.push_back(std::move(source));
+        for (std::size_t i = 0; i < node.children.size(); ++i)
+            self(self, node.children[i], pointer + "/children/" + std::to_string(i));
+    };
+    visit(visit, document.root, "/root");
+    return map;
+}
 } // namespace detail
 
 Element Element::id(std::string id) const {
@@ -5915,14 +5980,18 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
     if (!lowering.describe(element, lowering.result.document.root, "/root", 1))
         return {std::nullopt, std::move(lowering.errors)};
     auto& result = lowering.result;
-    if (!lowering.repeated)
+    // The runtime makes the source map from what `lowered` holds when something reads it.
+    if (!lowered || !lowering.sources_valid) {
+        result.sources = detail::Lowered::source_map(result.document, lowering.elements);
         if (auto sources = validate_sources(result.document, result.sources); !sources.empty())
             return {std::nullopt, std::move(sources)};
+    }
     auto finish_errors = [&]() -> Result<Presentation> {
         // A diagnostic that already names its source, such as a .kumihimo view's composition error, keeps it when
         // the source map places it nowhere.
         std::vector<std::optional<DiagnosticSource>> own;
         for (const auto& error : lowering.errors) own.push_back(error.source);
+        if (lowered) result.sources = detail::Lowered::source_map(result.document, lowering.elements);
         const auto location_errors = locate_diagnostics(result.document, result.sources, lowering.errors);
         if (!location_errors.empty()) return {std::nullopt, location_errors};
         for (std::size_t i = 0; i < own.size(); ++i)
@@ -5935,10 +6004,13 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
         (void)command;
         actions.actions.insert(action);
     }
-    // Bound values never decide whether a document is valid, beyond the text values() checks, so a repeated one is
-    // still valid while its actions are registered.
-    if (!lowering.repeated || !std::ranges::includes(actions.actions, previous->actions.actions)) {
-        auto document_errors = validate(result.document, actions);
+    // Bound values never decide whether a document is valid, beyond the text values() checks, so what was taken from
+    // the previous one is still valid while its actions are registered.
+    const bool registered = previous && std::ranges::includes(actions.actions, previous->actions.actions);
+    if (!lowering.repeated || !registered) {
+        if (!registered) lowering.standing.clear();
+        auto document_errors = kumihimo::detail::validate_document_parts(
+            result.document.version, result.document.root, result.document.extensions, actions, lowering.standing);
         lowering.errors.insert(lowering.errors.end(), document_errors.begin(), document_errors.end());
     }
     if (!lowering.errors.empty()) return finish_errors();
