@@ -6,6 +6,6 @@ An approachable authoring API and practical widget library are product goals. Th
 
 Kumihimo does not own language model providers, API keys, prompts or conversation memory, and external access offers no arbitrary function call or code execution.
 
-The runtime does not own application data, domain graph schemas, world scenes, edit history, external execution providers or editor orchestration. Those reach it through explicit host/adaptor boundaries in [architecture](../architecture/overview.md#ecosystem-ownership).
+The runtime does not own application data, domain graph schemas, world scenes, edit history, external execution providers or editor orchestration. Those reach it through explicit host/adaptor boundaries in [architecture](../architecture/overview.md#ecosystem-ownership). [Game UI](../integrations/game-ui.md) changes none of this: Kumihimo is not a game engine and has no ECS, physics, audio, particle simulation or general render graph, and core models no health, items or quests.
 
 Backend-neutral design does not require every backend or platform adapter to exist, and an intended use case does not establish support. [Current work](../roadmap/current.md) owns active scope, [backlog](../roadmap/backlog.md) owns inactive candidates, and [support](../reference/support-matrix.md) owns capability/configuration evidence.
