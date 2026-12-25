@@ -280,6 +280,7 @@ The [language proposal](../proposals/kumihimo-language.md) holds the design and 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
 | Structured values | Record and list literals, records in props, lists inside records, and shader resources in views and as command arguments | Inspector collection operations use no shadow state and replay correctly |
+| Per-item editing | A control in a `for` that shows a value of its item and requests a command with the new value, such as a Slider per record; [per-row selection](../guides/table.md#select-a-row) covers choosing one entry to edit | A host edits every entry of a list it owns in place, with no state per item |
 | Language tooling | A language server on the compiler's resolver and the published widget descriptors, beside `kumihimo_view check` | An editor locates the errors CI's check reports, at the same places |
 | Source-aware editing | Source maps, comment-preserving CST or structured patches, revision checks | Path-finder applies a minimal edit and rejects a conflicting one |
 | Distribution and host parity | Typed code generation, prevalidated IR, Web host mapping; other authoring frontends lowering to the [common IR](../proposals/kumihimo-language.md#shared-pipeline) | Source and ahead-of-time loads, and supported native and Web observations, agree |

@@ -228,7 +228,7 @@ std::string shortest_text(float value) {
 // field sets its state to the runtime's edit, and a request without one, such as a press on the field, changes
 // nothing. A Slider sets the stop a drag or key requested, or steps up one stop without one; a SplitPane sets the
 // size its handle requested. A ColorPicker's area and hue strip set the color they requested. A Dropdown option
-// selects its key, closes the choices and focuses the trigger.
+// selects its key, closes the choices and focuses the trigger. A selectable Table's row sets the key it requests.
 Command bound_work(const std::string& action, const BoundCommand& bound) {
     // `state.<name>`, or `local.<instance>.<name>` for a component instance's.
     const auto first = action.find('.') + 1;
@@ -303,6 +303,13 @@ Command bound_work(const std::string& action, const BoundCommand& bound) {
         return Command(action, "Set " + name).run([state = *size](Change& change) {
             if (const auto requested = change.size()) change.set(state, *requested);
         });
+    // A selectable Table's rows name the key they set, which may be any text, in the request's argument.
+    if (bound.key.empty())
+        return Command(action, "Set " + name)
+            .parameter({.name = "key", .type = CommandParameterType::string})
+            .run([state = std::get<Signal<std::string>>(bound.state)](Change& change) {
+                change.set(state, std::get<std::string>(change.arguments().at("key")));
+            });
     const auto owner = name.substr(0, name.find('.'));
     return Command(action, "Set " + owner + " to " + bound.key)
         .run([state = std::get<Signal<std::string>>(bound.state), bound](Change& change) {
@@ -3320,14 +3327,9 @@ bool Runtime::replayed() const {
     if (external_textures_.empty()) {
         if (replay_->output().generations.back().paint != accepted_->paint) return false;
     } else {
-        // Recordings do not carry bindings, so playback paints the slots unbound: compare without their images.
+        // Recordings do not carry bindings, so playback paints the slots unbound: compare without what they paint.
         auto unbound = accepted_->paint;
-        std::erase_if(unbound.commands, [&](const auto& command) {
-            const auto* image = std::get_if<DrawImage>(&command);
-            return image && std::ranges::any_of(external_textures_, [&](const ExternalTexture& texture) {
-                       return texture.image == image->image;
-                   });
-        });
+        kumihimo::detail::erase_external_textures(unbound, external_textures_);
         if (replay_->output().generations.back().paint != unbound) return false;
     }
     auto captured = replay_->capture();

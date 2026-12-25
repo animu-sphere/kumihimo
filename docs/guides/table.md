@@ -40,6 +40,19 @@ The widget ID identifies the table or grid. Headers use `<id>-column-<key>`, row
 
 For hierarchical rows, such as a scene's prims, use a [TreeTable](tree-table.md): the same columns and cells on rows that expand, collapse and select like TreeView items. The [Inspector's Items tab](inspector-hierarchy.md#edit-items-in-a-table) uses one to edit item names and enabled state. Its `items-grid` snapshot shows both kinds of edits.
 
+## Select a row
+
+Give a Table a string state bound with `bind` to let its rows select. The state holds the selected row's key, and the host reads it like any other state:
+
+```cpp
+const auto joint = app.state("joint", std::string{});
+auto table = ui::Table("Joints", ui::bind(joint), columns, rows, {.node = {.id = "joints"}});
+```
+
+A press on a row selects it. Up, Down, Home and End move focus between the rows, and Enter or Space selects the focused one. Row keys may be any text a row key may be, such as a path. The empty string selects no row. Neither does a key no row has, so the state keeps its key while rows come and go, and the row shows as selected again when it returns.
+
+Such a Table is a [TreeTable](tree-table.md) without branches and with the same [generated IDs and semantics](tree-table.md#generated-ids-and-semantics): its rows are `tree_item`s with the ID `<id>-item-<key>` instead of `<id>-row-<key>`. Use a TreeTable directly to select several rows, disable some or put controls in cells.
+
 ## Write a Table in a view
 
 A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes a Table over a list of records the host names, one row per record:
@@ -56,7 +69,21 @@ Table {
 }
 ```
 
-Each TableColumn shows its `key` field of every record: a string as written and a number in its shortest decimal form. `row_key` names the field that tells rows apart, so a row keeps its IDs as the records change each frame. A record without a column's field is reported at `rows`. A column's `width` is points or an fr share, `1fr` by default; `auto` is rejected because every row shares the tracks. `striped: true` fills every second row, as `TableProps::striped` does. Row selection is not available in views yet.
+Each TableColumn shows its `key` field of every record: a string as written and a number in its shortest decimal form. `row_key` names the field that tells rows apart, so a row keeps its IDs as the records change each frame. A record without a column's field is reported at `rows`. A column's `width` is points or an fr share, `1fr` by default; `auto` is rejected because every row shares the tracks. `striped: true` fills every second row, as `TableProps::striped` does.
+
+`selected: bind(joint)` makes the rows [selectable](#select-a-row), so a view needs no Button per record to pick one:
+
+```text
+Table {
+    id: joints
+    label: "Joints"
+    rows: joints
+    row_key: path
+    selected: bind(joint)
+    TableColumn { key: path label: "Joint" }
+    TableColumn { key: depth label: "Depth" width: 60 }
+}
+```
 
 A named style restyles the [parts](#restyle-its-parts) with `part` blocks, so a dark panel writes its header in the view:
 

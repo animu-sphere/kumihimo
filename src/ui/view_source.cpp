@@ -834,6 +834,35 @@ struct detail::ViewLoader {
     }
     // A fixed string, such as the label of a widget that does not read one from state.
     std::optional<std::string> literal(const Property& property) { return typed<std::string>(property, "a string"); }
+    // The code composition rejects an empty label with, for a widget or for its entries, or null where it takes one.
+    static const char* label_code(std::string_view widget, bool entry) {
+        struct Codes {
+            std::string_view widget;
+            const char *own, *entry;
+        };
+        static constexpr Codes codes[] = {
+            {"RadioGroup", "radio_group_label", "radio_group_option_label"},
+            {"ComboBox", "combobox_label", "combobox_option_label"},
+            {"Tabs", "tabs_label", "tabs_tab_label"},
+            {"Accordion", nullptr, "accordion_label"},
+            {"Table", "table_label", "table_column_label"},
+            {"ColorPicker", "color_picker_label", nullptr},
+            {"ExternalTextureView", "external_texture_label", nullptr},
+            {"LinePlot", "line_plot_label", nullptr},
+        };
+        for (const auto& found : codes)
+            if (found.widget == widget) return entry ? found.entry : found.own;
+        return nullptr;
+    }
+    // Whether a label may be what the view writes. An empty string written here is empty whatever the host supplies, so
+    // it is reported without composing; a label read from a name or an expression is left to composition.
+    bool labelled(const Property& property, const char* code) {
+        const auto& written = property.value;
+        if (!code || written.form != Written::Form::string || written.strings.size() != 1 || !written.text.empty())
+            return true;
+        report(code, written.span, "Give `label` a nonempty string.");
+        return false;
+    }
     // An ID or an entry's key: a bare name is itself, unless it names a prop or an item.
     std::optional<std::string> identifier(const Property& property) {
         const auto& written = property.value;
@@ -3282,9 +3311,10 @@ struct detail::ViewLoader {
         errors.resize(reported); // The element's own `id` reports it.
         return qualified(name.value_or(node.kind));
     }
-    // `selected` is the key Tabs show, for a Tab, and `container` the element that holds it.
+    // `selected` is the key Tabs show, for a Tab, `container` the element that holds it, and `label_error` the code an
+    // empty label has there.
     std::optional<Entry> entry(const Node& node, std::span<const ViewPropertyDescriptor> descriptors,
-                               const std::string* selected, const std::string& container) {
+                               const std::string* selected, const std::string& container, const char* label_error) {
         std::optional<std::string> key, label;
         const ViewScope::State* toggled = nullptr;
         GridTrack made_width = GridTrack::fraction();
@@ -3307,6 +3337,7 @@ struct detail::ViewLoader {
                 key = identifier(property);
             } else if (name == "label") {
                 label = literal(property);
+                valid = labelled(property, label_error) && valid;
             } else if (name == "width") {
                 auto track = tracks(property);
                 if (track && track->size() == 1 && track->front().kind != GridTrack::Kind::automatic) {
@@ -3369,7 +3400,7 @@ struct detail::ViewLoader {
                 report("view_kind", child.span,
                        node.kind + " holds only " + kind + " elements, not '" + child.kind + "'.");
                 valid = false;
-            } else if (auto composed = entry(child, descriptors, selected, container)) {
+            } else if (auto composed = entry(child, descriptors, selected, container, label_code(node.kind, true))) {
                 made.push_back(std::move(*composed));
             } else {
                 valid = false;
@@ -3845,8 +3876,12 @@ struct detail::ViewLoader {
             made_rows.push_back(std::move(row));
         }
         const auto* striped = arguments.get<bool>("striped");
-        return Table(*arguments.get<std::string>("label"), std::move(made_columns), std::move(made_rows),
-                     {.node = std::move(props), .striped = striped && *striped});
+        const auto& label = *arguments.get<std::string>("label");
+        TableProps table{.node = std::move(props), .striped = striped && *striped};
+        if (arguments["selected"].property)
+            return Table(label, bind(arguments.signal<std::string>("selected")), std::move(made_columns),
+                         std::move(made_rows), std::move(table));
+        return Table(label, std::move(made_columns), std::move(made_rows), std::move(table));
     }
     std::optional<Element> lower_external_texture(const Node& node, Props&& props, Arguments& arguments, bool) {
         std::vector<Element> overlay;
@@ -4082,7 +4117,9 @@ std::optional<Element> detail::ViewLoader::compose(const Node& node, bool root) 
         }
     }
     for (auto& argument : arguments.items)
-        if (argument.property && !convert(argument)) arguments.valid = false;
+        if (argument.property && (!convert(argument) || (argument.descriptor->name == "label" &&
+                                                         !labelled(*argument.property, label_code(node.kind, false)))))
+            arguments.valid = false;
     const auto lower = lowerings[static_cast<std::size_t>(widget - widget_table::widgets)].lower;
     const auto* outer_children = std::exchange(element_children, &node.children);
     auto made = (this->*lower)(node, std::move(props), arguments, root);

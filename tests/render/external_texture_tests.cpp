@@ -313,6 +313,82 @@ void cpu_frame() {
     check(renderer.unbind_image(ImageHandle{5}).empty(), "The retired frame unbinds");
 }
 
+// A binding's overlay paints over the image and under what the Box paints above it, clipped to where the image is
+// drawn, in content box coordinates that external_texture_point() gives for every fit.
+void overlay() {
+    const DrawRect mark{{{0, 0}, {100, 100}}, {1, 1, 0, 1}};
+    ExternalTexture square{"scene", ImageHandle{7}, {10, 10}};
+    square.overlay.commands = {mark};
+    {
+        Fixture f(viewport("scene", "contain"));
+        f.styles[1].border = {1, 1, 1, 1};
+        f.styles[1].border_color = Color{1, 0, 0, 1};
+        f.relayout();
+        const auto list = take(build_paint_list(f.paint({&square, 1})));
+        const auto image = std::ranges::find_if(
+            list.commands, [](const DrawCommand& command) { return std::holds_alternative<DrawImage>(command); });
+        check(list.commands.end() - image >= 7 && std::holds_alternative<PushTransform>(image[1]) &&
+                  std::holds_alternative<PushClip>(image[2]) && image[3] == DrawCommand{mark} &&
+                  std::holds_alternative<PopClip>(image[4]) && std::holds_alternative<PopTransform>(image[5]) &&
+                  std::holds_alternative<DrawBorder>(image[6]) && validate(list).empty(),
+              "The overlay must paint above the image and below the border");
+        const auto request = take(external_texture_requests(f.requests()))[0];
+        const auto& drawn = std::get<DrawImage>(*image).rect;
+        const auto& clip = std::get<PushClip>(image[2]).rect;
+        const auto first = external_texture_point(request, square, {0, 0}),
+                   last = external_texture_point(request, square, {10, 10});
+        check(first && last && near(first->x, clip.origin.x) && near(first->y, clip.origin.y) &&
+                  near(last->x, clip.origin.x + clip.size.width) && near(last->y, clip.origin.y + clip.size.height) &&
+                  near(clip.origin.x + request.content.origin.x, drawn.origin.x),
+              "Contain must clip the overlay to the image and map its corners there");
+    }
+    {
+        Fixture f(viewport("scene", "cover"));
+        const auto request = take(external_texture_requests(f.requests()))[0];
+        for (const Point at : {Point{12.5f, 22.5f}, Point{30, 31}, Point{51, 41}}) {
+            const auto texel = external_texture_texel(request, square, at);
+            const auto back = texel ? external_texture_point(request, square, *texel) : std::nullopt;
+            check(back && near(back->x + request.content.origin.x, at.x) &&
+                      near(back->y + request.content.origin.y, at.y),
+                  "A texel must map back to the point over it");
+        }
+        const auto above = external_texture_point(request, square, {5, 0});
+        check(above && above->y < 0, "A texel cover crops must map outside the image, where the clip hides it");
+        f.styles[1].opacity = .5f;
+        const auto list = take(build_paint_list(f.paint({&square, 1})));
+        check(std::ranges::count(list.commands, DrawCommand{PushLayer{.5f}}) == 1 && validate(list).empty(),
+              "The overlay must fade with its Box as one group");
+    }
+    {
+        auto broken = square;
+        broken.overlay.commands.push_back(PopClip{});
+        check(!validate(broken).empty() && validate(broken).front().path.starts_with("/overlay/commands/1"),
+              "An unbalanced overlay must be rejected where it is wrong");
+        auto deep = square;
+        for (std::size_t i = 0; i < max_draw_layer_depth; ++i)
+            deep.overlay.commands.insert(deep.overlay.commands.begin(), PushLayer{});
+        for (std::size_t i = 0; i < max_draw_layer_depth; ++i) deep.overlay.commands.push_back(PopLayer{});
+        Fixture f(viewport("scene"));
+        check(bool(build_paint_list(f.paint({&deep, 1}))), "An overlay may open every layer its Box leaves");
+        f.styles[1].opacity = .5f;
+        check(has(build_paint_list(f.paint({&deep, 1})).diagnostics, "layer_limit", "/nodes/1/external_texture"),
+              "Layers beyond the limit must be reported at the Box");
+    }
+    // Pixels: the overlay covers the drawn image alone and leaves the letterboxing and the padding.
+    Fixture f(viewport("scene", "contain"));
+    const std::vector<std::uint8_t> texels(10 * 10 * 4, 255);
+    CpuRenderer renderer;
+    check(renderer.bind_image(ImageHandle{7}, {{10, 10}, texels}).empty(), "The host frame binds");
+    std::vector<std::uint8_t> target(100 * 80 * 4);
+    renderer.set_target({{100, 80}, target});
+    check(renderer.submit({1, {100, 80}, 1}, take(build_paint_list(f.paint({&square, 1})))).empty(),
+          "The overlay submits");
+    const auto pixel = [&](int x, int y) { return &target[(std::size_t(y) * 100 + x) * 4]; };
+    check(pixel(23, 23)[0] == 255 && pixel(23, 23)[2] == 0 && pixel(41, 41)[2] == 0 && pixel(20, 30)[2] == 255 &&
+              pixel(20, 30)[0] == 0 && pixel(43, 30)[2] == 255,
+          "The overlay must cover the image and nothing beside it");
+}
+
 } // namespace
 
 int main() {
@@ -323,8 +399,10 @@ int main() {
         requests_and_texels();
         authoring_and_semantics();
         cpu_frame();
-        std::cout << "External texture vocabulary, binding, placement, requests, texels, semantics and CPU frame "
-                     "checks passed.\n";
+        overlay();
+        std::cout
+            << "External texture vocabulary, binding, placement, requests, texels, semantics, CPU frame and overlay "
+               "checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
