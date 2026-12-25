@@ -30,7 +30,11 @@ cmake_minimum_required(VERSION 3.20)
 # sccache, phases.json records the cache statistics of the build.
 if(SETTINGS)
     include("${SETTINGS}")
+    # Below the registered entry's CTest limit, so a stuck phase still reports its log.
+    set(phase_timeout 480)
 else()
+    # Building Kumihimo has taken over 480 s on a slow hosted runner.
+    set(phase_timeout 900)
     get_filename_component(kumihimo_source "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
     if(NOT CONSUMER_ROOT)
         set(CONSUMER_ROOT "${kumihimo_source}/build/source-consumers")
@@ -365,7 +369,7 @@ macro(consumer_step phase)
     string(TIMESTAMP started "%s" UTC)
     execute_process(COMMAND ${ARGN} RESULT_VARIABLE result
         OUTPUT_FILE "${consumer_binary}/${phase}.log"
-        ERROR_FILE "${consumer_binary}/${phase}.log" TIMEOUT 480)
+        ERROR_FILE "${consumer_binary}/${phase}.log" TIMEOUT ${phase_timeout})
     string(TIMESTAMP finished "%s" UTC)
     math(EXPR seconds "${finished} - ${started}")
     if("${phase}" STREQUAL "build" AND consumer_sccache)
@@ -473,6 +477,12 @@ if(CONSUMER STREQUAL "installed" AND NOT ARCHIVE)
     consumer_step(pack "${CMAKE_COMMAND}" "-DPREFIX=${installed_staging}/${package_name}"
         "-DOUTPUT=${installed_package}" -P "${kumihimo_source}/cmake/pack-sdk.cmake")
     set(installed_archive "${installed_package}/${package_name}.zip")
+    file(SHA256 "${installed_archive}" digest)
+    file(READ "${installed_archive}.sha256" checksum HEX)
+    string(HEX "${digest}  ${package_name}.zip\n" expected)
+    if(NOT checksum STREQUAL expected)
+        message(FATAL_ERROR "${installed_archive}.sha256 is not the archive's sha256sum line with LF.")
+    endif()
     # Leave no Kumihimo build or staged prefix to fall back on.
     file(REMOVE_RECURSE "${installed_build}" "${installed_build}-other" "${installed_staging}")
 endif()
