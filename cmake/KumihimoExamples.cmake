@@ -54,6 +54,7 @@ add_executable(kumihimo_game_ui examples/game-ui/main.cpp)
 target_link_libraries(kumihimo_game_ui PRIVATE kumihimo::core kumihimo::snapshot)
 target_compile_definitions(kumihimo_game_ui PRIVATE
     GAME_UI_VIEW="${CMAKE_CURRENT_SOURCE_DIR}/examples/game-ui/game-ui.kumihimo"
+    GAME_UI_HUD="${CMAKE_CURRENT_SOURCE_DIR}/examples/game-ui/hud.kumihimo"
     GAME_UI_STYLES="${CMAKE_CURRENT_SOURCE_DIR}/examples/game-ui/game-ui.style.kumihimo")
 if(WIN32)
     target_link_libraries(kumihimo_game_ui PRIVATE user32 gdi32 imm32)

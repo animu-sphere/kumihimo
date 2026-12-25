@@ -8,13 +8,11 @@ The reference application is [`examples/game-ui`](../integrations/game-ui.md#ref
 
 ### Gameplay HUD
 
-- **Two clocks.** The HUD stops with the game while the pause menu keeps moving, by one of the [time domain](../proposals/animation.md#time-domains) options.
 - **Input for the world.** The host learns which presses the UI took.
 - **Cost.** An idle HUD and one whose values change every frame join the [benchmark suite](../guides/development.md#performance-benchmark-suite). Optimize only what they show.
 
 ### Exit criteria
 
-- While the game is paused, HUD motion holds still and menu motion continues. The recorded session with the HUD replays to the same frames.
 - No scripted press acts on both the UI and the world.
 - The screens written in both authoring paths present alike.
 - The HUD workloads have a recorded baseline with median, p95 and p99 per stage. The UI's share of a frame stays the game's decision.

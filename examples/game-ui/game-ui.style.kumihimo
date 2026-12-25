@@ -20,11 +20,15 @@ theme Night from dark {
     control_radius: 6
 }
 
-// A whole screen and the text it inherits.
+// The text a whole screen inherits.
 style Screen {
-    background: token(canvas)
     color: token(text)
     font_size: 16
+}
+
+// The title screen's own background, which hides the world.
+style Backdrop {
+    background: token(canvas)
 }
 
 // The game's name on the title screen.
@@ -51,8 +55,9 @@ style Muted {
     color: token(text_secondary)
 }
 
-// The whole HUD, inside the safe area.
+// The whole HUD, inside the safe area, over a plain world.
 style Hud {
+    background: token(canvas)
     padding: token(safe_area)
 }
 
@@ -74,6 +79,9 @@ style Gauge {
 style Health {
     background: #D9534F
     corner_radius: 5
+    transition {
+        layout: 400ms ease_out
+    }
 }
 
 // A skill's square, and the shade that leaves it as the skill gets ready.
