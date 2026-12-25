@@ -749,7 +749,7 @@ struct Editor {
         const auto* before = label(expected, "headline");
         const auto* after = label(candidate.value->document, "headline");
         if (before && !after) {
-            std::erase_if(expected.root.children, [](const auto& node) { return node.id == "headline"; });
+            erase_if(expected.root.children, [](const auto& node) { return node.id == "headline"; });
         } else if (before && after && before->kind == NodeKind::text && after->kind == NodeKind::box) {
             auto& node = expected.root.children[0];
             node.kind = NodeKind::box;
@@ -1036,7 +1036,7 @@ void run_label_history() {
     // make even an already-resolved history command harmless.
     const auto before_structure = command(current, false);
     auto changed = editor.preview.document;
-    std::erase_if(changed.root.children, [](const auto& node) { return node.id == "headline"; });
+    erase_if(changed.root.children, [](const auto& node) { return node.id == "headline"; });
     current = take(editor.reload_structure(current, take(save_document(changed))));
     unavailable(current, false);
     unavailable(current, true);

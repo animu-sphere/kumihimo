@@ -80,6 +80,8 @@ UiNode
 
 The minimum document is implemented as one rooted, ordered tree. Sibling order is meaningful; property-map iteration must not determine behavior. Validation diagnoses unknown node types, invalid property types, invalid references, and duplicate author IDs. Style/asset references in the broader diagram remain proposed.
 
+`UiNode::children` is a [`NodeList`](../../include/kumihimo/ui/document.hpp), made from and used as a `std::vector<UiNode>`. The document of a `UiTree` never changes, so copies of it share its lists of children, and changing such a copy first copies the lists on the way to the change. A copy of any other document is its own at once.
+
 Runtime node handles, serialized author IDs, and reconciliation keys serve different purposes. Handles identify live instances; author IDs support references and diagnostics; keys preserve identity across component updates. The implemented handle/author-ID rules are above; owner-level key semantics are in [keyed instance reconciliation](#implemented-keyed-instance-reconciliation), and the remaining rules are proposed under [state and reconciliation](#state-and-reconciliation).
 
 ## Primitives and components

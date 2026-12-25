@@ -169,7 +169,7 @@ std::shared_ptr<const WidgetLook> disclosure_look();
 std::shared_ptr<const WidgetLook> choice_check_look();
 // The look of a focusable element without a look of its own, such as a Dropdown trigger or a Checkbox: the focus
 // ring.
-std::shared_ptr<const WidgetLook> focus_ring_look();
+const std::shared_ptr<const WidgetLook>& focus_ring_look();
 
 struct Lowerer {
     // Makes this generated element the named public part of the widget that owns it.
@@ -422,15 +422,14 @@ struct Lowerer {
     // The elements, which this keeps alive, and what the next lowering needs to reuse them; see Lowered.
     std::vector<std::shared_ptr<const ElementData>> elements, authored;
     std::vector<bool> independent;
-    std::vector<std::uint32_t> late; // See Lowered::late.
-    bool repeated = false;           // Whether the whole document is the previous one, apart from its bound values.
+    std::vector<kumihimo::detail::NodeStyles> looks; // See Lowered::looks.
+    // See Lowered.
+    std::vector<std::uint32_t> late, binding, registering, ends;
+    std::vector<std::uint8_t> depths;
+    bool repeated = false; // Whether the whole document is the previous one, apart from its bound values.
     std::vector<Diagnostic> errors;
     const ReactiveRuntime* presenting = nullptr; // The presentation runtime deferred bound controls read.
     const Lowered* previous = nullptr;
-    // The previous document's nodes, with the index after each one's subtree and each one's depth.
-    std::vector<const UiNode*> previous_nodes;
-    std::vector<std::uint32_t> previous_ends;
-    std::vector<std::uint8_t> previous_depths;
     // Where the previous lowering has each element that takes nothing from above it, hashed by address, once an element
     // is not at the index it is looked for at. An index past the last node marks an empty slot.
     std::vector<std::uint32_t> places;
@@ -440,21 +439,11 @@ struct Lowerer {
     void reuse(const Lowered& lowered) {
         previous = &lowered;
         const auto count = lowered.elements.size();
-        previous_nodes.reserve(count);
-        previous_ends.resize(count);
-        previous_depths.reserve(count);
-        const auto visit = [&](const auto& self, const UiNode& node, std::uint8_t depth) -> void {
-            const auto index = previous_nodes.size();
-            previous_nodes.push_back(&node);
-            previous_depths.push_back(depth);
-            for (const auto& child : node.children) self(self, child, static_cast<std::uint8_t>(depth + 1));
-            previous_ends[index] = static_cast<std::uint32_t>(previous_nodes.size());
-        };
-        visit(visit, lowered.document->root, 1);
         elements.reserve(count);
         authored.reserve(count);
-        result.styles.reserve(count);
-        result.defaults.reserve(count);
+        ends.reserve(count);
+        depths.reserve(count);
+        looks.reserve(count);
     }
     // The index this element was lowered at in the previous lowering without taking anything from above it, looking at
     // `index` first.
@@ -492,16 +481,21 @@ struct Lowerer {
         const auto index = elements.size();
         const auto found = place(element.get(), index);
         if (!found) return false;
-        const auto from = *found, end = previous_ends[from];
+        const auto from = *found, end = previous->ends[from];
         // No deeper than it stood, it is within the document's depth.
-        if (index + (end - from) > max_document_nodes || depth > previous_depths[from]) return false;
+        if (index + (end - from) > max_document_nodes || depth > previous->depths[from]) return false;
         const auto first = std::ranges::lower_bound(previous->late, from),
                    last = std::ranges::lower_bound(previous->late, end);
         if (first != last && !element->reusable.value) return false;
         const auto moved = [&](std::uint32_t at) { return static_cast<std::uint32_t>(at - from + index); };
-        for (auto at = first; at != last; ++at) late.push_back(moved(*at));
-        node = *previous_nodes[from];
-        kumihimo::detail::TrustedDocument::restore_eligibility(node, from, previous->ineligible);
+        const auto mark = [&](auto& to, const std::vector<std::uint32_t>& list) {
+            for (auto at = std::ranges::lower_bound(list, from); at != list.end() && *at < end; ++at)
+                to.push_back(moved(*at));
+        };
+        mark(late, previous->late);
+        mark(binding, previous->binding);
+        node = *previous->tree->get({previous->tree->root().tree, from});
+        kumihimo::detail::TrustedDocument::restore_eligibility(node, from, previous->ends, previous->ineligible);
         repeated = index == 0 && from == 0;
         const auto take = [&](auto& to, const auto& list) {
             to.insert(to.end(), list.begin() + from, list.begin() + end);
@@ -509,14 +503,18 @@ struct Lowerer {
         take(elements, previous->elements);
         take(authored, previous->authored);
         take(independent, previous->independent);
-        take(result.styles, previous->styles);
-        take(result.defaults, previous->defaults);
+        take(looks, previous->looks);
+        take(depths, previous->depths);
+        for (auto i = from; i < end; ++i) ends.push_back(moved(previous->ends[i]));
         // Parts name their owner, which is in the subtree, by its index.
         if (from != index)
-            for (auto i = index; i < result.defaults.size(); ++i)
-                if (auto& owner = result.defaults[i].owner) owner = moved(*owner);
+            for (auto i = index; i < looks.size(); ++i)
+                if (auto& owner = looks[i].owner) owner = moved(*owner);
         standing.push_back({static_cast<std::uint32_t>(index), moved(end)});
-        for (auto i = index; i < elements.size(); ++i) record(*elements[i], [&] { return pointer(i); });
+        const auto registered = registering.size();
+        mark(registering, previous->registering);
+        for (auto i = registered; i < registering.size(); ++i)
+            record(*elements[registering[i]], [&] { return pointer(registering[i]); });
         return true;
     }
     std::string pointer(std::size_t index) const {
@@ -524,6 +522,12 @@ struct Lowerer {
     }
     // Records what the element registers beside its node: its bindings and the controls the runtime facade routes.
     // `path` gives the node's pointer, for an error.
+    static bool registers(const ElementData& data) {
+        return !data.bindings.empty() ||
+               (data.props.id && (data.slider || data.scrollbar || data.split || data.combobox ||
+                                  !data.searchable.empty() || data.menu || data.menu_bar || data.palette ||
+                                  data.color_picker || data.reorder || data.dock || !data.arguments.empty()));
+    }
     template<class Path> void record(const ElementData& data, const Path& path) {
         for (const auto& [action, command] : data.bindings) {
             const auto [bound, added] = result.bindings.emplace(action, command);
@@ -556,8 +560,9 @@ struct Lowerer {
         return display && !display.value->text.empty();
     }
 
-    template<class Path>
-    bool editing_value(const ElementData& data, const TextEditState& state, UiNode& node, const Path& path) {
+    // `set` takes the property the part presents the state in.
+    template<class Set, class Path>
+    bool editing_value(const ElementData& data, const TextEditState& state, const Set& set, const Path& path) {
         // Reuse the logical editor's complete observation validation. Lowering
         // never mutates editing state; an open composition presents its preedit.
         using Part = ElementData::EditPart;
@@ -581,14 +586,14 @@ struct Lowerer {
         }
         const auto& shown = *display.value;
         if (data.edit_part == Part::owner)
-            node.properties["edit_value"] = shown.text;
+            set("edit_value", shown.text);
         else if (data.edit_part == Part::value)
-            node.properties["text"] = shown.text;
+            set("text", shown.text);
         else if (shown.composing)
-            node.properties["text"] = "Composition " + std::to_string(shown.preedit_begin) + ":" +
-                                      std::to_string(shown.preedit_end) + " caret " + std::to_string(shown.caret);
+            set("text", "Composition " + std::to_string(shown.preedit_begin) + ":" + std::to_string(shown.preedit_end) +
+                            " caret " + std::to_string(shown.caret));
         else
-            node.properties["text"] = "Selection " + std::to_string(state.anchor) + ":" + std::to_string(state.caret);
+            set("text", "Selection " + std::to_string(state.anchor) + ":" + std::to_string(state.caret));
         return true;
     }
 
@@ -634,8 +639,14 @@ struct Lowerer {
         }
         const auto index = static_cast<std::uint32_t>(elements.size());
         elements.push_back(element.data_);
+        ends.push_back(0);
+        depths.push_back(static_cast<std::uint8_t>(depth));
+        if (binds(data)) binding.push_back(index);
         const auto located = [&] { return path; };
-        record(data, located);
+        if (registers(data)) {
+            registering.push_back(index);
+            record(data, located);
+        }
         node.kind = data.kind;
         node.id = data.props.id;
         node.classes = data.props.classes;
@@ -662,7 +673,10 @@ struct Lowerer {
             data.editing ? std::get_if<TextEditState>(&data.editing->value_) : nullptr;
         if (data.editing && data.edit_part != ElementData::EditPart::presence) {
             node.properties[data.edit_part == ElementData::EditPart::owner ? "edit_value" : "text"] = std::string{};
-            if (literal_editing) (void)editing_value(data, *literal_editing, node, located);
+            if (literal_editing)
+                (void)editing_value(
+                    data, *literal_editing,
+                    [&](const char* name, std::string value) { node.properties[name] = std::move(value); }, located);
         }
         if (data.action) {
             node.events["activate"] = *data.action;
@@ -670,7 +684,10 @@ struct Lowerer {
             node.properties["disabled"] = false;
         }
         // Owners without their own action, such as groups, still present the disabled state values() settles.
-        if (data.disabled) node.properties.try_emplace("disabled", false);
+        if (data.disabled) {
+            const auto* literal = std::get_if<bool>(&data.disabled->value_);
+            node.properties["disabled"] = literal && *literal;
+        }
         // A loaded node's source was checked with its document.
         if (data.props.source && !data.loaded && !validate_source_location(*data.props.source, {}).empty())
             sources_valid = false;
@@ -678,12 +695,11 @@ struct Lowerer {
                                 ? (*data.presence_styles)[literal_editing && presented(*literal_editing)]
                             : data.checked_styles ? (*data.checked_styles)[checked.value_or(false)]
                                                   : data.props.style;
-        result.styles.push_back(style);
         // A control the person can focus shows it: one without a look of its own takes the focus ring.
-        result.defaults.push_back(
-            {data.checked_defaults ? (*data.checked_defaults)[checked.value_or(false)] : data.defaults,
-             data.look || !data.action ? data.look : focus_ring_look(),
-             data.part.empty() ? std::nullopt : owner_index});
+        looks.push_back({&style,
+                         data.checked_defaults ? &(*data.checked_defaults)[checked.value_or(false)] : &data.defaults,
+                         data.look || !data.action ? &data.look : &focus_ring_look(),
+                         data.part.empty() ? std::nullopt : owner_index});
         auto style_errors = validate(style, path + "/style");
         for (auto& error : style_errors) {
             if (data.props.source) error.source = DiagnosticSource{*data.props.source, DiagnosticOrigin::argument};
@@ -707,65 +723,95 @@ struct Lowerer {
                           checked, parts, parts_owner))
                 return false;
         }
+        ends[index] = static_cast<std::uint32_t>(elements.size());
         return true;
+    }
+    // Whether values() has something to settle that describe() does not: a value the graph holds, a state a parent's
+    // checked value decides, or an editing state, which the runtime reads.
+    static bool binds(const ElementData& data) {
+        return (data.text && !std::holds_alternative<std::string>(data.text->value_)) || data.checked ||
+               data.checked_styles || data.checked_defaults ||
+               (data.disabled && !std::holds_alternative<bool>(data.disabled->value_)) || data.editing;
     }
 
     // Document validation before binding saw every bound property with a placeholder of its type, and binding writes
     // only those properties. A bound string's text is all that validation reads of the bound values, so it is
     // checked here as validation checks it instead of validating the document again.
-    void check_bound_text(const UiNode& node, const std::string& name, std::size_t index) {
-        const auto found = node.properties.find(name);
-        const auto* text = found == node.properties.end() ? nullptr : std::get_if<std::string>(&found->second);
-        if (text && !kumihimo::detail::valid_utf8(*text))
+    void check_bound_text(std::string_view text, const char* name, std::size_t index) {
+        if (!kumihimo::detail::valid_utf8(text))
             errors.push_back(
                 {"invalid_utf8", Severity::error, pointer(index) + "/properties/" + name, "Use valid UTF-8 text.", {}});
     }
 
-    bool values(const ReactiveRuntime& runtime, UiNode& node, std::size_t& index, std::optional<bool> checked = {}) {
-        const auto current = index++;
+    // The properties that bound values change, by node, which settle() writes once every value is read.
+    struct Settled {
+        const char* name;
+        Property value;
+    };
+    std::vector<std::pair<std::uint32_t, Settled>> settled;
+    void settle(const UiNode& node, std::uint32_t index, const char* name, Property value) {
+        const auto found = node.properties.find(name);
+        if (found == node.properties.end() || found->second != value)
+            settled.push_back({index, {name, std::move(value)}});
+    }
+    void settle() {
+        std::ranges::stable_sort(settled, {}, &std::pair<std::uint32_t, Settled>::first);
+        auto changes = std::span<const std::pair<std::uint32_t, Settled>>(settled);
+        kumihimo::detail::TrustedDocument::edit(
+            result.document.root, 0, ends, changes, [](UiNode& node, const std::pair<std::uint32_t, Settled>& change) {
+                node.properties.insert_or_assign(change.second.name, change.second.value);
+            });
+    }
+
+    // Reads the bound values in the subtree at `node`; `next` is the first of `binding` not yet read.
+    bool values(const ReactiveRuntime& runtime, const UiNode& node, std::uint32_t current, std::size_t& next,
+                std::optional<bool> checked = {}) {
         const auto& data = *elements[current];
+        const bool binds = next < binding.size() && binding[next] == current;
+        if (binds) ++next;
         const auto located = [&] { return pointer(current); };
+        const auto set_text = [&](const char* name, std::string text) {
+            check_bound_text(text, name, current);
+            settle(node, current, name, std::move(text));
+        };
         std::string property;
-        try {
-            if (data.text) {
-                property = "text";
-                node.properties["text"] = data.text->snapshot(runtime);
-                check_bound_text(node, "text", current);
+        if (binds) try {
+                if (data.text) {
+                    property = "text";
+                    set_text("text", data.text->snapshot(runtime));
+                }
+                if (data.checked) {
+                    property = "selected";
+                    checked = data.checked->snapshot(runtime);
+                    settle(node, current, "selected", *checked);
+                }
+                if (data.checked_styles && checked) looks[current].overrides = &(*data.checked_styles)[*checked];
+                if (data.checked_defaults && checked) looks[current].defaults = &(*data.checked_defaults)[*checked];
+                if (data.disabled) {
+                    property = "disabled";
+                    settle(node, current, "disabled", data.disabled->snapshot(runtime));
+                }
+                if (data.presence_styles && data.editing) {
+                    property = "text";
+                    looks[current].overrides = &(*data.presence_styles)[presented(data.editing->snapshot(runtime))];
+                } else if (data.editing && data.edit_part != ElementData::EditPart::owner) {
+                    property = "text";
+                    if (!editing_value(data, data.editing->snapshot(runtime), set_text, located)) return false;
+                }
+            } catch (const ReactiveError& failure) {
+                auto error = failure.diagnostic();
+                error.message += " Binding graph location: " + error.path;
+                error.path = pointer(current) + "/properties/" + property;
+                errors.push_back(std::move(error));
+                return false;
             }
-            if (data.checked) {
-                property = "selected";
-                checked = data.checked->snapshot(runtime);
-                node.properties["selected"] = *checked;
-            }
-            if (data.checked_styles && checked) result.styles[current] = (*data.checked_styles)[*checked];
-            if (data.checked_defaults && checked)
-                result.defaults[current].declarations = (*data.checked_defaults)[*checked];
-            if (data.disabled) {
-                property = "disabled";
-                node.properties["disabled"] = data.disabled->snapshot(runtime);
-            }
-            if (data.presence_styles && data.editing) {
-                property = "text";
-                result.styles[current] = (*data.presence_styles)[presented(data.editing->snapshot(runtime))];
-            } else if (data.editing && data.edit_part != ElementData::EditPart::owner) {
-                property = "text";
-                if (!editing_value(data, data.editing->snapshot(runtime), node, located)) return false;
-                check_bound_text(node, "text", current);
-            }
-        } catch (const ReactiveError& failure) {
-            auto error = failure.diagnostic();
-            error.message += " Binding graph location: " + error.path;
-            error.path = pointer(current) + "/properties/" + property;
-            errors.push_back(std::move(error));
-            return false;
-        }
-        for (auto& child : node.children)
-            if (!values(runtime, child, index, checked)) return false;
+        auto child = current + 1;
+        for (std::size_t i = 0; next < binding.size() && binding[next] < ends[current]; child = ends[child], ++i)
+            if (binding[next] < ends[child] && !values(runtime, node.children[i], child, next, checked)) return false;
         // The owner's value is read after its generated Text, which locates any binding failure.
-        if (data.editing && data.edit_part == ElementData::EditPart::owner) {
+        if (binds && data.editing && data.edit_part == ElementData::EditPart::owner) {
             auto state = data.editing->snapshot(runtime);
-            (void)editing_value(data, state, node, located);
-            check_bound_text(node, "edit_value", current);
+            (void)editing_value(data, state, set_text, located);
             if (data.props.id) result.edits[*data.props.id] = std::move(state);
         }
         return true;
@@ -1390,7 +1436,7 @@ WidgetStateLook focus_ring(float offset = 1, StateSubject subject = StateSubject
 }
 } // namespace
 
-std::shared_ptr<const WidgetLook> detail::focus_ring_look() {
+const std::shared_ptr<const WidgetLook>& detail::focus_ring_look() {
     static const auto look = std::make_shared<const WidgetLook>(WidgetLook{.states = {focus_ring()}});
     return look;
 }
@@ -6018,18 +6064,31 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
         lowering.errors = runtime_.flush();
         if (!lowering.errors.empty()) return finish_errors();
         runtime_.check_settled();
-        std::size_t index = 0;
-        if (!lowering.values(runtime_, result.document.root, index)) return finish_errors();
+        std::size_t next = 0;
+        if (!lowering.values(runtime_, result.document.root, 0, next)) return finish_errors();
+        lowering.settle();
     } catch (const ReactiveError& error) {
         return {std::nullopt, {error.diagnostic()}};
     }
     // Binding checked the bound text; the document was validated with every other property it now has.
     if (!lowering.errors.empty()) return finish_errors();
-    if (lowered) {
+    if (!lowered) {
+        result.styles.reserve(lowering.looks.size());
+        result.defaults.reserve(lowering.looks.size());
+        for (const auto& look : lowering.looks) {
+            result.styles.push_back(*look.overrides);
+            result.defaults.push_back({*look.defaults, *look.look, look.owner});
+        }
+    } else {
+        lowered->looks = std::move(lowering.looks);
         lowered->elements = std::move(lowering.elements);
         lowered->authored = std::move(lowering.authored);
         lowered->independent = std::move(lowering.independent);
         lowered->late = std::move(lowering.late);
+        lowered->binding = std::move(lowering.binding);
+        lowered->registering = std::move(lowering.registering);
+        lowered->ends = std::move(lowering.ends);
+        lowered->depths = std::move(lowering.depths);
         lowered->actions = std::move(actions);
     }
     return {std::move(result), {}};

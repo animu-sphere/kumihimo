@@ -17,6 +17,7 @@ std::uint64_t allocate_identity() {
 }
 
 UiTree::UiTree(UiDocument document) : document_(std::move(document)), identity_(allocate_identity()) {
+    detail::TrustedDocument::share(document_.root);
     index_node(document_.root);
 }
 
@@ -36,6 +37,13 @@ Result<std::unique_ptr<UiTree>> UiTree::create(const UiDocument& document, const
     auto diagnostics = validate(document, context);
     if (!diagnostics.empty()) return {std::nullopt, std::move(diagnostics)};
     return {std::unique_ptr<UiTree>(new UiTree(document)), {}};
+}
+
+void detail::TrustedDocument::share(UiNode& node) {
+    auto* block = node.children.block_.get();
+    if (!block || block->shared) return;
+    for (auto& child : block->nodes) share(child);
+    block->shared = true;
 }
 
 std::unique_ptr<UiTree> detail::TrustedDocument::tree(UiDocument document) {

@@ -9,6 +9,7 @@
 #include <functional>
 #include <limits>
 #include <set>
+#include <stdexcept>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -720,6 +721,57 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
     if (!errors.empty() && !standing.empty())
         return validate_document_parts(version, root, document_extensions, context);
     return errors;
+}
+
+NodeList::NodeList(std::initializer_list<UiNode> nodes) : NodeList(std::vector<UiNode>(nodes)) {}
+NodeList::NodeList(std::vector<UiNode> nodes) {
+    if (!nodes.empty()) block_ = std::make_shared<Block>(std::move(nodes));
+}
+NodeList::NodeList(const NodeList& other) {
+    if (other.block_) block_ = other.block_->shared ? other.block_ : std::make_shared<Block>(other.block_->nodes);
+}
+NodeList& NodeList::operator=(const NodeList& other) {
+    if (this != &other) block_ = NodeList(other).block_;
+    return *this;
+}
+std::vector<UiNode>& NodeList::own() {
+    if (!block_)
+        block_ = std::make_shared<Block>();
+    else if (block_->shared)
+        block_ = std::make_shared<Block>(block_->nodes);
+    return block_->nodes;
+}
+const UiNode& NodeList::at(size_type index) const {
+    if (index >= size()) throw std::out_of_range("NodeList::at");
+    return block_->nodes[index];
+}
+UiNode* NodeList::begin() { return empty() ? nullptr : own().data(); }
+UiNode* NodeList::end() { return begin() + size(); }
+UiNode& NodeList::operator[](size_type index) { return own()[index]; }
+UiNode& NodeList::at(size_type index) { return own().at(index); }
+UiNode& NodeList::front() { return own().front(); }
+UiNode& NodeList::back() { return own().back(); }
+void NodeList::reserve(size_type count) {
+    if (count > size()) own().reserve(count);
+}
+void NodeList::resize(size_type count) { own().resize(count); }
+void NodeList::push_back(UiNode node) { own().push_back(std::move(node)); }
+void NodeList::pop_back() { own().pop_back(); }
+UiNode* NodeList::insert(const_iterator before, UiNode node) {
+    const auto at = before - std::as_const(*this).begin();
+    auto& nodes = own();
+    return &*nodes.insert(nodes.begin() + at, std::move(node));
+}
+UiNode* NodeList::erase(const_iterator node) { return erase(node, node + 1); }
+UiNode* NodeList::erase(const_iterator first, const_iterator last) {
+    const auto at = first - std::as_const(*this).begin(), count = last - first;
+    auto& nodes = own();
+    nodes.erase(nodes.begin() + at, nodes.begin() + at + count);
+    return nodes.data() + at;
+}
+bool NodeList::operator==(const NodeList& other) const {
+    return block_ == other.block_ || std::equal(std::as_const(*this).begin(), std::as_const(*this).end(),
+                                                std::as_const(other).begin(), std::as_const(other).end());
 }
 
 std::vector<Diagnostic> validate(const UiDocument& document, const ValidationContext& context) {

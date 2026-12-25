@@ -46,6 +46,11 @@ private:
     void pair(const UiNode& earlier, std::uint32_t earlier_index, const std::vector<std::uint32_t>& earlier_ends,
               const UiNode& later, std::uint32_t later_index, const std::vector<std::uint32_t>& later_ends) {
         from[later_index] = earlier_index;
+        // A list the trees share is the same nodes in the same order.
+        if (earlier.children.begin() == later.children.begin()) {
+            for (auto i = later_index + 1; i < later_ends[later_index]; ++i) from[i] = i - later_index + earlier_index;
+            return;
+        }
         const auto old_count = earlier.children.size(), new_count = later.children.size();
         const bool in_order = old_count == new_count;
         const auto agrees = [&](const UiNode& a, const UiNode& b) {

@@ -1603,21 +1603,25 @@ struct Presentation {
 };
 
 namespace detail {
-// What an accepted lowering made, in preorder, for the next one to reuse. Lowering fills the elements; its caller moves
-// the rest of the Presentation in once nothing else changes it.
+// What an accepted lowering made, in preorder, for the next one to reuse. Its caller adds the document and what
+// eligibility changed in it.
 struct Lowered {
     std::vector<std::shared_ptr<const ElementData>> elements; // What each node was lowered from,
     std::vector<std::shared_ptr<const ElementData>> authored; // and the element its composition holds there.
     std::vector<bool> independent; // Whether the node takes nothing from an element above it.
     // The nodes lowered from elements composed while lowering, from states those read then.
     std::vector<std::uint32_t> late;
-    ValidationContext actions; // What the document was validated against.
-    // The document, borrowed from the tree it became, and the nodes command eligibility disabled in it, by index, with
-    // the `disabled` property each had.
-    const UiDocument* document = nullptr;
+    // The nodes that take a value when their document is bound, and those that register something beside themselves.
+    std::vector<std::uint32_t> binding, registering;
+    std::vector<std::uint32_t> ends;  // The index after each node's subtree.
+    std::vector<std::uint8_t> depths; // The depth each node was lowered at, 1 for the root.
+    ValidationContext actions;        // What the document was validated against.
+    // The tree the document became, and the nodes command eligibility disabled in it, by index, with the `disabled`
+    // property each had.
+    const UiTree* tree = nullptr;
     std::vector<std::pair<std::uint32_t, std::optional<Property>>> ineligible;
-    std::vector<StyleDeclarations> styles;
-    std::vector<WidgetDefault> defaults;
+    // What each node declares, borrowed from its element or shared by its kind.
+    std::vector<kumihimo::detail::NodeStyles> looks;
 
     // Where each node of `document`, which these elements lowered to, comes from.
     static DocumentSourceMap source_map(const UiDocument& document,
@@ -1648,8 +1652,8 @@ public:
 
 private:
     // Lowers as lower() does, taking what the elements that `previous` holds lowered to instead of lowering them again,
-    // and fills `lowered` for the next lowering to take from. The result has no source map: Lowered::source_map makes
-    // it.
+    // and fills `lowered` for the next lowering to take from. The result has no source map, which
+    // Lowered::source_map makes, and no styles or defaults, which `lowered` has as `looks`.
     Result<Presentation> lower(const Element&, const ValidationContext&, const detail::Lowered* previous,
                                detail::Lowered* lowered);
     ReactiveRuntime runtime_;

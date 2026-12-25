@@ -850,9 +850,6 @@ void test_follow_matches_full_resolution() {
     const auto input = [](const Built& of, const kumihimo::StyleSheet& rules) {
         return kumihimo::StyleInput{of.tree.get(), &rules, of.state, of.overrides, nullptr, of.defaults};
     };
-    const auto prior = [](const Built& of) {
-        return kumihimo::detail::PriorStyles{&of.resolution, of.overrides, of.defaults, &of.state, of.styles};
-    };
     auto accepted = build();
     accepted.styles = *accepted.resolution.resolve(input(accepted, sheet)).value;
     for (int step = 0; step < 400; ++step) {
@@ -894,7 +891,9 @@ void test_follow_matches_full_resolution() {
                   "Counterparts must have the same kind");
         }
         const auto& rules = step % 50 == 49 ? other : sheet;
-        const auto followed = candidate.resolution.follow(prior(accepted), match, input(candidate, rules));
+        const kumihimo::detail::StyleRequest before(input(accepted, sheet));
+        const auto followed = candidate.resolution.follow(
+            {&accepted.resolution, before.nodes, &accepted.state, accepted.styles}, match, input(candidate, rules));
         check(followed && *followed.value == *kumihimo::resolve_styles(input(candidate, rules)).value,
               "Following an accepted resolution must give the styles a full resolution gives");
         candidate.styles = *followed.value;
@@ -928,8 +927,10 @@ void test_follow_matches_full_resolution() {
     // An invalid declaration is reported as a full resolution reports it.
     auto invalid = build();
     invalid.overrides[1].opacity = 7.f;
+    const kumihimo::detail::StyleRequest earlier(input(accepted, sheet));
     const auto rejected =
-        invalid.resolution.follow(prior(accepted), TreeMatch(*accepted.tree, *invalid.tree), input(invalid, sheet));
+        invalid.resolution.follow({&accepted.resolution, earlier.nodes, &accepted.state, accepted.styles},
+                                  TreeMatch(*accepted.tree, *invalid.tree), input(invalid, sheet));
     const auto reference = kumihimo::resolve_styles(input(invalid, sheet));
     check(!rejected && rejected.diagnostics.size() == reference.diagnostics.size() &&
               has(rejected.diagnostics, "out_of_range", "/overrides/1/opacity"),
