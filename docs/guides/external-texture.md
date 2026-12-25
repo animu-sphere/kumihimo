@@ -98,6 +98,26 @@ renderer.render(runtime.frame(), frame_info);
 
 On Vulkan the producer records its pass before the UI in the same submission, or on another queue with a semaphore the host waits on, and leaves the image in `SHADER_READ_ONLY_OPTIMAL`, visible to fragment-shader reads. A producer that writes a new frame while an earlier one is in flight uses one image per frame in flight: an image is a frame reference until `retire` covers its last frame, and rebinding or unbinding it before that returns `resource_in_use`. The [GPU fixture](../../tests/render/vulkan_tests.cpp) records such a producer pass at four scales and compares the result with the CPU reference.
 
+## Paint over the image
+
+A host draws its own diagnostics over the image, such as a skeleton's bones, joints and names, by giving the binding an `overlay`: ordinary draw commands that paint above the image and below the view's overlay controls. Project the scene to the producer's texels, as its camera already does, and let `external_texture_point` place them:
+
+```cpp
+kumihimo::ExternalTexture binding{"scene", producer.handle(), producer.extent()};
+for (const auto& joint : skeleton) {
+    const auto texel = camera.project(joint.position); // Content texels, (0, 0) at the top left.
+    if (const auto at = external_texture_point(request, binding, texel))
+        binding.overlay.commands.push_back(
+            kumihimo::DrawRect{.rect = {{at->x - 3, at->y - 3}, {6, 6}}, .color = joint.color,
+                               .corner_radius = 3, .antialias = true});
+}
+take(runtime.bind_external_textures({std::move(binding)}));
+```
+
+Overlay coordinates are logical units from the top left of the view's content box, so line widths and text keep their size at every scale and fit. The commands are clipped to where the image is drawn, fade with the view and follow the draw list rules. Use `DrawPath` for lines, and `DrawGlyphRun` with a run from the runtime's `TextShaper` for text. Binding a new list each frame repaints the view alone. The overlay has no semantics and takes no input: use an overlay control for anything a person operates.
+
+Every view that shows the slot paints the same overlay, from its own content box's corner. Bind a slot per view when their sizes differ.
+
 ## Forward input to the producer
 
 Overlay controls take their pixels first: a press on the toolbar hits the toolbar, never the view. When `hit_test` returns the view itself, the press belongs to the producer. Convert the position into the producer's coordinates:
@@ -112,6 +132,6 @@ if (take(hit_test(hit, position)).target == view_node)
 
 ## Limits
 
-- Replay, snapshot bundles, the offscreen runner and `Runtime::record` paint without host bindings, so recorded or replayed frames show the view's background and overlay, not the producer's image.
+- Replay, snapshot bundles, the offscreen runner and `Runtime::record` paint without host bindings, so recorded or replayed frames show the view's background and overlay controls, not the producer's image or what the host paints over it.
 - Images are sampled at level 0 through the binding's sampler; there are no mipmaps, and the producer owns color management up to the bound view (an sRGB view decodes to linear light).
 - The core does not import shared memory, external semaphores or images from other APIs or processes; the host creates the backend image or view that `bind_image` borrows.

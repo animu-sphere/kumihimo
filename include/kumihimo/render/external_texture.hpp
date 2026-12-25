@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kumihimo/layout/layout_box.hpp>
+#include <kumihimo/render/draw_list.hpp>
 #include <kumihimo/style/image_handle.hpp>
 #include <cstdint>
 #include <optional>
@@ -40,12 +41,18 @@ struct ExternalTexture {
     ImageHandle image;
     TextureExtent size;
     Rect source{{0, 0}, {1, 1}};
+    // What the host paints over the image, such as diagnostics projected from the producer's scene: above the image,
+    // clipped to where it is drawn, and below the Box's inset shadow, border, outline and children. Commands are in
+    // logical units from the top left of the Box's content box, where external_texture_point() maps a texel, and fade
+    // with the Box's opacity as one group. They follow the draw list rules, so clips, transforms and layers balance.
+    // Every Box that shows the slot paints them, whatever its size.
+    UiDrawList overlay;
     bool operator==(const ExternalTexture&) const = default;
 };
 
 // Nonempty identifier without ASCII controls (`invalid_identifier`), nonzero image (`invalid_handle`), positive
-// size (`out_of_range`) and a source of positive size inside [0, 1] (`out_of_range`); paths are relative to the
-// binding.
+// size (`out_of_range`), a source of positive size inside [0, 1] (`out_of_range`) and a valid overlay, reported under
+// /overlay; paths are relative to the binding.
 std::vector<Diagnostic> validate(const ExternalTexture&);
 
 // Where the image paints: `destination` in root logical coordinates and `source` in normalized image coordinates,
@@ -90,5 +97,11 @@ Result<std::vector<ExternalTextureRequest>> external_texture_requests(const Exte
 // source region and (source.size * size) its bottom right. Empty outside the painted destination, so contain
 // letterboxing maps to nothing. Hosts use it to forward pointer input to the producer, for example a camera.
 std::optional<Point> external_texture_texel(const ExternalTextureRequest&, const ExternalTexture&, Point);
+
+// Where a content texel is drawn, in the coordinates of ExternalTexture::overlay: logical units from the content box's
+// top left. Follows the fit, so a host projects its scene to texels once for every fit. A texel the image does not
+// show, outside the source region or cropped by cover, maps outside the drawn image, so a line to it runs the right
+// way. Empty when the image is not placed.
+std::optional<Point> external_texture_point(const ExternalTextureRequest&, const ExternalTexture&, Point texel);
 
 } // namespace kumihimo

@@ -1166,6 +1166,25 @@ void external_textures() {
     check(take(app.resize({300, 150})).replaced && image_at() && bool(app.recording()),
           "A later presentation must keep the bindings and the recording");
 
+    // Host paint over the image follows each frame's binding, under the overlay controls, and is not recorded either.
+    auto marked = scene;
+    marked.overlay.commands = {DrawRect{{{4, 4}, {2, 2}}, {1, 0, 0, 1}}};
+    const auto mark_at = [&]() -> std::optional<std::size_t> {
+        const auto& commands = app.frame().commands;
+        const auto found = std::ranges::find(commands, marked.overlay.commands.front());
+        return found == commands.end() ? std::nullopt : std::optional(std::size_t(found - commands.begin()));
+    };
+    check(take(app.bind_external_textures({marked})).replaced && mark_at() && *mark_at() > *image_at() &&
+              std::ranges::any_of(app.frame().commands.begin() + std::ptrdiff_t(*mark_at()), app.frame().commands.end(),
+                                  [](const auto& command) { return std::holds_alternative<DrawGlyphRun>(command); }),
+          "Host paint must lie between the image and the controls over it");
+    std::get<DrawRect>(marked.overlay.commands.front()).rect.origin.x = 9;
+    check(take(app.bind_external_textures({marked})).replaced && mark_at(),
+          "New host paint must replace the earlier one");
+    check(!take(app.bind_external_textures({marked})).replaced, "The same host paint must not change the frame");
+    check(take(app.resize(viewport)).replaced && mark_at() && bool(app.recording()),
+          "A later presentation must keep the host paint and the recording");
+
     Runtime bare({.viewport = viewport, .text = &text});
     check(has(bare.external_texture_requests().diagnostics, "runtime_unmounted", ""),
           "Requests need a mounted runtime");

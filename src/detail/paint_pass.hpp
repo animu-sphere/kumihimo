@@ -21,6 +21,13 @@ inline bool paint_follows_time(const ResolvedStyle& style) {
     return timed(style.background_procedural) || timed(style.background_custom_shape);
 }
 
+// Adds a bound slot's overlay for the Box whose content box starts at `origin`, clipped to where the image is drawn.
+// Returns the most layers it opens at once.
+std::size_t append_texture_overlay(const ExternalTexture&, Point origin, Rect image, float opacity,
+                                   std::vector<DrawCommand>&);
+// Removes the images of these bindings and the overlays painted over them, which leaves a paint with the slots unbound.
+void erase_external_textures(UiDrawList&, std::span<const ExternalTexture>);
+
 // What one successful paint read beside its tree, styles and layout, and where each box's own commands are in its
 // list: enough to take a box's commands from the list when it would paint them again.
 struct PaintPass {

@@ -4,6 +4,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- A host paints diagnostics over an [external texture](docs/guides/external-texture.md#paint-over-the-image), such as a skeleton over a viewport: `ExternalTexture::overlay` holds draw commands that paint above the image, clipped to it, and below the view's overlay controls. `external_texture_point` places a texel for every fit.
 - A Table's rows can [select](docs/guides/table.md#select-a-row): bind a string state, `Table(label, bind(joint), columns, rows)` or `selected: bind(joint)` in a `.kumihimo` view, and a press, the arrow keys with Enter, or a program sets it to the row's key. Keys may be any text, such as a path. `TreeTableRow` gains `arguments`, which a row requests its command with.
 - **Fix:** the `.zip.sha256` files beside the binary SDK archives end their line with LF, so `sha256sum --check` reads them as they are in Git Bash too. The archives themselves were not affected.
 - **Fix:** `kumihimo_view check` reports an empty label written in a `.kumihimo` file where composition rejects one, such as `TableColumn { key: "name"  label: "" }`, at the label and with composition's code. It passed before, and the host's first update failed.

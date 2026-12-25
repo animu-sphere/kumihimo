@@ -48,6 +48,10 @@ std::vector<Diagnostic> validate(const ExternalTexture& texture) {
     if (check.finite(source.size.height, "/source/size/height") &&
         (source.size.height <= 0 || double(source.origin.y) + source.size.height > 1))
         check.error("out_of_range", "/source/size/height", "Expected a positive height ending inside [0, 1].");
+    for (auto diagnostic : validate(texture.overlay)) {
+        diagnostic.path = "/overlay" + diagnostic.path;
+        errors.push_back(std::move(diagnostic));
+    }
     return errors;
 }
 
@@ -135,6 +139,20 @@ std::optional<Point> external_texture_texel(const ExternalTextureRequest& reques
     const double v = from.origin.y + (double(point.y) - to.origin.y) / to.size.height * from.size.height;
     return Point{float((u - texture.source.origin.x) * texture.size.width),
                  float((v - texture.source.origin.y) * texture.size.height)};
+}
+
+std::optional<Point> external_texture_point(const ExternalTextureRequest& request, const ExternalTexture& texture,
+                                            Point texel) {
+    const auto placement = place_external_texture(request.content, request.fit, texture);
+    if (!placement) return std::nullopt;
+    const auto& to = placement->destination;
+    const auto& from = placement->source;
+    const double u = texture.source.origin.x + double(texel.x) / texture.size.width;
+    const double v = texture.source.origin.y + double(texel.y) / texture.size.height;
+    return Point{
+        float(double(to.origin.x) - request.content.origin.x + (u - from.origin.x) / from.size.width * to.size.width),
+        float(double(to.origin.y) - request.content.origin.y +
+              (v - from.origin.y) / from.size.height * to.size.height)};
 }
 
 } // namespace kumihimo
