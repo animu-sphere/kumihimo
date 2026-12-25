@@ -191,11 +191,11 @@ private:
         for (const auto& property : properties) made.push_back({property.span, nullptr, &property});
         return made;
     }
-    // A shader instance, an animation or a transition: a value with a block of members.
+    // A shader instance, an animation or a timing block: a value with a block of members.
     static const Written* shader(const Member& member) {
         if (!member.property) return nullptr;
         const auto form = member.property->value.form;
-        return form == Written::Form::shader || form == Written::Form::animation || form == Written::Form::transition
+        return form == Written::Form::shader || form == Written::Form::animation || form == Written::Form::timings
                    ? &member.property->value
                    : nullptr;
     }

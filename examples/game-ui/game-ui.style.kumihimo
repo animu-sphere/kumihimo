@@ -74,11 +74,11 @@ style Gauge {
     background: token(canvas)
     corner_radius: 5
     overflow: clip
+    clip_shape: background
 }
 
 style Health {
     background: #D9534F
-    corner_radius: 5
     transition {
         layout: 400ms ease_out
     }
@@ -89,9 +89,9 @@ style Slot {
     background: token(surface)
     corner_radius: token(surface_radius)
     overflow: clip
+    clip_shape: background
 }
 
 style Cooling {
     background: #3B4468
-    corner_radius: token(surface_radius)
 }

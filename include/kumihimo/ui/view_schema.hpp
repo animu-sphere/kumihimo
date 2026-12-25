@@ -30,6 +30,7 @@ enum class ViewValueType {
     fill,       // A color, a gradient, or an imported shader's procedural fill: `<Alias> { <parameter>: <value> ... }`.
     shape,      // An imported shape shader's custom shape: `<Alias> { <parameter>: <value> ... }`.
     shadow,     // `shadow(<x> <y>, <softness>, <color>)`, or `none`.
+    timings,    // A block of fields, `<name> { <field>: <time> [<easing>] [delay <time>] ... }`.
 };
 
 // The state types a `bind(<state>)` property accepts.

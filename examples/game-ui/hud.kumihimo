@@ -77,6 +77,7 @@ view GameHud {
                     width: 240
                     shrink: 0
                     gap: 8
+                    child_presence { enter: 200ms ease_out  exit: 200ms ease_out }
                     for notice in notices {
                         Column {
                             key: notice.id

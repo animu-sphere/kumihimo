@@ -2576,6 +2576,7 @@ void schema() {
                                  ? std::string(property.accepts.substr(0, property.accepts.find(',')))
                              : property.type == ViewValueType::shape   ? "S { }"
                              : property.type == ViewValueType::shadow  ? "shadow(0 1, 2, #102030)"
+                             : property.type == ViewValueType::timings ? "{ }"
                              : property.type == ViewValueType::boolean ? "true"
                              : property.name.ends_with("span")         ? "2"
                                                                        : "1";
@@ -2585,8 +2586,8 @@ void schema() {
         const auto source = std::string(property.name == "style" ? "style x { } " : "") +
                             (variant ? "style x { variant x { } } " : "") +
                             (property.type == ViewValueType::shape ? "import shader \"s.slang\" as S\n" : "") +
-                            "view V { Box { " + (variant ? "style: x  " : "") + std::string(property.name) + ": " +
-                            sample + " } }";
+                            "view V { Box { " + (variant ? "style: x  " : "") + std::string(property.name) +
+                            (property.type == ViewValueType::timings ? " " : ": ") + sample + " } }";
         const auto shape = [](std::string_view) {
             return std::optional<ViewShader>(ViewShader{"test.shape", {ShaderProfile::sdf_v1, {}}});
         };
@@ -4616,6 +4617,145 @@ view V {
     check(take(format_view("style S{transition{background:150ms ease_out opacity:300ms}}", "test.kumihimo")) ==
               "style S {\n    transition { background: 150ms ease_out  opacity: 300ms }\n}\n",
           "The formatter must write a transition block canonically");
+}
+
+// `clip_shape` and `child_presence`, and a `transition` outside a style, present what the same C++ declarations
+// present at every sampled time, with and without reduced motion, and play back to the same frames.
+void presence_and_clip() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(
+style Card {
+    background: #203040
+    corner_radius: 8
+    overflow: clip
+    clip_shape: background
+    child_presence { enter: 400ms linear  exit: 200ms cubic_bezier(0.2, 0, 0, 1) delay 100ms }
+}
+view V {
+    Column {
+        id: card
+        style: Card
+        width: 100
+        height: 60
+        Column {
+            id: fill
+            height: 20
+            background: #80C0FF
+            opacity: level
+            transition { opacity: 1s linear }
+        }
+        if shown { Column { id: notice  height: 20  background: #FF8040 } }
+    }
+}
+)view";
+    const ChildPresence presence{{.4f, Easing::linear}, {.2f, Easing::ease, .1f, CubicBezier{.2f, 0, 0, 1}}};
+    Transition eased{{.opacity = true}};
+    eased.timings.opacity = TransitionTiming{1, Easing::linear};
+    for (const auto motion : {Motion::full, Motion::reduced, Motion::none}) {
+        const auto run = [&](bool view) {
+            auto app =
+                std::make_unique<Runtime>(RuntimeOptions{.viewport = {320, 120}, .text = &text, .transitions = true});
+            const auto shown = app->state("shown", false);
+            const auto level = app->state("level", .25f);
+            if (view)
+                take(app->mount(take(Runtime::load_view(source, "presence.kumihimo"))));
+            else
+                take(app->mount([shown, level, presence, eased] {
+                    const auto hex = [](int r, int g, int b) { return Color{r / 255.f, g / 255.f, b / 255.f, 1}; };
+                    std::vector<Element> children;
+                    children.push_back(Column({})
+                                           .id("fill")
+                                           .height(20)
+                                           .fill(Solid(hex(0x80, 0xc0, 0xff)))
+                                           .style({.opacity = level.read()})
+                                           .transition(eased));
+                    if (shown.read())
+                        children.push_back(Column({}).id("notice").height(20).fill(Solid(hex(0xff, 0x80, 0x40))));
+                    return Column(std::move(children))
+                        .id("card")
+                        .width(100)
+                        .height(60)
+                        .fill(Solid(hex(0x20, 0x30, 0x40)))
+                        .style({.overflow = Overflow::clip,
+                                .corner_radius = 8.f,
+                                .clip_shape = ClipShape::background,
+                                .child_presence = presence});
+                }));
+            take(app->update([&](Change& change) { change.motion(motion); }));
+            check(app->record({.animation = ReplayAnimation::clock}).empty(), "The recording must start");
+            std::vector<UiDrawList> frames{app->frame()};
+            const auto step = [&](double time) {
+                take(app->advance(time));
+                frames.push_back(app->frame());
+            };
+            take(app->update([&](Change& change) {
+                change.set(shown, true);
+                change.set(level, 1.f);
+            }));
+            frames.push_back(app->frame());
+            for (const double time : {.05, .2, .4, 1.0}) step(time);
+            take(app->update([&](Change& change) { change.set(shown, false); }));
+            frames.push_back(app->frame());
+            for (const double time : {1.05, 1.2, 1.4}) step(time);
+            const auto played = take(play_replay(take(app->stop_recording()), text));
+            check(played.generations.back().paint == frames.back(), "Playback must end at the same frame");
+            for (const auto& frame : frames)
+                check(std::any_of(played.generations.begin(), played.generations.end(),
+                                  [&](const auto& generation) { return generation.paint == frame; }),
+                      "Playback must pass through every sampled frame");
+            return frames;
+        };
+        const auto view = run(true), cpp = run(false);
+        check(view == cpp, "A view's fades, clip and transition must paint what the C++ declarations paint");
+        check((view[2] != view[4]) == (motion != Motion::none), "The motion preference must limit a view's fades");
+        check(std::any_of(view[0].commands.begin(), view[0].commands.end(),
+                          [](const auto& command) {
+                              const auto* layer = std::get_if<PushLayer>(&command);
+                              return layer && layer->clip && layer->clip->corner_radius == 8;
+                          }),
+              "The clip must follow the card's rounded background");
+    }
+
+    const auto lowered = [](const std::string& style) {
+        return take(take(LoadedView::parse(style + "\nview V { Column { } }", "test.kumihimo")).sheet()).rules;
+    };
+    const auto rules =
+        lowered("style S { child_presence { enter: 1s } hover { child_presence { }  clip_shape: box } }");
+    check(rules[0].declarations.child_presence ==
+                  std::optional<std::optional<ChildPresence>>{ChildPresence{{1, Easing::ease}, {}}} &&
+              rules[1].declarations.child_presence ==
+                  std::optional<std::optional<ChildPresence>>{std::optional<ChildPresence>{}} &&
+              rules[1].declarations.clip_shape == ClipShape::box,
+          "A side left out must snap and an empty block must declare no fade");
+
+    const auto expect = [&](const std::string& body, std::string_view code, std::string_view covered) {
+        const auto element = "view V { Column { " + body + " } }",
+                   style = "style S { " + body + " } view V { Column { } }";
+        check(reports(load(element), code, element, covered), "An element must report: " + body);
+        // Only a view that declares an interface is checked without its host.
+        const auto declared = "view V { input name: string Column { " + body + " } }";
+        const auto checked = LoadedView::parse(declared, "test.kumihimo");
+        check(reports(Result<int>{std::nullopt, checked ? check_view(*checked.value) : checked.diagnostics}, code,
+                      declared, covered),
+              "The check must report: " + body);
+        const auto parsed = LoadedView::parse(style, "test.kumihimo");
+        check(reports(parsed ? parsed.value->sheet() : Result<StyleSheet>{std::nullopt, parsed.diagnostics}, code,
+                      style, covered),
+              "A style must report: " + body);
+    };
+    expect("clip_shape: round", "view_value", "round");
+    expect("child_presence { move: 1s }", "view_property", "move");
+    expect("child_presence { exit: 1s  exit: 2s }", "view_property", "exit: 2s");
+    expect("child_presence { enter: -1s }", "view_value", "-1s");
+    expect("child_presence { enter: 1s bounce }", "view_value", "bounce");
+    expect("child_presence { enter: 1 }", "view_syntax", "1");
+    expect("child_presence: none", "view_value", "none");
+    expect("transition { display: 1s }", "view_property", "display");
+    check(
+        take(format_view("view V{Column{child_presence{enter:200ms ease_out exit:0s}clip_shape:background}}",
+                         "test.kumihimo")) ==
+            "view V {\n    Column { child_presence { enter: 200ms ease_out  exit: 0s }  clip_shape: background }\n}\n",
+        "The formatter must keep an element's timings");
 }
 
 // Resource types: `input <name>: image` is an ImageHandle the host gives as data and `input <name>: font` a font it
@@ -6873,6 +7013,7 @@ int main() {
         token_types();
         outline_fields();
         transitions();
+        presence_and_clip();
         resource_types();
         diagnostics();
         runtime_names();

@@ -2304,6 +2304,19 @@ struct detail::ViewLoader {
             }
         } else if (name == "overflow") {
             if (const auto value = keyword(property, overflow_words)) style.overflow = *value;
+        } else if (name == "clip_shape") {
+            if (const auto value = keyword(property, clip_shape_words)) style.clip_shape = *value;
+        } else if (name == "transition" || name == "child_presence") {
+            if (property.value.form != Written::Form::timings)
+                report("view_value", property.value.span,
+                       "Give `" + name + "` a block of timings: " +
+                           (name == "transition" ? "`transition { <field>: <time> ... }`."
+                                                 : "`child_presence { enter: <time>  exit: <time> }`."));
+            else if (name == "transition") {
+                if (auto made = transition(property)) style.transition = std::move(*made);
+            } else if (auto made = child_presence(property)) {
+                style.child_presence = std::move(*made);
+            }
         } else if (name == "position") {
             if (const auto value = keyword(property, position_words)) style.position = *value;
         } else if (name == "containing") {
@@ -2444,8 +2457,60 @@ struct detail::ViewLoader {
                                   : "; its variants are " + names + "."));
         return std::nullopt;
     }
-    // A style's `transition { <field>: <time> [<easing>] [delay <time>] ... }`: each field it names with that field's own timing, or
-    // with `all` every field with the transition's timing, which the fields it also names replace. An empty block
+    // One field of a timing block, `<field>: <time> [<easing>] [delay <time>]`; none when it is rejected.
+    std::optional<TransitionTiming> timing(const Property& entry) {
+        static constexpr std::array<std::string_view, 5> easings{"linear", "ease", "ease_in", "ease_out",
+                                                                 "ease_in_out"};
+        const auto before = errors.size();
+        TransitionTiming made{*entry.seconds, Easing::ease, entry.delay.value_or(0)};
+        if (!(made.duration >= 0))
+            report("view_value", entry.value.span, "Give `" + entry.name + "` a time of at least 0s.");
+        if (!(made.delay >= 0)) report("view_value", entry.span, "Give `" + entry.name + "` a delay of at least 0s.");
+        if (const auto& points = entry.value.numbers; points.size() == 4) {
+            made.curve = CubicBezier{points[0], points[1], points[2], points[3]};
+            if (!(points[0] >= 0 && points[0] <= 1 && points[2] >= 0 && points[2] <= 1))
+                report("view_value", entry.value.span, "Keep the curve's x1 and x2 within 0 to 1.");
+        } else if (!entry.value.text.empty()) {
+            const auto easing = std::find(easings.begin(), easings.end(), entry.value.text);
+            if (easing == easings.end())
+                report("view_value", entry.value.span,
+                       "Ease `" + entry.name +
+                           "` with linear, ease, ease_in, ease_out, ease_in_out or cubic_bezier(...), not `" +
+                           entry.value.text + "`.");
+            else
+                made.easing = static_cast<Easing>(easing - easings.begin());
+        }
+        if (errors.size() != before) return std::nullopt;
+        return made;
+    }
+    // `child_presence { enter: <timing>  exit: <timing> }`: the fades of the element's children, where a side it leaves
+    // out snaps. An empty block declares none.
+    std::optional<std::optional<ChildPresence>> child_presence(const Property& property) {
+        const auto& entries = *property.value.members;
+        if (entries.empty()) return std::optional<ChildPresence>{};
+        ChildPresence made;
+        bool valid = true;
+        std::set<std::string, std::less<>> seen;
+        for (const auto& entry : entries) {
+            if (entry.name != "enter" && entry.name != "exit") {
+                report("view_property", {entry.span.begin, entry.span.begin + entry.name.size()},
+                       "`child_presence` times `enter` and `exit`, not `" + entry.name + "`.");
+                valid = false;
+            } else if (!seen.insert(entry.name).second) {
+                report("view_property", entry.span, "Time `" + entry.name + "` once.");
+                valid = false;
+            } else if (const auto read = timing(entry)) {
+                (entry.name == "enter" ? made.enter : made.exit) = {read->duration, read->easing, read->delay,
+                                                                    read->curve};
+            } else {
+                valid = false;
+            }
+        }
+        if (!valid) return std::nullopt;
+        return std::optional<ChildPresence>{made};
+    }
+    // `transition { <field>: <time> [<easing>] [delay <time>] ... }`: each field it names with that field's own timing,
+    // or with `all` every field with the transition's timing, which the fields it also names replace. An empty block
     // declares none, so a state block can switch its style's motion off.
     std::optional<std::optional<Transition>> transition(const Property& property) {
         using Timing = std::optional<TransitionTiming> TransitionTimings::*;
@@ -2470,8 +2535,6 @@ struct detail::ViewLoader {
             {"layout", &TransitionProperties::layout, &TransitionTimings::layout},
             {"scroll", &TransitionProperties::scroll, &TransitionTimings::scroll},
         }};
-        static constexpr std::array<std::string_view, 5> easings{"linear", "ease", "ease_in", "ease_out",
-                                                                 "ease_in_out"};
         const auto& entries = *property.value.members;
         if (entries.empty()) return std::optional<Transition>{};
         Transition made;
@@ -2483,34 +2546,9 @@ struct detail::ViewLoader {
                 valid = false;
                 continue;
             }
-            TransitionTiming timing{*entry.seconds, Easing::ease};
-            if (!(timing.duration >= 0)) {
-                report("view_value", entry.value.span, "Give `" + entry.name + "` a time of at least 0s.");
-                valid = false;
-            }
-            timing.delay = entry.delay.value_or(0);
-            if (!(timing.delay >= 0)) {
-                report("view_value", entry.span, "Give `" + entry.name + "` a delay of at least 0s.");
-                valid = false;
-            }
-            if (const auto& points = entry.value.numbers; points.size() == 4) {
-                timing.curve = CubicBezier{points[0], points[1], points[2], points[3]};
-                if (!(points[0] >= 0 && points[0] <= 1 && points[2] >= 0 && points[2] <= 1)) {
-                    report("view_value", entry.value.span, "Keep the curve's x1 and x2 within 0 to 1.");
-                    valid = false;
-                }
-            } else if (!entry.value.text.empty()) {
-                const auto easing = std::find(easings.begin(), easings.end(), entry.value.text);
-                if (easing == easings.end()) {
-                    report("view_value", entry.value.span,
-                           "Ease `" + entry.name +
-                               "` with linear, ease, ease_in, ease_out, ease_in_out or cubic_bezier(...), not `" +
-                               entry.value.text + "`.");
-                    valid = false;
-                } else {
-                    timing.easing = static_cast<Easing>(easing - easings.begin());
-                }
-            }
+            const auto read = timing(entry);
+            valid = valid && read;
+            const auto timing = read.value_or(TransitionTiming{});
             if (entry.name == "all") {
                 made.properties = TransitionProperties::all();
                 made.duration = timing.duration;
@@ -2525,7 +2563,7 @@ struct detail::ViewLoader {
                 report("view_property", {entry.span.begin, entry.span.begin + entry.name.size()},
                        "A transition times `all` or a field: opacity, background, border_color, color, "
                        "corner_radius, box_shadow, outline, width, height, margin, padding, gap, left, top, right, "
-                       "bottom, transform or layout, not `" +
+                       "bottom, transform, layout or scroll, not `" +
                            entry.name + "`.");
                 valid = false;
                 continue;
@@ -2556,9 +2594,7 @@ struct detail::ViewLoader {
             const auto& name = property.name;
             if (!seen.insert(name).second)
                 report("view_property", property.span, "Set `" + name + "` once.");
-            else if (property.value.form == Written::Form::transition) {
-                if (auto made = transition(property)) props.style.transition = std::move(*made);
-            } else if (property.value.form == Written::Form::token) {
+            else if (property.value.form == Written::Form::token) {
                 if (!token_property(property, props.style))
                     report("view_value", property.value.span,
                            "`" + name +
