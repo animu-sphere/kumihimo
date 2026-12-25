@@ -4,6 +4,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- Updating a large UI whose composition makes its elements anew costs about a third less CPU in every [runtime facade](docs/architecture/ui-model.md#implemented-c-runtime-facade) host when little changed: an element that says the same as before [is not lowered or validated again](docs/architecture/styling.md#implemented-stage-invalidation), also when rows above it come or go. Elements also take a third less memory, so making them is faster. Presentations and diagnostics are unchanged.
 - **Fix:** the `.zip.sha256` files beside the binary SDK archives end their line with LF, so `sha256sum --check` reads them as they are in Git Bash too. The archives themselves were not affected.
 
 ## v0.10.0 — 2026-12-25

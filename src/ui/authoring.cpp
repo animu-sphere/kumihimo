@@ -15,6 +15,7 @@
 #include <functional>
 #include <limits>
 #include <span>
+#include <unordered_map>
 
 namespace kumihimo::authoring {
 namespace detail {
@@ -56,6 +57,26 @@ Again again(const NodeProps& props, Compose compose) {
 // A choice of two styles that few elements have, kept out of line so that every other element stays small to make and
 // copy. Copies share it.
 using StylePair = std::shared_ptr<const std::array<StyleDeclarations, 2>>;
+// The style few elements declare, kept out of line for the same reason. Copies share it until one is edited.
+class OwnStyle {
+public:
+    OwnStyle& operator=(StyleDeclarations style) {
+        style_ = std::make_shared<StyleDeclarations>(std::move(style));
+        return *this;
+    }
+    const StyleDeclarations& get() const {
+        static const StyleDeclarations none;
+        return style_ ? *style_ : none;
+    }
+    StyleDeclarations& edit() {
+        if (!style_ || style_.use_count() > 1) style_ = std::make_shared<StyleDeclarations>(get());
+        return *style_;
+    }
+    bool operator==(const OwnStyle& other) const { return style_ == other.style_ || get() == other.get(); }
+
+private:
+    std::shared_ptr<StyleDeclarations> style_;
+};
 struct ElementData {
     NodeKind kind = NodeKind::box;
     Props props;
@@ -88,7 +109,7 @@ struct ElementData {
     // list composed apart from the field whose classes name its options.
     std::optional<std::vector<std::string>> part_classes;
     // The look this node has unless theme or sheet rules replace it, lowered as its widget default.
-    StyleDeclarations defaults;
+    OwnStyle defaults;
     // The look the widget shares among every node of this kind, such as each Button's, after `defaults`.
     std::shared_ptr<const WidgetLook> look;
     AgainSlot again;
@@ -434,6 +455,8 @@ struct Lowerer {
     // is not at the index it is looked for at. An index past the last node marks an empty slot.
     std::vector<std::uint32_t> places;
     std::vector<kumihimo::detail::StandingSubtree> standing; // The subtrees taken from the previous lowering.
+    // The elements that say the same as one of the previous lowering, with that one's index; see match.
+    std::unordered_map<const ElementData*, std::uint32_t> equals;
     bool sources_valid = true; // Whether every source an element names is a valid location.
 
     void reuse(const Lowered& lowered) {
@@ -445,6 +468,189 @@ struct Lowerer {
         depths.reserve(count);
         looks.reserve(count);
     }
+
+    // Whether two elements made apart say the same, apart from their children. What is bound is the same when it is
+    // the same signal, so this reads no state. An element with a function that composes it cannot be compared.
+    template<class T> static bool same(const Signal<T>& a, const Signal<T>& b) {
+        return kumihimo::detail::ReactiveIdentity::same(a, b);
+    }
+    template<class T> static bool same(const Computed<T>& a, const Computed<T>& b) {
+        return kumihimo::detail::ReactiveIdentity::same(a, b);
+    }
+    template<class T> static bool same(const T& a, const T& b) { return a == b; }
+    template<class... T> static bool same(const std::variant<T...>& a, const std::variant<T...>& b) {
+        return a.index() == b.index() &&
+               std::visit([&](const auto& value) { return same(value, std::get<std::decay_t<decltype(value)>>(b)); },
+                          a);
+    }
+    template<class T> static bool same(const Value<T>& a, const Value<T>& b) { return same(a.value_, b.value_); }
+    template<class T> static bool same(const std::optional<T>& a, const std::optional<T>& b) {
+        return a.has_value() == b.has_value() && (!a || same(*a, *b));
+    }
+    template<class T> static bool same(const std::shared_ptr<const T>& a, const std::shared_ptr<const T>& b) {
+        return a == b || (a && b && *a == *b);
+    }
+    static bool same(const Props& a, const Props& b) {
+        const auto& [id, classes, style, source, font_role] = a;
+        return id == b.id && classes == b.classes && source == b.source && font_role == b.font_role && style == b.style;
+    }
+    static bool same(const SliderControl& a, const SliderControl& b) {
+        const auto& [range, value, length, between] = a;
+        return range == b.range && value == b.value && length == b.length && between == b.between;
+    }
+    static bool same(const ScrollbarControl& a, const ScrollbarControl& b) {
+        const auto& [target, horizontal, viewport, scroll] = a;
+        return target == b.target && horizontal == b.horizontal && viewport == b.viewport && scroll == b.scroll;
+    }
+    static bool same(const MenuActions& a, const MenuActions& b) {
+        const auto& [close, open] = a;
+        return close == b.close && open == b.open;
+    }
+    static bool same(const CommandPaletteActions& a, const CommandPaletteActions& b) {
+        const auto& [close, active] = a;
+        return close == b.close && active == b.active;
+    }
+    static bool same(const CollectionReorder& a, const CollectionReorder& b) {
+        const auto& [drag, command] = a;
+        return same(drag, b.drag) && command == b.command;
+    }
+    static bool same(const DockRearrange& a, const DockRearrange& b) {
+        const auto& [drag, command] = a;
+        return same(drag, b.drag) && command == b.command;
+    }
+    static bool same(const DockControl& a, const DockControl& b) {
+        const auto& [rearrange, layout, handle_size] = a;
+        return same(rearrange, b.rearrange) && layout == b.layout && handle_size == b.handle_size;
+    }
+    static bool same(const BoundCommand& a, const BoundCommand& b) {
+        const auto& [state, range, decimal, key, closes, focus, value] = a;
+        return same(state, b.state) && range == b.range && decimal == b.decimal && key == b.key &&
+               same(closes, b.closes) && focus == b.focus && same(value, b.value);
+    }
+    static bool same(const ElementData& a, const ElementData& b) {
+        // Names every member, so that one added later does not compile before it is compared here. What a modifier
+        // composes again from, and whether an element is reusable, say nothing about what it lowers to.
+        const auto& [kind, props, text, checked, checked_styles, checked_defaults, disabled, editing, edit_part,
+                     presence_styles, edit_lines, action, events, properties, children, diagnostics, part, owns_parts,
+                     part_classes, defaults, look, again, reusable, slider, scrollbar, split, combobox, searchable,
+                     menu, menu_bar, palette, color_picker, reorder, dock, arguments, bindings, deferred, extensions,
+                     loaded] = a;
+        (void)children, (void)again, (void)reusable;
+        return !deferred && !b.deferred && kind == b.kind && same(text, b.text) && action == b.action &&
+               properties == b.properties && same(props, b.props) && same(checked, b.checked) &&
+               same(checked_styles, b.checked_styles) && same(checked_defaults, b.checked_defaults) &&
+               same(disabled, b.disabled) && same(editing, b.editing) && edit_part == b.edit_part &&
+               same(presence_styles, b.presence_styles) && edit_lines == b.edit_lines && events == b.events &&
+               diagnostics == b.diagnostics && part == b.part && owns_parts == b.owns_parts &&
+               part_classes == b.part_classes && defaults == b.defaults && same(look, b.look) &&
+               same(slider, b.slider) && same(scrollbar, b.scrollbar) && split == b.split && combobox == b.combobox &&
+               searchable == b.searchable && same(menu, b.menu) && menu_bar == b.menu_bar && same(palette, b.palette) &&
+               color_picker == b.color_picker && same(reorder, b.reorder) && same(dock, b.dock) &&
+               arguments == b.arguments &&
+               std::ranges::equal(
+                   bindings, b.bindings,
+                   [](const auto& x, const auto& y) { return x.first == y.first && same(x.second, y.second); }) &&
+               extensions == b.extensions && loaded == b.loaded;
+    }
+
+    // What tells one child of a list from its siblings: its author ID, or else its kind and first literal texts. A few
+    // nodes only, so that pairing two lists costs little beside comparing them.
+    static std::size_t signature(const ElementData* data) {
+        std::size_t hash = 0, nodes = 0;
+        const auto mix = [&](std::size_t value) { hash = (hash ^ value) * 0x9E3779B97F4A7C15ull + (hash >> 29); };
+        const auto visit = [&](const auto& self, const ElementData& at) -> bool {
+            mix(static_cast<std::size_t>(at.kind) + 1);
+            mix(at.children.size());
+            if (at.props.id) {
+                mix(std::hash<std::string>{}(*at.props.id));
+                return false;
+            }
+            if (const auto* literal = at.text ? std::get_if<std::string>(&at.text->value_) : nullptr)
+                mix(std::hash<std::string>{}(*literal));
+            for (const auto& child : at.children)
+                if (++nodes == 8 || !child.data_ || !self(self, *child.data_)) return false;
+            return true;
+        };
+        if (data) (void)visit(visit, *data);
+        return hash;
+    }
+    // Finds the elements that say the same as the ones their composition held where they stand now, in one pass over
+    // both trees, for `reused` to take over. A list's children are paired with the previous ones each once: both ends
+    // while they look alike, then what looks alike anywhere between, then the rest in order.
+    void match(const Element& root) {
+        if (!previous->elements.empty() && root.data_ && root.data_ != previous->authored[0] &&
+            match(root.data_.get(), 0))
+            equals.emplace(root.data_.get(), 0);
+    }
+    bool match(const ElementData* element, std::uint32_t from) {
+        const auto* before = previous->authored[from].get();
+        if (element == before) return true;
+        // The previous nodes below one composed while lowering are not its children.
+        if (!element || element->deferred || before->deferred) return false;
+        const auto& now = element->children;
+        const auto count = now.size(), had = before->children.size();
+        if (count == 0 || had == 0) return count == had && same(*element, *before);
+        std::vector<std::uint32_t> at(had); // Where each previous child was lowered.
+        for (std::uint32_t i = 0, next = from + 1; i < had; next = previous->ends[next], ++i) at[i] = next;
+        constexpr auto none = std::numeric_limits<std::uint32_t>::max();
+        std::vector<std::uint32_t> pairs(count, none); // The previous child each child is compared with.
+        const auto alike = [&](std::size_t i, std::size_t j) {
+            const auto *a = now[i].data_.get(), *b = before->children[j].data_.get();
+            return a == b || (a && a->kind == b->kind && signature(a) == signature(b));
+        };
+        std::size_t first = 0, last = count, old_last = had;
+        for (; first < last && first < old_last && alike(first, first); ++first)
+            pairs[first] = static_cast<std::uint32_t>(first);
+        for (; first < last && first < old_last && alike(last - 1, old_last - 1); --last, --old_last)
+            pairs[last - 1] = static_cast<std::uint32_t>(old_last - 1);
+        if (first < last && first < old_last) {
+            std::vector<std::uint32_t> left; // The previous children no child is paired with yet.
+            for (auto j = first; j < old_last; ++j) left.push_back(static_cast<std::uint32_t>(j));
+            if (last - first > 1 || left.size() > 1) {
+                std::vector<std::pair<std::size_t, std::uint32_t>> known;
+                for (const auto j : left) known.emplace_back(signature(before->children[j].data_.get()), j);
+                std::ranges::sort(known);
+                std::vector<bool> taken(had);
+                std::unordered_map<std::size_t, std::size_t> next; // The first of each signature not yet taken.
+                for (std::size_t i = known.size(); i-- > 0;) next[known[i].first] = i;
+                for (auto i = first; i < last; ++i) {
+                    const auto hash = signature(now[i].data_.get());
+                    const auto found = next.find(hash);
+                    if (found == next.end() || found->second == known.size() || known[found->second].first != hash)
+                        continue;
+                    pairs[i] = known[found->second++].second;
+                    taken[pairs[i]] = true;
+                }
+                std::erase_if(left, [&](std::uint32_t j) { return taken[j]; });
+            }
+            auto rest = left.begin();
+            for (auto i = first; i < last && rest != left.end(); ++i)
+                if (pairs[i] == none) pairs[i] = *rest++;
+        }
+        bool equal = count == had;
+        std::vector<bool> matched(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            matched[i] = pairs[i] != none && match(now[i].data_.get(), at[pairs[i]]);
+            equal = equal && matched[i] && pairs[i] == i;
+        }
+        if (equal && same(*element, *before)) return true;
+        for (std::size_t i = 0; i < count; ++i)
+            if (matched[i] && now[i].data_ != before->children[pairs[i]].data_)
+                equals.emplace(now[i].data_.get(), at[pairs[i]]);
+        return false;
+    }
+    // An element that says the same as a previous one but cannot take over what that lowered to, such as a part, whose
+    // classes its owner decides. Its children still can.
+    void match_children(const ElementData& element) {
+        const auto found = equals.find(&element);
+        if (found == equals.end()) return;
+        auto at = found->second + 1;
+        for (const auto& child : element.children) {
+            equals.emplace(child.data_.get(), at);
+            at = previous->ends[at];
+        }
+    }
+
     // The index this element was lowered at in the previous lowering without taking anything from above it, looking at
     // `index` first.
     std::optional<std::uint32_t> place(const ElementData* element, std::size_t index) {
@@ -453,6 +659,8 @@ struct Lowerer {
             return i < count && previous->independent[i] && previous->authored[i].get() == element;
         };
         if (at(index)) return static_cast<std::uint32_t>(index);
+        if (const auto same = equals.find(element); same != equals.end())
+            return previous->independent[same->second] ? std::optional(same->second) : std::nullopt;
         const auto slot = [&](const ElementData* key) {
             return static_cast<std::size_t>((reinterpret_cast<std::uintptr_t>(key) >> 4) * 0x9E3779B97F4A7C15ull >>
                                             32) &
@@ -617,6 +825,7 @@ struct Lowerer {
         const bool part = !authors.part.empty() || authors.part_classes || authors.deferred;
         const bool takes_nothing = !checked && (!part || (!owner && !owner_index));
         if (takes_nothing && reused(element.data_, node, depth)) return true;
+        if (!equals.empty()) match_children(authors);
         if (authored.size() == elements.size()) {
             authored.push_back(element.data_);
             independent.push_back(takes_nothing);
@@ -696,10 +905,10 @@ struct Lowerer {
                             : data.checked_styles ? (*data.checked_styles)[checked.value_or(false)]
                                                   : data.props.style;
         // A control the person can focus shows it: one without a look of its own takes the focus ring.
-        looks.push_back({&style,
-                         data.checked_defaults ? &(*data.checked_defaults)[checked.value_or(false)] : &data.defaults,
-                         data.look || !data.action ? &data.look : &focus_ring_look(),
-                         data.part.empty() ? std::nullopt : owner_index});
+        looks.push_back(
+            {&style, data.checked_defaults ? &(*data.checked_defaults)[checked.value_or(false)] : &data.defaults.get(),
+             data.look || !data.action ? &data.look : &focus_ring_look(),
+             data.part.empty() ? std::nullopt : owner_index});
         auto style_errors = validate(style, path + "/style");
         for (auto& error : style_errors) {
             if (data.props.source) error.source = DiagnosticSource{*data.props.source, DiagnosticOrigin::argument};
@@ -1761,10 +1970,10 @@ Element Switch(Value<std::string> label, Value<bool> on, std::string action, Swi
     // `part thumb` blocks replace, with `selected` blocks for the checked look.
     auto thumb = std::make_shared<detail::ElementData>();
     thumb->props = {.id = prefix + "-thumb", .source = data->props.source};
-    thumb->defaults = {.width = Dimension::points(12),
-                       .height = Dimension::points(12),
-                       .shrink = 0.f,
-                       .background_shape = FillShape::ellipse};
+    thumb->defaults = StyleDeclarations{.width = Dimension::points(12),
+                                        .height = Dimension::points(12),
+                                        .shrink = 0.f,
+                                        .background_shape = FillShape::ellipse};
     thumb->look = switch_thumb_look();
     thumb->part = "thumb";
     auto part = std::make_shared<detail::ElementData>();
@@ -2208,7 +2417,7 @@ Element VectorInput(Value<std::string> label, std::vector<VectorComponent> compo
                      .style = {.direction = FlexDirection::row, .grow = 1.f, .shrink = 1.f},
                      .source = source};
     // The components have no width of their own, so the fields fill a vector whose rules stack it in a column too.
-    fields->defaults = {.align_self = AlignSelf::stretch, .gap = 4.f};
+    fields->defaults = StyleDeclarations{.align_self = AlignSelf::stretch, .gap = 4.f};
     std::set<std::string> keys;
     for (auto& component : components) {
         if (component.key.empty() || !keys.insert(component.key).second)
@@ -2225,7 +2434,7 @@ Element VectorInput(Value<std::string> label, std::vector<VectorComponent> compo
                                  .source = source},
                                 false);
         owner->part = "component";
-        owner->defaults.gap = 4.f;
+        owner->defaults.edit().gap = 4.f;
         detail::Lowerer::add_number_input_parts(*owner, std::move(component.label), component.draft, Overflow::clip);
         fields->children.push_back(Element(std::move(owner)));
     }
@@ -2233,7 +2442,7 @@ Element VectorInput(Value<std::string> label, std::vector<VectorComponent> compo
     data->owns_parts = true;
     data->props = std::move(props.node);
     // Rules and props may arrange the label and the fields otherwise, such as in a column in a narrow panel.
-    data->defaults = {.direction = FlexDirection::row, .align = Align::center, .gap = 6.f};
+    data->defaults = StyleDeclarations{.direction = FlexDirection::row, .align = Align::center, .gap = 6.f};
     data->disabled = std::move(props.disabled);
     data->properties["collection_role"] = std::string("group");
     data->properties["labelled_by"] = NodeReference{prefix + "-label"};
@@ -3428,7 +3637,7 @@ void detail::Lowerer::table_frame(ElementData& owner, std::string label, std::st
         cell->properties["collection_role"] = std::string("column_header");
         // A label keeps to one line, clipped by its cell, instead of breaking a word in a narrow column.
         auto text = part(Text(column.label, {.source = source}), "header_label");
-        std::const_pointer_cast<ElementData>(text.data_)->defaults.width = Dimension::max_content();
+        std::const_pointer_cast<ElementData>(text.data_)->defaults.edit().width = Dimension::max_content();
         cell->children.push_back(std::move(text));
         row->children.push_back(Element(std::move(cell)));
     }
@@ -3883,7 +4092,7 @@ ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<Comb
         auto entry = std::make_shared<detail::ElementData>();
         entry->props = part(prefix + "-option-" + option.key);
         entry->props.style.direction = FlexDirection::row;
-        entry->defaults = {.align = Align::center, .padding = Edges{2, 4, 2, 4}, .gap = 4.f};
+        entry->defaults = StyleDeclarations{.align = Align::center, .padding = Edges{2, 4, 2, 4}, .gap = 4.f};
         // An option fills like a menu item under the pointer, while focused and while pressed.
         entry->look = detail::menu_item_look();
         entry->part = "option";
@@ -5167,7 +5376,7 @@ Element ToastStack(std::vector<Toast> toasts, ToastStackProps props) {
         // The mark's severity color is its widget default, so a rule on the mark part replaces it.
         auto mark = std::make_shared<detail::ElementData>();
         mark->props = part("-mark", {.width = Dimension::points(4), .shrink = 0.f});
-        mark->defaults.background = marks[std::min(severity, marks.size() - 1)];
+        mark->defaults.edit().background = marks[std::min(severity, marks.size() - 1)];
         mark->part = "mark";
         card.push_back(Element(std::move(mark)));
         card.push_back(detail::Lowerer::part(
@@ -6022,7 +6231,10 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
                                     const detail::Lowered* previous, detail::Lowered* lowered) {
     detail::Lowerer lowering;
     lowering.presenting = &runtime_;
-    if (previous) lowering.reuse(*previous);
+    if (previous) {
+        lowering.reuse(*previous);
+        lowering.match(element);
+    }
     if (!lowering.describe(element, lowering.result.document.root, "/root", 1))
         return {std::nullopt, std::move(lowering.errors)};
     auto& result = lowering.result;

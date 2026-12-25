@@ -3,6 +3,7 @@
 #include "../check.hpp"
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <random>
@@ -10,8 +11,8 @@
 #include <utility>
 #include <vector>
 
-// A composition that holds elements of the one before it presents, or is rejected with, exactly what the same composition
-// made anew does, wherever the held elements move.
+// A composition that holds elements of the one before it, or makes elements that say the same, presents, or is rejected
+// with, exactly what the same composition does in an application that had none of them, wherever the elements move.
 
 namespace {
 using namespace kumihimo;
@@ -214,11 +215,17 @@ std::vector<SemanticNode> entries(const Runtime& runtime) {
     return nodes;
 }
 
+bool uses(const Plan& plan, int part) {
+    return plan.part == part ||
+           std::ranges::any_of(plan.children, [&](const Plan& child) { return uses(child, part); });
+}
+
 // A held and an anew application that follow the same steps.
 struct Pair {
     PlaceholderTextShaper text;
     App holds{text, true}, anew{text, false};
     int accepted = 0, rejected = 0;
+    bool untouched = true; // Whether no input reached them, so a new application looks the same.
     // Copies of the last documents, which the next ones must not change.
     UiDocument held, made;
 
@@ -236,6 +243,23 @@ struct Pair {
         ++(errors.empty() ? accepted : rejected);
         compare(at);
         check(held == made, "An earlier document changed: " + at);
+        // An application that had nothing to take over. It has neither the actions an earlier composition left nor what
+        // input did to a state of the control's own.
+        if (!uses(plan, 16) && !uses(plan, 25) && (untouched || !uses(plan, App::scoped))) {
+            App fresh{text, false};
+            check(errors == fresh.present(plan, on, off, level), "The diagnostics differ from a new one's: " + at);
+            if (errors.empty()) {
+                const auto &a = anew.runtime(), &b = fresh.runtime();
+                check(a.presentation().tree.document() == b.presentation().tree.document(),
+                      "The document differs from a new one's: " + at);
+                if (untouched) {
+                    check(a.inspection().elements == b.inspection().elements,
+                          "The inspected elements differ from a new one's: " + at);
+                    check(entries(a) == entries(b), "The semantic entries differ from a new one's: " + at);
+                    check(a.frame().commands == b.frame().commands, "The frame differs from a new one's: " + at);
+                }
+            }
+        }
         held = holds.runtime().presentation().tree.document();
         made = anew.runtime().presentation().tree.document();
         return errors.empty();
@@ -291,6 +315,7 @@ void random_compositions(std::uint32_t seeds) {
         std::mt19937 random(seed);
         const auto below = [&](int count) { return static_cast<int>(random() % static_cast<unsigned>(count)); };
         Pair pair;
+        pair.untouched = false;
         // Mostly parts used once, which can be presented together, and now and then any.
         const auto choose = [&] { return part(below(8) ? below(10) == 9 ? 27 : below(9) : below(App::parts)); };
         std::vector<Plan> tops;
@@ -345,11 +370,205 @@ void random_compositions(std::uint32_t seeds) {
     std::cout << accepted << " accepted, " << rejected << " rejected\n";
     check(accepted > rejected && rejected > 0, "The compositions must be both accepted and rejected");
 }
+// An application that makes what it presents anew each time, from states that stay.
+class Remade {
+public:
+    using Make = std::function<Element(Remade&, const Scope&)>;
+    Remade(TextShaper& text, Make make) : app({.viewport = {320, 240}, .text = &text}), make_(std::move(make)) {
+        on = app.state("on", false);
+        off = app.state("off", false);
+        level = app.state("level", 2);
+        edit = app.state("edit", TextEditState{.owner = 1, .revision = 1, .text = "Edit"});
+        drag = app.state("drag", std::optional<CollectionDrag>{});
+        name = app.computed("name", [on = *on] { return std::string(on.read() ? "On" : "One"); });
+        other = app.computed("other", [on = *on] { return std::string(on.read() ? "One" : "Other"); });
+        turn_ = app.state("turn", 0);
+        for (const auto* id : {"app.go", "app.off"}) (void)take(app.command(Command(id, "Run").run([](Change&) {})));
+        pick = take(app.command(
+            Command("app.pick", "Pick")
+                .parameter({.name = "key", .type = CommandParameterType::string})
+                .run([this](Change& change) { picked = std::get<std::string>(change.arguments().at("key").base()); })));
+        (void)take(app.mount([this](const Scope& root) {
+            (void)turn_->read();
+            return Column({make_(*this, root)}).id("root");
+        }));
+    }
+    void present(Make make) {
+        make_ = std::move(make);
+        (void)take(app.update([&](Change& change) { change.set(*turn_, turn_->read() + 1); }));
+    }
+    const UiNode& shown() const { return app.presentation().tree.document().root.children.front(); }
+
+    Runtime app;
+    std::optional<Signal<bool>> on, off;
+    std::optional<Signal<int>> level;
+    std::optional<Signal<TextEditState>> edit;
+    std::optional<Signal<std::optional<CollectionDrag>>> drag;
+    std::optional<Computed<std::string>> name, other;
+    std::optional<CommandHandle> pick;
+    std::string picked;
+
+private:
+    std::optional<Signal<int>> turn_;
+    Make make_;
+};
+
+void same_presentation(Remade& a, Remade& b, const std::string& at) {
+    check(a.app.presentation().tree.document() == b.app.presentation().tree.document(), "The document differs: " + at);
+    check(a.app.inspection().elements == b.app.inspection().elements, "The inspected elements differ: " + at);
+    check(entries(a.app) == entries(b.app), "The semantic entries differ: " + at);
+    check(a.app.frame().commands == b.app.frame().commands, "The frame differs: " + at);
+}
+
+// Elements that differ in one thing each. Whichever is presented first, the next is presented as a new application
+// presents it, and one that says the same takes over the nodes it had.
+void differences() {
+    using Make = Remade::Make;
+    const auto fixed = [](auto make) -> Make { return [make](Remade&, const Scope&) { return make(); }; };
+    const auto button = [](ButtonProps props) { return Button("Go", "app.go", std::move(props)); };
+    const auto scoped = [](std::string key) -> Make {
+        return [key](Remade&, const Scope& root) {
+            return Column(ForEach(
+                root, std::vector<int>{0}, [key](int) { return ScopeKey(key); },
+                [](const Scope& row, int) { return Checkbox("Own", bind(row.state("done", false))).id("go"); }));
+        };
+    };
+    const std::vector<std::pair<std::string, std::vector<Make>>> groups{
+        {"text",
+         {fixed([] { return Text("One"); }), fixed([] { return Text("Two"); }),
+          fixed([] { return Text("One").id("text"); }), fixed([] { return Text("One").classes({"mark"}); }),
+          fixed([] { return Text("One").source({"app.cpp", {3, 9}}); }),
+          fixed([] { return Text("One").source({"app.cpp", {4, 9}}); }),
+          fixed([] { return Text("One", {.style = {.color = Color{1, 0, 0, 1}}}); }),
+          fixed([] { return Text("One", {.style = {.color = Color{0, 1, 0, 1}}}); }),
+          fixed([] { return Text("One", {.font_role = FontRole::heading}); }), fixed([] { return Spacer(); }),
+          [](Remade& app, const Scope&) { return Text(*app.name); },
+          [](Remade& app, const Scope&) { return Text(*app.other); }}},
+        {"button",
+         {fixed([=] { return button({.node = {.id = "go"}}); }), fixed([=] { return button({}); }),
+          fixed([=] { return button({.node = {.id = "go"}, .disabled = true}); }),
+          fixed([] { return Button("Go", "app.off").id("go"); }),
+          [](Remade& app, const Scope&) {
+              return Button("Go", app.pick->with({{"key", std::string("a")}}), {.node = {.id = "go"}});
+          },
+          [](Remade& app, const Scope&) {
+              return Button("Go", app.pick->with({{"key", std::string("b")}}), {.node = {.id = "go"}});
+          },
+          [](Remade& app, const Scope&) {
+              return Button("Go", "app.go", {.node = {.id = "go"}, .disabled = Value<bool>(*app.on)});
+          },
+          [](Remade& app, const Scope&) {
+              return Button("Go", "app.go", {.node = {.id = "go"}, .disabled = Value<bool>(*app.off)});
+          }}},
+        {"toggle",
+         {[](Remade& app, const Scope&) { return Checkbox("On", bind(*app.on)).id("go"); },
+          [](Remade& app, const Scope&) { return Checkbox("On", bind(*app.off)).id("go"); },
+          [](Remade& app, const Scope&) { return Switch("On", bind(*app.on)).id("go"); },
+          fixed([] { return Checkbox("On", false, "app.go").id("go"); }),
+          fixed([] { return Checkbox("On", true, "app.go").id("go"); }),
+          fixed([] { return Checkbox("On", true, "app.go").id("go").classes({"mark"}); })}},
+        {"slider",
+         {fixed([] { return Slider("Level", 4, {0, 9, 1}, "app.go", {.node = {.id = "go"}}); }),
+          fixed([] { return Slider("Level", 5, {0, 9, 1}, "app.go", {.node = {.id = "go"}}); }),
+          fixed([] { return Slider("Level", 4, {0, 8, 1}, "app.go", {.node = {.id = "go"}}); }),
+          [](Remade& app, const Scope&) {
+              return Slider("Level", bind(*app.level), {0, 9, 1}, {.node = {.id = "go"}});
+          },
+          [](Remade& app, const Scope&) {
+              return Slider("Level", bind(*app.level), {0, 5, 1}, {.node = {.id = "go"}});
+          }}},
+        {"text field",
+         {[](Remade& app, const Scope&) { return authoring::TextInput("Name", bind(*app.edit)).id("go"); }, fixed([] {
+              return authoring::TextInput("Name", TextEditState{.owner = 1, .revision = 1, .text = "Edit"}, "app.go")
+                  .id("go");
+          }),
+          fixed([] {
+              return authoring::TextInput("Name", TextEditState{.owner = 1, .revision = 1, .text = "Else"}, "app.go")
+                  .id("go");
+          }),
+          fixed([] {
+              return authoring::TextInput("Name", TextEditState{.owner = 1, .revision = 1}, "app.go").id("go");
+          })}},
+        {"collection",
+         {fixed([] {
+              return ListView("L", std::string("a"), {{"a", "A", "app.go"}, {"b", "B", "app.go"}}, {{.id = "go"}});
+          }),
+          fixed([] {
+              return ListView("L", std::string("b"), {{"a", "A", "app.go"}, {"b", "B", "app.go"}}, {{.id = "go"}});
+          }),
+          fixed([] {
+              return ListView("L", std::string("a"), {{"b", "B", "app.go"}, {"a", "A", "app.go"}}, {{.id = "go"}});
+          }),
+          fixed([] { return ListView("L", std::string("a"), {{"a", "A", "app.go"}}, {{.id = "go"}}); }),
+          [](Remade& app, const Scope&) {
+              return ListView("L", std::string("a"), {{"a", "A", "app.go"}, {"b", "B", "app.go"}},
+                              {.node = {.id = "go"}, .reorder = CollectionReorder{*app.drag, "app.go"}});
+          }}},
+        // States of the same name in different scopes, one of which goes when the other comes.
+        {"scoped state", {scoped("a"), scoped("b"), fixed([] { return Column({Text("None")}); })}},
+    };
+    PlaceholderTextShaper text;
+    for (const auto& [name, makes] : groups) {
+        for (std::size_t i = 0; i < makes.size(); ++i)
+            for (std::size_t j = 0; j < makes.size(); ++j) {
+                const auto at = name + " " + std::to_string(i) + " then " + std::to_string(j);
+                Remade app{text, makes[i]}, fresh{text, makes[j]};
+                app.present(makes[j]);
+                same_presentation(app, fresh, at);
+                // The same request does the same work.
+                if (resolve_target(fresh.app.inspection(), AuthorIdTarget{"go"})) {
+                    const auto a = app.app.activate("go"), b = fresh.app.activate("go");
+                    check(a.diagnostics == b.diagnostics, "Activation differs: " + at);
+                    check(app.picked == fresh.picked && app.on->read() == fresh.on->read() &&
+                              app.off->read() == fresh.off->read() && app.level->read() == fresh.level->read(),
+                          "What activation did differs: " + at);
+                    same_presentation(app, fresh, at + ", activated");
+                }
+            }
+    }
+}
+
+// Rows made anew take over the nodes of the rows that say the same, wherever those stood.
+void takes_over() {
+    PlaceholderTextShaper text;
+    const auto rows = [](std::vector<std::string> names) -> Remade::Make {
+        return [names](Remade&, const Scope&) {
+            std::vector<Element> rows;
+            for (const auto& name : names) rows.push_back(Row({Text(name), Column({Button("Go", "app.go")})}));
+            return Column(std::move(rows));
+        };
+    };
+    Remade app{text, rows({"a", "b", "c", "d"})};
+    const auto shares = [&](std::vector<std::string> names, std::vector<int> from, const std::string& at) {
+        const auto before = app.app.presentation().tree.document();
+        std::vector<const UiNode*> had;
+        for (const auto& row : std::as_const(before).root.children.front().children)
+            had.push_back(&std::as_const(row).children.front());
+        app.present(rows(names));
+        const auto& now = app.shown().children;
+        check(now.size() == from.size(), "The rows must be presented: " + at);
+        for (std::size_t i = 0; i < from.size(); ++i)
+            if (from[i] >= 0)
+                check(&now[i].children.front() == had[static_cast<std::size_t>(from[i])],
+                      "Row " + std::to_string(i) + " must take over the nodes it had: " + at);
+        Remade fresh{text, rows(names)};
+        same_presentation(app, fresh, at);
+    };
+    shares({"a", "b", "c", "d"}, {0, 1, 2, 3}, "nothing changed");
+    shares({"a", "x", "c", "d"}, {0, -1, 2, 3}, "one changed");
+    shares({"n", "a", "x", "c", "d"}, {-1, 0, 1, 2, 3}, "one added on top");
+    shares({"x", "c", "d", "e", "f"}, {2, 3, 4, -1, -1}, "scrolled");
+    shares({"f", "c", "x", "e", "d"}, {4, 1, 0, 3, 2}, "moved");
+    shares({"c", "c", "d"}, {1, -1, 4}, "one twice");
+    shares({"d"}, {2}, "the others gone");
+}
 } // namespace
 
 int main(int count, char** arguments) {
     try {
         directed();
+        differences();
+        takes_over();
         random_compositions(count > 1 ? static_cast<std::uint32_t>(std::stoul(arguments[1])) : 20);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
