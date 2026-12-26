@@ -27,12 +27,13 @@ inline bool tree_owner_role(std::string_view role) { return role == "tree" || ro
 inline bool table_owner_role(std::string_view role) { return role == "table" || role == "data_grid"; }
 inline bool table_value_role(std::string_view role) { return role == "cell" || role == "grid_cell"; }
 
-// Collections that report how many logical items they have, and items that report which one they are.
+// Collections that report how many logical items they have, and items that report which one they are. A table's header
+// row counts its columns.
 inline bool counted_owner_role(std::string_view role) {
-    return role == "list" || tree_owner_role(role) || table_owner_role(role);
+    return role == "list" || tree_owner_role(role) || table_owner_role(role) || role == "table_row";
 }
 inline bool counted_item_role(std::string_view role) {
-    return role == "list_item" || role == "tree_item" || role == "table_row";
+    return role == "list_item" || role == "tree_item" || role == "table_row" || role == "column_header";
 }
 
 // Items whose group is one sequential focus stop and whose movement requests selection.

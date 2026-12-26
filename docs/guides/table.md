@@ -22,7 +22,7 @@ auto grid = ui::DataGrid(
     props);
 ```
 
-Give each row one cell per column in column order. Row and column keys are unique within their respective lists. Zero rows displays the headers. Point and fractional widths are shared across rows, so the header aligns with the body even when values wrap. Constrain the height to scroll the header and body together. Use the ordinary [scroll handling](scrollbar.md) to retain offsets and reveal focus. For more rows than the document node limit allows, set [`TableProps::virtual_rows`](virtual-list.md#virtual-rows).
+Give each row one cell per column in column order. Row and column keys are unique within their respective lists. Zero rows displays the headers. Point and fractional widths are shared across rows, so the header aligns with the body even when values wrap. Constrain the height to scroll the header and body together. Use the ordinary [scroll handling](scrollbar.md) to retain offsets and reveal focus. A row is as wide as its columns when their widths are all in points, even where the table is narrower, so its fill and divider reach every cell. For more rows than the document node limit allows, set [`TableProps::virtual_rows`](virtual-list.md#virtual-rows).
 
 ### Restyle its parts
 
@@ -69,7 +69,7 @@ Table {
 }
 ```
 
-Each TableColumn shows its `key` field of every record: a string as written and a number in its shortest decimal form. `row_key` names the field that tells rows apart, so a row keeps its IDs as the records change each frame. A record without a column's field is reported at `rows`. A column's `width` is points or an fr share, `1fr` by default; `auto` is rejected because every row shares the tracks. `striped: true` fills every second row, as `TableProps::striped` does. `virtual_rows: true` composes only the [rows near the viewport](virtual-list.md#virtual-rows).
+Each TableColumn shows its `key` field of every record: a string as written and a number in its shortest decimal form. `row_key` names the field that tells rows apart, so a row keeps its IDs as the records change each frame. A record without a column's field is reported at `rows`. A column's `width` is points or an fr share, `1fr` by default; `auto` is rejected because every row shares the tracks. `striped: true` fills every second row, as `TableProps::striped` does. `virtual_rows: true` composes only the [rows near the viewport](virtual-list.md#virtual-rows), and `virtual_columns: true` with it only the [columns](virtual-list.md#virtual-columns) there.
 
 `selected: bind(joint)` makes the rows [selectable](#select-a-row), so a view needs no Button per record to pick one:
 

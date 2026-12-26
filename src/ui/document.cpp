@@ -498,7 +498,7 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             const auto* count = std::get_if<double>(&found->second);
             if (!detail::counted_owner_role(role))
                 error("collection_state", path + "/properties/item_count",
-                      "Only lists, trees and tables report a logical item count.");
+                      "Only lists, trees, tables and table rows report a logical item count.");
             else if (count && !whole(*count, 0))
                 error("item_count", path + "/properties/item_count", "Use a whole logical item count within 2^53 - 1.");
         }
@@ -512,7 +512,7 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             const auto location = path + "/properties/item_position";
             if (!detail::counted_item_role(role))
                 error("collection_state", location,
-                      "Only list items, tree items and table rows report a logical position.");
+                      "Only list items, tree items, table rows and column headers report a logical position.");
             else if (!parent_count)
                 error("item_position", location, "A logical position requires the collection's item_count.");
             else if (position && (!whole(*position, 1) || *position > *parent_count))

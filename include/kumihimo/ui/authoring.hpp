@@ -26,6 +26,7 @@ struct ElementData;
 struct Lowerer;
 struct Lowered;
 struct RowIndex;
+struct TableColumns;
 struct LazyRowIndex;
 class RowHeights;
 struct ViewLoader;
@@ -698,6 +699,11 @@ struct VirtualLayout {
     // The heights of the measured items; a line without one uses the estimate.
     std::shared_ptr<const detail::RowHeights> heights;
     std::size_t slack = 0; // Lines realized beyond the overscan while the layout settles.
+    // For a table with virtual columns: its horizontal scroll offset, the key of a column to bring into view with the
+    // least movement and the columns kept realized, such as the one of the focused cell.
+    float offset_x = 0;
+    std::optional<std::string> reveal_column;
+    std::vector<std::string> pinned_columns;
     bool operator==(const VirtualLayout& other) const;
 };
 struct VirtualGridProps {
@@ -1140,6 +1146,9 @@ struct TableProps {
     // Fills every second body row with the canvas token, for wide tables read across; off by default.
     bool striped = false;
     std::optional<VirtualRows> virtual_rows; // Every row is realized without it.
+    // With virtual_rows, realizes only the columns near the viewport too, with the ones that keyboard navigation goes
+    // to from a focused cell. Every column's width is then in points, and there may be 4096 of them instead of 256.
+    bool virtual_columns = false;
 };
 // A labelled, scrollable table. Each row supplies one cell per column in column order.
 // Use point or fractional column widths so every row uses the same tracks.
@@ -1185,6 +1194,7 @@ struct TreeTableProps {
     // Fills every second shown row with the canvas token, counted over the rows expansion shows; off by default.
     bool striped = false;
     std::optional<VirtualRows> virtual_rows; // Every row is realized without it.
+    bool virtual_columns = false; // As in TableProps; the first column, which names the row, is always realized.
 };
 // A TreeView whose rows are DataGrid rows: hierarchical data such as a scene's prims with a column per
 // property. Rows are tree items, so selection, Left/Right disclosure, Home/End, focus recovery,
@@ -1692,14 +1702,17 @@ struct VirtualControl {
     float min_item_width = 0, estimate = 40, column_gap = 0, row_gap = 0;
     std::size_t overscan = 2;
     bool follow_end = false;
-    std::size_t across = 1;         // The columns it is laid out in.
-    std::vector<std::size_t> lines; // The realized lines, ascending.
-    float offset = 0;               // The scroll offset its lines are realized for.
-    float lead = 0, tail = 0;       // Its padding above the header and below the last line.
-    std::string header;             // The author ID of the element above its first line, if any.
-    std::string prefix;             // What an item's key follows in its author ID.
-    bool disabled = false;          // Whether no row takes focus.
-    std::vector<std::size_t> kept;  // Rows realized wherever the viewport is.
+    std::size_t across = 1;                            // The columns it is laid out in.
+    std::vector<std::size_t> lines;                    // The realized lines, ascending.
+    float offset = 0;                                  // The scroll offset its lines are realized for.
+    float lead = 0, tail = 0;                          // Its padding above the header and below the last line.
+    std::string header;                                // The author ID of the element above its first line, if any.
+    std::string prefix;                                // What an item's key follows in its author ID.
+    bool disabled = false;                             // Whether no row takes focus.
+    std::vector<std::size_t> kept;                     // Rows realized wherever the viewport is.
+    std::shared_ptr<const detail::TableColumns> table; // Set for virtual columns.
+    std::vector<std::size_t> realized_columns;         // Those realized, ascending.
+    float offset_x = 0;                                // The horizontal offset they are realized for.
 };
 // A Tooltip the runtime facade shows and hides.
 struct TooltipControl {
