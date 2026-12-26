@@ -24,6 +24,7 @@ inline constexpr std::string_view label_for = "label_for";
 inline constexpr std::string_view labelled_by = "labelled_by";
 inline constexpr std::string_view modal = "modal";
 inline constexpr std::string_view pointer_events = "pointer_events";
+inline constexpr std::string_view pointer_through = "pointer_through";
 inline constexpr std::string_view popup_anchor = "popup_anchor";
 inline constexpr std::string_view popup_gap = "popup_gap";
 inline constexpr std::string_view popup_match_width = "popup_match_width";

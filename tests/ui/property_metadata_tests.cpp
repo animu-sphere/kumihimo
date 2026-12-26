@@ -79,7 +79,7 @@ kumihimo::UiDocument document(kumihimo::NodeKind kind, std::string_view except) 
 
 void descriptor_table() {
     const auto descriptors = kumihimo::property_descriptors();
-    check(descriptors.size() == 35, "Descriptor vocabulary size differs");
+    check(descriptors.size() == 36, "Descriptor vocabulary size differs");
     std::set<std::string_view> names;
     for (const auto& descriptor : descriptors) {
         check(!descriptor.name.empty() && names.insert(descriptor.name).second, "Descriptor names must be unique");

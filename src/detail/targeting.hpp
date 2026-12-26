@@ -102,12 +102,18 @@ public:
     std::optional<NodeHandle> hit(Point point) const {
         // Topmost first: the reverse of the z_index paint order.
         for (auto at = paint_order_.rbegin(); at != paint_order_.rend(); ++at) {
-            const auto& box = input_.layout->boxes[*at];
-            if (eligible(*at) && pointer_events_[*at] && box.contains(point) && (!box.clip || inside(*box.clip, point)))
-                return box.node;
+            if (eligible(*at) && takes(*at, point)) return input_.layout->boxes[*at].node;
         }
         return {};
     }
+    // Whether anything stands at the point for a pointer, a disabled control included, which hit() looks past.
+    bool covers(Point point) const {
+        for (std::uint32_t box = 0; box < scope_.size(); ++box)
+            if (input_.layout->boxes[box].visible && scope_[box] && takes(box, point)) return true;
+        return false;
+    }
+    // Whether an active Modal keeps input from everything outside its subtree.
+    bool modal() const { return modal_ != no_layout_parent; }
 
     // Displayed, locally visible, and not disabled by the node or an ancestor.
     bool eligible(NodeHandle node) const {
@@ -156,6 +162,12 @@ public:
     }
 
 private:
+    bool takes(std::uint32_t index, Point point) const {
+        const auto& box = input_.layout->boxes[index];
+        return pointer_events_[index] && !facts(index).pointer_through && box.contains(point) &&
+               (!box.clip || inside(*box.clip, point));
+    }
+
     HitTestInput input_;
     std::shared_ptr<const TargetingTable> table_;
     const std::vector<std::uint32_t>& by_node_;

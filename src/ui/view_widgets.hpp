@@ -125,6 +125,14 @@ inline constexpr P element_properties[] = {
     {.name = "stack_vertical", .type = keyword, .accepts = "start, center, end or stretch"},
 };
 
+inline constexpr P container_properties[] = {
+    {.name = "pointer_through",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true leaves the box itself, not its children, out of "
+                "pointer hits"},
+};
+
 inline constexpr P entry_properties[] = {
     {.name = "key", .type = identifier, .required = true, .accepts = "a name or a string, distinct among the entries"},
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
@@ -523,14 +531,14 @@ inline constexpr std::string_view line_plot_parts[] = {"label",  "body",  "axis"
 using enum ViewChildren;
 using W = ViewWidgetDescriptor;
 inline constexpr W widgets[] = {
-    {"Box", {}, elements},
-    {"Column", {}, elements},
-    {"Row", {}, elements},
-    {"ScrollView", {}, elements},
-    {"Stack", {}, elements},
-    {"Grid", {}, elements},
-    {"Center", {}, elements},
-    {"Surface", {}, elements},
+    {"Box", container_properties, elements},
+    {"Column", container_properties, elements},
+    {"Row", container_properties, elements},
+    {"ScrollView", container_properties, elements},
+    {"Stack", container_properties, elements},
+    {"Grid", container_properties, elements},
+    {"Center", container_properties, elements},
+    {"Surface", container_properties, elements},
     {"Card", card_properties, elements, card_parts},
     {"Dialog", dialog_properties, elements, dialog_parts},
     {"Tooltip", tooltip_properties, elements},

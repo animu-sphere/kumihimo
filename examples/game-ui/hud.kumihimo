@@ -25,6 +25,7 @@ component Skill {
     }
 }
 
+// Its panels keep presses from the world; the boxes that only place them let presses through.
 view GameHud {
     input objective: string
     input health: float
@@ -34,15 +35,18 @@ view GameHud {
     Stack {
         id: world
         style: Screen
+        pointer_through: true
         width: 100%
         height: 100%
         Column {
             id: play
             style: Hud
+            pointer_through: true
             width: 100%
             height: 100%
             justify: space_between
             Row {
+                pointer_through: true
                 justify: space_between
                 align: start
                 gap: 16
@@ -62,6 +66,7 @@ view GameHud {
                 }
                 Column {
                     id: notices
+                    pointer_through: true
                     width: 240
                     shrink: 0
                     gap: 8
@@ -79,6 +84,7 @@ view GameHud {
             }
             Row {
                 id: skills
+                pointer_through: true
                 justify: end
                 gap: 8
                 for skill in skills {

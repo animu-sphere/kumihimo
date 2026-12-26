@@ -29,7 +29,7 @@ std::vector<Diagnostic> validate(const HitTestInput&);
 // Reverse paint order (preorder with siblings ordered by z_index), half-open border boxes. Visibility is local; disabled is inherited.
 // An active Modal excludes all nodes outside its subtree.
 // Transparent/zero-opacity boxes remain eligible. pointer_events:false excludes a
-// subtree from pointer hits only. No implicit clips or transforms.
+// subtree from pointer hits only; pointer_through:true excludes the node alone. No implicit clips or transforms.
 Result<HitTestResult> hit_test(const HitTestInput&, Point position);
 // The control a Label names: the node its `label_for` references, or nullopt when `hit` carries
 // none. Under its press policy a host focuses the result through FocusDispatcher::focus, which

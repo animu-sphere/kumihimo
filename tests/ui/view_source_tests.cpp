@@ -924,6 +924,18 @@ void layout_property_parity() {
         check(!(probe(view) == probe(plain)), "`" + name + "` must change the resolved style");
     }
 
+    // `pointer_through` leaves the box itself out of hits, as Props::pointer_through does, and follows a state.
+    Runtime through({.viewport = {320, 240}, .text = &text});
+    const auto open = through.state("open", true);
+    take(through.mount(
+        take(Runtime::load_view("view V { input open: bool  Stack { id: root  pointer_through: open  width: 100%  "
+                                "height: 100%  Box { id: child  width: 20  height: 20 } } }",
+                                "test.kumihimo"))));
+    const auto hit = [&](Point at) { return take(hit_test(through.presentation().hit(), at)).target.has_value(); };
+    check(hit({5, 5}) && !hit({100, 100}), "A view's pointer_through box must take no hit, unlike its child");
+    take(through.update([&](Change& c) { c.set(open, false); }));
+    check(hit({100, 100}), "A pointer_through box must take hits again when its value says so");
+
     // `none` leaves a maximum unbounded, replacing a style's.
     Runtime unbounded({.viewport = {320, 240}, .text = &text});
     take(unbounded.mount(

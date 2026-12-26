@@ -78,6 +78,8 @@ NodeFacts node_facts(const UiNode& node) {
             facts.focusable = on();
         else if (name == property_names::pointer_events)
             facts.pointer_events = on();
+        else if (name == property_names::pointer_through)
+            facts.pointer_through = on();
         else if (name == property_names::modal)
             facts.modal = on();
         else if (name == property_names::drag_preview_x)

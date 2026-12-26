@@ -12,6 +12,7 @@
 #include "../detail/node_facts.hpp"
 #include "../detail/semantic_projection.hpp"
 #include "../detail/style_resolution.hpp"
+#include "../detail/targeting.hpp"
 #include "../detail/trusted_document.hpp"
 #include "../detail/paint_pass.hpp"
 #include "row_index.hpp"
@@ -2119,12 +2120,76 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& input, CommandSource s
         const auto* key = std::get_if<KeyDown>(&event.data);
         tip.suppress = std::holds_alternative<PointerDown>(event.data) || std::holds_alternative<Cancel>(event.data) ||
                        (key && key->key == Key::escape);
+        const auto claim = claim_before(event);
         auto result = settle(route(event, source), source);
+        const bool claimed = claim_after(event, claim, result ? &*result.value : nullptr);
+        if (result) result.value->claimed = claimed;
         if (replay_ && result && !std::holds_alternative<KeyDown>(event.data) &&
             !std::holds_alternative<KeyUp>(event.data) && !std::holds_alternative<kumihimo::TextInput>(event.data))
             mirror(event);
         return recorded(std::move(result));
     });
+}
+
+// What the input meets before it is routed, which can close, move or replace it.
+Runtime::Claim Runtime::claim_before(const InputEvent& event) const {
+    if (!kumihimo::validate(event).empty()) return {}; // Routing rejects it.
+    const auto hit = accepted_->hit();
+    const kumihimo::detail::Targeting targeting(hit);
+    Claim claim{true, targeting.modal(), false, accepted_->focused.has_value(), editing()};
+    std::visit(
+        [&](const auto& input) {
+            if constexpr (requires { input.position; }) claim.covered = targeting.covers(input.position);
+        },
+        event.data);
+    return claim;
+}
+
+// Whether the input is the UI's. A press decides for its button's moves and release, also when a command it requested
+// failed, so the button is let go of in either case.
+bool Runtime::claim_after(const InputEvent& event, const Claim& before, const RuntimeUpdate* update) {
+    if (!before.valid) return false;
+    const bool taken = before.modal || (update && update->consumed);
+    const auto bit = [](PointerButton button) {
+        return static_cast<std::uint8_t>(1u << static_cast<unsigned>(button));
+    };
+    if (const auto* down = std::get_if<PointerDown>(&event.data)) {
+        const bool claimed = taken || before.covered;
+        auto& held = held_[down->pointer.value];
+        (claimed ? held.claimed : held.left) |= bit(down->button);
+        (claimed ? held.left : held.claimed) &= static_cast<std::uint8_t>(~bit(down->button));
+        return claimed;
+    }
+    if (const auto* up = std::get_if<PointerUp>(&event.data)) {
+        const auto found = held_.find(up->pointer.value);
+        if (found == held_.end() || !((found->second.claimed | found->second.left) & bit(up->button)))
+            return taken || before.covered;
+        auto& held = found->second;
+        const bool claimed = held.claimed & bit(up->button);
+        const auto rest = static_cast<std::uint8_t>(~bit(up->button));
+        held.claimed &= rest;
+        held.left &= rest;
+        if (!held.claimed && !held.left) held_.erase(found);
+        return claimed;
+    }
+    if (const auto* move = std::get_if<PointerMove>(&event.data)) {
+        const auto found = held_.find(move->pointer.value);
+        return found == held_.end() ? taken || before.covered : found->second.claimed != 0;
+    }
+    if (const auto* cancel = std::get_if<PointerCancel>(&event.data)) {
+        const auto found = held_.find(cancel->pointer.value);
+        if (found == held_.end()) return taken;
+        const bool claimed = !found->second.left;
+        held_.erase(found);
+        return claimed;
+    }
+    if (std::holds_alternative<KeyUp>(event.data)) return false;
+    if (taken) return true;
+    if (std::holds_alternative<Scroll>(event.data)) return before.covered;
+    if (std::holds_alternative<Cancel>(event.data)) return update && !update->executions.empty();
+    if (std::holds_alternative<kumihimo::TextInput>(event.data)) return before.text;
+    if (std::holds_alternative<KeyDown>(event.data)) return before.text || (before.focused && collection_key(event));
+    return before.focused || accepted_->focused;
 }
 
 Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource source) {
