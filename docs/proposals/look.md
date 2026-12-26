@@ -42,7 +42,7 @@ These are extension points, not a requirement to redesign current `DrawRect` or 
 
 Implemented in the shared primitives, so no widget asks for it: [fills](../architecture/rendering.md#implemented-analytic-fills), [borders and the edge they share with what lies beneath](../architecture/rendering.md#implemented-smooth-borders), [hard and inset shadows](../architecture/rendering.md#implemented-box-shadows) and [edge snapping](../architecture/rendering.md#implemented-edge-snapping). Further changes to edges keep these decisions:
 
-- **Keep the 4x4 sample grid as the reference.** The CPU and Vulkan renderers agree on it within declared tolerances. Derivative-width distance coverage (`fwidth`) approximates it, differs between devices and has no CPU equivalent, so it stays an [optional optimization](../roadmap/backlog.md#shape-and-vector-graphics) measured against the reference.
+- **Keep the 4x4 sample grid as the reference.** The CPU and Vulkan renderers agree on it within declared tolerances. Derivative-width distance coverage (`fwidth`) approximates it, differs between devices and has no CPU equivalent, so it stays an optional optimization, adopted only where its quality and GPU cost measure better than the reference.
 - **Keep geometry continuous.** Layout, hit testing, curves, transforms, scrolling and motion are never rounded to pixels. Snapping is limited to straight axis-aligned edges at paint time.
 - **Spend samples only at edges.** Pixels wholly inside a shape skip the grid with an exact test that leaves the result unchanged.
 - **No full-screen method.** FXAA blurs text and thin lines; supersampling the whole frame is only for making comparison images. Hardware MSAA waits for a mesh or path consumer that the sample grid cannot serve. Glyph rasterization does not change.
@@ -87,6 +87,8 @@ Use the [animation proposal](animation.md) for injected host time, replay evalua
 
 Implemented: [offscreen layers](../architecture/rendering.md#implemented-offscreen-layers) with group opacity and [backdrop blur](../architecture/rendering.md#implemented-backdrop-blur) on the CPU and Vulkan renderers.
 
+Proposed: an effect on a subtree declares its input textures, its output bounds and its fallback, and draws within the budget of the layers it uses. Standard masks and filters have a CPU reference. A custom effect is one pass over the rendered subtree; several passes, history and compute need their own contract for dependencies and synchronization first.
+
 The [remaining effect and composition candidates](../roadmap/backlog.md#effects-and-composition) build on those surfaces. Choose them when they deliver useful visuals, defining surfaces, composition order, clip/transform interaction, alpha, resource budgets and completion-safe lifetime.
 
 A render graph or broader material system is available when it simplifies those needs, rather than a prerequisite.
@@ -95,7 +97,15 @@ Static SVG icons are [implemented](../architecture/rendering.md#implemented-vect
 
 ## Shader ownership and execution policy
 
-Logical asset identities and typed frame data cross the core boundary. Backend/host integration owns compiled artifacts and caches, identified by shader revision, entry point, target and ABI. In-flight pipelines, descriptors and referenced images obey the existing completion/`retire` boundary.
+Logical asset identities and typed frame data cross the core boundary. Backend/host integration owns compiled artifacts and caches. In-flight pipelines, descriptors and referenced images obey the existing completion/`retire` boundary.
+
+Proposed for reusable shaders, extending the digest checks and in-flight replacement that exist:
+
+- **Shape, fill and effect stay separate contracts.** Combining a shape with a fill changes neither one's parameters, diagnostics or fallback.
+- **A material instance is not an artifact.** An instance owns parameter values and resource bindings; instances of one compatible artifact share it and its pipelines, and changing one instance's values changes no other.
+- **A cache key names everything that shapes the code**: the revisions of the source and its dependencies, entry point, target, compiler and its options, specialization, profile and ABI. The [artifact digest](../architecture/rendering.md#implemented-shader-parameter-reflection) and reflected declaration are checked before use, so a stale artifact is refused rather than drawn.
+- **Compilation stays out of the render loop.** Core and the renderer need no Slang compiler. A host that composes shaders at runtime supplies one through an optional adapter, and a host without one uses artifacts built ahead or the declared fallback.
+- **A failed candidate changes nothing.** A compile error, an incompatible declaration or a failed allocation is diagnosed and the accepted artifact keeps drawing.
 
 Declare the execution profile and trust model. Texture access, storage writes, atomics, loops and multipass work need appropriate validation and resource/work bounds when exposed; successful Slang compilation alone does not establish safety. A host may select trusted assets or a narrower profile. This is not a claim that user-supplied GPU code is sandboxed.
 

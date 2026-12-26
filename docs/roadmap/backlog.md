@@ -20,6 +20,8 @@ The framework is built on [components and styles](../architecture/ui-model.md#im
 3. **Scale and customization**: [virtual collections](#collections-and-containers), [control templates](#p1--custom-widgets-and-extensibility) and [motion](#p1--motion).
 4. **Tools and agents**: the [component catalog, observation and external access](#p2--agent-experience).
 
+The graphics work in [current](current.md) was selected beside this order and does not change it.
+
 [Modifier rules](#authoring-and-tooling), [container queries](#p0--composition-and-layout) and further rendering optimization follow use and measurement.
 
 ## P0 — Composition and layout
@@ -37,7 +39,7 @@ Anchored placement and docking are under [overlay and interaction](#p0--overlay-
 
 ## P0 — Styling and visual quality
 
-Every widget has [public parts and a token-driven default look](../architecture/styling.md#implemented-widget-parts), shown in the [UI Kit](../guides/ui-kit.md). The candidates below build on them. The [Look proposal](../proposals/look.md) owns the design rules for the visual rendering candidates. Each is a small slice that a consumer can see, shown on the UI Kit or another reference screen with resize, parameter editing, host time and explicit CPU and backend fallbacks, not in a demo of its own. CPU performance, Web rendering and typography stay in their own areas.
+Every widget has [public parts and a token-driven default look](../architecture/styling.md#implemented-widget-parts), shown in the [UI Kit](../guides/ui-kit.md). The candidates below build on them. The [Look proposal](../proposals/look.md) owns the design rules for the visual rendering candidates. Each is a small slice that a consumer can see, shown on the UI Kit or another reference screen with resize, parameter editing, host time and explicit CPU and backend fallbacks, not in a demo of its own. What a candidate looks like belongs here; uploads, atlases, retained packets, culling and GPU timing belong to [performance](#performance), sharing textures with another API to the [host boundary](#language-bindings-and-host-boundary), and Web rendering and typography to their own areas.
 
 ### Tokens and widget looks
 
@@ -45,20 +47,17 @@ Every widget has [public parts and a token-driven default look](../architecture/
 | --- | --- | --- |
 | Motion tokens | Typed tokens for motion (duration, easing) beside the [widget tokens](../architecture/styling.md#implemented-widget-looks), read by widget defaults and `.kumihimo` transitions | A dark or brand theme changes timings through tokens alone; token-timed transitions reproduce in Replay |
 | State combinations and transitions | Combined states such as focused and hovered, and clocked transitions between interaction states in widget defaults | An Inspector control and a custom HUD control share behavior while their presentation differs; clocked transitions reproduce |
-| Gradient borders | Gradient paint on borders and outlines, beside the existing [inset shadows](../architecture/rendering.md#implemented-box-shadows) and focus rings | A card or focus ring draws a gradient border identically on the CPU reference and Vulkan |
 
 ### Shape and vector graphics
 
 | Candidate | Remaining scope |
 | --- | --- |
-| Shape clipping | Clip descendant content to vector paths or a custom SDF shape's own distance, beyond the [background shape](../architecture/rendering.md#implemented-shape-clipping); shape-aware clipping of input |
+| Shape clipping | Clip descendant content to vector paths or a custom SDF shape's own distance, beyond the [background shape](../architecture/rendering.md#implemented-shape-clipping) |
 | Continuous corners | An opt-in corner whose curvature changes gradually (a squircle), the same for fill, border, outline, shadow and clip; existing corners keep their shape, and no exact match with another platform is promised |
-| Analytic shapes | Arcs, rings, polygons, stars, [ellipse](../architecture/rendering.md#implemented-analytic-fills) strokes and local glow as a consumer needs them |
+| Analytic shapes | Polygons, stars, [ellipse](../architecture/rendering.md#implemented-analytic-fills) strokes and a glow on built-in shapes like the one [custom shapes](../architecture/rendering.md#implemented-sdf-stroke-and-glow) have, as a consumer needs them |
 | Advanced strokes | Round dash caps and custom joins for [outlines](../architecture/rendering.md#implemented-outlines-and-dashed-strokes), outlines along arbitrary paths, dashed [vector paths](../architecture/rendering.md#implemented-vector-paths), variable-width strokes |
 | Shape boolean operations | Union, intersection, subtraction, XOR and smooth SDF composition with declared distance semantics |
-| Shape-aware hit testing | Opt-in CPU geometry for input; never an implicit GPU shader for hit testing |
-| Advanced antialiasing | Beyond [smooth edges](../proposals/look.md#smooth-edges): derivative-based distance coverage where it measures faster than the sample grid, and strokes too thin for the grid, against reference coverage with declared tolerances |
-| Snapped outlines and content | Extend [edge snapping](../architecture/rendering.md#implemented-edge-snapping) to outlines, so a focus ring keeps its distance to a snapped box, and to children that fill a bordered parent, which can leave a one-pixel gap at fractional scales |
+| Shape-aware hit testing | Opt-in CPU geometry for input, including input clipped to the shape that clips the content; never an implicit GPU shader for hit testing |
 | SVG features | Gradients, `use` and clip paths beyond the implemented [SVG subset](../architecture/rendering.md#implemented-vector-paths) |
 
 ### Paint, images and color
@@ -67,38 +66,33 @@ Every widget has [public parts and a token-driven default look](../architecture/
 | --- | --- |
 | Mesh gradients | Beyond the [linear](../architecture/rendering.md#implemented-linear-gradients), [radial](../architecture/rendering.md#implemented-radial-gradients) and [conic](../architecture/rendering.md#implemented-conic-gradients) gradients, with defined interpolation and degenerate cases |
 | Multi-layer fills | Several paints on one shape with explicit order, opacity and blending |
-| Texture sampling | Mipmaps, integer texel access and explicit sampler controls for [texture-enabled fills](../architecture/rendering.md#implemented-texture-enabled-procedural-fills) |
+| Mipmaps and texel access | Mipmaps and integer texel access for [texture-enabled fills](../architecture/rendering.md#implemented-texture-enabled-procedural-fills) |
 | Nine-slice images | Fixed corners with defined edge and center scaling |
 | Color management | Opt-in OKLab/OKLCH interpolation, then explicit working and output color spaces and wide-gamut assets |
 | HDR output | Extended-range rendering, tone mapping and host/display negotiation without changing SDR semantics |
 
 ### Effects and composition
 
-Starting from [offscreen layers](../architecture/rendering.md#implemented-offscreen-layers) and [backdrop blur](../architecture/rendering.md#implemented-backdrop-blur), and only after measuring GPU cost and composition order:
+Starting from [offscreen layers](../architecture/rendering.md#implemented-offscreen-layers) and [backdrop blur](../architecture/rendering.md#implemented-backdrop-blur), and only after [current](current.md) has measured their GPU cost and bounded their surfaces:
 
 | Candidate | Remaining scope |
 | --- | --- |
-| Masks | Alpha and luminance masks of a subtree from images, shapes or procedural output, with explicit coverage semantics |
+| Luminance masks | Masks from the luminance of an image, shape or procedural output, with explicit color and coverage semantics |
 | Blend modes | Bounded source/destination composition beyond source-over, with explicit isolation and alpha rules |
-| Foreground filters | Blur, color matrix, saturation and related operations on a rendered subtree |
+| Further foreground filters | Operations on a rendered subtree that neither a blur nor a color matrix expresses |
 | Coverage shadows | Shadows of actual coverage (text, paths, images), beyond the rounded-box [shadows](../architecture/rendering.md#implemented-box-shadows) and glow |
 | Effect chains | Ordered composition of bounded effects, with pass fusion where equivalent |
-| Custom Slang layer effects | Sampling rendered subtree content through a declared shader profile with explicit output bounds |
 | Backdrop distortion | Bounded sampling of prior content for refraction and displacement |
-| Layer bounds and budgets | Author-controlled bounds where necessary, bounded intermediate surfaces, observable resource exhaustion |
 
 ### Slang and GPU resources
 
 | Candidate | Remaining scope |
 | --- | --- |
-| Runtime shape/fill composition | Without a prebuilt [pair artifact](../architecture/rendering.md#implemented-shaped-fills) per combination; cache by module revision, specialization, target and ABI |
 | Custom shape textures | Texture inputs for [custom shapes](../architecture/rendering.md#implemented-custom-shapes) under a separately validated profile |
-| Modules and material instances | Reusable Slang modules and material instances with independent parameters and shared compatible artifacts |
-| Multi-pass profiles | Explicit inputs, outputs, dependencies and bounded intermediate resources |
+| Multi-pass profiles | Explicit inputs, outputs, dependencies and bounded intermediate resources, beyond one effect profile |
 | Compute integration | Host-scheduled, bounded GPU tasks producing resources that drawing consumes, without moving UI state evaluation into shaders |
 | GPU particles | A concrete consumer of bounded compute and rendering, not a general simulation engine |
 | Temporal effects | Managed history resources, reset behavior, frame scheduling and replay semantics |
-| Shader hot reload | Reusable host integration and asynchronous compilation beyond the [Win32 menu host](../architecture/rendering.md#implemented-shader-hot-reload) |
 
 Done when, for every visual rendering row: the slice matches the CPU reference within declared tolerances, states its backend fallbacks and is checked under [Look verification](../guides/testing.md#look-and-effect-verification). No row commits to a full graphics subsystem rewrite.
 
@@ -108,12 +102,12 @@ Treat popups, modals and drags as contracts over input, focus and lifetime on th
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Nested overlays and focus scopes | Focus scopes and traps for layers that are not modal; popups nested with modals; Escape, outside-press and parent-removal rules between them; one z-order, clip and input routing for every layer | A ComboBox inside a Dialog and a submenu inside a ContextMenu work and restore focus on close; nested popup focus, clipping, dismissal, restoration and rejected updates have owner checks |
-| Anchored placement | Anchors inside another layer, such as a ComboBox list in a Dialog, and anchor nesting beyond [MenuBar submenus](../guides/menu-bar.md#submenus), keeping the [side flip and boundary shift](../architecture/layout.md#implemented-anchored-popups) | Scroll, DPI, clip, transform, z-order, anchor loss and edge collisions have owner checks |
+| Nested overlays and focus scopes | Focus scopes for layers that are not modal, such as a floating tool panel; Escape, outside-press and parent-removal rules between several open layers of different kinds | A tool panel keeps its own Tab order; dismissing or removing one of several nested layers restores focus and closes what it held, with owner checks, also after a rejected update |
+| Anchored placement | Anchors in a layer that does not also declare the popup, and popups anchored to popups beyond [MenuBar submenus](../guides/menu-bar.md#submenus), keeping the [side flip and boundary shift](../architecture/layout.md#implemented-anchored-popups) | Such a popup follows its anchor through scrolling, transforms, DPI changes, anchor loss and edge collisions, with owner checks |
 | Menus and command palette | [Menu/ContextMenu](../guides/menu-context.md) submenus, hover delay and pointer path, check/radio items, separators, shortcut text and [MenuBar](../guides/menu-bar.md) access keys; palette argument prompts, history and filtered reuse ([proposal](../proposals/command-palette.md)) | An Inspector or editor workflow is operable by pointer and keyboard and restores focus after dismissal |
 | Event routing and gestures | [Capture, target and bubble order](../architecture/input.md#proposed-event-routing) where one binding owner per event is not enough; long press, double click, pan/pinch or marquee selection where a concrete widget needs them, with explicit conflict and cancellation rules | Pointer capture, focus, removal and competing scrolls, drags and clicks produce defined results with owner checks |
 | Explicit interaction states | Named states and transitions for compound controls, such as a select, menu, dialog or drag, where several booleans can disagree; a single boolean stays a boolean | One control's open, closing, cancelled and rejected paths are listed and tested as transitions, with unchanged behavior elsewhere |
-| Drag and drop | Multi-item and cross-collection drags, auto-scroll while dragging, keyboard and semantic drags, cancellation, reorderable presentation | Accepted, rejected and cancelled moves keep stable keys, selection and history |
+| Drag and drop | Multi-item and cross-collection drags, auto-scroll while dragging, keyboard and semantic drags, reorderable presentation | Accepted, rejected and cancelled moves keep stable keys, selection and history |
 | [Docking](../guides/docking.md) and floating panels | Floating panels, closing and reopening panels, keyboard docking, saved layouts, tab closing, reordering and overflow; multi-window docking once host windows are explicit | A workspace saves and restores its layout; panel identity and focus survive moves; host window lifetime is explicit |
 
 External OS drags are under [OS integration](#p1--accessibility-and-os-integration).
@@ -161,7 +155,7 @@ Motion is a reproducible change of state on the explicit host clock, under the [
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
 | Reduced shader motion | A way for a procedural fill, custom shape or shader parameter track to declare itself decorative, so the [motion preference](../architecture/styling.md#implemented-motion-preference) holds it still | A decorative fill stands still under reduced motion while a progress effect keeps moving |
-| Keyframes and composition | Keyframe animation, sequence and parallel composition, springs, custom curves for shader parameter tracks; `.kumihimo` `animation` declarations and transitions written on an element rather than in a style | A reference HUD reproduces timed observations and interruption behavior |
+| Keyframes and composition | Keyframe animation, sequence and parallel composition, springs, custom curves for shader parameter tracks; `.kumihimo` `animation` declarations | A reference HUD reproduces timed observations and interruption behavior |
 | Clips in turned boxes | Clipping, scrolling and backdrop blur inside a rotated or skewed [box](../architecture/layout.md#implemented-box-transforms), when an application needs one | A turned card clips its image and takes input only where the image shows |
 | Enter, exit and stagger | Enter and exit beyond the implemented [fades](../architecture/styling.md#implemented-enter-and-exit-animation), staggered lists, visibility-aware frame requests for style transitions and fades | A list that inserts and removes items animates them, and removed items take no input |
 | Interruption and gestures | Reversal and interruption midway, gesture-driven animation | Reversing a running transition and following a drag stay continuous and deterministic |
@@ -210,7 +204,7 @@ The semantic tree and ordinary action path reach the operating system. Each adap
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
 | Native accessibility | The semantic tree on the operating system's accessibility API, starting with one platform | A screen reader names, navigates and activates the reference applications' controls |
-| Semantic completeness | Missing roles, relations, range values and actions for compound and custom-presented controls | Semantic actions use the ordinary validated change path and expose equivalent accepted state |
+| Semantic completeness | Missing roles, range values, actions and relations, such as a [Tooltip](../guides/popup-tooltip.md)'s text with its anchor, for compound and custom-presented controls | Semantic actions use the ordinary validated change path and expose equivalent accepted state |
 | Command contract | Descriptors that state whether an operation can be undone, and one descriptor behind buttons, menus, toolbars, shortcuts, the palette and external requests, under the [proposed registry](../architecture/commands.md#proposed-command-registry) | One command run from each of those sources has the same arguments, eligibility, result and errors |
 | Keyboard, contrast and DPI | Keyboard-only operation of the reference applications, contrast of the shipped themes and DPI changes | Each reference application completes its main operation with the keyboard alone; contrast and DPI checks run on its snapshots |
 | OS drag and drop and clipboard types | External OS drags and clipboard types beyond [moves within one collection](../architecture/input.md#implemented-collection-item-dragging) and [typed pointer drags between nodes](../architecture/input.md#implemented-typed-drag-and-drop) | A file dropped from the OS reaches a typed drop target through a host adapter |
@@ -280,7 +274,7 @@ Join the [C++ authoring API](../proposals/cpp-authoring.md), [`.kumihimo` source
 | Reactive composition | `When` / `Match`, scoped context such as theme and locale, command scopes, on the [component scopes](../architecture/ui-model.md#implemented-component-scopes-and-instance-state) | A toggled branch has defined lifetime and focus movement; context resolves to the nearest provider, updates and disposes per scope |
 | Reload foundation | Candidate preparation, accept/reject, last known good, state migration, broader reload migration; [style-only reload](../proposals/live-reload.md#reload-control) that keeps the tree | State preservation and continued operation on failure pass over existing JSON/IR; a file fixed after a rejected reload is accepted |
 | Live loading | A reusable file watching adapter beyond the [Settings starter's view watch](../guides/settings-starter.md#reload-an-edited-view), operating-system notifications instead of polling, HMR adapters, revisions tied to Replay | A second host, such as the Inspector, reloads its views through the shared adapter; the Web host takes HMR updates |
-| Slang and styles | Typed shader parameter handles (the editing UI is the [shader parameter editor](../guides/property-reflection.md#edit-shader-parameters)), named C++ styles that lower to the shared cascade as `.kumihimo` styles do ([proposal](../proposals/cpp-authoring.md#proposed-widgets-interaction-styles-and-themes)), shader reload in the authoring loop ([renderer-side replacement](#slang-and-gpu-resources) is separate), resource retirement | GPU paint continues; incompatible shaders are rejected safely and keep the last good paint; switching a standard fill to a Slang fill keeps the shape |
+| Slang and styles | Named C++ styles that lower to the shared cascade as `.kumihimo` styles do ([proposal](../proposals/cpp-authoring.md#proposed-widgets-interaction-styles-and-themes)); shader sources watched and accepted in one transaction with the views that use them, on the renderer-side replacement in [current](current.md) | A C++ style resolves as the same `.kumihimo` style does; an edit to a shader and its view is accepted or rejected as one, and a rejected one keeps the last good paint |
 | Editing and reproduction | Replay of reloads, the Path-finder connection and broader editor transports | Accepted changes reproduce; conflicting edits are rejected |
 | Property reflection | Node property metadata, derived and read-only values, declaration and default origins, under the [property reflection proposal](../proposals/property-reflection.md) | A generic Inspector discovers a node property's editor without a table of its own |
 
@@ -317,8 +311,8 @@ Done when, for every performance row: a concrete consumer, a baseline, reference
 
 | Candidate | Remaining scope |
 | --- | --- |
-| Benchmark workloads | Focus moves, mixed Japanese text, Slang animation, DPI changes and resource churn in the [benchmark suite](../guides/development.md#performance-benchmark-suite), with cache statistics and upload counts |
-| Performance Inspector | Asynchronous Vulkan timestamps, then a combined CPU/GPU view in the [PerformancePanel](../guides/performance-panel.md), as [proposal slices](../proposals/performance-inspector.md#remaining-slices); timing stays outside replay equality |
+| Benchmark workloads | Focus moves, mixed Japanese text, real fonts, DPI changes and resource churn in the [benchmark suite](../guides/development.md#performance-benchmark-suite), with cache statistics |
+| Performance Inspector | GPU intervals and stacked CPU-stage bars in the [PerformancePanel](../guides/performance-panel.md), then the later [proposal slices](../proposals/performance-inspector.md#remaining-slices); timing stays outside replay equality |
 | Regression comparisons | Stored work-count and timing baselines that a run is [compared](../guides/development.md#performance-benchmark-suite) with outside a developer's machine, outside required PR checks unless evidence justifies promotion |
 
 #### Startup and footprint
@@ -339,7 +333,7 @@ From process launch to the first completed operation, under the [startup proposa
 | Incremental style resolution | Across theme or sheet changes, keeping the styles of nodes whose declarations and inherited values are unchanged |
 | Dirty scheduling | Instead of full scans, keeping lazy evaluation, dependency order, equality suppression and deterministic failure |
 | Keyed subtree reuse | Structural sharing where ownership, immutable snapshots and measurements justify it |
-| Frame scheduling | Idle scheduling, coalesced requests and priority queues beyond the [visibility-aware frame requests](../architecture/rendering.md#implemented-visibility-aware-frame-requests) |
+| Frame scheduling | Coalesced requests and priorities among several sources of frames, beyond [updates that replace nothing](../architecture/ui-model.md#implemented-c-runtime-facade) and [visibility-aware requests](../architecture/rendering.md#implemented-visibility-aware-frame-requests); visibility for transitions and fades is under [motion](#p1--motion) |
 
 #### Layout, text and large collections
 
@@ -360,7 +354,7 @@ From process launch to the first completed operation, under the [startup proposa
 | Retained render packets | Partial buffer uploads and stable batch reuse when resolved paint permits |
 | Parameter-only updates | For [parameter animation](../architecture/rendering.md#implemented-procedural-parameter-animation) and procedural effects, without reevaluating unrelated stages |
 | Culling and caching | Subtree visibility culling, descriptor/binding reuse and bounded layer raster caching |
-| Coverage early-outs | Exact early-outs that keep the 4x4 coverage for strokes and custom shapes; pixel-changing antialiasing is [advanced antialiasing](#shape-and-vector-graphics) |
+| Coverage early-outs | Exact early-outs that keep the 4x4 coverage for strokes and custom shapes |
 | Rounded clips without a layer | [Shape clipping](../architecture/rendering.md#implemented-shape-clipping) that attenuates its content directly where the result equals the offscreen layer's, once measurements show the layer's cost |
 | GPU-driven submission | Only after CPU preparation, upload and batching measurements identify a remaining bottleneck |
 
