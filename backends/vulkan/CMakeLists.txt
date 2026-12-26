@@ -149,7 +149,17 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
     if(MSVC)
         target_compile_options(kumihimo_vulkan_menu PRIVATE /W4 /permissive-)
     endif()
+    # --performance draws its text with the embedded fonts. Those modules are added after this one, so their targets
+    # are named here and resolved at generation.
+    if(KUMIHIMO_BUILD_FONTS_BUILTIN AND KUMIHIMO_BUILD_DEFAULT_FONTS)
+        target_link_libraries(kumihimo_vulkan_menu PRIVATE kumihimo::fonts_builtin kumihimo::default_fonts)
+        target_compile_definitions(kumihimo_vulkan_menu PRIVATE KUMIHIMO_MENU_PERFORMANCE=1)
+    endif()
     if(BUILD_TESTING AND KUMIHIMO_BUILD_TESTING)
+        if(KUMIHIMO_BUILD_FONTS_BUILTIN AND KUMIHIMO_BUILD_DEFAULT_FONTS)
+            kumihimo_add_check(vulkan_menu_performance kumihimo_vulkan_menu native vulkan --performance-smoke)
+            set_tests_properties(vulkan_menu_performance PROPERTIES RESOURCE_LOCK native_menu)
+        endif()
         kumihimo_add_check(vulkan_menu_smoke kumihimo_vulkan_menu native vulkan
             --smoke --record-clock "${CMAKE_CURRENT_BINARY_DIR}/vulkan-menu-clock-$<CONFIG>.json")
         set_tests_properties(vulkan_menu_smoke PROPERTIES RESOURCE_LOCK native_menu)

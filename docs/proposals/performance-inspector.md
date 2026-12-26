@@ -22,14 +22,13 @@ One generation can be drawn by several submissions, and one host frame can hold 
 
 ## Remaining slices
 
-Each slice is an independent pull request. Slice 1 completes the first usable version; the rest follow measured demand.
+Each slice is an independent pull request and follows measured demand. The first usable version is the panel [beside the Vulkan menu](../architecture/rendering.md#implemented-win32-vulkan-example-host).
 
 | Slice | Content | Done when |
 | --- | --- | --- |
-| 1 | The [PerformancePanel](../guides/performance-panel.md) with GPU intervals hosted in the [Vulkan menu](../../examples/vulkan-menu/main.cpp) | The panel shows the menu's own CPU and GPU time, without its own cost, while frames are in flight |
-| 2 | Benchmark scenarios and regression tooling | The remaining [workloads](#benchmarks-and-export) have recorded conditions, and profiling off/on overhead is measured |
-| 3 | Timeline, trace export and histogram | Only what a concrete consumer needs |
-| 4 | Invalidation explanation | Follows stage-based invalidation, showing causes and reduced work |
+| 1 | Benchmark scenarios and regression tooling | The remaining [workloads](#benchmarks-and-export) have recorded conditions, and profiling off/on overhead is measured |
+| 2 | Timeline, trace export and histogram | Only what a concrete consumer needs |
+| 3 | Invalidation explanation | Follows stage-based invalidation, showing causes and reduced work |
 
 ## CPU measurement
 
@@ -47,7 +46,7 @@ Update reasons the runtime can already tell apart, such as a document replacemen
 
 ## Aggregation and display
 
-A frame rate counts declared host frame intervals over their total time and adds no virtual zero-length frames while idle. Pending GPU values are filled in later and show as pending until they arrive. The Inspector's own runtime and renderer cost becomes a separate stream where it can be; until then the [PerformancePanel](../guides/performance-panel.md) labels shared figures inclusive and subtracts nothing by estimate.
+A frame rate counts declared host frame intervals over their total time and adds no virtual zero-length frames while idle. Pending GPU values are filled in later and show as pending until they arrive. The Vulkan menu keeps the panel's runtime and renderer cost out of its figures; where a host cannot, as in the Inspector, the [PerformancePanel](../guides/performance-panel.md) labels them inclusive and subtracts nothing by estimate.
 
 The panel still lacks the frame interval against the budget and resource plots. New plots draw with the existing paths, rectangles, clips, text, styles and input, without a chart renderer or second widget runtime of their own, and keep each series a bounded owned model rather than a node per sample. Hover and keyboard selection in a plot return a frame, and series are not told apart by color alone.
 
