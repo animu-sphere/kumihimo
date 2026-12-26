@@ -12,6 +12,7 @@ namespace kumihimo::authoring::detail {
 inline constexpr std::size_t max_virtual_columns = 64;
 inline constexpr std::size_t max_virtual_lines = max_grid_tracks;
 inline constexpr std::size_t max_virtual_realized = 1024;
+inline constexpr std::size_t max_virtual_table_columns = 4096;
 inline constexpr auto no_row = std::numeric_limits<std::size_t>::max();
 
 // A collection's row in preorder, collapsed ones included.
@@ -40,6 +41,8 @@ struct RowIndex {
     bool bad_keys = false, missing_toggle = false, bad_leaf = false, too_deep = false, missing_action = false,
          edited_action = false;
     std::size_t fewest_cells = no_row, most_cells = 0;
+    // Whether a table row's cell takes focus; null for rows whose cells do not.
+    bool (*interactive)(const void* item, std::size_t cell) = nullptr;
 
     const std::string& key(std::size_t item) const { return *rows[shown[item]].key; }
     // The item with this key, unless it is hidden.
@@ -52,6 +55,17 @@ struct RowIndex {
         return rows.empty() || (fewest_cells == columns && most_cells == columns);
     }
     bool same_items(const RowIndex&) const;
+};
+
+// The columns of a table with virtual columns, whose widths are known without measuring.
+struct TableColumns {
+    std::vector<std::string> keys;
+    std::vector<double> starts; // Where each column starts in its row, then where the last ends.
+    bool named = false;         // Whether the first column names the rows, so that it is always realized.
+    float lead = 0, tail = 0;   // The table's padding before and after its rows.
+
+    std::optional<std::size_t> find(std::string_view key) const;
+    bool operator==(const TableColumns&) const = default;
 };
 
 // The measured heights of a collection's items and where that puts its lines of `across` items. Changing a few heights

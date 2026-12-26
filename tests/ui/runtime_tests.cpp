@@ -3629,6 +3629,32 @@ void virtual_rows() {
               outline.app.focused().value_or("none"));
 }
 
+// Focus that moved within view without a new composition still goes on to a row that was not realized for it.
+void virtual_rows_far_apart() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {300, 300}, .text = &text});
+    take(app.command(Command("app.pick", "Pick").run([](Change&) {})));
+    take(app.mount([&] {
+        std::vector<ListItem> rows;
+        for (int i = 0; i < 200; ++i)
+            rows.push_back({"r" + std::to_string(i), std::to_string(i), "app.pick", i > 3 && i < 90});
+        return Column({ListView("Rows", {}, rows,
+                                {.node = {.id = "rows", .style = {.height = Dimension::points(200)}},
+                                 .virtual_rows = VirtualRows{app.virtual_layout("rows")}})})
+            .id("root");
+    }));
+    std::int64_t tick = 0;
+    const auto send = [&](decltype(InputEvent::data) data) {
+        take(app.dispatch({std::chrono::microseconds{++tick}, std::move(data)}, CommandSource::keyboard));
+    };
+    send(FocusNext{});
+    for (int i = 0; i < 3; ++i) send(Navigate{Direction::down, false});
+    check(app.focused() == "rows-item-r3", "Focus must reach the last enabled row in view");
+    send(Navigate{Direction::down, false});
+    check(app.focused() == "rows-item-r90" && app.scroll("rows")->geometry.offset.y > 500,
+          "Down must reach and reveal the next enabled row: " + app.focused().value_or("none"));
+}
+
 // A Table, DataGrid or TreeTable with virtual rows shows, stripes and focuses what one that realizes every row does.
 void virtual_tables() {
     PlaceholderTextShaper text;
@@ -3775,6 +3801,206 @@ void virtual_tables() {
     take(app.update([](Change& c) { c.reveal_item("many", "15000"); }));
     check(take(app.semantic("many-row-15000")).item_position == 15001 && app.inspection().elements.size() < 120,
           "A change must reach any row of a large table");
+}
+
+// A table with virtual columns shows and focuses what one that realizes every column does, however it is scrolled.
+void virtual_columns() {
+    PlaceholderTextShaper text;
+    enum class Kind { table, selectable, grid, tree };
+    constexpr int column_count = 40, row_count = 50;
+    struct Sheet {
+        Runtime app;
+        Signal<std::string> chosen;
+        Signal<int> version;
+        std::int64_t tick = 0;
+        Sheet(TextShaper& text, Kind kind, bool every)
+            : app({.viewport = {300, 300}, .text = &text}), chosen(app.state("chosen", std::string())),
+              version(app.state("version", 0)) {
+            take(app.command(Command("app.pick", "Pick").run([](Change&) {})));
+            take(app.mount([this, kind, every] {
+                std::vector<TableColumn> columns;
+                // Version 1 takes three columns out near the start.
+                const auto there = [&](int c) { return !version.read() || c < 2 || c > 4; };
+                for (int c = 0; c < column_count; ++c)
+                    if (there(c))
+                        columns.push_back({"c" + std::to_string(c), "Column " + std::to_string(c),
+                                           GridTrack::points(60 + static_cast<float>(c % 5) * 11)});
+                std::vector<TableRow> plain;
+                std::vector<DataGridRow> cells;
+                std::vector<TreeTableRow> tree;
+                for (int r = 0; r < row_count; ++r) {
+                    const auto key = "r" + std::to_string(r);
+                    TableRow row{key, {}};
+                    DataGridRow grid{key, {}};
+                    for (int c = 0; c < column_count; ++c) {
+                        if (!there(c)) continue;
+                        const auto value = std::to_string(r) + "." + std::to_string(c);
+                        row.cells.push_back(value);
+                        // Cells that take focus are far apart in some rows, and one row has none.
+                        const bool focusable = r != 7 && (r % 3 == 0 ? c % 13 == 1 : c % 4 == 1);
+                        grid.cells.push_back({value, focusable ? "app.pick" : ""});
+                    }
+                    plain.push_back(std::move(row));
+                    TreeTableRow item{.key = key, .cells = grid.cells, .action = "app.pick"};
+                    if (r % 10 == 0) {
+                        item.toggle_action = "app.pick";
+                        item.expanded = r % 20 == 0;
+                        item.children.push_back({.key = key + "-in", .cells = grid.cells, .action = "app.pick"});
+                    }
+                    cells.push_back(std::move(grid));
+                    tree.push_back(std::move(item));
+                }
+                TableProps props{
+                    .node = {.id = "rows", .style = {.height = Dimension::points(200), .padding = Edges{0, 9, 0, 6}}},
+                    .striped = true,
+                    .virtual_rows = VirtualRows{app.virtual_layout("rows"), 31},
+                    .virtual_columns = !every};
+                auto made = kind == Kind::table        ? Table("Rows", columns, plain, props)
+                            : kind == Kind::selectable ? Table("Rows", bind(chosen), columns, plain, props)
+                            : kind == Kind::grid       ? DataGrid("Rows", columns, cells, props)
+                                                       : TreeTable("Rows", std::nullopt, columns, tree,
+                                                                   {.node = props.node,
+                                                                    .striped = true,
+                                                                    .virtual_rows = props.virtual_rows,
+                                                                    .virtual_columns = props.virtual_columns});
+                return Column({std::move(made), Button("After", "app.pick").id("after")}).id("root");
+            }));
+        }
+        void scroll(Point to) {
+            take(app.update([&](Change& c) { c.scroll("rows", to); }));
+        }
+        void send(decltype(InputEvent::data) data) {
+            take(app.dispatch({std::chrono::microseconds{++tick}, std::move(data)}, CommandSource::keyboard));
+        }
+        // The displayed elements in view and where each stands.
+        std::vector<std::pair<std::string, Rect>> shown() const {
+            std::vector<std::pair<std::string, Rect>> result;
+            for (const auto& element : app.inspection().elements)
+                if (element.id && element.geometry)
+                    if (auto box = element.geometry->border_box;
+                        box.origin.y + box.size.height > 1 && box.origin.y < 199 && box.origin.x + box.size.width > 1 &&
+                        box.origin.x < 299) {
+                        for (auto* value : {&box.origin.x, &box.origin.y, &box.size.width, &box.size.height})
+                            *value = std::round(*value * 10) / 10;
+                        result.emplace_back(*element.id, box);
+                    }
+            return result;
+        }
+    };
+    const auto pixels = [](const Runtime& app) {
+        auto list = app.frame(); // Placeholder glyphs have no atlas.
+        std::erase_if(list.commands,
+                      [](const DrawCommand& command) { return std::holds_alternative<DrawGlyphRun>(command); });
+        std::vector<std::uint8_t> target(300 * 300 * 4);
+        CpuRenderer renderer;
+        renderer.set_target({{300, 300}, target});
+        check(renderer.submit({1, {300, 300}, 1}, list).empty(), "The frame submits");
+        return target;
+    };
+    for (const auto kind : {Kind::table, Kind::selectable, Kind::grid, Kind::tree}) {
+        const auto name = std::array{"A Table", "A selectable Table", "A DataGrid", "A TreeTable"}.at(
+                              static_cast<std::size_t>(kind)) +
+                          std::string(" with virtual columns");
+        Sheet some(text, kind, false), every(text, kind, true);
+        const auto alike = [&](const std::string& when) {
+            const auto a = some.shown(), b = every.shown();
+            const auto differ = std::ranges::mismatch(a, b);
+            check(a == b && some.app.focused() == every.app.focused() && pixels(some.app) == pixels(every.app),
+                  name + " must show, paint and focus what one of every column does " + when + ": " +
+                      some.app.focused().value_or("none") + " and " + every.app.focused().value_or("none") + ", " +
+                      (differ.in1 == a.end() ? "end" : differ.in1->first) + " and " +
+                      (differ.in2 == b.end() ? "end" : differ.in2->first));
+        };
+        const auto both = [&](const auto& change, const std::string& when) {
+            for (auto* sheet : {&some, &every}) change(*sheet);
+            alike(when);
+        };
+        alike("at first");
+        check(some.app.inspection().elements.size() * 2 < every.app.inspection().elements.size(),
+              name + " must realize only some columns");
+        check(some.app.scroll("rows")->geometry.extent == every.app.scroll("rows")->geometry.extent,
+              name + " must scroll as far as one of every column");
+        for (const Point to : {Point{200, 0}, Point{1234, 300}, Point{1e5f, 1e5f}, Point{777, 31}, Point{0, 0}})
+            both([&](Sheet& sheet) { sheet.scroll(to); }, "scrolled to " + std::to_string(to.x));
+        const auto header = take(some.app.semantic("rows-header"));
+        check(header.item_count == 40u && take(some.app.semantic("rows-column-c1")).item_position == 2u,
+              name + " must say how many columns it has and which one each is");
+        both([&](Sheet& sheet) { sheet.scroll({900, 0}); }, "scrolled for a resize");
+        both([&](Sheet& sheet) { take(sheet.app.resize({180, 300})); }, "in a narrower viewport");
+        both([&](Sheet& sheet) { take(sheet.app.resize({300, 300})); }, "in a wider viewport");
+        take(some.app.update([](Change& c) {
+            c.reveal_column("rows", "c30");
+            c.reveal_item("rows", "r40");
+        }));
+        const auto view = some.shown();
+        const auto cell =
+            std::ranges::find(view, table_cell_id("rows", "r40", "c30"), &std::pair<std::string, Rect>::first);
+        const auto offset = some.app.scroll("rows")->geometry.offset;
+        check(cell != view.end() && cell->second.origin.x >= 0 &&
+                  cell->second.origin.x + cell->second.size.width <= 300 && offset.x > 900,
+              name + " must bring a cell of any column into view");
+        both([&](Sheet& sheet) { sheet.scroll(offset); }, "with a cell revealed");
+        const auto refused = some.app.update([](Change& c) { c.reveal_column("rows", "none"); });
+        check(!refused && refused.diagnostics.front().code == "runtime_virtual_target",
+              "A column that does not exist must be refused");
+        if (kind != Kind::table) {
+            const auto from = kind == Kind::grid ? table_cell_id("rows", "r1", "c5") : std::string("rows-item-r1");
+            both(
+                [&](Sheet& sheet) {
+                    take(sheet.app.update([&](Change& c) { c.scroll("rows", {0, 0}); }));
+                    take(sheet.app.update([&](Change& c) { c.focus(from); }));
+                },
+                "with focus");
+            const auto keys = [&](auto data, int times, const std::string& what) {
+                for (int i = 0; i < times; ++i)
+                    both([&](Sheet& sheet) { sheet.send(data); }, "after " + what + " " + std::to_string(i));
+            };
+            if (kind == Kind::grid) {
+                keys(Navigate{Direction::right, false}, 12, "Right");
+                keys(Navigate{Direction::down, false}, 6, "Down");
+                keys(Navigate{Direction::left, false}, 12, "Left");
+            }
+            keys(FocusNext{}, 30, "Tab");
+            keys(FocusPrevious{}, 34, "Shift+Tab");
+            both([&](Sheet& sheet) { sheet.scroll({1500, 900}); }, "scrolled away from the focused cell");
+            keys(FocusNext{}, 3, "Tab from out of view");
+            both([&](Sheet& sheet) { take(sheet.app.update([](Change& c) { c.focus("after"); })); },
+                 "with focus after the table");
+            keys(FocusPrevious{}, 2, "Shift+Tab into the table");
+        }
+        both(
+            [&](Sheet& sheet) {
+                sheet.scroll({700, 0});
+                take(sheet.app.update([&](Change& c) { c.set(sheet.version, 1); }));
+            },
+            "after columns leave");
+    }
+    // More columns than a grid has tracks.
+    std::vector<TableColumn> wide;
+    TableRow row{"row", {}};
+    for (int c = 0; c < 3000; ++c) {
+        wide.push_back({std::to_string(c), std::to_string(c), GridTrack::points(80)});
+        row.cells.push_back(std::to_string(c));
+    }
+    Runtime app({.viewport = {300, 300}, .text = &text});
+    take(app.mount([&] {
+        return Column({Table("Wide", wide, {row},
+                             {.node = {.id = "wide", .style = {.height = Dimension::points(200)}},
+                              .virtual_rows = VirtualRows{app.virtual_layout("wide")},
+                              .virtual_columns = true})})
+            .id("root");
+    }));
+    take(app.update([](Change& c) { c.reveal_column("wide", "2500"); }));
+    check(app.semantic(table_cell_id("wide", "row", "2500")) && app.inspection().elements.size() < 60,
+          "A change must reach any column of a wide table");
+    // Virtual columns need virtual rows and widths that are known without measuring.
+    Session session;
+    for (const auto& refused : {Table("T", {{"a", "A", GridTrack::points(50)}}, {{"r", {"1"}}},
+                                      {.node = {.id = "t"}, .virtual_columns = true}),
+                                Table("T", {{"a", "A"}}, {{"r", {"1"}}},
+                                      {.node = {.id = "t"}, .virtual_rows = VirtualRows{}, .virtual_columns = true})})
+        check(std::ranges::count(session.lower(refused).diagnostics, "table_virtual_columns", &Diagnostic::code) == 1,
+              "Virtual columns without virtual rows or point widths must be refused");
 }
 
 // A collection given shared rows, from a computed value that outlives compositions, presents what one given the same
@@ -6536,6 +6762,8 @@ int main() {
         virtual_grid();
         virtual_rows();
         virtual_tables();
+        virtual_rows_far_apart();
+        virtual_columns();
         shared_rows();
         number_scrub();
         number_adjust();

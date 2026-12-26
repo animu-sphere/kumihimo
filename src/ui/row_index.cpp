@@ -86,6 +86,11 @@ template<class Item> std::shared_ptr<const RowIndex> index_rows(std::shared_ptr<
     index.parents.reserve(items->size());
     index.by_key.reserve(items->size());
     index.navigable = !std::is_same_v<Item, VirtualItem>;
+    if constexpr (std::is_same_v<Item, DataGridRow> || std::is_same_v<Item, TreeTableRow>)
+        index.interactive = [](const void* item, std::size_t cell) {
+            const auto& value = static_cast<const Item*>(item)->cells[cell];
+            return value.editor || !value.activate.empty();
+        };
     if constexpr (std::is_same_v<Item, TreeItem> || std::is_same_v<Item, TreeTableRow>)
         made.walk(*items, no_row, 1, true, false);
     else
@@ -107,6 +112,12 @@ bool RowIndex::same_items(const RowIndex& other) const {
     for (std::size_t i = 0; i < shown.size(); ++i)
         if (key(i) != other.key(i)) return false;
     return true;
+}
+
+std::optional<std::size_t> TableColumns::find(std::string_view key) const {
+    const auto found = std::ranges::find(keys, key);
+    if (found == keys.end()) return std::nullopt;
+    return static_cast<std::size_t>(found - keys.begin());
 }
 
 float RowHeights::extent(const Block& block, std::size_t line) const {
@@ -270,6 +281,8 @@ template SharedRows<VirtualItem> share_rows(std::vector<VirtualItem>);
 bool VirtualLayout::operator==(const VirtualLayout& other) const {
     return viewport == other.viewport && header == other.header && offset == other.offset && anchor == other.anchor &&
            following == other.following && reveal == other.reveal && pinned == other.pinned && slack == other.slack &&
+           offset_x == other.offset_x && reveal_column == other.reveal_column &&
+           pinned_columns == other.pinned_columns &&
            (heights == other.heights || (heights && other.heights && *heights == *other.heights));
 }
 
@@ -277,6 +290,73 @@ double detail::virtual_top(const VirtualControl& control, std::size_t line) {
     return static_cast<double>(control.lead) + control.layout.header +
            control.layout.heights->top(line, control.estimate, control.row_gap);
 }
+
+namespace {
+// Chooses the columns that a table with virtual columns realizes for its layout.
+void arrange_columns(VirtualControl& control) {
+    const auto& table = *control.table;
+    const auto& rows = *control.rows;
+    const auto& from = control.layout;
+    const auto& starts = table.starts;
+    const auto count = table.keys.size();
+    const double viewport = from.viewport.width;
+    const double limit = std::max(0.0, table.lead + starts.back() + table.tail - viewport);
+    double offset = from.offset_x;
+    if (from.reveal_column)
+        if (const auto column = table.find(*from.reveal_column)) {
+            const double left = table.lead + starts[*column], right = table.lead + starts[*column + 1];
+            if (left < offset || right - left > viewport)
+                offset = left;
+            else if (right > offset + viewport)
+                offset = right - viewport;
+        }
+    offset = std::clamp(offset, 0.0, limit);
+    control.offset_x = static_cast<float>(offset);
+    const auto at = [&](double position) {
+        const auto after = std::upper_bound(starts.begin(), starts.end() - 1, position - table.lead);
+        return static_cast<std::size_t>(std::max<std::ptrdiff_t>(after - starts.begin() - 1, 0));
+    };
+    std::set<std::size_t> columns;
+    const auto first = at(offset), last = at(std::max(offset, offset + viewport - 1e-3));
+    for (auto column = first - std::min(first, control.overscan); column < std::min(count, last + control.overscan + 1);
+         ++column)
+        columns.insert(column);
+    if (table.named) columns.insert(0);
+    std::optional<std::size_t> held;
+    for (const auto& key : from.pinned_columns)
+        if (const auto column = table.find(key)) {
+            columns.insert(*column);
+            if (!held) held = column;
+        }
+    // Arrows go from the held cell to the nearest one that takes focus on either side, in its row and the rows beside
+    // it, and Tab to the first or last of those rows. What takes focus first and last in the table is where Tab enters.
+    if (rows.interactive && !control.disabled) {
+        const auto find = [&](std::size_t row, std::size_t begin, std::size_t end, bool backward) {
+            for (auto i = begin; i < end; ++i)
+                if (const auto column = backward ? begin + end - 1 - i : i;
+                    rows.interactive(rows.rows[row].item, column)) {
+                    columns.insert(column);
+                    return;
+                }
+        };
+        for (const auto& key : from.pinned) {
+            const auto row = rows.by_key.find(key);
+            if (row == rows.by_key.end()) continue;
+            find(row->second, 0, count, false);
+            find(row->second, 0, count, true);
+            if (!held) continue;
+            find(row->second, 0, *held, true);
+            find(row->second, *held, *held + 1, false);
+            find(row->second, *held + 1, count, false);
+        }
+        if (rows.first_stop != detail::no_row) {
+            find(rows.shown[rows.first_stop], 0, count, false);
+            find(rows.shown[rows.last_stop], 0, count, true);
+        }
+    }
+    control.realized_columns.assign(columns.begin(), columns.end());
+}
+} // namespace
 
 void detail::arrange_virtual(VirtualControl& control, VirtualLayout layout) {
     const auto& rows = *control.rows;
@@ -291,6 +371,7 @@ void detail::arrange_virtual(VirtualControl& control, VirtualLayout layout) {
     control.offset = 0;
     control.layout = std::move(layout);
     const auto& from = control.layout;
+    if (control.table) arrange_columns(control);
     const auto count = from.heights->lines();
     if (!count) return;
     const auto line_of = [&](std::string_view key) -> std::optional<std::size_t> {

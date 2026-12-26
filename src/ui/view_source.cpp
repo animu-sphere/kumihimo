@@ -4369,6 +4369,7 @@ struct detail::ViewLoader {
         TableProps table{.node = std::move(props), .striped = striped && *striped};
         if (const auto* near = arguments.get<bool>("virtual_rows"); near && *near)
             realize_near(table.virtual_rows.emplace(), table.node.id, arguments);
+        if (const auto* columns_near = arguments.get<bool>("virtual_columns")) table.virtual_columns = *columns_near;
         std::vector<std::string> fields{key};
         for (const auto& column : made_columns) fields.push_back(column.key);
         auto made_rows = rows_from<TableRow>(node, std::move(fields), make);

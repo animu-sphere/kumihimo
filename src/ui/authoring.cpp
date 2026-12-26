@@ -304,17 +304,34 @@ struct Lowerer {
     static Element tree_table(std::string, ChosenKeys, const std::vector<TableColumn>&,
                               const std::shared_ptr<const RowIndex>&, const ReadRow<TreeTableRow>&, TreeTableProps,
                               bool flat = false);
-    static std::vector<GridTrack> table_tracks(ElementData& owner, const std::string& label,
-                                               const std::vector<TableColumn>&);
+    // The columns a table's rows hold, in order, on their tracks. A column's track also spans the unrealized ones
+    // before it, which its cells leave as a margin.
+    struct TableTracks {
+        struct Column {
+            std::size_t index;
+            float before = 0;
+        };
+        std::vector<Column> columns;
+        std::vector<GridTrack> widths;
+        std::optional<float> width; // Of every column, when all are in points, which is the least a row takes.
+        std::size_t count = 0;      // With virtual columns, how many there are, realized or not.
+    };
+    static TableTracks table_tracks(ElementData& owner, const std::string& label, const std::vector<TableColumn>&,
+                                    bool virtual_rows, bool virtual_columns);
+    // Keeps the realized columns only, as realize_rows chose them for the owner.
+    static void realize_columns(const ElementData& owner, const std::vector<TableColumn>&, TableTracks&);
+    static std::shared_ptr<const TableColumns> virtual_columns(const ElementData& owner,
+                                                               const std::vector<TableColumn>&, bool named);
     static std::shared_ptr<ElementData> table_cell(std::string id, StyleDeclarations,
-                                                   const std::optional<SourceLocation>&);
-    static std::shared_ptr<ElementData> table_row(std::string id, StyleDeclarations, const std::vector<GridTrack>&,
+                                                   const std::optional<SourceLocation>&, float before);
+    static std::shared_ptr<ElementData> table_row(std::string id, StyleDeclarations, const TableTracks&,
                                                   const std::optional<SourceLocation>&);
     static void table_frame(ElementData& owner, std::string label, std::string_view role,
-                            const std::vector<TableColumn>&, const std::vector<GridTrack>&, StyleDeclarations header);
+                            const std::vector<TableColumn>&, const TableTracks&, StyleDeclarations header);
     static std::shared_ptr<ElementData> value_cell(const std::string& prefix, const std::string& row,
                                                    const TableColumn&, const DataGridCell&, StyleDeclarations,
-                                                   std::string_view role, const std::optional<SourceLocation>&);
+                                                   float before, std::string_view role,
+                                                   const std::optional<SourceLocation>&);
     static std::shared_ptr<ElementData> collection_row(const std::string& prefix,
                                                        const std::optional<SourceLocation>& source,
                                                        const TreeItem& value, std::size_t depth, bool disabled,
@@ -541,7 +558,12 @@ struct Lowerer {
     static bool same(const std::shared_ptr<const VirtualControl>& a, const std::shared_ptr<const VirtualControl>& b) {
         if (a == b || !a || !b) return a == b;
         const auto& [rows, layout, columns, min_item_width, estimate, column_gap, row_gap, overscan, follow_end, across,
-                     lines, offset, lead, tail, header, prefix, disabled, kept] = *a;
+                     lines, offset, lead, tail, header, prefix, disabled, kept, table, realized_columns, offset_x] = *a;
+        // Which cells take focus is the rows' to tell, so virtual columns compare the rows themselves.
+        if (table || b->table)
+            if (!table || !b->table || rows != b->rows || *table != *b->table ||
+                realized_columns != b->realized_columns || offset_x != b->offset_x)
+                return false;
         return columns == b->columns && min_item_width == b->min_item_width && estimate == b->estimate &&
                column_gap == b->column_gap && row_gap == b->row_gap && overscan == b->overscan &&
                follow_end == b->follow_end && across == b->across && lines == b->lines && offset == b->offset &&
@@ -2709,7 +2731,8 @@ struct RealizedRow {
 // `disabled` says that no row takes focus.
 std::vector<RealizedRow> realize_rows(detail::ElementData& owner, VirtualRows props,
                                       const std::shared_ptr<const detail::RowIndex>& index, std::string header,
-                                      std::string prefix, bool disabled) {
+                                      std::string prefix, bool disabled,
+                                      std::shared_ptr<const detail::TableColumns> columns = {}) {
     const auto error = [&](const char* code, const char* message) {
         owner.diagnostics.push_back({code, Severity::error, {}, message});
         return std::vector<RealizedRow>{};
@@ -2742,6 +2765,7 @@ std::vector<RealizedRow> realize_rows(detail::ElementData& owner, VirtualRows pr
             props.layout.anchor = VirtualAnchor{*rows[displayed(found->second)].key, 0};
     control->rows = index;
     control->disabled = disabled;
+    control->table = std::move(columns);
     control->estimate = props.estimate;
     control->row_gap = *style.gap;
     control->overscan = props.overscan;
@@ -2758,6 +2782,10 @@ std::vector<RealizedRow> realize_rows(detail::ElementData& owner, VirtualRows pr
     if (control->lines.size() + hidden.size() > max_virtual_realized)
         return error("collection_limit", "Keep the realized rows within 1024; reduce the viewport or overscan, or "
                                          "raise the estimate.");
+    if (control->realized_columns.size() > max_grid_tracks)
+        return error("collection_limit",
+                     "Keep the realized columns within 256; reduce the viewport or overscan, or widen "
+                     "the columns.");
     owner.properties["item_count"] = static_cast<double>(shown.size());
     // Unrealized rows are the margins of the realized ones beside them, so the scroll extent and every position are
     // those of the whole collection, and nothing splits a logical subtree.
@@ -3583,33 +3611,86 @@ std::string table_cell_id(std::string_view table, std::string_view row, std::str
 }
 
 // Checks the ID, label and columns every table widget shares and returns the column tracks.
-std::vector<GridTrack> detail::Lowerer::table_tracks(ElementData& owner, const std::string& label,
-                                                     const std::vector<TableColumn>& columns) {
+detail::Lowerer::TableTracks detail::Lowerer::table_tracks(ElementData& owner, const std::string& label,
+                                                           const std::vector<TableColumn>& columns, bool virtual_rows,
+                                                           bool virtual_columns) {
     const auto error = [&](const char* code, const char* message) {
         owner.diagnostics.push_back({code, Severity::error, {}, message});
     };
     if (owner.props.id.value_or("").empty()) error("table_id", "Give the table a stable nonempty author ID.");
     if (label.empty()) error("table_label", "Give the table a nonempty label.");
-    if (columns.empty() || columns.size() > max_grid_tracks) {
-        error("table_columns", "Give the table between 1 and 256 columns.");
+    if (columns.empty() || columns.size() > (virtual_columns ? max_virtual_table_columns : max_grid_tracks)) {
+        error("table_columns", virtual_columns ? "Give the table between 1 and 4096 columns."
+                                               : "Give the table between 1 and 256 columns.");
         return {};
     }
-    std::set<std::string> keys;
-    std::vector<GridTrack> widths;
+    std::unordered_set<std::string_view> keys;
+    TableTracks tracks;
+    double width = 0;
+    bool fixed = true;
     for (const auto& column : columns) {
         if (column.key.empty() || !keys.insert(column.key).second)
             error("table_column_key", "Give each table column a unique nonempty key.");
         if (column.label.empty()) error("table_column_label", "Give each table column a nonempty label.");
         if (column.width.kind != GridTrack::Kind::points && column.width.kind != GridTrack::Kind::fraction)
             error("table_column_width", "Use point or fractional widths for table columns.");
-        widths.push_back(column.width);
+        fixed = fixed && column.width.kind == GridTrack::Kind::points;
+        width += column.width.value;
+        tracks.columns.push_back({tracks.columns.size()});
+        tracks.widths.push_back(column.width);
     }
-    return widths;
+    if (virtual_columns && (!virtual_rows || !fixed))
+        error("table_virtual_columns",
+              "Give a table with virtual columns virtual rows too, and every column a width in "
+              "points.");
+    if (virtual_columns && width > max_virtual_extent)
+        error("virtual_extent", "Keep the columns within 2^24 logical units.");
+    if (fixed) tracks.width = static_cast<float>(width);
+    if (virtual_columns) tracks.count = columns.size();
+    return tracks;
+}
+
+std::shared_ptr<const detail::TableColumns>
+detail::Lowerer::virtual_columns(const ElementData& owner, const std::vector<TableColumn>& columns, bool named) {
+    auto made = std::make_shared<TableColumns>();
+    made->named = named;
+    if (const auto& padding = owner.props.style.padding) {
+        made->lead = padding->left;
+        made->tail = padding->right;
+    }
+    made->keys.reserve(columns.size());
+    made->starts.reserve(columns.size() + 1);
+    made->starts.push_back(0);
+    for (const auto& column : columns) {
+        made->keys.push_back(column.key);
+        made->starts.push_back(made->starts.back() + column.width.value);
+    }
+    return made;
+}
+
+void detail::Lowerer::realize_columns(const ElementData& owner, const std::vector<TableColumn>& columns,
+                                      TableTracks& tracks) {
+    const auto& control = *owner.virtual_items;
+    if (!control.table) return;
+    tracks.columns.clear();
+    tracks.widths.clear();
+    std::size_t next = 0;
+    for (const auto column : control.realized_columns) {
+        const auto before = static_cast<float>(control.table->starts[column] - control.table->starts[next]);
+        tracks.columns.push_back({column, before});
+        tracks.widths.push_back(GridTrack::points(before + columns[column].width.value));
+        next = column + 1;
+    }
 }
 
 std::shared_ptr<detail::ElementData> detail::Lowerer::table_cell(std::string id, StyleDeclarations style,
-                                                                 const std::optional<SourceLocation>& source) {
+                                                                 const std::optional<SourceLocation>& source,
+                                                                 float before) {
     auto cell = std::make_shared<ElementData>();
+    if (before > 0) {
+        if (!style.margin) style.margin = Edges{};
+        style.margin->left += before;
+    }
     if (!style.padding) style.padding = Edges{4, 8, 4, 8};
     if (!style.min_height) style.min_height = 30.f;
     if (!style.justify) style.justify = Justify::center;
@@ -3620,12 +3701,14 @@ std::shared_ptr<detail::ElementData> detail::Lowerer::table_cell(std::string id,
 
 // One grid row on the shared column tracks, so every row aligns with the header.
 std::shared_ptr<detail::ElementData> detail::Lowerer::table_row(std::string id, StyleDeclarations style,
-                                                                const std::vector<GridTrack>& widths,
+                                                                const TableTracks& tracks,
                                                                 const std::optional<SourceLocation>& source) {
     auto row = std::make_shared<ElementData>();
+    // A row is as wide as its columns even where the table is narrower, so its fill and divider reach all of them.
+    if (!style.min_width) style.min_width = tracks.width;
     if (style.display != Display::none) style.display = Display::grid;
     if (!style.shrink) style.shrink = 0.f;
-    style.grid_columns = widths;
+    style.grid_columns = tracks.widths;
     style.grid_rows = std::vector<GridTrack>(1);
     row->props = {.id = std::move(id), .style = std::move(style), .source = source};
     return row;
@@ -3634,7 +3717,7 @@ std::shared_ptr<detail::ElementData> detail::Lowerer::table_row(std::string id, 
 // Makes the owner a scrollable column of its display-none title and the header row of column headers. The owner
 // names its header row, column headers, header labels, rows and cells as parts.
 void detail::Lowerer::table_frame(ElementData& owner, std::string label, std::string_view role,
-                                  const std::vector<TableColumn>& columns, const std::vector<GridTrack>& widths,
+                                  const std::vector<TableColumn>& columns, const TableTracks& tracks,
                                   StyleDeclarations header) {
     const auto prefix = owner.props.id.value_or("");
     const auto& source = owner.props.source;
@@ -3647,12 +3730,15 @@ void detail::Lowerer::table_frame(ElementData& owner, std::string label, std::st
     owner.properties["labelled_by"] = NodeReference{prefix + "-title"};
     owner.children.push_back(
         Text(std::move(label), {.id = prefix + "-title", .style = {.display = Display::none}, .source = source}));
-    auto row = table_row(prefix + "-header", {}, widths, source);
+    auto row = table_row(prefix + "-header", {}, tracks, source);
+    if (tracks.count) row->properties["item_count"] = static_cast<double>(tracks.count);
     row->part = "header_row";
     row->look = table_header_row_look();
     row->properties["collection_role"] = std::string("table_row");
-    for (const auto& column : columns) {
-        auto cell = table_cell(prefix + "-column-" + column.key, header, source);
+    for (const auto& [index, before] : tracks.columns) {
+        const auto& column = columns[index];
+        auto cell = table_cell(prefix + "-column-" + column.key, header, source, before);
+        if (tracks.count) cell->properties["item_position"] = static_cast<double>(index + 1);
         cell->part = "header";
         cell->look = table_header_look();
         cell->properties["collection_role"] = std::string("column_header");
@@ -3669,9 +3755,10 @@ void detail::Lowerer::table_frame(ElementData& owner, std::string label, std::st
 // The caller adds its content.
 std::shared_ptr<detail::ElementData> detail::Lowerer::value_cell(const std::string& prefix, const std::string& row,
                                                                  const TableColumn& column, const DataGridCell& value,
-                                                                 StyleDeclarations style, std::string_view role,
+                                                                 StyleDeclarations style, float before,
+                                                                 std::string_view role,
                                                                  const std::optional<SourceLocation>& source) {
-    auto cell = table_cell(table_cell_id(prefix, row, column.key), std::move(style), source);
+    auto cell = table_cell(table_cell_id(prefix, row, column.key), std::move(style), source, before);
     cell->part = "cell";
     cell->properties["collection_role"] = std::string(role);
     cell->properties["labelled_by"] = NodeReference{prefix + "-column-" + column.key};
@@ -3692,7 +3779,7 @@ Element detail::Lowerer::table(std::string label, const std::vector<TableColumn>
         if (std::ranges::find(owner->diagnostics, code, &Diagnostic::code) == owner->diagnostics.end())
             owner->diagnostics.push_back({code, Severity::error, {}, message});
     };
-    const auto widths = table_tracks(*owner, label, columns);
+    auto tracks = table_tracks(*owner, label, columns, props.virtual_rows.has_value(), props.virtual_columns);
     if (!owner->diagnostics.empty()) return Element(std::move(owner));
     // Count the owner, title and every row with its cell Boxes and Text nodes. The document
     // limit also covers the surrounding tree and any extra descendants supplied as editors.
@@ -3707,18 +3794,25 @@ Element detail::Lowerer::table(std::string label, const std::vector<TableColumn>
     if (index->edited_action) error("table_cell_action", "Put an edited cell's actions on its editor.");
     if (!owner->diagnostics.empty()) return Element(std::move(owner));
 
-    table_frame(*owner, std::move(label), editable ? "data_grid" : "table", columns, widths, std::move(props.header));
+    std::vector<RealizedRow> realized;
+    if (props.virtual_rows) {
+        realized = realize_rows(*owner, std::move(*props.virtual_rows), index, prefix + "-header", prefix + "-row-",
+                                !editable, props.virtual_columns ? virtual_columns(*owner, columns, false) : nullptr);
+        if (!owner->diagnostics.empty()) return Element(std::move(owner));
+        realize_columns(*owner, columns, tracks);
+    }
+    table_frame(*owner, std::move(label), editable ? "data_grid" : "table", columns, tracks, std::move(props.header));
     const auto lower = [&](std::size_t at) {
         DataGridRow made;
         const auto& record = read(rows[at].item, made);
-        auto row = table_row(prefix + "-row-" + record.key, {}, widths, source);
+        auto row = table_row(prefix + "-row-" + record.key, {}, tracks, source);
         row->part = "row";
         row->look = row_look(false, true, props.striped && at % 2 == 1);
         row->properties["collection_role"] = std::string("table_row");
-        for (std::size_t i = 0; i < columns.size(); ++i) {
+        for (const auto& [i, before] : tracks.columns) {
             const auto& value = record.cells[i];
-            auto cell =
-                value_cell(prefix, record.key, columns[i], value, props.cell, editable ? "grid_cell" : "cell", source);
+            auto cell = value_cell(prefix, record.key, columns[i], value, props.cell, before,
+                                   editable ? "grid_cell" : "cell", source);
             cell->children.push_back(value.editor ? *value.editor : Text(value.text, {.source = source}));
             row->children.push_back(Element(std::move(cell)));
         }
@@ -3727,8 +3821,7 @@ Element detail::Lowerer::table(std::string label, const std::vector<TableColumn>
     if (!props.virtual_rows)
         for (std::size_t at = 0; at < rows.size(); ++at) owner->children.push_back(Element(lower(at)));
     else
-        for (const auto& place : realize_rows(*owner, std::move(*props.virtual_rows), index, prefix + "-header",
-                                              prefix + "-row-", !editable)) {
+        for (const auto& place : realized) {
             auto row = lower(place.row);
             place_row(*row, place);
             owner->children.push_back(Element(std::move(row)));
@@ -3783,7 +3876,8 @@ Element Table(std::string label, Binding<std::string> selected, std::vector<Tabl
                                  .header = std::move(p.header),
                                  .cell = std::move(p.cell),
                                  .striped = p.striped,
-                                 .virtual_rows = std::move(p.virtual_rows)};
+                                 .virtual_rows = std::move(p.virtual_rows),
+                                 .virtual_columns = p.virtual_columns};
             return L::bound_to(L::tree_table(label, std::move(chosen), columns, index, read, std::move(table), true),
                                {{action, BoundCommand{.state = L::state(selected)}}});
         });
@@ -3813,7 +3907,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
                          [&](const Diagnostic& diagnostic) { return diagnostic.code == code; }))
             owner->diagnostics.push_back({code, Severity::error, {}, message});
     };
-    const auto widths = table_tracks(*owner, label, columns);
+    auto tracks = table_tracks(*owner, label, columns, props.virtual_rows.has_value(), props.virtual_columns);
     if (!std::isfinite(props.indent) || props.indent < 0)
         error("tree_table_indent", "Use a finite nonnegative indent per level.");
     if (!owner->diagnostics.empty()) return Element(std::move(owner));
@@ -3827,7 +3921,6 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
         error("table_limit", "Keep the tree table within document node limits.");
     if (!owner->diagnostics.empty()) return Element(std::move(owner));
 
-    table_frame(*owner, std::move(label), "tree_table", columns, widths, std::move(props.header));
     owner->disabled = props.disabled;
     if (chosen.multiple) owner->properties["multiselectable"] = true;
     if (index->bad_keys) error("collection_keys", "Supply unique nonempty item keys across the collection.");
@@ -3840,6 +3933,15 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
     const SelectionCheck selection(chosen, *index);
     if (const auto* problem = selection.problem()) error("collection_selection", problem);
     if (!owner->diagnostics.empty()) return Element(std::move(owner));
+    std::vector<RealizedRow> realized;
+    if (props.virtual_rows) {
+        realized =
+            realize_rows(*owner, std::move(*props.virtual_rows), index, prefix + "-header", prefix + "-item-",
+                         props.disabled, props.virtual_columns ? virtual_columns(*owner, columns, true) : nullptr);
+        if (!owner->diagnostics.empty()) return Element(std::move(owner));
+        realize_columns(*owner, columns, tracks);
+    }
+    table_frame(*owner, std::move(label), "tree_table", columns, tracks, std::move(props.header));
     const auto line_part = [&](StyleDeclarations style) {
         auto part = std::make_shared<ElementData>();
         part->props = {.style = std::move(style), .source = source};
@@ -3854,7 +3956,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
         const auto id = prefix + "-item-" + value.key;
         auto style = selected ? props.selected : StyleDeclarations{};
         style.display = shown ? Display::grid : Display::none;
-        auto row = table_row(id, std::move(style), widths, source);
+        auto row = table_row(id, std::move(style), tracks, source);
         row->part = "row";
         row->look = row_look(true, true, props.striped && shown && position % 2 == 1);
         row->properties["collection_role"] = std::string("tree_item");
@@ -3871,9 +3973,10 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
             row->events["collapse"] = value.toggle_action;
         }
         if (value.cells.size() == columns.size())
-            for (std::size_t i = 0; i < columns.size(); ++i) {
+            for (const auto& [i, before] : tracks.columns) {
                 const auto& cell_value = value.cells[i];
-                auto cell = value_cell(prefix, value.key, columns[i], cell_value, props.cell, "grid_cell", source);
+                auto cell =
+                    value_cell(prefix, value.key, columns[i], cell_value, props.cell, before, "grid_cell", source);
                 if (i > 0) {
                     if (cell_value.editor)
                         cell->children.push_back(*cell_value.editor);
@@ -3915,8 +4018,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
         for (std::size_t at = 0; at < rows.size(); ++at)
             owner->children.push_back(Element(lower(at, rows[at].shown ? position++ : 0)));
     } else {
-        for (const auto& place : realize_rows(*owner, std::move(*props.virtual_rows), index, prefix + "-header",
-                                              prefix + "-item-", props.disabled)) {
+        for (const auto& place : realized) {
             auto row = lower(place.row, place.position ? place.position - 1 : 0);
             place_row(*row, place);
             owner->children.push_back(Element(std::move(row)));

@@ -1047,7 +1047,7 @@ Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {
         }
         registry_ = std::move(*registry.value);
         compose_ = std::move(compose);
-        auto view = prepare(viewport_, offsets_, false);
+        auto view = prepare(viewport_, offsets_, false, {}, {}, nullptr, {});
         if (!view) {
             registry_.reset();
             actions_ = {};
@@ -1224,6 +1224,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     for (const auto& [id, control] : view->virtuals) {
         auto& offset = requested[view->tree->find(id)->index];
         offset.y = control.offset;
+        if (control.table) offset.x = control.offset_x;
         view->requested[id] = offset;
     }
     auto layout =
@@ -1466,6 +1467,59 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     return {std::move(view), {}};
 }
 
+// Pins the items and columns of a virtual collection that hold focus or the source of a drag, with the ones beside
+// them, in a layout for it.
+void Runtime::pin(const View& view, const std::string& id, const VirtualControl& control, VirtualLayout& layout) const {
+    layout.pinned.clear();
+    layout.pinned_columns.clear();
+    const auto collection = *view.tree->find(id);
+    std::vector<NodeHandle> held;
+    if (view.focused) held.push_back(*view.focused);
+    for (const auto& [command, drag] : node_drags_)
+        if (drag.staged)
+            if (const auto source = view.tree->find(drag.staged->source.id)) held.push_back(*source);
+    std::erase_if(held,
+                  [&](NodeHandle node) { return !kumihimo::detail::tree_descendant(*view.tree, node, collection); });
+    const auto dragged = row_drags_.find(id);
+    const auto* source =
+        dragged != row_drags_.end() && dragged->second.staged ? &dragged->second.staged->source : nullptr;
+    if (held.empty() && !source) return;
+    const auto holds = [&](const std::string& author_id) {
+        const auto node = view.tree->find(author_id);
+        return node && std::ranges::any_of(held, [&](NodeHandle within) {
+                   return kumihimo::detail::tree_descendant(*view.tree, within, *node);
+               });
+    };
+    const auto& rows = *control.rows;
+    for (const auto line : control.lines)
+        for (auto i = line * control.across; i < std::min(rows.shown.size(), (line + 1) * control.across); ++i) {
+            if (!(source && *source == rows.key(i)) && !holds(control.prefix + rows.key(i))) continue;
+            layout.pinned.push_back(rows.key(i));
+            for (const auto column : control.realized_columns)
+                if (const auto& key = control.table->keys[column]; holds(table_cell_id(id, rows.key(i), key)))
+                    layout.pinned_columns.push_back(key);
+            // Its neighbors take the focus of an item that is gone next time.
+            for (const auto neighbor : detail::virtual_neighbors(control, i))
+                layout.pinned.push_back(rows.key(neighbor));
+        }
+}
+
+// Whether a virtual collection realizes less than focus goes to from where it is. Focus that moves within view composes
+// nothing, so what lies beyond its new place may be missing.
+bool Runtime::falls_short() const {
+    if (!accepted_->focused) return false;
+    return std::ranges::any_of(accepted_->virtuals, [&](const auto& entry) {
+        const auto& [id, control] = entry;
+        auto layout = control.layout;
+        pin(*accepted_, id, control, layout);
+        if (layout.pinned.empty()) return false;
+        auto wanted = control;
+        detail::arrange_virtual(wanted, std::move(layout));
+        return !std::ranges::includes(control.lines, wanted.lines) ||
+               !std::ranges::includes(control.realized_columns, wanted.realized_columns);
+    });
+}
+
 // Takes what each virtual collection's realized items measure into `layouts`, with the lines its focus and drags need and the
 // anchor where its offset went. Returns a grid that realizes other lines than that shows, to compose again.
 std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts) const {
@@ -1478,7 +1532,6 @@ std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts)
         const auto grid = *view.tree->find(id);
         const auto* box = box_of(grid);
         auto next = control.layout;
-        next.pinned.clear();
         if (!box || !box->scroll) { // Not displayed: it keeps the layout it had.
             layouts[id] = std::move(next);
             continue;
@@ -1487,16 +1540,7 @@ std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts)
         const auto header = view.tree->find(control.header);
         const auto* above = header ? box_of(*header) : nullptr;
         next.header = above ? above->border_box.size.height + control.row_gap : 0;
-        std::vector<NodeHandle> held;
-        if (view.focused) held.push_back(*view.focused);
-        for (const auto& [command, drag] : node_drags_)
-            if (drag.staged)
-                if (const auto source = view.tree->find(drag.staged->source.id)) held.push_back(*source);
-        std::erase_if(held,
-                      [&](NodeHandle node) { return !kumihimo::detail::tree_descendant(*view.tree, node, grid); });
-        const auto dragged = row_drags_.find(id);
-        const auto* source =
-            dragged != row_drags_.end() && dragged->second.staged ? &dragged->second.staged->source : nullptr;
+        pin(view, id, control, next);
         std::vector<std::pair<std::size_t, float>> measured;
         const auto& rows = *control.rows;
         for (const auto line : control.lines)
@@ -1506,18 +1550,15 @@ std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts)
                     const float height = realized->border_box.size.height;
                     if (next.heights->height(i) != height) measured.emplace_back(i, height);
                 }
-                if ((source && *source == rows.key(i)) || std::ranges::any_of(held, [&](NodeHandle node) {
-                        return kumihimo::detail::tree_descendant(*view.tree, node, item);
-                    })) {
-                    next.pinned.push_back(rows.key(i));
-                    // Its neighbors take the focus of an item that is gone next time.
-                    for (const auto neighbor : detail::virtual_neighbors(control, i))
-                        next.pinned.push_back(rows.key(neighbor));
-                }
             }
         if (!measured.empty()) next.heights = next.heights->with(measured);
-        const float shown = box->scroll->offset.y;
+        const float shown = box->scroll->offset.y, shown_x = box->scroll->offset.x;
         auto arranged = control;
+        if (const auto wanted = view.requested.find(id);
+            control.table && wanted != view.requested.end() && wanted->second.x != control.offset_x) {
+            next.reveal_column.reset();
+            next.offset_x = shown_x;
+        }
         // Revealing focus moved the grid from the offset it was realized for.
         if (const auto wanted = view.requested.find(id);
             wanted != view.requested.end() && wanted->second.y != control.offset) {
@@ -1533,12 +1574,17 @@ std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts)
         // Floats this far from zero are this far apart.
         const float tolerance = std::max(.05f, shown * 1e-6f);
         if (arranged.across != control.across || std::abs(arranged.offset - shown) > tolerance ||
-            !std::ranges::includes(control.lines, arranged.lines)) {
+            !std::ranges::includes(control.lines, arranged.lines) ||
+            (control.table && (std::abs(arranged.offset_x - shown_x) > std::max(.05f, shown_x * 1e-6f) ||
+                               !std::ranges::includes(control.realized_columns, arranged.realized_columns)))) {
             next.slack = control.layout.slack ? 2 * control.layout.slack : 1;
             next.offset = arranged.offset;
             // The next composition recovers focus from the accepted presentation again, by the rows pinned for it.
             for (const auto& key : control.layout.pinned)
                 if (std::ranges::find(next.pinned, key) == next.pinned.end()) next.pinned.push_back(key);
+            for (const auto& key : control.layout.pinned_columns)
+                if (std::ranges::find(next.pinned_columns, key) == next.pinned_columns.end())
+                    next.pinned_columns.push_back(key);
             if (!unsettled) unsettled = id;
         } else {
             next.reveal.reset();
@@ -1548,6 +1594,12 @@ std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts)
                                                control.layout.reveal || (control.follow_end && next.following))
                 next.anchor = detail::virtual_anchor_at(arranged, shown);
             view.requested[id].y = shown;
+            if (control.table) {
+                next.reveal_column.reset();
+                next.offset_x = shown_x;
+                view.requested[id].x = shown_x;
+                arranged.realized_columns = control.realized_columns;
+            }
             arranged.lines = control.lines;
             control = std::move(arranged);
         }
@@ -1560,7 +1612,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
                                                         const std::optional<std::string>& focus,
                                                         std::span<const std::string> reveals,
                                                         const std::set<std::string>* direct,
-                                                        const VirtualTargets& items) {
+                                                        const VirtualTargets& targets) {
     using R = std::unique_ptr<View>;
     auto requested = offsets;
     // Each virtual collection is composed for how it was last laid out, moved to an offset requested since.
@@ -1573,16 +1625,18 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
         for (const auto& [id, control] : accepted_->virtuals) {
             const auto offset = requested.find(id);
             auto& layout = layouts[id];
+            if (offset != requested.end() && control.table) layout.offset_x = offset->second.x;
             if (offset == requested.end() || offset->second.y == layout.offset) continue;
             const float clamped = std::clamp(offset->second.y, 0.f, static_cast<float>(detail::virtual_end(control)));
             layout.following = layout.following && clamped >= layout.offset;
             layout.anchor = detail::virtual_anchor_at(control, clamped);
             layout.offset = clamped;
         }
-    for (const auto& [id, key] : items) {
+    for (const auto& [id, key] : targets.items) {
         layouts[id].reveal = key;
         layouts[id].following = !key;
     }
+    for (const auto& [id, key] : targets.columns) layouts[id].reveal_column = key;
     // A scrollbar is composed from a scroll box that the same candidate lays out, so a replacement whose
     // scrollbars differ from their targets is composed again from the boxes it laid out.
     struct Composing {
@@ -1595,13 +1649,20 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
         auto candidate = lay_out(viewport, requested, reveal, focus, reveals);
         if (!candidate) return candidate;
         view = std::move(*candidate.value);
-        for (const auto& [id, key] : items) {
+        for (const auto& [id, key] : targets.items) {
             const auto grid = view->virtuals.find(id);
             if (grid == view->virtuals.end() || (key && !grid->second.rows->find(*key)))
                 return fail<R>(
                     error("runtime_virtual_target",
                           key ? "'" + id + "' is no virtual collection with an item '" + *key + "' in the replacement."
                               : "'" + id + "' names no virtual collection in the replacement."));
+        }
+        for (const auto& [id, key] : targets.columns) {
+            const auto table = view->virtuals.find(id);
+            if (table == view->virtuals.end() || !table->second.table || !table->second.table->find(key))
+                return fail<R>(error("runtime_virtual_target", "'" + id +
+                                                                   "' is no table with virtual columns and a column '" +
+                                                                   key + "' in the replacement."));
         }
         const auto unsettled = arrange(*view, layouts);
         std::map<std::string, ScrollBox, std::less<>> boxes;
@@ -1725,7 +1786,7 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     auto requested = offsets_;
     for (const auto& [id, offset] : change.scrolls_) requested[id] = offset;
     auto view = prepare(viewport, requested, reveal && change.scrolls_.empty(), change.focus_, change.reveal_,
-                        &change.direct_, change.items_);
+                        &change.direct_, {change.items_, change.columns_});
     for (const auto& [id, offset] : change.scrolls_)
         if (view && !(*view.value)->scroll_box(id))
             view = fail<std::unique_ptr<View>>(
@@ -2110,6 +2171,7 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     }
     std::vector<ActionRequest> actions;
     bool focus_moved = false;
+    bool caught_up = false; // Whether virtual collections were completed for focus before it moved.
     Result<bool> shown{false, {}};
     // A command a click requests keeps the scroll offsets, so its control never moves out from under the pointer.
     const bool pointer = pointer_input(event);
@@ -2142,6 +2204,13 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     } else if (std::holds_alternative<FocusNext>(event.data) || std::holds_alternative<FocusPrevious>(event.data) ||
                std::holds_alternative<Navigate>(event.data) || std::holds_alternative<Activate>(event.data) ||
                std::holds_alternative<Cancel>(event.data) || collection_key(event)) {
+        if (falls_short()) {
+            Change change;
+            auto completed = stage(change, viewport_, std::move(popped.update), false);
+            if (!completed) return completed;
+            popped.update = std::move(*completed.value);
+            caught_up = true;
+        }
         auto focus = accepted_->focus;
         auto result = focus.dispatch(accepted_->hit(), event);
         if (!result) return fail<RuntimeUpdate>(result);
@@ -2165,7 +2234,7 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     // Focus moved without a command replacement, which would have revealed it.
     const bool replaced = update.replaced;
     update.replaced = replaced || *shown.value;
-    if (focus_moved && !replaced) return reveal(std::move(update));
+    if (focus_moved && (!replaced || (caught_up && actions.empty()))) return reveal(std::move(update));
     return {std::move(update), {}};
 }
 

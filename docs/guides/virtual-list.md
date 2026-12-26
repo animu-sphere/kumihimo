@@ -109,6 +109,29 @@ Table {
 
 Without the runtime facade, a host supplies its own `VirtualLayout`: the viewport's size, the scroll offset, the header's height and the keys to pin. Nothing then measures the rows, so they must be as tall as `estimate`.
 
+## Virtual columns
+
+A table with virtual rows can realize only the columns near its viewport too. Set `virtual_columns` and give every column a width in points:
+
+```cpp
+auto samples = ui::DataGrid("Samples", columns, rows, // Such as {"c12", "Channel 12", GridTrack::points(90)}.
+    {.node = {.id = "samples", .style = {.height = Dimension::points(320)}},
+     .virtual_rows = ui::VirtualRows{.layout = app.virtual_layout("samples"), .estimate = 31},
+     .virtual_columns = true});
+```
+
+It works for a Table, a DataGrid and a [TreeTable](tree-table.md), and as `virtual_columns: true` on a Table in a `.kumihimo` view. A table takes up to 4096 columns this way instead of 256, of which at most 256 are realized at once. The `overscan` of its virtual rows also counts the columns realized beyond each side. Rows, IDs, semantics and scrolling are those of the table without it, because the widths tell where every column stands.
+
+These columns are realized besides the ones near the viewport:
+
+- the column of the focused cell, and the nearest cells beside it that take focus, in its row and the rows next to it, so arrows and Tab go on from a cell scrolled out of view;
+- the first cell that takes focus in the table and the last, where Tab and Shift+Tab enter;
+- the first column of a TreeTable or a selectable Table, which names the row and holds its disclosure.
+
+`Change::reveal_column(id, key)` brings a column into view, realized or not; with `reveal_item` in the same change it reaches one cell. An unknown column is rejected with `runtime_virtual_target`. Virtual columns without virtual rows or with a column whose width is not in points are rejected with `table_virtual_columns`.
+
+A row is as tall as its tallest realized cell. Keep cells to one line, or the rows change height as columns with taller cells come into view. A `column_gap` that a rule sets on the rows is not counted.
+
 ## Share the rows
 
 A composition that is given its rows as a vector copies and checks every one of them, so each update, such as a step of the wheel, costs more the more rows there are. Give a large collection `SharedRows` that outlive the composition instead:
@@ -129,7 +152,7 @@ In a mounted `.kumihimo` view there is nothing to do: a Table and a VirtualGrid 
 
 ## Observe and operate
 
-Only realized items are semantic entries. The collection reports `item_count`, the number of visible logical items, and each displayed item its 1-based `item_position`. Both reach [semantics and owned snapshots](../architecture/semantics.md#implemented-prototype-projection), inspection, Semantic JSON v1 and Replay observations, and round trip through UI JSON v1. An agent or test can tell how many items exist and where each realized one sits. Semantic actions, replay steps and inspection targets address realized items only.
+Only realized items are semantic entries. The header row of a table with virtual columns reports its number of columns as `item_count`, and each realized column header which one it is as `item_position`. The collection reports `item_count`, the number of visible logical items, and each displayed item its 1-based `item_position`. Both reach [semantics and owned snapshots](../architecture/semantics.md#implemented-prototype-projection), inspection, Semantic JSON v1 and Replay observations, and round trip through UI JSON v1. An agent or test can tell how many items exist and where each realized one sits. Semantic actions, replay steps and inspection targets address realized items only.
 
 ## Check it
 
@@ -143,4 +166,6 @@ The [owner fixture](../../tests/input/virtual_collection_tests.cpp) covers lower
 
 The [runtime tests](../../tests/ui/runtime_tests.cpp) cover VirtualGrid against a Grid of every item in geometry and CPU pixels, in one column and several; places held across insertion, removal and resize; following the end; revealed items; and keyboard movement and focus beyond the viewport. They compare a ListView and a TreeView of 280 rows of different heights, with and without virtual rows, in the rows shown, pixels and focus: scrolled, by arrows, Tab, Home and End, after the focused row is removed out of view and after a branch collapses. A row drag scrolls to a row that was not realized. Tables of 160 rows, some with wrapped cells, are compared the same way for a Table, a selectable Table, a DataGrid and a TreeTable, and a row of a 20,000-row Table is revealed. Every collection is compared with shared rows and with a vector of the same ones, scrolled, with rows revealed and removed, and with branches collapsed. In a view, Tables and VirtualGrids that keep their rows are compared with the same view composed from nothing each time, as their records, strings and keys change and after a list is refused. The [view tests](../../tests/ui/view_source_tests.cpp) compare the `.kumihimo` forms with the C++ ones, and the [game UI](../../examples/game-ui/main.cpp) moves items across its pack by gamepad and by a drag that a wheel scrolls under.
 
-Columns are not virtualized. Recycled item instances, automatic scrolling while dragging, lazy loading, native accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.
+They also compare the four tables with and without virtual columns, 40 columns by 50 rows, in the rows and cells shown, pixels and focus: scrolled both ways, resized, by arrows, Tab and Shift+Tab over cells that are far apart, and after columns leave. A column of a 3,000-column Table is revealed.
+
+Recycled item instances, automatic scrolling while dragging, lazy loading, native accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.

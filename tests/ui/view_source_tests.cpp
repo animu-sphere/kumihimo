@@ -5116,6 +5116,46 @@ void virtual_tables() {
     same(cpp, view, "A view's virtual Table must keep its place as the C++ one does");
 }
 
+// A Table with virtual columns in a view realizes the columns the C++ one does.
+void virtual_columns() {
+    PlaceholderTextShaper text;
+    std::string source =
+        "view Log {\n    input entries: list<record>\n    Column {\n        id: root\n        Table {\n"
+        "            id: log\n            label: \"Log\"\n            rows: entries\n"
+        "            row_key: c0\n            virtual_rows: true\n            virtual_columns: true\n"
+        "            height: 120\n";
+    std::vector<TableColumn> columns;
+    std::vector<ViewRecord> records(50);
+    std::vector<TableRow> rows(records.size());
+    for (int c = 0; c < 40; ++c) {
+        const auto key = "c" + std::to_string(c);
+        source += "            TableColumn { key: " + key + "  label: \"" + key + "\"  width: 70 }\n";
+        columns.push_back({key, key, GridTrack::points(70)});
+        for (std::size_t r = 0; r < records.size(); ++r) {
+            const auto value = std::to_string(r) + "." + std::to_string(c);
+            records[r][key] = value;
+            if (!c) rows[r].key = value;
+            rows[r].cells.push_back(value);
+        }
+    }
+    source += "        }\n    }\n}\n";
+    Runtime cpp({.viewport = {320, 240}, .text = &text}), view({.viewport = {320, 240}, .text = &text});
+    (void)view.state("entries", records);
+    take(view.mount(take(Runtime::load_view(source, "test.kumihimo"))));
+    take(cpp.mount([&] {
+        return Column({Table("Log", columns, rows,
+                             {.node = {.id = "log", .style = {.height = Dimension::points(120)}},
+                              .virtual_rows = VirtualRows{cpp.virtual_layout("log")},
+                              .virtual_columns = true})})
+            .id("root");
+    }));
+    same(cpp, view, "A view's Table with virtual columns must open as the C++ one does");
+    check(view.semantic("log-column-c1") && !view.semantic("log-column-c20"), "Only columns in view must be composed");
+    for (auto* app : {&cpp, &view}) take(app->update([](Change& c) { c.reveal_column("log", "c20"); }));
+    same(cpp, view, "A view's Table with virtual columns must reveal a column as the C++ one does");
+    check(view.semantic("log-column-c20") && !view.semantic("log-column-c1"), "The revealed column must be composed");
+}
+
 // A Table and a VirtualGrid of a mounted view share the rows they made while what those were made from holds, and make
 // them again once any of it changes: the list, a name a key reads, or a prop of the component around them.
 void kept_rows() {
@@ -7676,6 +7716,7 @@ int main() {
         drag_previews();
         virtual_grids();
         virtual_tables();
+        virtual_columns();
         kept_rows();
         resource_types();
         diagnostics();

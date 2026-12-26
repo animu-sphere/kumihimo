@@ -286,16 +286,17 @@ std::vector<Diagnostic> validate(const SemanticSnapshot& snapshot) {
                         "submenu items, comboboxes, color pickers and disclosure buttons.");
         const bool counted = entry.role == SemanticRole::list || entry.role == SemanticRole::tree ||
                              entry.role == SemanticRole::tree_table || entry.role == SemanticRole::table ||
-                             entry.role == SemanticRole::data_grid;
+                             entry.role == SemanticRole::data_grid || entry.role == SemanticRole::table_row;
         const bool placed = entry.role == SemanticRole::list_item || entry.role == SemanticRole::tree_item ||
-                            entry.role == SemanticRole::table_row;
+                            entry.role == SemanticRole::table_row || entry.role == SemanticRole::column_header;
         if (entry.item_count && (!counted || *entry.item_count > max_safe))
             check.error("invalid_state", at + "/item_count",
-                        "Only lists, trees and tables report a logical item count, within 2^53 - 1.");
+                        "Only lists, trees, tables and table rows report a logical item count, within 2^53 - 1.");
         if (entry.item_position && (!placed || *entry.item_position == 0 || *entry.item_position > max_safe))
             check.error(
                 "invalid_state", at + "/item_position",
-                "Only list items, tree items and table rows report a 1-based logical position, within 2^53 - 1.");
+                "Only list items, tree items, table rows and column headers report a 1-based logical position, within "
+                "2^53 - 1.");
         if (entry.multiselectable && entry.role != SemanticRole::list && entry.role != SemanticRole::tree &&
             entry.role != SemanticRole::tree_table)
             check.error("invalid_state", at + "/multiselectable",

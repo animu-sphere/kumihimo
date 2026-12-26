@@ -165,6 +165,10 @@ public:
     // now, so the same change can focus a control in it. The change fails with runtime_virtual_target when the
     // replacement has no such grid or item.
     void reveal_item(std::string grid, std::string key) { items_[std::move(grid)] = std::move(key); }
+    // Brings a column of the table with this author ID and virtual columns into view in the replacement, whether or not it is
+    // realized now; with reveal_item, one of its cells. The change fails with runtime_virtual_target when the
+    // replacement has no such table or column.
+    void reveal_column(std::string table, std::string key) { columns_[std::move(table)] = std::move(key); }
     // Resumes following the end of the virtual collection with this author ID, which `follow_end` does until
     // the user scrolls away.
     void follow_end(std::string grid) { items_[std::move(grid)] = std::nullopt; }
@@ -198,6 +202,7 @@ private:
     std::optional<std::string> focus_;
     std::vector<std::string> reveal_;
     std::map<std::string, std::optional<std::string>> items_; // By virtual collection: the item to reveal, or its end.
+    std::map<std::string, std::string> columns_;              // By table with virtual columns: the column to reveal.
     std::string control_;
     std::optional<StyleSheet> sheet_;
     std::optional<Theme> theme_;
@@ -736,7 +741,10 @@ private:
     struct Shown;
     using Offsets = std::map<std::string, Point, std::less<>>;
     using VirtualLayouts = std::map<std::string, VirtualLayout, std::less<>>;
-    using VirtualTargets = std::map<std::string, std::optional<std::string>>; // Change::items_.
+    struct VirtualTargets {
+        std::map<std::string, std::optional<std::string>> items; // Change::items_.
+        std::map<std::string, std::string> columns;              // Change::columns_.
+    };
     template<class T, class U> static Result<T> located(const View&, Result<U>&);
     Result<NodeHandle> resolve(std::string_view author_id) const;
     // Runs one public call as a profiled frame when RuntimeOptions::profiler is set.
@@ -764,11 +772,11 @@ private:
                       std::vector<PointerState>) const;
     Result<bool> grab(View&, std::optional<NodeHandle> control) const;
     Result<std::unique_ptr<View>> prepare(Size viewport, const Offsets&, bool reveal,
-                                          const std::optional<std::string>& focus = {},
-                                          std::span<const std::string> reveals = {},
-                                          const std::set<std::string>* direct = nullptr,
-                                          const VirtualTargets& items = {});
+                                          const std::optional<std::string>& focus, std::span<const std::string> reveals,
+                                          const std::set<std::string>* direct, const VirtualTargets& targets);
     std::optional<std::string> arrange(View&, VirtualLayouts&) const;
+    void pin(const View&, const std::string& id, const VirtualControl&, VirtualLayout&) const;
+    bool falls_short() const;
     Result<std::unique_ptr<View>> lay_out(Size viewport, const Offsets&, bool reveal,
                                           const std::optional<std::string>& focus,
                                           std::span<const std::string> reveals);

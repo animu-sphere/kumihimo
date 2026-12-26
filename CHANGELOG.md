@@ -4,6 +4,9 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- A Table, DataGrid or TreeTable takes [`virtual_columns`](docs/guides/virtual-list.md#virtual-columns) with virtual rows, in C++ and, for a Table, in a `.kumihimo` view: it composes only the columns near its viewport and the ones keyboard navigation needs, and can have 4,096 of them. `Change::reveal_column` brings any of them into view, and the header reports how many columns there are.
+- A table row whose columns all have widths in points is as wide as them, so its fill and divider no longer end at the viewport's width when the table scrolls sideways.
+- Arrows and Tab reach the next enabled row of a collection with virtual rows even when it is far from a focus that moved within view. They could skip it or stop before.
 - In a mounted `.kumihimo` view, a Table and a VirtualGrid [keep the rows](docs/guides/virtual-list.md#share-the-rows) they made from a list until it changes, so a step of the wheel no longer looks at every record. Reading a list for a `for`, a Table or a command argument no longer copies it.
 - [`share_rows`](docs/guides/virtual-list.md#share-the-rows) makes rows that a ListView, TreeView, Table, DataGrid, TreeTable or VirtualGrid can be given again without looking at each of them, so with virtual rows a step of the wheel costs the same for 50,000 rows as for 100. Rows given as a vector work as before. **Breaking:** `VirtualLayout::extents` is now `heights`, whose type is the runtime's own; a host that keeps its own `VirtualLayout` leaves it empty.
 - A Table, DataGrid or TreeTable takes [`virtual_rows`](docs/guides/virtual-list.md#virtual-rows) too, in C++ and, for a Table, in a `.kumihimo` view, so it can have thousands of rows. `item_count` and `item_position` say how many rows a table has and which one each is.

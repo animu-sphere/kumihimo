@@ -386,6 +386,12 @@ inline constexpr P table_properties[] = {
      .fallback = "false",
      .accepts =
          "a bool, or a name or expression that reads one; true keeps virtual rows at the end while some are added"},
+    {.name = "virtual_columns",
+     .type = boolean,
+     .fallback = "false",
+     .accepts =
+         "a bool, or a name or expression that reads one; with virtual_rows, true composes only the columns near "
+         "the viewport, whose widths are then all in points"},
 };
 inline constexpr P virtual_grid_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
