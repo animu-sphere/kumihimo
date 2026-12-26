@@ -3356,6 +3356,279 @@ void virtual_grid() {
     check(tail.realized() == 0, "A grid without items must show none");
 }
 
+// A ListView or TreeView with virtual rows realizes the ones near its viewport and shows, focuses and moves what one
+// that realizes every row does.
+void virtual_rows() {
+    PlaceholderTextShaper text;
+    struct Scene {
+        std::vector<std::string> folders;          // Each with six items.
+        std::set<std::string, std::less<>> closed; // By folder.
+        std::set<std::string, std::less<>> gone;   // By any key.
+        std::string selected;
+        bool operator==(const Scene&) const = default;
+    };
+    struct Outline {
+        Runtime app;
+        Signal<Scene> scene;
+        Signal<std::optional<CollectionDrag>> drag;
+        std::vector<std::string> moves;
+        std::int64_t tick = 0;
+        static Scene start() {
+            Scene first;
+            for (int i = 0; i < 40; ++i) first.folders.push_back("f" + std::to_string(i));
+            return first;
+        }
+        Outline(TextShaper& text, bool tree, bool every)
+            : app({.viewport = {300, 300}, .text = &text}), scene(app.state("scene", start())),
+              drag(app.state("drag", std::optional<CollectionDrag>{})) {
+            take(app.command(Command("app.pick", "Pick")
+                                 .parameter({.name = "key", .type = CommandParameterType::string})
+                                 .run([this](Change& c) {
+                                     auto next = scene.read();
+                                     next.selected = std::get<std::string>(c.arguments().at("key"));
+                                     c.set(scene, next);
+                                 })));
+            take(app.command(Command("app.move", "Move")
+                                 .parameter({.name = "item", .type = CommandParameterType::object_id})
+                                 .parameter({.name = "target", .type = CommandParameterType::object_id})
+                                 .parameter({.name = "placement",
+                                             .type = CommandParameterType::enumeration,
+                                             .choices = {"before", "after"}})
+                                 .run([this](Change& c) {
+                                     moves.push_back(std::get<CommandObjectId>(c.arguments().at("item")).value +
+                                                     " to " +
+                                                     std::get<CommandObjectId>(c.arguments().at("target")).value);
+                                 })));
+            for (int i = 0; i < 40; ++i) {
+                const auto key = "f" + std::to_string(i);
+                (void)take(app.command(Command("toggle." + key, "Toggle").run([this, key](Change& c) {
+                    auto next = scene.read();
+                    if (!next.closed.erase(key)) next.closed.insert(key);
+                    c.set(scene, next);
+                })));
+            }
+            CommandObjectIds ids;
+            for (const auto& folder : scene.read().folders) {
+                ids.insert(folder);
+                for (int i = 0; i < 6; ++i) ids.insert(folder + "-" + std::to_string(i));
+            }
+            check(app.objects(ids).empty(), "The rows publish");
+            take(app.mount([this, tree, every] {
+                const auto now = scene.read();
+                std::vector<TreeItem> rows;
+                const auto row = [&](const std::string& key, std::size_t i) {
+                    // Icons and an explicit break make the heights differ.
+                    return TreeItem{.key = key,
+                                    .label = i % 5 == 3 ? key + "\nmore" : key,
+                                    .action = "app.pick",
+                                    .disabled = i % 7 == 2,
+                                    .arguments = {{"key", CommandValue(key)}}};
+                };
+                std::size_t at = 0;
+                for (const auto& folder : now.folders) {
+                    auto parent = row(folder, at++);
+                    for (int i = 0; i < 6; ++i)
+                        if (const auto key = folder + "-" + std::to_string(i); !now.gone.contains(key))
+                            parent.children.push_back(row(key, at++));
+                        else
+                            ++at;
+                    if (now.gone.contains(folder)) continue;
+                    parent.disabled = false;
+                    if (tree) {
+                        parent.toggle_action = "toggle." + folder;
+                        parent.expanded = !now.closed.contains(folder);
+                        rows.push_back(std::move(parent));
+                    } else {
+                        auto children = std::move(parent.children);
+                        parent.children.clear();
+                        rows.push_back(std::move(parent));
+                        std::ranges::move(children, std::back_inserter(rows));
+                    }
+                }
+                CollectionProps props{.node = {.id = "rows",
+                                               .style = {.height = Dimension::points(200),
+                                                         .border = Edges{1, 1, 1, 1},
+                                                         .padding = Edges{9, 5, 13, 5},
+                                                         .gap = 3.f}},
+                                      .reorder = CollectionReorder{drag, "app.move"}};
+                if (!every) props.virtual_rows = VirtualRows{app.virtual_layout("rows"), 20};
+                const auto selected = now.selected.empty() ? std::nullopt : std::optional(now.selected);
+                std::vector<ListItem> flat;
+                if (!tree)
+                    for (const auto& item : rows)
+                        flat.push_back({.key = item.key,
+                                        .label = item.label,
+                                        .action = item.action,
+                                        .disabled = item.disabled,
+                                        .arguments = item.arguments});
+                auto view = tree ? TreeView("Rows", selected, std::move(rows), std::move(props))
+                                 : ListView("Rows", selected, std::move(flat), std::move(props));
+                return Column({std::move(view)}).id("root");
+            }));
+        }
+        InputEvent at(decltype(InputEvent::data) data) { return {std::chrono::microseconds{++tick}, std::move(data)}; }
+        std::size_t realized() const {
+            return static_cast<std::size_t>(std::ranges::count_if(app.inspection().elements, [](const auto& element) {
+                return element.id && element.id->starts_with("rows-item-");
+            }));
+        }
+        float offset() const { return app.scroll("rows")->geometry.offset.y; }
+        // The rows in view and where each stands.
+        std::vector<std::pair<std::string, float>> shown() const {
+            std::vector<std::pair<std::string, float>> result;
+            for (const auto& element : app.inspection().elements)
+                if (element.id && element.geometry && element.id->starts_with("rows-item-"))
+                    if (const auto& box = element.geometry->border_box;
+                        box.origin.y + box.size.height > 1 && box.origin.y < 199)
+                        result.emplace_back(element.id->substr(10), std::round(box.origin.y * 10) / 10);
+            return result;
+        }
+    };
+    const auto pixels = [](const Runtime& app) {
+        auto list = app.frame(); // Placeholder glyphs have no atlas.
+        std::erase_if(list.commands,
+                      [](const DrawCommand& command) { return std::holds_alternative<DrawGlyphRun>(command); });
+        std::vector<std::uint8_t> target(300 * 300 * 4);
+        CpuRenderer renderer;
+        renderer.set_target({{300, 300}, target});
+        check(renderer.submit({1, {300, 300}, 1}, list).empty(), "The frame submits");
+        return target;
+    };
+    for (const bool tree : {false, true}) {
+        const std::string kind = tree ? "A TreeView" : "A ListView";
+        Outline some(text, tree, false), every(text, tree, true);
+        const auto alike = [&](const std::string& when) {
+            const auto a = some.shown(), b = every.shown();
+            std::string detail;
+            for (const auto* rows : {&a, &b}) {
+                detail += rows == &a ? "; virtual:" : "; every:";
+                for (const auto& [key, top] : *rows) detail += " " + key + "@" + std::to_string(top);
+            }
+            check(a == b && some.app.focused() == every.app.focused(),
+                  kind + " with virtual rows must show and focus what one of every row does " + when + ": " +
+                      some.app.focused().value_or("none") + " and " + every.app.focused().value_or("none") + detail);
+            check(some.realized() < 40, kind + " must realize only the rows near its viewport and focus " + when);
+        };
+        const auto both = [&](const std::string& when, const auto& act) {
+            act(some);
+            act(every);
+            alike(when);
+        };
+        const auto scroll = [&](float to) {
+            return [to](Outline& o) { take(o.app.update([&](Change& c) { c.scroll("rows", {0, to}); })); };
+        };
+        // Measuring every row on the way down makes each offset mean the same place in both.
+        for (float y = 0; y < 9200; y += 150) scroll(y)(some);
+        check(some.app.scroll("rows")->geometry.extent == every.app.scroll("rows")->geometry.extent,
+              kind + "'s measured virtual rows must be as tall as every row stacked: " +
+                  std::to_string(some.app.scroll("rows")->geometry.extent.height) + " and " +
+                  std::to_string(every.app.scroll("rows")->geometry.extent.height));
+        for (const float y : {0.f, 777.f, 3210.f, 9000.f}) {
+            both("at " + std::to_string(y), scroll(y));
+            check(pixels(some.app) == pixels(every.app), kind + " with virtual rows must paint what every row does");
+        }
+        const auto facts = take(some.app.semantic("rows"));
+        check(facts.item_count == 280 && take(some.app.semantic("rows-item-f39")).item_position == 274,
+              kind + " must say how many rows it has and which one each is");
+
+        const auto send = [&](auto data) {
+            return [data](Outline& o) { take(o.app.dispatch(o.at(data), CommandSource::keyboard)); };
+        };
+        both("focused", [](Outline& o) {
+            take(o.app.update([](Change& c) {
+                c.scroll("rows", {0, 0});
+                c.focus("rows-item-f0");
+            }));
+        });
+        both("after End", send(KeyDown{Key::end}));
+        check(some.app.focused() == "rows-item-f39-5", "End must reach the last row");
+        both("after Home", send(KeyDown{Key::home}));
+        for (int i = 0; i < 30; ++i) both("after Down " + std::to_string(i), send(Navigate{Direction::down, false}));
+        both("after Tab", send(FocusNext{}));
+        both("scrolled from the focused row", scroll(5000));
+        both("after Up from out of view", send(Navigate{Direction::up, false}));
+        // A press selects without moving anything.
+        both("selected", send(Activate{}));
+        check(!some.scene.read().selected.empty() && some.scene.read() == every.scene.read(), "A row must select");
+        // The focused row leaves while it is out of view: focus goes where it does with every row.
+        const auto focus = some.app.focused()->substr(10);
+        both("away from the focused row", scroll(6000));
+        const auto remove = [focus](Outline& o) {
+            take(o.app.update([&](Change& c) {
+                auto next = o.scene.read();
+                next.gone.insert(focus);
+                next.selected.clear();
+                c.set(o.scene, next);
+            }));
+        };
+        remove(some);
+        remove(every);
+        check(some.app.focused() == every.app.focused(),
+              kind + " must move the focus of a removed row as every row does: " + some.app.focused().value_or("none") +
+                  " and " + every.app.focused().value_or("none"));
+
+        // Rows added above the leading one do not move it.
+        scroll(3000)(some);
+        const auto before = some.shown();
+        take(some.app.update([&](Change& c) {
+            auto next = some.scene.read();
+            next.gone.insert("f1");
+            next.gone.insert("f2-3");
+            c.set(some.scene, next);
+        }));
+        check(some.shown() == before, kind + " must keep the rows in view in place when others leave above them");
+        // A change reaches a row that is not realized.
+        take(some.app.update([](Change& c) {
+            c.reveal_item("rows", "f33-3");
+            c.focus("rows-item-f33-3");
+        }));
+        check(some.app.focused() == "rows-item-f33-3" &&
+                  std::ranges::any_of(some.shown(), [](const auto& row) { return row.first == "f33-3"; }),
+              kind + " must show and focus a row a change reveals");
+
+        // A dragged row stays while its list scrolls under the pointer, and drops where it is released.
+        Outline drags(text, tree, false);
+        const auto grab = center(drags.app, "rows-label-f0-0");
+        take(drags.app.dispatch(drags.at(PointerDown{{1}, grab}), CommandSource::pointer));
+        take(drags.app.dispatch(drags.at(PointerMove{{1}, {grab.x, grab.y + 40}}), CommandSource::pointer));
+        check(drags.drag.read() && drags.drag.read()->source == "f0-0", "A row must drag");
+        take(drags.app.dispatch(drags.at(Scroll{{150, 100}, {0, 3000}}), CommandSource::pointer));
+        check(drags.drag.read() && drags.offset() > 2900, "A drag must outlive a scroll away from its row");
+        take(drags.app.dispatch(drags.at(PointerMove{{1}, {grab.x, grab.y + 50}}), CommandSource::pointer));
+        take(drags.app.dispatch(drags.at(PointerUp{{1}, {grab.x, grab.y + 50}}), CommandSource::pointer));
+        check(drags.moves.size() == 1 && drags.moves[0].starts_with("f0-0 to f") &&
+                  !drags.moves[0].starts_with("f0-0 to f0"),
+              "A row must drop on one that was not realized when the drag began");
+    }
+    // Collapsing a branch from a row in it leaves focus and the leading edge on the branch.
+    Outline outline(text, true, false);
+    take(outline.app.update([](Change& c) {
+        c.reveal_item("rows", "f20-4");
+        c.focus("rows-item-f20-4");
+    }));
+    take(outline.app.dispatch(outline.at(Navigate{Direction::left, false}), CommandSource::keyboard));
+    check(outline.app.focused() == "rows-item-f20", "Left must reach a parent");
+    take(outline.app.dispatch(outline.at(Navigate{Direction::left, false}), CommandSource::keyboard));
+    check(outline.scene.read().closed.contains("f20") && outline.app.focused() == "rows-item-f20" &&
+              std::ranges::any_of(outline.shown(), [](const auto& row) { return row.first == "f20"; }),
+          "Left again must collapse it in place");
+    take(outline.app.update([&](Change& c) { c.set(outline.scene, Scene{outline.scene.read().folders, {}, {}, {}}); }));
+    take(outline.app.update([](Change& c) {
+        c.reveal_item("rows", "f30-4");
+        c.focus("rows-item-f30-4");
+    }));
+    take(outline.app.update([&](Change& c) { c.scroll("rows", {0, outline.offset() + 60}); }));
+    take(outline.app.update([&](Change& c) {
+        auto next = outline.scene.read();
+        next.closed = {"f28", "f29", "f30", "f31"};
+        c.set(outline.scene, next);
+    }));
+    check(outline.app.focused() == "rows-item-f30" &&
+              std::ranges::any_of(outline.shown(), [](const auto& row) { return row.first == "f30"; }),
+          "Focus and the leading edge must go to the branch that hides them: " +
+              outline.app.focused().value_or("none"));
+}
+
 void replay_recording() {
     PlaceholderTextShaper text;
     constexpr Color idle{0.5f, 0.5f, 0.5f, 1}, hover{0, 0, 1, 1}, focus{1, 0.5f, 0, 1};
@@ -5938,6 +6211,7 @@ int main() {
         dialog_popups();
         accessible_names();
         virtual_grid();
+        virtual_rows();
         number_scrub();
         number_adjust();
         number_binding();

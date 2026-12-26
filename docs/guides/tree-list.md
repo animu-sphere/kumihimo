@@ -40,7 +40,7 @@ Replay v1/v2 retain collection roles, relationships and state and execute normal
 
 ## Select several items
 
-Pass a `MultipleSelection` instead of one optional key to let users select several rows. The same overloads exist for `VirtualListView` and `VirtualTreeView`:
+Pass a `MultipleSelection` instead of one optional key to let users select several rows.:
 
 ```cpp
 auto assets = ui::ListView("Assets", ui::MultipleSelection{selected_assets}, items,
@@ -97,4 +97,4 @@ ctest --test-dir build -C Debug -R '^collection$' --output-on-failure --no-tests
 
 The [selection fixture](../../tests/input/collection_selection_tests.cpp) covers every gesture, kept and dropped hidden keys, selectable keys, the multiselectable projection through UI JSON, Semantic JSON and Replay, and rejection. The [drag fixture](../../tests/input/collection_drag_tests.cpp) covers insertion points, the threshold, click pass-through, cancellation, replacement and rejection. The [owner fixture](../../tests/input/collection_tests.cpp) covers logical hierarchy, state/actions, disabled ancestry, navigation/recovery, scroll, modal exclusion, rejection and UI/Semantic JSON and Replay v1/v2. The browser fixture verifies pointer/keyboard/gamepad command parity, dependent list/details, retained hidden selection, resize and focus reveal.
 
-Selection that follows focus, a separate keyboard cursor that Control+arrows move without focus, lazy loading, filtering, type-ahead, dragging between collections or into other targets, automatic scrolling while dragging, horizontal trees, automatic selection-on-focus, native accessibility and physical-input validation are not included. For collections too large to realize every row, use [VirtualListView/VirtualTreeView](virtual-list.md). The optional [latest-UI Vulkan regression](development.md#latest-ui-gpu-regression) captures expansion, selection, collapse, scroll and resize through that fixture. [Support](../reference/support-matrix.md) owns validation scope.
+Selection that follows focus, a separate keyboard cursor that Control+arrows move without focus, lazy loading, filtering, type-ahead, dragging between collections or into other targets, automatic scrolling while dragging, horizontal trees, automatic selection-on-focus, native accessibility and physical-input validation are not included. For collections too large to realize every row, set [`virtual_rows`](virtual-list.md#virtual-rows). The optional [latest-UI Vulkan regression](development.md#latest-ui-gpu-regression) captures expansion, selection, collapse, scroll and resize through that fixture. [Support](../reference/support-matrix.md) owns validation scope.

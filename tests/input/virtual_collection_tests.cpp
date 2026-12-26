@@ -1,8 +1,6 @@
 #include <kumihimo/ui/authoring.hpp>
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/input/scroll.hpp>
-#include <kumihimo/render/cpu_renderer.hpp>
-#include <kumihimo/render/paint.hpp>
 #include <kumihimo/replay/replay_serialization.hpp>
 #include <kumihimo/semantics/semantic_snapshot.hpp>
 #include "../check.hpp"
@@ -48,8 +46,13 @@ std::vector<ui::TreeItem> folders(std::size_t folders, std::size_t leaves, std::
     result.push_back({"closed", "Closed", "select", "toggle", false, false, {{"closed-0", "Hidden", "select"}}});
     return result;
 }
-ui::VirtualCollectionProps props(std::string id, float height, ui::VirtualWindow window) {
-    return {.node = {.id = std::move(id), .style = {.height = Dimension::points(height)}}, .window = std::move(window)};
+// The placeholder text's title and row heights, so that estimated rows stand where laid out ones do.
+constexpr float title_height = 20, row_height = 24;
+ui::CollectionProps props(std::string id, ui::VirtualLayout layout, std::size_t overscan) {
+    const float height = layout.viewport.height;
+    layout.header = title_height;
+    return {.node = {.id = std::move(id), .style = {.height = Dimension::points(height)}},
+            .virtual_rows = ui::VirtualRows{std::move(layout), row_height, overscan}};
 }
 
 struct View {
@@ -110,25 +113,27 @@ void bounded_realization() {
     ui::Session session;
     check(!session.lower(ui::ListView("Log", {}, rows(10000), {.node = {.id = "list"}}), actions).value,
           "An ordinary ListView cannot hold this many logical rows within the document node limit");
-    const ui::VirtualWindow window{.item_extent = 20, .viewport = 100, .offset = 50000, .overscan = 2};
-    const auto view =
-        build(ui::VirtualListView("Log", "k2501", rows(10000), props("list", 100, window)), "list", window.offset);
+    const float offset = title_height + 2500 * row_height;
+    const auto view = build(ui::ListView("Log", "k2501", rows(10000),
+                                         props("list", {.viewport = {160, 5 * row_height}, .offset = offset}, 2)),
+                            "list", offset);
     check(view.items() == 11, "Realize the viewport plus overscan and the first/last rows only");
     check(view.tree->size() < 60, "The realized document stays small");
     const auto& list = view.box("list");
-    check(list.scroll && list.scroll->extent.height == 200000 && list.scroll->offset.y == 50000,
+    check(list.scroll && list.scroll->extent.height == title_height + 10000 * row_height &&
+              list.scroll->offset.y == offset,
           "Spacers keep the scroll extent equal to every logical row stacked");
     for (std::size_t i = 2498; i < 2507; ++i)
         check(view.box("list-item-" + key(i)).border_box.origin.y ==
-                  list.border_box.origin.y + (static_cast<float>(i) - 2500) * 20,
+                  list.border_box.origin.y + (static_cast<float>(i) - 2500) * row_height,
               "Realized rows sit at their logical positions");
-    check(view.box("list-item-k9999").border_box.origin.y == list.border_box.origin.y + 7499 * 20,
+    check(view.box("list-item-k9999").border_box.origin.y == list.border_box.origin.y + 7499 * row_height,
           "The last row stays at its logical position for End");
     check(!view.find("list-item-k2497") && !view.find("list-item-k2507"), "Rows beyond overscan stay unrealized");
 
     const auto semantics = take(build_semantic_tree(view.semantic()));
     check(entry(semantics, "list").item_count == 10000 && entry(semantics, "list").name == "Log",
-          "The list reports its logical count and display-none title");
+          "The list reports its logical count and title");
     check(entry(semantics, "list-item-k2501").item_position == 2502 &&
               entry(semantics, "list-item-k2501").selected == true &&
               entry(semantics, "list-item-k0").item_position == 1,
@@ -161,155 +166,16 @@ void bounded_realization() {
           "Replay acts on realized rows and retains logical observations");
 
     const auto scrolled =
-        take(route_scroll(view.hit(), {{list.border_box.origin.x + 4, list.border_box.origin.y + 4}, {0, 160000}}));
-    check(scrolled.updates.size() == 1 && scrolled.updates.front().offset.y == 200000 - 100,
+        take(route_scroll(view.hit(), {{list.border_box.origin.x + 4, list.border_box.origin.y + 4}, {0, 190000}}));
+    check(scrolled.updates.size() == 1 && scrolled.updates.front().offset.y == title_height + 9995 * row_height,
           "Wheel input scrolls across unrealized rows to the logical end");
 }
 
-void window_math() {
-    ui::VirtualWindow window{.item_extent = 20, .viewport = 50, .offset = 0, .overscan = 2};
-    check(ui::virtual_range(0, window) == ui::VirtualRange{}, "No rows realize nothing");
-    check(ui::virtual_range(10, window) == ui::VirtualRange{0, 5}, "Leading window plus trailing overscan");
-    window.offset = 1000;
-    check(ui::virtual_range(10, window) == ui::VirtualRange{5, 10}, "Offsets clamp like layout");
-    window = {.item_extent = 20, .viewport = 0, .offset = 0, .overscan = 0};
-    check(ui::virtual_range(10, window) == ui::VirtualRange{0, 1}, "A zero viewport realizes the leading row");
-    window = {.item_extent = 20, .viewport = 40, .offset = 20, .overscan = 0};
-    check(ui::virtual_range(10, window) == ui::VirtualRange{1, 3}, "Rows touching the trailing edge are excluded");
-    for (auto invalid : {ui::VirtualWindow{.item_extent = 0}, ui::VirtualWindow{.offset = std::nanf("")},
-                         ui::VirtualWindow{.viewport = -1}, ui::VirtualWindow{.overscan = 65}})
-        check(ui::virtual_range(10, invalid) == ui::VirtualRange{}, "Invalid windows realize nothing");
-
-    std::vector<std::string> keys;
-    for (std::size_t i = 0; i < 10; ++i) keys.push_back(key(i));
-    check(ui::virtual_anchor(keys, 20, 45) == ui::VirtualAnchor{"k2", 5}, "Anchor row and local offset");
-    check(ui::virtual_anchor(keys, 20, -3) == ui::VirtualAnchor{"k0", 0}, "Negative offsets anchor the first row");
-    check(ui::virtual_anchor(keys, 20, 1000) == ui::VirtualAnchor{"k9", 820}, "Offsets past the end anchor the last");
-    check(!ui::virtual_anchor({}, 20, 0) && !ui::virtual_anchor(keys, 0, 0), "No rows or extent, no anchor");
-    keys.insert(keys.begin(), {"new0", "new1", "new2"});
-    check(ui::virtual_offset(keys, 20, {"k2", 5}) == 105.f, "Prepending rows keeps the anchored row in place");
-    check(!ui::virtual_offset(keys, 20, {"gone", 0}), "A removed anchor key has no offset");
-
-    window = {.item_extent = 20, .viewport = 50, .offset = 0};
-    check(ui::virtual_reveal(keys, window, "new1") == 0.f, "A visible row keeps the offset");
-    check(ui::virtual_reveal(keys, window, "k2") == 70.f, "A following row aligns its trailing edge");
-    window.offset = 70;
-    check(ui::virtual_reveal(keys, window, "new0") == 0.f, "A preceding row aligns its leading edge");
-    window.item_extent = 60;
-    check(ui::virtual_reveal(keys, window, "k9") == 720.f, "A row taller than the viewport aligns its leading edge");
-    check(!ui::virtual_reveal(keys, window, "gone"), "Unknown keys cannot be revealed");
-
-    const auto tree = folders(2, 2, 1);
-    check(ui::virtual_keys(tree) == std::vector<std::string>{"f0", "f0-0", "f0-1", "f1", "closed"},
-          "Tree keys follow visible preorder only");
-    check(ui::virtual_keys(rows(3)) == std::vector<std::string>{"k0", "k1", "k2"}, "List keys follow item order");
-}
-
-void full_frame_parity() {
-    StyleSheet sheet;
-    for (std::size_t i = 0; i < 200; ++i)
-        sheet.rules.push_back({StyleSelector::of_id("list-item-" + key(i)),
-                               {.background = Color{static_cast<float>(i % 7) / 7, static_cast<float>(i % 11) / 11,
-                                                    static_cast<float>(i) / 200, 1}}});
-    for (const float offset : {0.f, 35.f, 1990.f, 3900.f, 5000.f}) {
-        auto capture = [&](ui::VirtualWindow window) {
-            auto view = build(ui::VirtualListView("Rows", {}, rows(200, {3}), props("list", 100, window)), "list",
-                              offset, sheet);
-            for (auto& style : view.styles) style.color.a = 0;
-            const auto paint = take(build_paint_list({view.tree.get(), view.styles, &view.layout, &text}));
-            CpuFrameCapture frames;
-            return std::pair{take(frames.capture({0, {160, 140}, 1, {160, 140}, &paint})), std::move(view)};
-        };
-        const auto full = capture({.item_extent = 20, .viewport = 4000, .offset = 0, .overscan = 0});
-        const auto bounded = capture({.item_extent = 20, .viewport = 100, .offset = offset, .overscan = 1});
-        check(full.second.items() == 200 && bounded.second.items() < 12, "Reference realizes every row");
-        check(full.first == bounded.first, "A virtualized frame matches the fully realized frame");
-        for (const auto& node : bounded.second.document.root.children.front().children)
-            if (node.id && node.id->starts_with("list-item-"))
-                check(bounded.second.box(*node.id).border_box == full.second.box(*node.id).border_box,
-                      "Realized rows keep their full-frame geometry");
-    }
-}
-
-// Host loop: recompose with focus pinned after every scroll or focus change.
-struct Host {
-    std::vector<ui::ListItem> items = rows(50, {0, 10, 11, 12, 49});
-    float offset = 0;
-    std::optional<std::string> focus_key;
-    FocusDispatcher focus;
-    View view;
-    std::chrono::microseconds time{};
-    ui::VirtualWindow window() const {
-        ui::VirtualWindow result{.item_extent = 20, .viewport = 60, .offset = offset, .overscan = 0};
-        if (focus_key) result.pinned.push_back(*focus_key);
-        return result;
-    }
-    void rebuild() {
-        view = build(ui::VirtualListView("Rows", {}, items, props("list", 60, window())), "list", offset);
-        offset = view.box("list").scroll->offset.y;
-        settle(take(focus.refresh(view.hit())).focused);
-    }
-    void settle(std::optional<NodeHandle> focused) {
-        const auto id = focused ? view.tree->get(*focused)->id : std::nullopt;
-        if (id == (focus_key ? std::optional("list-item-" + *focus_key) : std::nullopt)) return;
-        focus_key = id ? std::optional(id->substr(10)) : std::nullopt;
-        if (focus_key) {
-            for (const auto& update : take(scroll_into_view(view.hit(), *focused))) offset = update.offset.y;
-        }
-        rebuild();
-    }
-    template<class Event> void send(Event event) {
-        settle(take(focus.dispatch(view.hit(), {time += 1us, std::move(event)})).focused);
-    }
-    void focus_on(std::string_view row) { settle(take(focus.focus(view.hit(), view.node(row))).focused); }
-    bool visible(std::string_view row) const {
-        const auto& list = view.box("list").border_box;
-        const auto& box = view.box(row).border_box;
-        return box.origin.y >= list.origin.y && box.origin.y + box.size.height <= list.origin.y + list.size.height;
-    }
-};
-
-void navigation_through_realization() {
-    Host host;
-    host.rebuild();
-    check(host.view.items() == 4 && host.view.find("list-item-k48"),
-          "Realize the window and the first/last enabled rows");
-    host.focus_on("list-item-k1");
-    host.send(KeyDown{Key::end});
-    check(host.focus_key == "k48" && host.visible("list-item-k48") && host.offset == 48 * 20 + 20 - 60,
-          "End reaches the last enabled logical row and reveals it");
-    host.send(KeyDown{Key::home});
-    check(host.focus_key == "k1" && host.offset == 20, "Home reaches the first enabled logical row");
-    // A host operation targeting an unrealized row reveals it first, then focuses the realized row.
-    check(!host.view.find("list-item-k9"), "Rows outside the window are unrealized");
-    host.offset = *ui::virtual_reveal(ui::virtual_keys(host.items), host.window(), "k9");
-    host.rebuild();
-    host.focus_on("list-item-k9");
-    check(host.focus_key == "k9" && host.offset == 140 && host.visible("list-item-k9"), "Reveal realizes the row");
-    host.offset = 600;
-    host.rebuild();
-    check(host.focus_key == "k9" && !host.visible("list-item-k9") && host.view.find("list-item-k13") &&
-              host.view.find("list-item-k8"),
-          "Scrolling away keeps the focused row and its enabled neighbors realized");
-    host.send(Navigate{Direction::down});
-    check(host.focus_key == "k13" && host.visible("list-item-k13"),
-          "Down skips disabled rows to an unrealized neighbor through the pinned window");
-    host.send(FocusNext{});
-    check(host.focus_key == "k14", "Tab reaches the next row");
-    host.send(FocusPrevious{});
-    host.send(Navigate{Direction::up});
-    check(host.focus_key == "k9", "Up skips the disabled run backward");
-    // Removing the focused row: pin its following survivor so neighbor recovery lands where a full list would.
-    host.items.erase(host.items.begin() + 9);
-    host.focus_key = "k13";
-    host.rebuild();
-    check(host.focus_key == "k13", "Neighbor recovery reaches the following surviving row");
-}
-
 void tree_realization() {
-    const ui::VirtualWindow window{.item_extent = 20, .viewport = 60, .offset = (10 * 21 + 1 + 15) * 20, .overscan = 0};
-    auto view = build(ui::VirtualTreeView("Scene", "closed-0", folders(30, 20), props("tree", 60, window)), "tree",
-                      window.offset);
+    ui::VirtualLayout layout{.viewport = {160, 3 * row_height},
+                             .offset = title_height + (10 * 21 + 1 + 15) * row_height};
+    auto view =
+        build(ui::TreeView("Scene", "closed-0", folders(30, 20), props("tree", layout, 0)), "tree", layout.offset);
     check(view.items() == 3 + 1 + 1 + 1, "Window, first, last and the window's ancestor");
     check(view.box("tree-item-f10").border_box.origin.y < view.box("tree").border_box.origin.y,
           "An ancestor scrolled past is realized at its logical position");
@@ -330,10 +196,9 @@ void tree_realization() {
           "Left on an open branch requests its ordinary collapse command");
 
     (void)take(focus.focus(view.hit(), view.node("tree-item-f10-15")));
-    auto pinned = window;
-    pinned.pinned = {"f10-15"};
-    pinned.offset = 0;
-    view = build(ui::VirtualTreeView("Scene", {}, folders(30, 20, 10), props("tree", 60, pinned)), "tree", 0);
+    layout.pinned = {"f10-15"};
+    layout.offset = 0;
+    view = build(ui::TreeView("Scene", {}, folders(30, 20, 10), props("tree", layout, 0)), "tree", 0);
     const auto concealed = view.find("tree-item-f10-15");
     check(view.find("tree-item-f10") && concealed &&
               std::none_of(view.layout.boxes.begin(), view.layout.boxes.end(),
@@ -352,18 +217,19 @@ void rejection() {
     auto reject = [&](const ui::Element& element, std::string_view code) {
         check(has(session.lower(element, actions).diagnostics, code, "/root"), std::string("Expected ") += code);
     };
-    reject(ui::VirtualListView("Rows", {}, rows(3), {.node = {.id = "list"}, .window = {.item_extent = 0}}),
-           "virtual_window");
-    reject(ui::VirtualListView("Rows", {}, rows(3), {.node = {.id = "list"}, .window = {.overscan = 65}}),
-           "virtual_window");
-    reject(ui::VirtualListView("Rows", {}, rows(3),
-                               {.node = {.id = "list"}, .window = {.pinned = std::vector<std::string>(65, "k0")}}),
-           "virtual_window");
-    reject(ui::VirtualListView("Rows", {}, rows(20), {.node = {.id = "list"}, .window = {.item_extent = 1000000}}),
-           "virtual_extent");
-    reject(ui::VirtualListView("Rows", {}, rows(2000), {.node = {.id = "list"}, .window = {.viewport = 30000}}),
-           "collection_limit");
-    reject(ui::VirtualListView("Rows", {}, rows(3)), "collection_id");
+    const auto rejected = [&](std::size_t count, ui::VirtualRows virtual_rows, std::string_view code) {
+        reject(ui::ListView("Rows", {}, rows(count), {.node = {.id = "list"}, .virtual_rows = std::move(virtual_rows)}),
+               code);
+    };
+    rejected(3, {.estimate = 0}, "virtual_window");
+    rejected(3, {.overscan = 65}, "virtual_window");
+    rejected(3, {.layout = {.offset = std::nanf("")}}, "virtual_window");
+    rejected(3, {.layout = {.pinned = std::vector<std::string>(65, "k0")}}, "virtual_window");
+    rejected(20, {.estimate = 1000000}, "virtual_extent");
+    rejected(2000, {.layout = {.viewport = {100, 30000}}}, "collection_limit");
+    reject(ui::ListView("Rows", {}, rows(3), {.virtual_rows = ui::VirtualRows{}}), "collection_id");
+    reject(ui::RadioGroup("Rows", {}, rows(3), {.node = {.id = "list"}, .virtual_rows = ui::VirtualRows{}}),
+           "collection_virtual_rows");
     const auto grid = [](std::size_t count, ui::VirtualGridProps props = {}) {
         std::vector<ui::VirtualItem> items;
         for (std::size_t i = 0; i < count; ++i) items.push_back({key(i), "Item"});
@@ -382,15 +248,15 @@ void rejection() {
                            {.node = {.id = "grid"}}),
            "collection_keys");
     reject(ui::VirtualGrid("Items", {{"a", ""}}, {}, {.node = {.id = "grid"}}), "virtual_item");
-    reject(ui::VirtualListView("", {}, rows(3), {.node = {.id = "list"}}), "collection_label");
-    reject(ui::VirtualListView("Rows", "missing", rows(3), {.node = {.id = "list"}}), "collection_selection");
+    reject(ui::ListView("", {}, rows(3), props("list", {}, 2)), "collection_label");
+    reject(ui::ListView("Rows", "missing", rows(3), props("list", {}, 2)), "collection_selection");
     auto duplicate = folders(2, 2, 1);
     duplicate.back().children.front().key = "f0-0"; // Hidden under a collapsed branch, still validated.
-    reject(ui::VirtualTreeView("Scene", {}, duplicate, {.node = {.id = "tree"}}), "collection_keys");
+    reject(ui::TreeView("Scene", {}, duplicate, props("tree", {}, 2)), "collection_keys");
     auto leaf = folders(1, 1);
     leaf.front().children.front().toggle_action = "toggle";
-    reject(ui::VirtualTreeView("Scene", {}, leaf, {.node = {.id = "tree"}}), "tree_leaf");
-    check(session.lower(ui::VirtualListView("Rows", {}, {}, {.node = {.id = "list"}}), actions).value.has_value(),
+    reject(ui::TreeView("Scene", {}, leaf, props("tree", {}, 2)), "tree_leaf");
+    check(session.lower(ui::ListView("Rows", {}, {}, props("list", {}, 2)), actions).value.has_value(),
           "An empty virtual collection is valid");
 
     UiDocument document;
@@ -425,9 +291,6 @@ void rejection() {
 int main() {
     try {
         bounded_realization();
-        window_math();
-        full_frame_parity();
-        navigation_through_realization();
         tree_realization();
         rejection();
         std::cout << "Virtual collection checks passed.\n";
