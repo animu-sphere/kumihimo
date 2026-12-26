@@ -51,7 +51,7 @@ Then it switches the running application screen from `Brand` to `BrandDark` and 
 | `brand-dark` | Its `BrandDark` theme: the same brand over the dark palette |
 | `states` | The `button` sample focused, `button-cancel` hovered and the toolbar's `toolbar-add` pressed, beside the disabled `button-disabled`; the view's `button-off`, `checkbox-disabled`, `radio-group-option-print` and `slider-disabled` are disabled with `disabled: true` |
 | `rows` | The ListView's unselected `list-view-item-overlay` hovered below its selected row, and the TreeView's selected `tree-view-item-cube` focused, so hover, selection and focus show side by side |
-| `overlays` | The MenuBar's File menu open with its first item focused, a `popup` below the Spinner, a `tooltip` beside `button-primary`, a `menu` beside the ListView with a disabled item, a `context-menu` at the TreeTable's center, a `drag-preview` card at the VirtualListView's center and a `portal` card at the top right |
+| `overlays` | The MenuBar's File menu open with its first item focused, a `popup` below the Spinner, a `tooltip` beside `button-primary`, a `menu` beside the ListView with a disabled item, a `context-menu` at the TreeTable's center, a `drag-preview` card at the center of the ListView with virtual rows and a `portal` card at the top right |
 | `choices` | The `dropdown` expanded and the `combo-box` and `searchable-combo-box` lists open, each with its chosen option checked, and the MenuBar's File menu open with its Open Recent submenu beside it |
 | `modal` | A `modal` holding a progress card over the scrim |
 | `dialog` | A `dialog` with a title, a message and Discard and Save buttons |

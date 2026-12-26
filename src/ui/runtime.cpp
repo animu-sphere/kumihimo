@@ -188,7 +188,7 @@ bool presents(const ScrollbarControl& control, const ScrollBox& box) {
 const StyleSheet no_sheet;
 // A replacement whose scrollbars still differ from their targets after this many compositions is rejected.
 constexpr int composition_limit = 4;
-// A replacement whose VirtualGrids still realize other lines than they show after this many compositions is rejected.
+// A replacement whose virtual collections still realize other lines than they show after this many compositions is rejected.
 // Each composition realizes twice as many more lines, so the limit is reached only past the lines a grid may realize.
 constexpr int virtual_composition_limit = 12;
 // Stage diagnostics address preorder nodes as /nodes/<index>, and the source map addresses document pointers;
@@ -405,7 +405,8 @@ struct Runtime::View {
     // What is shown in place of `styles` and `layout`, the targets, while a transition eases them. Input, semantics,
     // inspection and paint read what is shown; restyling, offsets and scrollbars read the targets.
     std::unique_ptr<Eased> eased;
-    std::map<std::string, VirtualLayout, std::less<>> arranged; // How each VirtualGrid is laid out, to start from next.
+    std::map<std::string, VirtualLayout, std::less<>>
+        arranged; // How each virtual collection is laid out, to start from next.
     // The generated commands of bound controls this candidate shows first, and the registry and actions that
     // include them; the runtime takes them when it accepts the candidate. `rebound` are the generated commands
     // of controls an earlier presentation showed, composed again from this one, such as a Slider whose range
@@ -1217,7 +1218,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
             requested[node->index] = offset;
             view->requested[id] = offset;
         }
-    // A VirtualGrid realized its lines for one offset, which stands over the one requested before.
+    // A virtual collection realized its lines for one offset, which stands over the one requested before.
     view->virtuals = std::move(authored.value->virtuals);
     for (const auto& [id, control] : view->virtuals) {
         auto& offset = requested[view->tree->find(id)->index];
@@ -1464,7 +1465,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     return {std::move(view), {}};
 }
 
-// Takes what each VirtualGrid's realized items measure into `layouts`, with the lines its focus and drags need and the
+// Takes what each virtual collection's realized items measure into `layouts`, with the lines its focus and drags need and the
 // anchor where its offset went. Returns a grid that realizes other lines than that shows, to compose again.
 std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts) const {
     std::optional<std::string> unsettled;
@@ -1482,6 +1483,9 @@ std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts)
             continue;
         }
         next.viewport = box->padding_box().size;
+        const auto header = view.tree->find(control.header);
+        const auto* above = header ? box_of(*header) : nullptr;
+        next.header = above ? above->border_box.size.height + control.row_gap : 0;
         std::vector<NodeHandle> held;
         if (view.focused) held.push_back(*view.focused);
         for (const auto& [command, drag] : node_drags_)
@@ -1489,6 +1493,9 @@ std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts)
                 if (const auto source = view.tree->find(drag.staged->source.id)) held.push_back(*source);
         std::erase_if(held,
                       [&](NodeHandle node) { return !kumihimo::detail::tree_descendant(*view.tree, node, grid); });
+        const auto dragged = row_drags_.find(id);
+        const auto* source =
+            dragged != row_drags_.end() && dragged->second.staged ? &dragged->second.staged->source : nullptr;
         std::map<std::string, float> measured;
         const auto& items = *control.items;
         for (const auto line : control.lines)
@@ -1503,10 +1510,14 @@ std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts)
                     };
                     if (!known()) measured.emplace(items[i].key, height);
                 }
-                if (std::ranges::any_of(held, [&](NodeHandle node) {
+                if ((source && *source == items[i].key) || std::ranges::any_of(held, [&](NodeHandle node) {
                         return kumihimo::detail::tree_descendant(*view.tree, node, item);
-                    }))
+                    })) {
                     next.pinned.push_back(items[i].key);
+                    // Its neighbors take the focus of an item that is gone next time.
+                    for (const auto neighbor : detail::virtual_neighbors(control, i))
+                        next.pinned.push_back(items[neighbor].key);
+                }
             }
         if (!measured.empty()) {
             auto extents = next.extents ? *next.extents : std::unordered_map<std::string, float>{};
@@ -1539,6 +1550,9 @@ std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts)
             !std::ranges::includes(control.lines, arranged.lines)) {
             next.slack = control.layout.slack ? 2 * control.layout.slack : 1;
             next.offset = arranged.offset;
+            // The next composition recovers focus from the accepted presentation again, by the rows pinned for it.
+            for (const auto& key : control.layout.pinned)
+                if (std::ranges::find(next.pinned, key) == next.pinned.end()) next.pinned.push_back(key);
             if (!unsettled) unsettled = id;
         } else {
             next.reveal.reset();
@@ -1563,7 +1577,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
                                                         const VirtualTargets& items) {
     using R = std::unique_ptr<View>;
     auto requested = offsets;
-    // Each VirtualGrid is composed for how it was last laid out, moved to an offset requested since.
+    // Each virtual collection is composed for how it was last laid out, moved to an offset requested since.
     struct Arranging {
         std::optional<VirtualLayouts>& layouts;
         ~Arranging() { layouts.reset(); }
@@ -1574,8 +1588,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
             const auto offset = requested.find(id);
             auto& layout = layouts[id];
             if (offset == requested.end() || offset->second.y == layout.offset) continue;
-            const float end = static_cast<float>(control.starts.back() - control.row_gap) - layout.viewport.height;
-            const float clamped = std::clamp(offset->second.y, 0.f, std::max(0.f, end));
+            const float clamped = std::clamp(offset->second.y, 0.f, static_cast<float>(detail::virtual_end(control)));
             layout.following = layout.following && clamped >= layout.offset;
             layout.anchor = detail::virtual_anchor_at(control, clamped);
             layout.offset = clamped;
@@ -1591,7 +1604,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
         ~Composing() { boxes.reset(); }
     } composing{laid_out_};
     std::unique_ptr<View> view;
-    int arrangements = 0; // Compositions that only settled VirtualGrids.
+    int arrangements = 0; // Compositions that only settled virtual collections.
     for (int composition = 1;; ++composition) {
         auto candidate = lay_out(viewport, requested, reveal, focus, reveals);
         if (!candidate) return candidate;
@@ -1602,8 +1615,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
                 (key && std::ranges::find(*grid->second.items, *key, &VirtualItem::key) == grid->second.items->end()))
                 return fail<R>(
                     error("runtime_virtual_target",
-                          key ? "'" + id + "' is no VirtualGrid with an item '" + *key + "' in the replacement."
-                              : "'" + id + "' names no VirtualGrid in the replacement."));
+                          key ? "'" + id + "' is no virtual collection with an item '" + *key + "' in the replacement."
+                              : "'" + id + "' names no virtual collection in the replacement."));
         }
         const auto unsettled = arrange(*view, layouts);
         std::map<std::string, ScrollBox, std::less<>> boxes;
@@ -1621,7 +1634,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
         if (unsettled) {
             if (++arrangements == virtual_composition_limit)
                 return fail<R>(error("runtime_virtual_layout",
-                                     "VirtualGrid '" + *unsettled +
+                                     "Virtual collection '" + *unsettled +
                                          "' does not settle; compose it from Runtime::virtual_layout in a composition "
                                          "function, with items whose heights do not depend on what is realized."));
             --composition;
@@ -1666,7 +1679,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
         return located<R>(*view, observed);
     if (accepted_) view->moving = accepted_->moving;
     std::vector<NodeHandle> direct_boxes;
-    // A VirtualGrid realizes the lines at its offset, so it goes there without showing the ones on the way.
+    // A virtual collection realizes the lines at its offset, so it goes there without showing the ones on the way.
     for (const auto& [id, control] : view->virtuals) direct_boxes.push_back(*view->tree->find(id));
     view->arranged = std::move(layouts);
     if (direct)

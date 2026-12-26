@@ -457,17 +457,17 @@ void selectable_row_look() {
                                           .toggle_action = "pick",
                                           .expanded = true,
                                           .children = {{.key = "cube", .label = "Cube", .action = "pick"}}}};
-    const auto authored = take(session.lower(
-        ui::Column({ui::ListView("Layers", std::string("normal"),
-                                 {{"normal", "Normal", "pick"},
-                                  {"overlay", "Overlay", "pick"},
-                                  {"starred", "\u203B Starred", "pick"},
-                                  {"off", "Off", "pick", true}},
-                                 {.node = {.id = "list", .classes = {"Outline"}}}),
-                    ui::TreeView("Scene", std::string("cube"), tree, {.node = {.id = "tree"}}),
-                    ui::VirtualListView("Items", std::string("b"), {{"a", "A", "pick"}, {"b", "B", "pick"}},
-                                        {.node = {.id = "virtual"}, .window = {.item_extent = 20, .viewport = 40}})}),
-        actions));
+    const auto authored =
+        take(session.lower(ui::Column({ui::ListView("Layers", std::string("normal"),
+                                                    {{"normal", "Normal", "pick"},
+                                                     {"overlay", "Overlay", "pick"},
+                                                     {"starred", "\u203B Starred", "pick"},
+                                                     {"off", "Off", "pick", true}},
+                                                    {.node = {.id = "list", .classes = {"Outline"}}}),
+                                       ui::TreeView("Scene", std::string("cube"), tree, {.node = {.id = "tree"}}),
+                                       ui::ListView("Items", std::string("b"), {{"a", "A", "pick"}, {"b", "B", "pick"}},
+                                                    {.node = {.id = "virtual"}, .virtual_rows = ui::VirtualRows{}})}),
+                           actions));
     const auto tree_nodes = take(UiTree::create(authored.document, actions));
     const auto resolved = [&](const Theme* theme = nullptr, StyleSheet sheet = {}) {
         return take(resolve_styles({tree_nodes.get(), &sheet, {}, authored.styles, theme, authored.defaults}));

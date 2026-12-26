@@ -75,8 +75,6 @@ constexpr CppWidget cpp_widgets[] = {
     {"SearchableComboBox", {}},
     {"ListView", {}},
     {"TreeView", {}},
-    {"VirtualListView", {}},
-    {"VirtualTreeView", {}},
     {"DataGrid", {}},
     {"TreeTable", {}},
     {"PropertyGrid", {}},
@@ -246,7 +244,6 @@ private:
             {"assets", "Assets", act}};
         std::vector<ui::ListItem> many;
         for (int i = 1; i <= 40; ++i) many.push_back({"item" + std::to_string(i), "Item " + std::to_string(i), act});
-        const ui::VirtualWindow window{.item_extent = 22, .viewport = 88};
         const std::vector<ui::TableColumn> columns{{"name", "Name"}, {"value", "Value"}};
         const DockLayout dock{dock_split("root", DockAxis::horizontal, 110, dock_stack("left", {"scene"}, "scene"),
                                          dock_stack("right", {"properties", "log"}, "properties"))};
@@ -280,14 +277,16 @@ private:
                                              {.node = {.id = "list-view"}}),
                                 ui::TreeView("Scene", std::string("cube"), tree, {.node = {.id = "tree-view"}})}),
                           card("card-virtual", "Virtual collections",
-                               {ui::VirtualListView(
-                                    "Items", std::string("item2"), many,
+                               {ui::ListView(
+                                    "Items",
+                                    std::string("item2"), many,
                                     {.node = {.id = "virtual-list-view", .style = {.height = Dimension::points(88)}},
-                                     .window = window}),
-                                ui::VirtualTreeView(
-                                    "Scene", std::string("light"), tree,
+                                     .virtual_rows = ui::VirtualRows{app_.virtual_layout("virtual-list-view")}}),
+                                ui::TreeView(
+                                    "Scene",
+                                    std::string("light"), tree,
                                     {.node = {.id = "virtual-tree-view", .style = {.height = Dimension::points(88)}},
-                                     .window = window})})}),
+                                     .virtual_rows = ui::VirtualRows{app_.virtual_layout("virtual-tree-view")}})})}),
                     lane("lane-data",
                          {card("card-grids", "Grids",
                                {ui::DataGrid("Materials", columns,

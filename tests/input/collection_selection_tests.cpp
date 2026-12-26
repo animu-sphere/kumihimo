@@ -197,15 +197,15 @@ void multiselectable_projection() {
     View single(ui::ListView("Items", "x", {{"x", "X", "select"}}, {.node = {.id = "list"}}));
     check(!single.entry("list").multiselectable, "Single selection reports no multiselectable state");
 
-    ui::VirtualCollectionProps props{.node = {.id = "virtual"}, .window = {.item_extent = 20, .viewport = 60}};
-    View virtual_view(ui::VirtualTreeView("Scene", ui::MultipleSelection{{"a", "d"}}, items(true), props));
+    ui::CollectionProps props{.node = {.id = "virtual"}, .virtual_rows = ui::VirtualRows{{.viewport = {100, 60}}}};
+    View virtual_view(ui::TreeView("Scene", ui::MultipleSelection{{"a", "d"}}, items(true), props));
     check(virtual_view.entry("virtual").multiselectable == true &&
               virtual_view.entry("virtual-item-a").selected == true &&
               virtual_view.entry("virtual-item-d").selected == true &&
               virtual_view.entry("virtual-item-b").selected == false,
           "Virtual trees must project a multiple selection");
     View virtual_list(
-        ui::VirtualListView("Rows", ui::MultipleSelection{{"y"}}, {{"x", "X", "select"}, {"y", "Y", "select"}}, props));
+        ui::ListView("Rows", ui::MultipleSelection{{"y"}}, {{"x", "X", "select"}, {"y", "Y", "select"}}, props));
     check(virtual_list.entry("virtual").multiselectable == true &&
               virtual_list.entry("virtual-item-y").selected == true,
           "Virtual lists must project a multiple selection");
@@ -222,8 +222,8 @@ void rejection() {
           "Unknown selected keys must be rejected");
     check(code(ui::TreeView("Tree", ui::MultipleSelection{{"a", "a"}}, items(true), {.node = {.id = "tree"}})),
           "Repeated selected keys must be rejected");
-    check(code(ui::VirtualListView("Rows", ui::MultipleSelection{{"z"}}, {{"x", "X", "select"}},
-                                   {.node = {.id = "rows"}, .window = {.item_extent = 20, .viewport = 40}})),
+    check(code(ui::ListView("Rows", ui::MultipleSelection{{"z"}}, {{"x", "X", "select"}},
+                            {.node = {.id = "rows"}, .virtual_rows = ui::VirtualRows{}})),
           "Virtual collections reject unknown selected keys");
 
     View view(ui::TreeView("Tree", ui::MultipleSelection{{"a", "d"}}, items(true), {.node = {.id = "tree"}}));

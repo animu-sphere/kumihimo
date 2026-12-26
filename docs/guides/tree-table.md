@@ -69,4 +69,4 @@ The [Inspector's Items tab](inspector-hierarchy.md#edit-items-in-a-table) shows 
 
 ## Limits
 
-TreeTable realizes every row. There is no virtual TreeTable yet, so a stage beyond about nine hundred prims needs the host to page or filter its rows; [VirtualTreeView](virtual-list.md) covers large outlines without columns. Column resizing, sorting, cell-level keyboard navigation within a row, type-ahead and lazy loading of children are not included.
+TreeTable realizes every row. There is no virtual TreeTable yet, so a stage beyond about nine hundred prims needs the host to page or filter its rows; a [TreeView with virtual rows](virtual-list.md#virtual-rows) covers large outlines without columns. Column resizing, sorting, cell-level keyboard navigation within a row, type-ahead and lazy loading of children are not included.

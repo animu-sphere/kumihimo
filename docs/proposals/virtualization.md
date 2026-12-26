@@ -1,8 +1,8 @@
 # Virtualization
 
-> The generalized foundation remains proposed. Two slices are [implemented](../guides/virtual-list.md): VirtualGrid, with measured lines, anchors and follow-end that the runtime settles, and VirtualListView/VirtualTreeView, with fixed extents that the host drives. Active scope is in [current work](../roadmap/current.md).
+> The generalized foundation remains proposed. Measured lines, anchors and follow-end that the runtime settles are [implemented](../guides/virtual-list.md) for VirtualGrid and for the rows of ListView and TreeView. Active scope is in [current work](../roadmap/current.md).
 
-The [guide](../guides/virtual-list.md) owns the implemented slices and their limits. Still proposed below: the same foundation under lists, trees and tables, recycling, column extents, and retained state for unrealized keys.
+The [guide](../guides/virtual-list.md) owns the implemented slices and their limits. Still proposed below: the same foundation under tables, recycling, column extents, and retained state for unrealized keys.
 
 ## Proposed virtualization foundation
 
