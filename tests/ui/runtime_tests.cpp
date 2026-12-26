@@ -6023,6 +6023,62 @@ void typed_drag_drop() {
     }
 }
 
+// A click restyles its control for the release before its command runs, so what the command removes or eases starts from
+// the released look, and a clocked recording does too.
+void recorded_clicks() {
+    PlaceholderTextShaper text;
+    constexpr ChildPresence fades{{.2f, Easing::ease_out}, {.2f, Easing::ease_out}};
+    for (const bool eased : {false, true})
+        for (const bool removes : {true, false}) {
+            const auto at =
+                std::string(eased ? " with" : " without") + " a transition, " + (removes ? "leaving" : "staying");
+            Runtime app({.viewport = {400, 300}, .text = &text, .transitions = true});
+            const auto on = app.state("on", true);
+            (void)take(app.command(Command("app.go", "Go").run([&](Change& change) { change.set(on, false); })));
+            StyleDeclarations look;
+            if (eased) look.transition = Transition{{.background = true}, .2f, Easing::linear};
+            (void)take(app.mount([&] {
+                std::vector<Element> children;
+                if (on.read() || !removes) {
+                    auto style = look;
+                    if (!on.read()) style.background = Color{.8f, .2f, .2f, 1};
+                    children.push_back(Column({Button("Go", "app.go").id("b").style(style)}, {.id = "t"}));
+                } else {
+                    children.push_back(Text("done"));
+                }
+                return Stack(std::move(children), {.id = "root",
+                                                   .style = {.width = Dimension::percent(100),
+                                                             .height = Dimension::percent(100),
+                                                             .child_presence = fades}});
+            }));
+            check(app.record({.animation = ReplayAnimation::clock}).empty(), "The recording must start" + at);
+            std::vector<UiDrawList> frames;
+            const auto keep = [&] {
+                const auto recording = app.recording();
+                check(recording.value.has_value(), "The click must keep the recording" + at);
+                frames.push_back(app.frame());
+            };
+            const auto spot = center(app, "b");
+            (void)take(app.advance(.5));
+            (void)take(app.dispatch({1us, PointerDown{{1}, spot}}, CommandSource::pointer));
+            keep();
+            (void)take(app.advance(.6)); // In the middle of the press's own transition, when it has one.
+            keep();
+            (void)take(app.dispatch({2us, PointerUp{{1}, spot}}, CommandSource::pointer));
+            check(!on.read(), "The click must run the command" + at);
+            keep();
+            for (const double time : {.65, .7, 1.}) {
+                (void)take(app.advance(time));
+                keep();
+            }
+            const auto played = take(play_replay(take(app.stop_recording()), text));
+            for (const auto& frame : frames)
+                check(std::ranges::any_of(played.generations, [&](const auto& shown) { return shown.paint == frame; }),
+                      "Playback must show the same frames" + at);
+            check(played.generations.back().paint == app.frame(), "Playback must end at the same frame" + at);
+        }
+}
+
 // An update that sets every state to the value it has replaces nothing where the runtime knows all that the
 // composition reads, and everything else still composes again.
 void equal_updates() {
@@ -7170,6 +7226,7 @@ int main() {
         number_binding();
         typed_drag_drop();
         equal_updates();
+        recorded_clicks();
         row_reorder();
         tab_rearrange();
         ime_routing();

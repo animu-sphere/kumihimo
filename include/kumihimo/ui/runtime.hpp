@@ -908,6 +908,8 @@ private:
     // Brings the recording's session to the accepted presentation, adding focus and reload steps; returns the
     // result it is given.
     Result<RuntimeUpdate> recorded(Result<RuntimeUpdate>);
+    // Brings playback to the accepted presentation and returns whether it shows it; it may end the recording.
+    bool catch_up();
     // Applies a step that mirrors input the runtime took; playback that rejects it leaves the session as it was.
     void mirror(ReplayStep);
     void mirror_clock();
@@ -1070,6 +1072,7 @@ private:
     ReplayArguments replayed_arguments_; // The control arguments the recording's current view declares.
     // The target styles playback was last given, which can differ from the accepted ones while both show the same.
     SharedStyles replayed_styles_;
+    mutable bool unrecorded_ = false; // Whether the presentation changed since playback was last brought to it.
     std::map<std::string, Point> replayed_offsets_; // Of the scroll boxes that ease, as last recorded.
     CommandExecutor executor_;
     std::uint64_t generation_ = 0, sequence_ = 0;
