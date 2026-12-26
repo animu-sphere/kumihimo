@@ -1559,6 +1559,11 @@ std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts)
         const auto header = view.tree->find(control.header);
         const auto* above = header ? box_of(*header) : nullptr;
         next.header = above ? above->border_box.size.height + control.row_gap : 0;
+        next.covered = 0;
+        if (above && above->visible)
+            if (const ResolvedStyle& style = *view.styles[header->index];
+                style.position == Position::sticky && style.top)
+                next.covered = std::max(0.f, *style.top + above->border_box.size.height);
         pin(view, id, control, next);
         std::vector<std::pair<std::size_t, float>> measured;
         const auto& rows = *control.rows;

@@ -713,6 +713,7 @@ struct VirtualItem {
 struct VirtualLayout {
     Size viewport;                       // Its padding box; empty before its first layout.
     float header = 0;                    // The height of what scrolls above its first line, such as a list's title.
+    float covered = 0;                   // What a sticky header row covers at the top of the viewport.
     float offset = 0;                    // Its vertical scroll offset, used while no item anchors it.
     std::optional<VirtualAnchor> anchor; // The item at the leading edge and the offset within its line.
     bool following = true;               // Whether a grid that follows its end still does.

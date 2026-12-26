@@ -39,6 +39,8 @@ struct LayoutBox {
     // From allocation to presented coordinates: the box's own transform and its ancestors'. Clipping and scrolling
     // boxes are always upright().
     Affine2D transform;
+    // How far a sticky position moved the box from where its parent placed it; border_box includes the move.
+    Point sticky_shift;
 
     Rect padding_box() const noexcept { return inset(border_box, border); }
     Rect content_box() const noexcept { return inset(padding_box(), padding); }

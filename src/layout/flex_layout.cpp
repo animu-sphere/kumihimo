@@ -6,6 +6,7 @@
 #include "../detail/layout_pass.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/modal.hpp"
+#include "../detail/sticky.hpp"
 #include "../detail/tree_match.hpp"
 #include "../detail/width_layout.hpp"
 #include <algorithm>
@@ -1068,7 +1069,7 @@ private:
         return metrics(index, node, width).size;
     }
 
-    void place(std::uint32_t index, std::uint32_t parent, const Rect& border_box) {
+    void place(std::uint32_t index, std::uint32_t parent, const Rect& border_box, Point sticky_shift = {}) {
         arrange(index, border_box.size.width);
         const auto& style = styles_[index];
         const auto at = static_cast<std::uint32_t>(result_.boxes.size());
@@ -1102,7 +1103,8 @@ private:
             return;
         }
         result_.boxes.push_back({handle(index), parent, border_box, style.border, style.padding,
-                                 style.visibility == Visibility::visible, std::move(clip), std::nullopt, transform});
+                                 style.visibility == Visibility::visible, std::move(clip), std::nullopt, transform,
+                                 sticky_shift});
         if (explain_) offered_.push_back(reference_[index]);
         check_ratio(index, border_box.size);
         if (style.overflow == Overflow::scroll) result_.boxes[at].scroll = ScrollGeometry{};
@@ -1140,8 +1142,8 @@ private:
         if (containers.empty() && style.overflow != Overflow::scroll) {
             for (const auto child : children) {
                 auto box = flow_box(child);
-                if (styles_[child].position == Position::sticky) stick(child, at, box);
-                place(child, at, box);
+                const auto moved = styles_[child].position == Position::sticky ? stick(child, at, box) : Point{};
+                place(child, at, box, moved);
             }
             return;
         }
@@ -1159,16 +1161,17 @@ private:
         }
         if (style.overflow == Overflow::scroll) scroll(at, children, boxes);
         for (std::size_t i = 0; i < children.size(); ++i) {
-            if (styles_[children[i]].position == Position::sticky) stick(children[i], at, boxes[i]);
-            place(children[i], at, boxes[i]);
+            const auto moved =
+                styles_[children[i]].position == Position::sticky ? stick(children[i], at, boxes[i]) : Point{};
+            place(children[i], at, boxes[i], moved);
         }
     }
 
     // Moves a sticky child's border box, already placed in flow and scrolled, to keep each declared offset from the
     // matching padding-box edge of the nearest scroll ancestor (the viewport without one). A leading offset wins
     // over a trailing one. The move never takes the child's margin box past its parent's content box, which for a
-    // scroll parent is its whole scrolled content, nor moves the child against its flow position's side.
-    void stick(std::uint32_t child, std::uint32_t parent, Rect& box) const {
+    // scroll parent is its whole scrolled content, nor moves the child against its flow position's side. Returns the move.
+    Point stick(std::uint32_t child, std::uint32_t parent, Rect& box) const {
         const auto& style = styles_[child];
         const auto& holder = result_.boxes[parent];
         Rect containing = holder.content_box();
@@ -1185,22 +1188,23 @@ private:
                 port = result_.boxes[at].padding_box();
                 break;
             }
+        Point moved;
         for (bool horizontal : {true, false}) {
-            const auto& lead = horizontal ? style.left : style.top;
-            const auto& trail = horizontal ? style.right : style.bottom;
             const float start = along(box.origin, horizontal);
-            const float end = start + along(box.size, horizontal);
             const float port_start = along(port.origin, horizontal);
-            float shift = 0;
-            if (trail) shift = std::min(0.f, port_start + along(port.size, horizontal) - *trail - end);
-            if (lead && start + shift < port_start + *lead) shift = port_start + *lead - start;
-            const float room_start = along(containing.origin, horizontal) + leading(style.margin, horizontal);
-            const float room_end = along(containing.origin, horizontal) + along(containing.size, horizontal) -
-                                   trailing(style.margin, horizontal);
-            if (shift > 0) shift = std::min(shift, std::max(0.f, room_end - end));
-            if (shift < 0) shift = std::max(shift, std::min(0.f, room_start - start));
-            along(box.origin, horizontal) += shift;
+            const float room_start = along(containing.origin, horizontal);
+            along(moved, horizontal) = detail::sticky_shift(
+                {.lead = horizontal ? style.left : style.top,
+                 .trail = horizontal ? style.right : style.bottom,
+                 .start = start,
+                 .end = start + along(box.size, horizontal),
+                 .port_start = port_start,
+                 .port_end = port_start + along(port.size, horizontal),
+                 .room_start = room_start + leading(style.margin, horizontal),
+                 .room_end = room_start + along(containing.size, horizontal) - trailing(style.margin, horizontal)});
+            along(box.origin, horizontal) += along(moved, horizontal);
         }
+        return moved;
     }
 
     // Reports a box laid out off its aspect ratio, beyond float rounding.
