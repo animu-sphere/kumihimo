@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 namespace kumihimo {
 namespace {
@@ -355,6 +356,7 @@ struct VulkanRenderer::Impl {
         std::uint64_t last_use = 0;
     };
     std::vector<Surface> surfaces;
+    std::uint64_t max_surface_bytes = 0;
 
     void destroy(Surface& surface) {
         if (surface.set) vkFreeDescriptorSets(device, layer_pool, 1, &surface.set);
@@ -372,8 +374,8 @@ struct VulkanRenderer::Impl {
             if (bits & (1u << i)) return i;
         throw std::runtime_error("No memory type for a layer surface.");
     }
-    // Leaves `surface` empty when any step fails.
-    void create(Surface& surface, VkExtent2D size) {
+    // Creates the image alone, which tells how much memory it needs. Leaves `surface` empty when any step fails.
+    void create_image(Surface& surface, VkExtent2D size) {
         try {
             VkImageCreateInfo info{};
             info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -386,6 +388,19 @@ struct VulkanRenderer::Impl {
             info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
             require(vkCreateImage(device, &info, nullptr, &surface.image), "vkCreateImage");
+            VkMemoryRequirements requirements;
+            vkGetImageMemoryRequirements(device, surface.image, &requirements);
+            surface.extent = size;
+            surface.bytes = requirements.size;
+        } catch (...) {
+            destroy(surface);
+            throw;
+        }
+    }
+    // Allocates the memory of an image from create_image and what draws into and samples it. Leaves `surface` empty
+    // when any step fails.
+    void complete(Surface& surface) {
+        try {
             VkMemoryRequirements requirements;
             vkGetImageMemoryRequirements(device, surface.image, &requirements);
             VkMemoryAllocateInfo allocation{};
@@ -406,8 +421,8 @@ struct VulkanRenderer::Impl {
             framebuffer.renderPass = layer_pass;
             framebuffer.attachmentCount = 1;
             framebuffer.pAttachments = &surface.view;
-            framebuffer.width = size.width;
-            framebuffer.height = size.height;
+            framebuffer.width = surface.extent.width;
+            framebuffer.height = surface.extent.height;
             framebuffer.layers = 1;
             require(vkCreateFramebuffer(device, &framebuffer, nullptr, &surface.framebuffer), "vkCreateFramebuffer");
             VkDescriptorSetAllocateInfo sets{};
@@ -431,13 +446,108 @@ struct VulkanRenderer::Impl {
             writes[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
             writes[1].pImageInfo = &sampling;
             vkUpdateDescriptorSets(device, 2, writes, 0, nullptr);
-            surface.extent = size;
-            surface.bytes = allocation.allocationSize;
-            surface.last_use = 0;
         } catch (...) {
             destroy(surface);
             throw;
         }
+    }
+    // Gives each requested size a surface that no unretired frame uses, as indices into `surfaces`, and sets `used`
+    // to the memory of those surfaces. Returns no value, and leaves every surface as it was, when they and the
+    // surfaces of unretired frames exceed max_surface_bytes. The caller has checked that they are few enough.
+    std::optional<std::vector<std::size_t>> assign_surfaces(std::span<const VkExtent2D> sizes, std::uint64_t& used) {
+        used = 0;
+        if (sizes.empty()) return std::vector<std::size_t>{};
+        std::uint64_t busy = 0;
+        std::size_t busy_count = 0;
+        for (const auto& surface : surfaces)
+            if (surface.last_use > completed) {
+                busy += surface.bytes;
+                ++busy_count;
+            }
+        struct Images { // Images without memory until the plan is accepted.
+            Impl& owner;
+            std::vector<Surface> list;
+            ~Images() {
+                for (auto& surface : list) owner.destroy(surface);
+            }
+        } created{*this, {}};
+        created.list.reserve(sizes.size());
+        const auto old_count = surfaces.size();
+        // Indices from old_count on name created images.
+        std::vector<std::size_t> assigned;
+        std::vector<bool> taken;
+        const auto plan = [&](bool reuse) {
+            for (auto& surface : created.list) destroy(surface);
+            created.list.clear();
+            assigned.clear();
+            taken.assign(old_count, false);
+            used = 0;
+            for (const auto size : sizes) {
+                std::optional<std::size_t> chosen;
+                const auto area = [&](std::size_t at) {
+                    return std::uint64_t(surfaces[at].extent.width) * surfaces[at].extent.height;
+                };
+                for (std::size_t s = 0; reuse && s < old_count; ++s)
+                    if (!taken[s] && surfaces[s].last_use <= completed && surfaces[s].extent.width >= size.width &&
+                        surfaces[s].extent.height >= size.height && (!chosen || area(s) < area(*chosen)))
+                        chosen = s;
+                if (chosen) {
+                    taken[*chosen] = true;
+                    assigned.push_back(*chosen);
+                    used += surfaces[*chosen].bytes;
+                    continue;
+                }
+                // Round up so small movements reuse the surface; the area already fits the device limits.
+                const auto rounded = [](std::uint32_t value, std::uint32_t limit) {
+                    return std::max(value, std::min((value + 63) / 64 * 64, limit));
+                };
+                created.list.emplace_back();
+                create_image(created.list.back(),
+                             {rounded(size.width, std::min(limits.maxFramebufferWidth, limits.maxImageDimension2D)),
+                              rounded(size.height, std::min(limits.maxFramebufferHeight, limits.maxImageDimension2D))});
+                assigned.push_back(old_count + created.list.size() - 1);
+                used += created.list.back().bytes;
+            }
+            return used <= max_surface_bytes && busy <= max_surface_bytes - used;
+        };
+        // A larger surface kept from earlier may be what does not fit, so surfaces of the needed sizes come next.
+        if (!plan(true) && !plan(false)) return std::nullopt;
+        // Retired surfaces this submission leaves unused make room, the longest unused first.
+        std::vector<std::size_t> idle;
+        std::uint64_t held = busy + used;
+        std::size_t count = busy_count + sizes.size();
+        for (std::size_t s = 0; s < old_count; ++s)
+            if (!taken[s] && surfaces[s].last_use <= completed) {
+                idle.push_back(s);
+                held += surfaces[s].bytes;
+                ++count;
+            }
+        std::stable_sort(idle.begin(), idle.end(),
+                         [&](std::size_t a, std::size_t b) { return surfaces[a].last_use < surfaces[b].last_use; });
+        std::vector<bool> evicted(old_count, false);
+        std::vector<std::size_t> moved(old_count);
+        surfaces.reserve(max_vulkan_layers);
+        for (const auto s : idle) {
+            if (count <= max_vulkan_layers && held <= max_surface_bytes) break;
+            held -= surfaces[s].bytes;
+            --count;
+            destroy(surfaces[s]);
+            evicted[s] = true;
+        }
+        std::size_t kept = 0;
+        for (std::size_t s = 0; s < old_count; ++s)
+            if (!evicted[s]) {
+                moved[s] = kept;
+                if (kept != s) surfaces[kept] = surfaces[s];
+                ++kept;
+            }
+        surfaces.resize(kept);
+        for (auto& surface : created.list) {
+            complete(surface);
+            surfaces.push_back(std::exchange(surface, {}));
+        }
+        for (auto& at : assigned) at = at < old_count ? moved[at] : kept + (at - old_count);
+        return assigned;
     }
 
     void destroy(Fill& fill) {
@@ -774,6 +884,7 @@ VulkanRenderer::VulkanRenderer(const VulkanContext& context) : impl_(std::make_u
     auto& p = *impl_;
     p.device = context.device;
     p.max_images = context.max_images;
+    p.max_surface_bytes = context.max_surface_bytes;
     p.placeholder_text = context.placeholder_text;
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(context.physical_device, &properties);
@@ -2073,49 +2184,35 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     if (needed > available)
         return {error("layer_limit", "/commands",
                       "Every layer surface belongs to an unretired frame; retire completed frames first.")};
-    std::vector<bool> taken(p.surfaces.size());
     // Surfaces share the target's pixel grid from its origin, because shaders reconstruct sample positions from
     // framebuffer coordinates; only the pixels a pass covers are cleared, drawn and composed.
-    const auto assign = [&](const Box& covered) {
-        const VkExtent2D size{std::uint32_t(covered[2]), std::uint32_t(covered[3])};
-        std::optional<std::size_t> chosen, spare;
-        for (std::size_t s = 0; s < p.surfaces.size(); ++s) {
-            const auto& surface = p.surfaces[s];
-            if (taken[s] || surface.last_use > p.completed) continue;
-            if (surface.extent.width >= size.width && surface.extent.height >= size.height) {
-                const auto area = [&](std::size_t at) {
-                    return std::uint64_t(p.surfaces[at].extent.width) * p.surfaces[at].extent.height;
-                };
-                if (!chosen || area(s) < area(*chosen)) chosen = s;
-            } else if (!spare) {
-                spare = s;
-            }
-        }
-        if (!chosen) {
-            // Round up so small movements reuse the surface; the area already fits the device limits.
-            const auto rounded = [](std::uint32_t value, std::uint32_t limit) {
-                return std::max(value, std::min((value + 63) / 64 * 64, limit));
-            };
-            const VkExtent2D created{
-                rounded(size.width, std::min(p.limits.maxFramebufferWidth, p.limits.maxImageDimension2D)),
-                rounded(size.height, std::min(p.limits.maxFramebufferHeight, p.limits.maxImageDimension2D))};
-            if (p.surfaces.size() < max_vulkan_layers) {
-                p.surfaces.emplace_back();
-                taken.push_back(false);
-                chosen = p.surfaces.size() - 1;
-            } else {
-                chosen = spare;
-                p.destroy(p.surfaces[*chosen]);
-            }
-            p.create(p.surfaces[*chosen], created);
-        }
-        taken[*chosen] = true;
-        return *chosen;
+    std::vector<VkExtent2D> sizes;
+    sizes.reserve(needed);
+    const auto request = [&](const Box& covered) {
+        sizes.push_back({std::uint32_t(covered[2]), std::uint32_t(covered[3])});
     };
-    for (auto& pass : passes) pass.surface = assign(box_of(pass.area));
+    for (const auto& pass : passes) request(box_of(pass.area));
+    for (const auto& backdrop : backdrops) {
+        request(backdrop.source);
+        request(backdrop.filtered);
+    }
+    std::uint64_t used_surface_bytes = 0;
+    const auto assigned = p.assign_surfaces(sizes, used_surface_bytes);
+    if (!assigned)
+        return {error("layer_limit", "/commands",
+                      used_surface_bytes > p.max_surface_bytes
+                          ? "Layers and backdrop blurs need " + std::to_string(used_surface_bytes) +
+                                " bytes of surfaces, more than VulkanContext::max_surface_bytes (" +
+                                std::to_string(p.max_surface_bytes) + ")."
+                          : "Layers and backdrop blurs need " + std::to_string(used_surface_bytes) +
+                                " bytes of surfaces beside those of unretired frames, together more than "
+                                "VulkanContext::max_surface_bytes (" +
+                                std::to_string(p.max_surface_bytes) + "); retire completed frames first.")};
+    std::size_t next_surface = 0;
+    for (auto& pass : passes) pass.surface = (*assigned)[next_surface++];
     for (auto& backdrop : backdrops) {
-        backdrop.source_surface = assign(backdrop.source);
-        backdrop.filtered_surface = assign(backdrop.filtered);
+        backdrop.source_surface = (*assigned)[next_surface++];
+        backdrop.filtered_surface = (*assigned)[next_surface++];
     }
     for (auto& packet : packets)
         if (packet.layer >= 0) {
@@ -2363,6 +2460,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     for (auto* fill : referenced_fills) fill->last_use = frame.frame;
     stats.surfaces = p.surfaces.size();
     for (const auto& surface : p.surfaces) stats.surface_bytes += surface.bytes;
+    stats.used_surface_bytes = used_surface_bytes;
     p.last_frame = frame.frame;
     p.stats = stats;
     if (auto* profiler = p.profiler) {

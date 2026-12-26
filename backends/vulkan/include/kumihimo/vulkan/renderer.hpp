@@ -11,6 +11,9 @@
 
 namespace kumihimo {
 
+// The default VulkanContext::max_surface_bytes: 1 GiB, about sixteen 3840x2160 surfaces.
+inline constexpr std::uint64_t default_vulkan_surface_bytes = std::uint64_t(1) << 30;
+
 // All Vulkan types are confined to this optional module. Host objects are borrowed.
 struct VulkanContext {
     VkPhysicalDevice physical_device = VK_NULL_HANDLE;
@@ -32,6 +35,10 @@ struct VulkanContext {
     // The queue family the host submits VulkanTarget's buffers to, one with graphics support. Given one, submissions
     // that a profiler records also measure their GPU interval; see set_profiler.
     std::optional<std::uint32_t> timestamp_queue_family;
+    // The device memory that the intermediate surfaces of layers and backdrop blurs may take together, those of
+    // unretired frames and those kept for reuse included. A submission that needs more is rejected as `layer_limit`
+    // before it changes anything; zero rejects every visible layer and blur.
+    std::uint64_t max_surface_bytes = default_vulkan_surface_bytes;
 };
 struct VulkanSubmissionStats {
     std::uint64_t primitives = 0;
@@ -51,10 +58,12 @@ struct VulkanSubmissionStats {
     // it belongs to. The host's own pass is not counted.
     std::uint64_t render_passes = 0;
     // Intermediate surfaces held after the submission for layers and blurs, at most max_vulkan_layers, and the device
-    // memory allocated for them. Retired surfaces stay for reuse until the renderer is destroyed, so both cover more
-    // than this submission used.
+    // memory allocated for them, at most VulkanContext::max_surface_bytes. Retired surfaces stay for reuse until a
+    // submission needs their place, so both cover more than this submission used.
     std::uint64_t surfaces = 0;
     std::uint64_t surface_bytes = 0;
+    // The part of surface_bytes that this submission draws into: one surface per layer and two per backdrop blur.
+    std::uint64_t used_surface_bytes = 0;
 };
 // Renderer-owned layer surfaces in existence at once; each frame's layers use surfaces no unretired frame uses.
 // A surface spans the target's pixel grid from its origin to the far edges of the layer's visible content.
