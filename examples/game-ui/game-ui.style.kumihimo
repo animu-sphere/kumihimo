@@ -50,6 +50,32 @@ style SettingsMenu {
     }
 }
 
+style PackMenu {
+    part panel {
+        width: 880
+        max_width: none
+    }
+}
+
+// A place for an item: what it holds, and what a move in progress makes of it.
+style ItemSlot {
+    height: 56
+    padding: 4
+    font_size: 14
+    variant filled { }
+    variant empty {
+        background: #00000000
+        color: #5B6172
+    }
+    variant held { opacity: 0.45 }
+    variant open { border_color: token(accent) }
+    variant over {
+        border_color: token(accent)
+        background: #4A3B1C
+        color: token(accent)
+    }
+}
+
 // Supporting text, such as the play time.
 style Muted {
     color: token(text_secondary)
