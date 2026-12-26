@@ -1,3 +1,4 @@
+#include "../detail/vector_image_cache.hpp"
 #include "view_syntax.hpp"
 #include "view_widgets.hpp"
 #include <kumihimo/ui/view_source.hpp>
@@ -4009,11 +4010,43 @@ struct detail::ViewLoader {
         if (const auto* text = arguments.get<Value<std::string>>("accessible_name")) name = *text;
         return labelled(*(given.property ? given : arguments["label"]).property, "accessible_name");
     }
+    // Whether markup a property holds is an SVG a vector_image paints, or empty for none. A problem is reported at its
+    // byte of a string written here, and at the whole value of a name or an expression, whose value check_view, which
+    // has no host, does not know.
+    bool drawable(const Property& property, const std::string& svg) {
+        const auto& written = property.value;
+        const bool literal = written.form == Written::Form::string;
+        if (svg.empty() || (checking && !literal)) return true;
+        const auto parsed = kumihimo::detail::cached_svg_image(svg);
+        for (const auto& diagnostic : parsed->diagnostics) {
+            if (!literal || !diagnostic.byte_offset) {
+                report(diagnostic.code.c_str(), written.span,
+                       diagnostic.message + (diagnostic.byte_offset
+                                                 ? " (SVG byte " + std::to_string(*diagnostic.byte_offset) + ")"
+                                                 : std::string()));
+                continue;
+            }
+            // A string holds a quote, a backslash or a line break only as a two-byte escape.
+            const auto width = [&](std::size_t at) {
+                return at < svg.size() && (svg[at] == '"' || svg[at] == '\\' || svg[at] == '\n') ? 2 : 1;
+            };
+            const auto end = std::min(*diagnostic.byte_offset, svg.size());
+            auto begin = written.span.begin + 1;
+            for (std::size_t at = 0; at < end; ++at) begin += width(at);
+            report(diagnostic.code.c_str(), {begin, begin + width(end)}, diagnostic.message);
+        }
+        return static_cast<bool>(*parsed);
+    }
     std::optional<Element> lower_button(const Node&, Props&& props, Arguments& arguments, bool) {
         std::optional<Value<std::string>> name;
-        if (!arguments.valid || !named(arguments, name)) return std::nullopt;
+        const auto* icon = arguments.get<std::string>("icon");
+        const bool drawn = !icon || drawable(*arguments["icon"].property, *icon);
+        if (!arguments.valid || !named(arguments, name) || !drawn) return std::nullopt;
         return Button(*arguments.get<Value<std::string>>("label"), *arguments.get<CommandHandle>("activate"),
-                      {.node = std::move(props), .disabled = disabled(arguments), .accessible_name = std::move(name)});
+                      {.node = std::move(props),
+                       .disabled = disabled(arguments),
+                       .icon = icon ? *icon : std::string(),
+                       .accessible_name = std::move(name)});
     }
     std::optional<Element> lower_checkbox(const Node&, Props&& props, Arguments& arguments, bool) {
         std::optional<Value<std::string>> name;

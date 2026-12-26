@@ -220,6 +220,10 @@ inline constexpr P drag_preview_properties[] = {
 inline constexpr P button_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "activate", .type = command, .required = true, .event = true, .accepts = "a registered command"},
+    {.name = "icon",
+     .type = string,
+     .fallback = "\"\"",
+     .accepts = "SVG markup shown before the label, or a name or expression that reads it; empty shows none"},
     {.name = "accessible_name",
      .type = text,
      .accepts = "a string, an expression or a text the view follows, which names the control in place of its label"},

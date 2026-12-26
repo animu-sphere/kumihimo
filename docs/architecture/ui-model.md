@@ -332,7 +332,7 @@ An element is a kind and a braced body of properties (`<name>: <value>`, optiona
 | [Tooltip](../guides/popup-tooltip.md#in-a-kumihimo-view) | `anchor` (the ID of the control it explains, in a component's body one the body writes), `text` (as Card's title) in place of children; `side`, `bottom` (default), `top`, `left` or `right`; `distance` (points, default 4), the C++ `gap`; `delay` (seconds, default 0); `open` (a bool, a name or an expression that reads one), for a host that decides | Elements, in place of `text` |
 | [DragPreview](../guides/drag-preview.md#in-a-kumihimo-view) | `drag` (host data: a state of a drag the runtime routes, or a `std::optional<Point>`); `offset` (points, default 14) | Elements, composed only during the drag |
 | Text | `text` | — |
-| Button | `label`, `on activate`; `accessible_name` (as `label`), which names it in place of the label | — |
+| Button | `label`, `on activate`; [`icon`](../guides/vector-image.md#in-a-kumihimo-view), SVG markup shown before the label; `accessible_name` (as `label`), which names it in place of the label | — |
 | Checkbox | `label`, `checked: bind(<bool>)`; `accessible_name` | — |
 | Switch | `label`, `on: bind(<bool>)`; `accessible_name` | — |
 | TextInput | `label`, `value: bind(<text edit>)` | — |
