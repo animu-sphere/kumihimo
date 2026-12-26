@@ -1,7 +1,8 @@
-# Builds tests/cmake/shaders, a host whose fill and shape share modules, with the backend's host shader functions
-# and checks that editing a shared module, included or imported, rebuilds the shaders that use it and their shaped
-# fill, with manifests that record the new artifacts, and nothing else; that an ABI header rebuilds them all; and
-# that a mistake in a shared module fails the build at its line.
+# Builds tests/cmake/shaders, a host whose shader set holds a fill and a shape that share modules, another fill and
+# the shape's shaped fill with each, and checks that the set lists them all or the combinations it is limited to;
+# that editing a shared module, included or imported, rebuilds the shaders that use it and their shaped fills, with
+# manifests that record the new artifacts, and nothing else; that an ABI header rebuilds them all; and that a mistake
+# in a shared module fails the build at its line.
 #   cmake -DSLANGC=<slangc> -DSOURCE=<repo> -DBINARY=<empty directory> -DCONFIG=<config>
 #         -DGENERATOR=<generator> [-DPLATFORM=<platform>] [-DINSTANCE=<instance>] [-DMAKE_PROGRAM=<program>]
 #         -P tests/cmake/check-shaders.cmake
@@ -17,7 +18,8 @@ set(abi "${BINARY}/abi")
 set(build "${BINARY}/build")
 file(COPY "${SOURCE}/tests/cmake/shaders/" DESTINATION "${project}")
 file(COPY "${SOURCE}/backends/vulkan/shaders/" DESTINATION "${abi}")
-set(all ripple petal petal-ripple alone)
+set(all procedural.ripple procedural.alone shape.petal shaped.petal-ripple shaped.petal-alone)
+set(sharing procedural.ripple shape.petal shaped.petal-ripple shaped.petal-alone)
 
 set(configure_args -S "${project}" -B "${build}" -G "${GENERATOR}" "-DKUMIHIMO_SLANGC=${SLANGC}"
     "-DKUMIHIMO_VULKAN_CMAKE_DIR=${SOURCE}/backends/vulkan/cmake" "-DKUMIHIMO_VULKAN_SHADER_SOURCE_DIR=${abi}")
@@ -30,10 +32,47 @@ endif()
 if(MAKE_PROGRAM AND GENERATOR MATCHES "Ninja|Makefiles")
     list(APPEND configure_args "-DCMAKE_MAKE_PROGRAM=${MAKE_PROGRAM}")
 endif()
-execute_process(COMMAND "${CMAKE_COMMAND}" ${configure_args} RESULT_VARIABLE result OUTPUT_VARIABLE output
-    ERROR_VARIABLE output)
-if(NOT result EQUAL 0)
-    message(FATAL_ERROR "Configuring the shader host failed (${result}).\n${output}")
+# Configures the host with its shaped fills limited to `combinations` and checks the artifacts the set lists.
+function(configure_host combinations expected)
+    execute_process(COMMAND "${CMAKE_COMMAND}" ${configure_args} "-DSHAPED_FILLS=${combinations}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "Configuring the shader host failed (${result}).\n${output}")
+    endif()
+    file(READ "${build}/shaders/host_shaders.json" set)
+    string(JSON count LENGTH "${set}" shaders)
+    set(listed "")
+    math(EXPR last "${count} - 1")
+    foreach(i RANGE ${last})
+        string(JSON artifact GET "${set}" shaders ${i} artifact)
+        string(REGEX REPLACE "[.]spv$" "" artifact "${artifact}")
+        list(APPEND listed ${artifact})
+    endforeach()
+    if(NOT listed STREQUAL expected)
+        message(FATAL_ERROR "SHAPED_FILLS '${combinations}': the set lists ${listed}, expected ${expected}.")
+    endif()
+endfunction()
+function(refuse_host combinations expected)
+    execute_process(COMMAND "${CMAKE_COMMAND}" ${configure_args} "-DSHAPED_FILLS=${combinations}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
+    string(REGEX REPLACE "[ \t\r\n]+" " " output "${output}")
+    string(FIND "${output}" "${expected}" found)
+    if(result EQUAL 0 OR found EQUAL -1)
+        message(FATAL_ERROR "SHAPED_FILLS '${combinations}' must fail with '${expected}' (${result}).\n${output}")
+    endif()
+endfunction()
+refuse_host("petal+missing" "'petal+missing' must name one of SHAPES and one of FILLS")
+refuse_host("ripple" "SHAPED_FILLS takes <shape>+<fill>, not 'ripple'")
+configure_host("NONE" "procedural.ripple;procedural.alone;shape.petal")
+configure_host("petal+ripple" "procedural.ripple;procedural.alone;shape.petal;shaped.petal-ripple")
+configure_host("" "${all}")
+string(CONCAT pair "{\"shape\":\"check.petal\",\"fill\":\"check.ripple\",\"artifact\":\"shaped.petal-ripple.spv\","
+    "\"shape_parameters\":\"shaped.petal-ripple.shape.parameters.json\","
+    "\"fill_parameters\":\"shaped.petal-ripple.fill.parameters.json\"}")
+file(READ "${build}/shaders/host_shaders.json" set)
+string(FIND "${set}" "${pair}" found)
+if(found EQUAL -1)
+    message(FATAL_ERROR "The set does not list the petal painted with the ripple as ${pair}.\n${set}")
 endif()
 
 function(run_build result_out output_out)
@@ -72,7 +111,7 @@ function(build_host step expected)
         endif()
         set(digest_${name} "${digest}" PARENT_SCOPE)
         set(manifests ${name}.parameters.json)
-        if(name STREQUAL "petal-ripple")
+        if(name MATCHES "^shaped[.]")
             set(manifests ${name}.shape.parameters.json ${name}.fill.parameters.json)
         endif()
         foreach(manifest IN LISTS manifests)
@@ -98,11 +137,11 @@ endfunction()
 build_host("First build" "${all}")
 build_host("Unchanged build" "")
 edit("${project}/shared/wave.slang" "0.25" "0.5")
-build_host("Edited included module" "ripple;petal;petal-ripple")
+build_host("Edited included module" "${sharing}")
 edit("${project}/shared/falloff.slang" "-2" "-3")
-build_host("Edited imported module" "ripple;petal;petal-ripple")
+build_host("Edited imported module" "${sharing}")
 edit("${project}/petal.slang" "* 0.5;" "* 0.4;")
-build_host("Edited shape" "petal;petal-ripple")
+build_host("Edited shape" "shape.petal;shaped.petal-ripple;shaped.petal-alone")
 edit("${abi}/primitive_common.slang" "#pragma once" "#pragma once\n// Edited.")
 build_host("Edited ABI header" "${all}" SAME_CODE)
 
@@ -112,5 +151,5 @@ if(result EQUAL 0 OR NOT output MATCHES "wave[.]slang[:(]4")
     message(FATAL_ERROR "The build did not fail at the mistake in wave.slang (${result}).\n${output}")
 endif()
 edit("${project}/shared/wave.slang" "sine(phase)" "cos(phase)")
-build_host("Corrected module" "ripple;petal;petal-ripple")
+build_host("Corrected module" "${sharing}")
 message(STATUS "The host shader functions rebuilt only the shaders whose modules changed.")

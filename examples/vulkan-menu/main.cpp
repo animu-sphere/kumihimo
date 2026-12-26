@@ -311,37 +311,24 @@ struct App {
     bool exposed = true; // The presented image needs a frame even if paint is unchanged.
     AnimationClock clock;
     std::optional<ClockRecording> clock_recording;
-    // The menu's compiled artifacts and their reflected manifests, read from `shader_dir`. Each registers on its own,
-    // and a failed registration leaves its requests' declared fallback.
-    enum class ShaderKind : std::uint8_t { fill, shape, pair };
+    // One shader of the menu's shader set, whose files are read from `shader_dir`. Each registers on its own, and a
+    // failed registration leaves its requests' declared fallback.
     struct HostShader {
-        const char* name; // For messages.
-        ShaderKind kind;
-        const char* identity; // The shape's identity for a pair, whose fill is the aurora.
-        const char* artifact; // File names in shader_dir: the artifact, then its manifests.
-        std::vector<const char*> manifests;
+        kumihimo::ShaderSetEntry entry;
         bool registered = false;
         std::vector<std::string> offered;              // File bytes last offered to the renderer.
         std::optional<shader_reload::FileSet> watched; // With hot reload.
     };
-    std::array<HostShader, 4> shaders{{
-        {"aurora backdrop",
-         ShaderKind::fill,
-         Menu::aurora,
-         "procedural.aurora.spv",
-         {"procedural.aurora.parameters.json"}},
-        {"blob shape", ShaderKind::shape, Menu::blob, "shape.blob.spv", {"shape.blob.parameters.json"}},
-        {"blob-aurora badge",
-         ShaderKind::pair,
-         Menu::blob,
-         "shaped.blob-aurora.spv",
-         {"shaped.blob-aurora.shape.parameters.json", "shaped.blob-aurora.fill.parameters.json"}},
-        {"mosaic emblem",
-         ShaderKind::fill,
-         Menu::mosaic,
-         "procedural.mosaic.spv",
-         {"procedural.mosaic.parameters.json"}},
-    }};
+    std::vector<HostShader> shaders = [] {
+        std::vector<HostShader> result;
+        for (auto& entry : read_shader_set().shaders) result.push_back({std::move(entry), false, {}, std::nullopt});
+        return result;
+    }();
+    HostShader& aurora_shader() {
+        for (auto& shader : shaders)
+            if (shader.entry.shape.empty() && shader.entry.fill == Menu::aurora) return shader;
+        throw std::logic_error("The menu's shader set has no aurora");
+    }
     std::filesystem::path shader_dir = KUMIHIMO_SHADER_DIR;
     // Development-only hot reload: changed artifacts replace registered ones between frames; with `sources`, edited
     // shader sources first rebuild the artifacts.
@@ -673,19 +660,21 @@ struct App {
             first_view_page - 1 + (profiler ? view_pages_per_slot * frames_in_flight : 0), !menu.glyph_cache, batch,
             backdrop, profiler ? std::optional(family) : std::nullopt});
         renderer->set_profiler(profiler ? &*profiler : nullptr);
-        // Build-time Slang artifacts and their reflected manifests: the aurora's top, bottom, glow, cycles and band;
-        // the blob's lobes and amplitude; both for the badge pair; the mosaic's tiles, grout, joint and glint.
+        // The menu's shader set: the aurora, the blob, the mosaic and the blob painted with each fill.
+        kumihimo::ShaderCatalog registered;
         for (auto& shader : shaders) {
             if (hot_reload)
                 shader.watched.emplace(shader_files(shader), shader_settle); // Before reading, so no change is missed.
             auto bytes = read_shader(shader);
-            if (!bytes) throw std::runtime_error(std::string("Cannot read compiled shader ") + shader.artifact);
-            const auto errors = register_shader(shader, *bytes);
+            if (!bytes) throw std::runtime_error("Cannot read compiled shader " + shader.entry.artifact);
+            const auto compiled = take(compile_shader(shader, *bytes), "Menu shader rejected");
+            const auto errors = renderer->register_shader(compiled);
+            kumihimo::declare_shader(registered, compiled);
             shader.registered = errors.empty();
             shader.offered = std::move(*bytes);
             if (!errors.empty()) {
                 print(errors);
-                if (smoke) throw std::runtime_error(std::string("Menu ") + shader.name + " registration failed");
+                if (smoke) throw std::runtime_error("Menu shader " + shader.entry.artifact + " registration failed");
             }
         }
         if (smoke) {
@@ -700,9 +689,9 @@ struct App {
                 reflected(renderer->procedural_fill_parameters(Menu::aurora)) != reflected(declaration->fill))
                 throw std::runtime_error("The badge manifests differ from their standalone declarations");
         }
-        // The view's shader imports resolve to the registered manifests, which the menu read from the build output at
-        // construction.
-        if (auto registered = offered_manifests(); registered != menu.manifests) menu.declare(std::move(registered));
+        // The view's shader imports resolve to the registered declarations, which the menu read from the build output
+        // at construction.
+        if (registered != menu.declarations) menu.declare(std::move(registered));
         create_mosaic();
         if (menu.glyph_cache || profiler) {
             VkFormatProperties properties;
@@ -721,9 +710,16 @@ struct App {
         }
     }
     // ---- Shader artifacts and hot reload --------------------------------------------------
+    // The names of its artifact, then of its manifests.
+    static std::vector<std::string> file_names(const HostShader& shader) {
+        std::vector<std::string> names{shader.entry.artifact};
+        for (const auto* manifest : {&shader.entry.shape_parameters, &shader.entry.fill_parameters})
+            if (!manifest->empty()) names.push_back(*manifest);
+        return names;
+    }
     std::vector<std::filesystem::path> shader_files(const HostShader& shader) const {
-        std::vector<std::filesystem::path> files{shader_dir / shader.artifact};
-        for (const char* manifest : shader.manifests) files.push_back(shader_dir / manifest);
+        std::vector<std::filesystem::path> files;
+        for (const auto& name : file_names(shader)) files.push_back(shader_dir / name);
         return files;
     }
     // The artifact's bytes, then each manifest's, or no value when one cannot be read.
@@ -736,33 +732,16 @@ struct App {
         }
         return bytes;
     }
-    Manifests offered_manifests() const {
-        Manifests manifests;
-        for (const auto& shader : shaders)
-            for (std::size_t i = 0; i < shader.manifests.size(); ++i)
-                manifests.emplace(shader.manifests[i], parse_manifest(shader.offered.at(i + 1), shader.manifests[i]));
-        return manifests;
-    }
-    // Registers, or replaces, one artifact from its file bytes. Throws for an artifact that is not whole 32-bit
-    // words or a manifest that does not load; the renderer's own checks return diagnostics.
-    std::vector<kumihimo::Diagnostic> register_shader(const HostShader& shader, const std::vector<std::string>& bytes) {
-        const auto& artifact = bytes.at(0);
-        if (artifact.empty() || artifact.size() % 4)
-            throw std::runtime_error(std::string("Malformed shader artifact ") + shader.artifact);
-        std::vector<std::uint32_t> code(artifact.size() / 4);
-        std::memcpy(code.data(), artifact.data(), artifact.size());
-        std::vector<kumihimo::ShaderParameters> declared;
-        for (std::size_t i = 0; i < shader.manifests.size(); ++i)
-            declared.push_back(parse_manifest(bytes.at(i + 1), shader.manifests[i]));
-        switch (shader.kind) {
-            case ShaderKind::fill:
-                return renderer->register_procedural_fill({shader.identity, code, declared[0]});
-            case ShaderKind::shape:
-                return renderer->register_custom_shape({shader.identity, code, declared[0]});
-            case ShaderKind::pair:
-                return renderer->register_shaped_fill({shader.identity, Menu::aurora, code, declared[0], declared[1]});
-        }
-        throw std::logic_error("Unknown menu shader kind");
+    // The shader its file `bytes` hold, or the diagnostics of an artifact that is not whole 32-bit words or a manifest
+    // that does not load. The renderer checks the rest.
+    static kumihimo::Result<kumihimo::CompiledShader> compile_shader(const HostShader& shader,
+                                                                     const std::vector<std::string>& bytes) {
+        const auto names = file_names(shader);
+        return kumihimo::load_compiled_shader(shader.entry, [&](std::string_view file) -> std::optional<std::string> {
+            for (std::size_t i = 0; i < names.size(); ++i)
+                if (names[i] == file) return bytes.at(i);
+            return std::nullopt;
+        });
     }
     // Hot reload update point, between frames while the window is shown. A saved menu view is reloaded. Edited
     // shader sources start the shader build; artifacts that changed and then settled are reloaded, except while that
@@ -808,34 +787,32 @@ struct App {
         auto bytes = read_shader(shader);
         if (!bytes) {
             ++shader_rejections;
-            std::cerr << "Shader reload of the " << shader.name << " skipped: cannot read " << shader.artifact
-                      << " and its manifests.\n";
+            std::cerr << "Shader reload of " << shader.entry.artifact
+                      << " skipped: cannot read it and its manifests.\n";
             return;
         }
         if (*bytes == shader.offered) return;
         shader.offered = *bytes; // A rejected candidate is offered again only after its files change.
-        auto next = menu.manifests;
-        try {
-            for (std::size_t i = 0; i < shader.manifests.size(); ++i)
-                next[shader.manifests[i]] = parse_manifest(bytes->at(i + 1), shader.manifests[i]);
-            if (bytes->front().empty() || bytes->front().size() % 4)
-                throw std::runtime_error(std::string(shader.artifact) + " is not a whole number of 32-bit words");
-        } catch (const std::exception& error) {
+        const auto compiled = compile_shader(shader, *bytes);
+        if (!compiled) {
             ++shader_rejections;
-            std::cerr << "Shader reload of the " << shader.name << " rejected: " << error.what() << '\n';
+            std::cerr << "Shader reload of " << shader.entry.artifact << " rejected:\n";
+            print(compiled.diagnostics);
             return;
         }
-        auto previous = menu.manifests;
+        auto next = menu.declarations;
+        kumihimo::declare_shader(next, *compiled.value);
+        auto previous = menu.declarations;
         if (const auto errors = menu.use(std::move(next)); !errors.empty()) {
             ++shader_rejections;
-            std::cerr << "Shader reload of the " << shader.name << " rejected by the menu's view:\n";
+            std::cerr << "Shader reload of " << shader.entry.artifact << " rejected by the menu's view:\n";
             print(errors, menu.source, menu.view_path.parent_path());
             return;
         }
-        // The runtime presents the requests of the new manifests now; the renderer must take their artifact.
+        // The runtime presents the requests of the new declarations now; the renderer must take their artifact.
         const auto refuse = [&](const char* why, const std::vector<kumihimo::Diagnostic>& errors) {
             ++shader_rejections;
-            std::cerr << "Shader reload of the " << shader.name << ' ' << why << '\n';
+            std::cerr << "Shader reload of " << shader.entry.artifact << ' ' << why << '\n';
             print(errors);
             if (const auto restored = menu.use(std::move(previous)); !restored.empty()) {
                 print(restored);
@@ -844,14 +821,14 @@ struct App {
         };
         std::vector<kumihimo::Diagnostic> errors;
         try {
-            errors = register_shader(shader, *bytes);
+            errors = renderer->register_shader(*compiled.value);
         } catch (const std::exception& error) { // Pipeline creation; the renderer keeps the current shader.
             return refuse((std::string("failed: ") + error.what()).c_str(), {});
         }
         if (!errors.empty()) return refuse("rejected by the renderer:", errors);
         shader.registered = true;
         ++shader_reloads;
-        std::cout << "Reloaded the " << shader.name << ".\n";
+        std::cout << "Reloaded " << shader.entry.artifact << ".\n";
     }
     // One UI reload transaction (Menu::offer). A rejected view keeps the current one, and the host prints where the
     // source is wrong. An accepted one replaces the presentation at once: GPU work in flight holds only its own
@@ -1376,7 +1353,7 @@ struct App {
             // for its aurora, two for the four emblem parameters and three for the glass's blur. A reloaded
             // backdrop takes one record per two parameters of its manifest.
             const auto vertices = stats.primitives * 112;
-            const auto backdrop = menu.manifests.at("procedural.aurora.parameters.json").parameters.size();
+            const auto backdrop = menu.declarations.fills.at(Menu::aurora).parameters.size();
             const std::uint64_t fill_data = ((backdrop + 1) / 2 + 11) * 32;
             if ((!atlas && stats.draw_calls != 10) || stats.primitives <= stats.draw_calls ||
                 stats.upload_bytes < vertices + fill_data || stats.upload_bytes >= vertices + fill_data + 256 ||
@@ -2706,14 +2683,12 @@ struct App {
                 write_file(directory / file.filename(), *bytes);
             }
         shader_dir = directory;
-        flat_digest = parse_manifest(built("procedural.aurora.parameters.json", true), "the flat variant manifest")
-                          .artifact_sha256;
+        flat_digest = flat_manifest().artifact_sha256;
         smoke = hot_reload = hot_reload_smoke = true;
     }
     // Whether the backdrop's declaration is the flat variant's, whose artifact paints one color.
     bool flat_backdrop() const {
-        return hot_reload_smoke &&
-               menu.manifests.at("procedural.aurora.parameters.json").artifact_sha256 == flat_digest;
+        return hot_reload_smoke && menu.declarations.fills.at(Menu::aurora).artifact_sha256 == flat_digest;
     }
     static void write_file(const std::filesystem::path& path, const std::string& bytes) {
         std::ofstream file(path, std::ios::binary | std::ios::trunc);
@@ -2722,7 +2697,7 @@ struct App {
     }
     // Writes the aurora backdrop's artifact and manifest, as a build would; empty bytes keep a file.
     void write_aurora(const std::string& artifact, const std::string& manifest) {
-        const auto files = shader_files(shaders[0]);
+        const auto files = shader_files(aurora_shader());
         if (!artifact.empty()) write_file(files[0], artifact);
         if (!manifest.empty()) write_file(files[1], manifest);
     }
@@ -2733,10 +2708,13 @@ struct App {
         if (!bytes) throw std::runtime_error("Cannot read " + path_text(directory / name));
         return std::move(*bytes);
     }
+    static kumihimo::ShaderParameters flat_manifest() {
+        return take(kumihimo::load_shader_parameters(built("procedural.aurora.parameters.json", true)),
+                    "The flat variant manifest is invalid");
+    }
     // The flat variant's manifest after `change`.
     template<class Change> static std::string variant_manifest(Change change) {
-        auto declaration =
-            parse_manifest(built("procedural.aurora.parameters.json", true), "the flat variant manifest");
+        auto declaration = flat_manifest();
         change(declaration);
         return take(kumihimo::save_shader_parameters(declaration), "Variant manifest rejected");
     }
@@ -3319,7 +3297,7 @@ int wmain(int argc, wchar_t** argv) {
             app.check_gamepad_mapping();
             app.capture_next = !app.performance_smoke;
             SetTimer(app.window, 1, 30'000, nullptr);
-        } else if (app.shaders[0].registered)
+        } else if (app.aurora_shader().registered)
             std::cout << "Aurora backdrop follows the host clock; hiding the window pauses it and its frames.\n";
         while (!app.quit) {
             MSG msg;

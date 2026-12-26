@@ -3,6 +3,7 @@
 #include <kumihimo/inspection/profiling.hpp>
 #include <kumihimo/render/renderer.hpp>
 #include <kumihimo/style/shader_parameters.hpp>
+#include <kumihimo/style/shader_set.hpp>
 #include <vulkan/vulkan.h>
 #include <memory>
 #include <optional>
@@ -173,6 +174,9 @@ public:
     // the built-in fallback shape, otherwise the built-in fallback of both.
     std::vector<Diagnostic> register_shaped_fill(const VulkanShapedFill&);
     std::vector<Diagnostic> unregister_shaped_fill(std::string_view shape, std::string_view fill);
+    // Registers one shader of a shader set as the kind its identities make it: a procedural fill, a custom shape or
+    // a shaped fill, under the same rules. A shader without an identity is an invalid_identifier.
+    std::vector<Diagnostic> register_shader(const CompiledShader&);
     // The registered declaration, or no value for an unregistered identity.
     std::optional<ShaderParameters> procedural_fill_parameters(std::string_view shader) const;
     std::optional<ShaderParameters> custom_shape_parameters(std::string_view shader) const;

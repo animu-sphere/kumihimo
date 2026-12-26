@@ -1123,6 +1123,12 @@ std::vector<Diagnostic> VulkanRenderer::register_shaped_fill(const VulkanShapedF
 std::vector<Diagnostic> VulkanRenderer::unregister_shaped_fill(std::string_view shape, std::string_view fill) {
     return impl_->unregister_program(impl_->shaped, shaped_key(shape, fill), shaped_profile, "/shape");
 }
+std::vector<Diagnostic> VulkanRenderer::register_shader(const CompiledShader& shader) {
+    if (shader.shape.empty()) return register_procedural_fill({shader.fill, shader.spirv, shader.fill_declaration});
+    if (shader.fill.empty()) return register_custom_shape({shader.shape, shader.spirv, shader.shape_declaration});
+    return register_shaped_fill(
+        {shader.shape, shader.fill, shader.spirv, shader.shape_declaration, shader.fill_declaration});
+}
 std::optional<VulkanShapedFillParameters> VulkanRenderer::shaped_fill_parameters(std::string_view shape,
                                                                                  std::string_view fill) const {
     const auto found = impl_->shaped.find(shaped_key(shape, fill));

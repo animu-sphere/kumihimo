@@ -8,6 +8,7 @@
 #ifdef KUMIHIMO_MENU_FONTS
 #include <kumihimo/fonts/font_shaper.hpp>
 #endif
+#include <kumihimo/style/shader_set.hpp>
 #include <kumihimo/style/style_sheet.hpp>
 #include <kumihimo/text/glyph_cache.hpp>
 #include <kumihimo/ui/document_reload.hpp>
@@ -71,30 +72,22 @@ template<class T> T take(kumihimo::Result<T> result, const char* operation) {
     return std::move(*result.value);
 }
 constexpr kumihimo::Color rgb(int r, int g, int b) { return {r / 255.0f, g / 255.0f, b / 255.0f, 1}; }
-// A parameter manifest the build reflected from an artifact's Parameters struct.
-inline kumihimo::ShaderParameters parse_manifest(std::string_view json, const std::string& name) {
-    auto loaded = kumihimo::load_shader_parameters(json);
-    if (!loaded)
-        throw std::runtime_error("Invalid shader parameter manifest " + name + ": " + loaded.diagnostics.front().code +
-                                 " at '" + loaded.diagnostics.front().path +
-                                 "': " + loaded.diagnostics.front().message);
-    return std::move(*loaded.value);
+// The shaders the build compiled for the menu, as its shader set lists them: the aurora and mosaic fills, the blob
+// shape and the shaped fills of the blob with each.
+inline kumihimo::ShaderSet read_shader_set() {
+    const auto json = shader_reload::read(std::filesystem::path(KUMIHIMO_SHADER_DIR) / KUMIHIMO_MENU_SHADER_SET);
+    if (!json) throw std::runtime_error("Cannot read the menu's shader set " KUMIHIMO_MENU_SHADER_SET);
+    return take(kumihimo::load_shader_set(*json), "Menu shader set rejected");
 }
-inline kumihimo::ShaderParameters read_manifest(const std::filesystem::path& directory, const char* name) {
-    const auto json = shader_reload::read(directory / name);
-    if (!json) throw std::runtime_error(std::string("Cannot open shader parameter manifest ") + name);
-    return parse_manifest(*json, name);
-}
-
-// The menu's parameter manifests by file name. Shader requests take their parameters from these declarations.
-using Manifests = std::map<std::string, kumihimo::ShaderParameters, std::less<>>;
-inline constexpr const char* menu_manifests[]{
-    "procedural.aurora.parameters.json", "shape.blob.parameters.json", "shaped.blob-aurora.shape.parameters.json",
-    "shaped.blob-aurora.fill.parameters.json", "procedural.mosaic.parameters.json"};
-inline Manifests load_manifests(const std::filesystem::path& directory) {
-    Manifests manifests;
-    for (const char* name : menu_manifests) manifests.emplace(name, read_manifest(directory, name));
-    return manifests;
+// Every shader of the set, read from `directory`.
+inline std::vector<kumihimo::CompiledShader> read_shaders(const std::filesystem::path& directory) {
+    std::vector<kumihimo::CompiledShader> shaders;
+    for (const auto& entry : read_shader_set().shaders)
+        shaders.push_back(
+            take(kumihimo::load_compiled_shader(
+                     entry, [&](std::string_view file) { return shader_reload::read(directory / std::string(file)); }),
+                 "Menu shader rejected"));
+    return shaders;
 }
 // The texels of a plain (P3) PPM image of `cells` × `cells` 8-bit sRGB pixels, in rows from the top. Throws when
 // the bytes are another image.
@@ -192,8 +185,8 @@ struct Menu {
     // button partly clipped.
     kumihimo::Theme theme{{{"grout", kumihimo::ThemeValue{grout}}}};
     // The declarations the view's shader imports resolve to, which every composition reads.
-    Manifests manifests;
-    kumihimo::ShaderCatalog catalog; // `manifests` by shader identity, which the runtime checks requests against.
+    kumihimo::ShaderCatalog declarations;
+    kumihimo::ShaderCatalog catalog; // The same, borrowed by the runtime, which checks requests against it.
     std::unique_ptr<kumihimo::TextShaper> text;
     // The borrowed rasterizer in the cache is the real shaper; destroy the cache first.
     std::unique_ptr<kumihimo::GlyphCache> glyph_cache;
@@ -212,7 +205,7 @@ struct Menu {
     Menu(const Menu&) = delete;
     Menu& operator=(const Menu&) = delete;
 
-    // Reads the fonts, manifests, tile image and view and mounts the menu. Throws, printing located diagnostics, when
+    // Reads the fonts, shaders, tile image and view and mounts the menu. Throws, printing located diagnostics, when
     // the view cannot be read or is rejected.
     void open(const std::vector<std::filesystem::path>& fonts, kumihimo::FrameProfiler* profiler = nullptr) {
         text = std::make_unique<kumihimo::PlaceholderTextShaper>();
@@ -258,9 +251,10 @@ struct Menu {
             throw std::runtime_error("--fonts requires a build with KUMIHIMO_BUILD_FONTS=ON");
 #endif
         }
-        manifests = load_manifests(KUMIHIMO_SHADER_DIR);
+        declarations = {};
+        for (const auto& shader : read_shaders(KUMIHIMO_SHADER_DIR)) kumihimo::declare_shader(declarations, shader);
         sheet = host_sheet();
-        catalog = catalog_for(manifests);
+        catalog = declarations;
         const auto image = shader_reload::read(menu_tiles);
         if (!image) throw std::runtime_error(std::string("Cannot read the menu's tile image ") + menu_tiles);
         tiles = read_tiles(*image, mosaic_cells);
@@ -301,14 +295,17 @@ struct Menu {
         }
         source = std::move(*bytes);
     }
-    // The shader a file the view imports names: its identity and the manifest the renderer registered it with.
+    // The shader a file the view imports names: its identity in the menu's shader set and its declaration.
     std::optional<kumihimo::authoring::ViewShader> shader_of(std::string_view file) const {
-        static constexpr std::array<std::array<const char*, 3>, 3> imports{
-            {{"shaders/aurora.slang", aurora, "procedural.aurora.parameters.json"},
-             {"shaders/blob.slang", blob, "shape.blob.parameters.json"},
-             {"shaders/mosaic.slang", mosaic, "procedural.mosaic.parameters.json"}}};
-        for (const auto& [name, identity, manifest] : imports)
-            if (file == name) return kumihimo::authoring::ViewShader{identity, manifests.at(manifest)};
+        constexpr std::string_view folder = "shaders/", suffix = ".slang";
+        if (!file.starts_with(folder) || !file.ends_with(suffix) || file.size() <= folder.size() + suffix.size())
+            return std::nullopt;
+        file.remove_prefix(folder.size());
+        file.remove_suffix(suffix.size());
+        const auto identity = "kumihimo.example." + std::string(file);
+        for (const auto* declared : {&declarations.fills, &declarations.shapes})
+            if (const auto found = declared->find(identity); found != declared->end())
+                return kumihimo::authoring::ViewShader{identity, found->second};
         return std::nullopt;
     }
     // The view `bytes` parsed, with the labels it reads bound. The real-text fixture names each button in both
@@ -352,23 +349,6 @@ struct Menu {
             throw std::runtime_error("Menu view rejected by " + rejected->stage);
         }
     }
-    // The `declared` manifests in the identity spaces the renderer registers them in.
-    static kumihimo::ShaderCatalog catalog_for(const Manifests& declared) {
-        const auto manifest = [&](const char* name) {
-            const auto found = declared.find(name);
-            if (found == declared.end()) throw std::logic_error("Menu manifest missing: " + std::string(name));
-            return found->second;
-        };
-        kumihimo::ShaderCatalog catalog;
-        catalog.fills.emplace(aurora, manifest("procedural.aurora.parameters.json"));
-        catalog.fills.emplace(mosaic, manifest("procedural.mosaic.parameters.json"));
-        catalog.shapes.emplace(blob, manifest("shape.blob.parameters.json"));
-        catalog.shaped_fills.emplace(
-            std::pair<std::string, std::string>(blob, aurora),
-            kumihimo::ShapedFillDeclaration{manifest("shaped.blob-aurora.shape.parameters.json"),
-                                            manifest("shaped.blob-aurora.fill.parameters.json")});
-        return catalog;
-    }
     // The host's rule, for the font the view cannot name without real fonts: with them, the screen's text takes the
     // menu's alias. The view's styles resolve after it and declare every other field.
     kumihimo::StyleSheet host_sheet() const {
@@ -384,24 +364,23 @@ struct Menu {
     // now resolve to them, checks its instances and requests against them and resolves, lays out and paints the menu
     // at the current host time, or keeps the current declarations and presentation. Returns the rejection's
     // diagnostics.
-    std::vector<kumihimo::Diagnostic> use(Manifests declared) {
-        auto shaders = catalog_for(declared);
-        auto previous = std::exchange(manifests, std::move(declared));
-        auto replaced = runtime->update([&](kumihimo::authoring::Change& change) { change.shaders(shaders); });
+    std::vector<kumihimo::Diagnostic> use(kumihimo::ShaderCatalog declared) {
+        auto previous = std::exchange(declarations, std::move(declared));
+        auto replaced = runtime->update([&](kumihimo::authoring::Change& change) { change.shaders(declarations); });
         if (!replaced) {
-            manifests = std::move(previous);
+            declarations = std::move(previous);
             return std::move(replaced.diagnostics);
         }
         // The runtime keeps its own copy now, so the borrowed one may change.
-        catalog = std::move(shaders);
+        catalog = declarations;
         changed = true;
         return {};
     }
-    // Checks the menu against new manifests. Throws, printing any diagnostics, when the view rejects them.
-    void declare(Manifests next) {
+    // Checks the menu against new declarations. Throws, printing any diagnostics, when the view rejects them.
+    void declare(kumihimo::ShaderCatalog next) {
         if (const auto errors = use(std::move(next)); !errors.empty()) {
             print(errors);
-            throw std::runtime_error("The menu's view rejected the registered manifests");
+            throw std::runtime_error("The menu's view rejected the registered declarations");
         }
     }
     // Update point for host time: motion is paint-only, so styles and layout stay as they are.
