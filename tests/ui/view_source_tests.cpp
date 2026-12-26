@@ -6079,6 +6079,149 @@ view Workspace {
           "A Section must need its expanded state");
 }
 
+// `if` and `for` choose and repeat the entries of a widget as they do elements, and what they make is what the same
+// entries written out make.
+void entry_flow() {
+    PlaceholderTextShaper text;
+    const auto row = [](std::string id, std::string label, bool off) {
+        return ViewRecord{{"id", std::move(id)}, {"label", std::move(label)}, {"off", off}};
+    };
+    struct Run {
+        Runtime app;
+        Signal<bool> live, live_open, animation_open, open;
+        Signal<std::string> tab, choice, mode;
+        Signal<std::vector<std::string>> names;
+        Signal<std::vector<ViewRecord>> modes;
+        Signal<TextEditState> x, y;
+        Signal<float> x_value, y_value;
+        Run(TextShaper& text, std::vector<ViewRecord> records)
+            : app({.viewport = {400, 600}, .text = &text}), live(app.state("live", false)),
+              live_open(app.state("live_open", true)), animation_open(app.state("animation_open", true)),
+              open(app.state("open", true)), tab(app.state("tab", std::string("one"))),
+              choice(app.state("choice", std::string("two"))), mode(app.state("mode", std::string("fast"))),
+              names(app.state("names", std::vector<std::string>{"one", "two"})),
+              modes(app.state("modes", std::move(records))), x(app.state("x", take(make_text_edit_state(1, "1")))),
+              y(app.state("y", take(make_text_edit_state(2, "2")))), x_value(app.state("x_value", 1.f)),
+              y_value(app.state("y_value", 2.f)) {}
+    };
+    const std::vector<ViewRecord> records{row("slow", "Slow", false), row("fast", "Fast", false),
+                                          row("off", "Off", true)};
+    const std::string vector = "            Component { key: x label: \"X\" draft: bind(x) value: bind(x_value) }\n"
+                               "            Component { key: y label: \"Y\" draft: bind(y) value: bind(y_value) }\n";
+    const auto source = [&](const std::string& sections, const std::string& tabs, const std::string& options,
+                            const std::string& modes, const std::string& components) {
+        return "view Inspector {\n    Column {\n        Accordion {\n            id: sections\n" + sections +
+               "        }\n        Tabs {\n            id: tabs\n            label: \"Tabs\"\n"
+               "            selected: bind(tab)\n" +
+               tabs +
+               "        }\n        Dropdown {\n            id: choices\n            label: \"Choice\"\n"
+               "            selected: bind(choice)\n            open: bind(open)\n" +
+               options +
+               "        }\n        RadioGroup {\n            id: modes\n            label: \"Mode\"\n"
+               "            selected: bind(mode)\n" +
+               modes + "        }\n        VectorInput {\n            id: vector\n            label: \"Position\"\n" +
+               components + "        }\n    }\n}\n";
+    };
+    const std::string first = "            Section { key: first label: \"First\" expanded: bind(animation_open) }\n";
+    const std::string shown = "            Section { key: live label: \"Live\" expanded: bind(live_open)\n"
+                              "                Text { id: \"live-text\" text: \"Connected\" }\n            }\n";
+    const std::string idle = "            Section { key: idle label: \"Idle\" expanded: bind(live_open) }\n";
+    const std::string last =
+        "            Section { key: animation label: \"Animation\" expanded: bind(animation_open)\n"
+        "                Text { text: \"Frame 1\" }\n            }\n";
+    const auto written = source(
+        first + "            if live {\n" + shown + "            } else {\n" + idle + "            }\n" + last,
+        "            for name in names {\n                Tab { key: name label: \"Tab \" + name\n"
+        "                    Text { id: \"tab-\" + name text: name }\n                }\n            }\n",
+        "            Option { key: none label: \"None\" }\n            for name in names {\n"
+        "                if name != \"hidden\" { Option { key: name label: name } }\n            }\n",
+        "            for mode_of in modes { Option { key: mode_of.id label: mode_of.label disabled: mode_of.off } }\n",
+        "            if live {\n" + vector + "            } else {\n" + vector + "            }\n");
+    const auto expected = [&](const std::string& middle, const std::vector<std::string>& names) {
+        std::string tabs, options = "            Option { key: none label: \"None\" }\n";
+        for (const auto& name : names) {
+            tabs += "            Tab { key: " + name + " label: \"Tab " + name + "\" Text { id: \"tab-" + name +
+                    "\" text: \"" + name + "\" } }\n";
+            if (name != "hidden") options += "            Option { key: " + name + " label: \"" + name + "\" }\n";
+        }
+        return source(
+            first + middle + last, tabs, options,
+            "            Option { key: slow label: \"Slow\" }\n            Option { key: fast label: \"Fast\" }\n"
+            "            Option { key: off label: \"Off\" disabled: true }\n",
+            vector);
+    };
+    Run flow(text, records);
+    take(flow.app.mount(take(Runtime::load_view(written, "flow.kumihimo"))));
+    const auto matches = [&](const std::string& middle, const std::vector<std::string>& names, const char* message) {
+        Run plain(text, records);
+        take(plain.app.mount(take(Runtime::load_view(expected(middle, names), "plain.kumihimo"))));
+        check(plain.app.frame() == flow.app.frame(), message);
+        const auto ids = [](const Runtime& app) {
+            std::vector<std::string> result;
+            for (const auto& element : app.inspection().elements)
+                if (element.id) result.push_back(*element.id);
+            return result;
+        };
+        check(ids(plain.app) == ids(flow.app), message);
+    };
+    matches(idle, {"one", "two"}, "The `else` arm's Section must stand between the others");
+    take(flow.app.update([&](Change& c) {
+        c.set(flow.live, true);
+        c.set(flow.names, std::vector<std::string>{"two", "hidden", "one"});
+    }));
+    matches(shown, {"two", "hidden", "one"}, "Entries must follow the condition and the list they read");
+    take(flow.app.activate("sections-header-live"));
+    check(!flow.live_open.read() && !flow.app.semantic("live-text"), "A chosen Section must collapse as any other");
+    take(flow.app.activate("choices-option-one"));
+    check(flow.choice.read() == "one", "A repeated Option must select its item");
+
+    // Rejections stand where they are written, and nothing is accepted.
+    const auto rejects = [&](const std::string& body, std::string_view code, std::string_view at, const char* message) {
+        const auto view = "view V { " + body + " }";
+        Run run(text, records);
+        auto loaded = take(Runtime::load_view(view, "test.kumihimo"));
+        const auto mounted = run.app.mount(std::move(loaded));
+        check(!mounted && reports(mounted, code, view, at), message);
+    };
+    rejects("Accordion { id: s if live_open { Text { text: \"a\" } } }", "view_kind", "Text { text: \"a\" }",
+            "An `if` among entries must hold only entries");
+    rejects("Accordion { id: s if tab { Section { key: a label: \"A\" expanded: bind(live) } } }", "view_value", "tab",
+            "An `if` among entries must take a bool");
+    rejects("RadioGroup { id: r label: \"R\" selected: bind(mode) for m in modes { Option { label: m.label } } }",
+            "view_property", "Option { label: m.label }", "A repeated entry must take its key");
+    rejects(
+        "RadioGroup { id: r label: \"R\" selected: bind(mode) for m in modes { Option { key: m.off label: \"A\" } } }",
+        "view_value", "m.off", "A bool must not be a key");
+    {
+        Run run(text, records);
+        const auto repeated = run.app.mount(take(Runtime::load_view(
+            "view V { RadioGroup { id: r label: \"R\" selected: bind(mode) for m in modes { Option { key: a label: "
+            "m.label } } } }",
+            "flow.kumihimo")));
+        check(!repeated, "Entries that repeat a key must be rejected");
+    }
+
+    // A check without a host composes every arm and body, where alternatives may share a key.
+    const auto checked = [](const std::string& source) {
+        return Result<bool>{std::nullopt, check_view(take(LoadedView::parse(source, "test.kumihimo")))};
+    };
+    const std::string interface =
+        "view V {\n    input on: bool\n    binding tab: string\n    input names: list<string>\n";
+    const std::string tabs = interface +
+                             "    Tabs { id: t label: \"T\" selected: bind(tab)\n"
+                             "        if on { Tab { key: a label: \"A\" } } else { Tab { key: a label: \"B\" } }\n"
+                             "        for name in names { Tab { key: name label: name } }\n    }\n}";
+    check(checked(tabs).diagnostics.empty(), "Alternative entries with one key must pass a check");
+    const std::string wrong = interface +
+                              "    Tabs { id: t label: \"T\" selected: bind(tab)\n"
+                              "        if on { Tab { key: a label: \"A\" } } else { Text { text: \"B\" } }\n"
+                              "        for name in names { Tab { key: name label: \"\" } }\n    }\n}";
+    const auto problems = checked(wrong);
+    check(problems.diagnostics.size() == 2 && reports(problems, "view_kind", wrong, "Text { text: \"B\" }") &&
+              reports(problems, "tabs_tab_label", wrong, "\"\""),
+          "A check must report every arm and body of an entry once");
+}
+
 // A Dialog composes with its close command and panel and title parts: the runtime opens it, moves focus into it, asks
 // the command to close it and returns focus as it does for the C++ Dialog.
 void dialog_parity() {
@@ -7795,6 +7938,7 @@ int main() {
         continuous_sliders();
         narrow_vector_input();
         accordion_parity();
+        entry_flow();
         dialog_parity();
         reused_content();
         hidden_content();
