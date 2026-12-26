@@ -2642,7 +2642,7 @@ void radio_binding() {
     (void)take(app.dispatch({at(), PointerDown{{1}, low}}, CommandSource::pointer));
     (void)take(app.dispatch({at(), PointerUp{{1}, low}}, CommandSource::pointer));
     check(quality.read() == "low" && app.focused() == "quality-option-low", "A click on a bound option must check it");
-    update = take(app.dispatch({at(), Navigate{Direction::down, false}}, CommandSource::gamepad));
+    update = take(app.dispatch({at(), Navigate{Direction::down, false}}, CommandSource::keyboard));
     check(update.executions.size() == 1 && quality.read() == "high" && app.focused() == "quality-option-high",
           "An arrow move must check the newly focused option");
     (void)take(app.update([&](Change& change) { change.set(quality, std::string()); }));
@@ -4280,21 +4280,27 @@ void gamepad_leaves_groups() {
                                            "saves-item-a", "saves-item-b", "quests-item-main", "sort",
                                            "sections-tab-one", "inside", "last"},
           "Down must reach every row of the screen");
-    check(quality.read() == "high" && size.read() == "small" && section.read() == "one",
-          "A choice must stay on the option focus last stood on, and passing one across its axis must keep it");
+    check(quality.read() == "low" && size.read() == "small" && section.read() == "one",
+          "Passing through a group must choose nothing");
     const auto up = walk(Direction::up);
     check(up == std::vector<std::string>{"inside", "sections-tab-one", "sort", "quests-item-main", "saves-item-b",
                                          "saves-item-a", "size-option-small", "quality-option-high",
                                          "quality-option-low", "first"},
           "Up must go back the same way");
 
-    // Along a horizontal group a direction chooses, and at its end stays when nothing lies beyond.
+    // Along a horizontal group a direction moves, and at its end stays when nothing lies beyond.
     (void)move(Direction::down);
     (void)move(Direction::down);
     (void)move(Direction::down);
-    check(move(Direction::right) == "size-option-large" && size.read() == "large" &&
-              move(Direction::right) == "size-option-large" && size.read() == "large",
-          "Right must choose the next option and not wrap");
+    check(move(Direction::right) == "size-option-large" && size.read() == "small" &&
+              move(Direction::right) == "size-option-large",
+          "Right must reach the next option without choosing it, and not wrap");
+    (void)take(app.dispatch({std::chrono::microseconds{++tick}, Activate{}}, CommandSource::gamepad));
+    check(size.read() == "large" && app.focused() == "size-option-large", "Activate must choose the focused option");
+    (void)take(app.update([&](Change& change) { change.focus("sections-tab-one"); }));
+    check(move(Direction::right) == "sections-tab-two" && section.read() == "two",
+          "Reaching a tab must still show its panel");
+    (void)take(app.update([&](Change& change) { change.focus("size-option-large"); }));
     const auto output = take(play_replay(take(app.stop_recording()), text));
     check(output.generations.back().paint == app.frame(), "Playback must leave the same groups");
 

@@ -184,7 +184,9 @@ std::optional<std::uint32_t> neighbor(const LayoutResult& layout, const std::vec
 
 // Navigate::leave_groups: a direction moves inside the focused control's group only to what lies there. Returns
 // false when nothing does, with the group's members taken out of the candidates so that geometric movement
-// continues outside it. Menus and open option lists keep their own rules: Cancel leaves them.
+// continues outside it. Reaching a radio chooses nothing, so passing through a group keeps its value; Activate
+// chooses. A tab only shows its panel, so reaching one selects it as an arrow does. Menus and open option lists
+// keep their own rules: Cancel leaves them.
 bool navigate_or_leave(const HitTestInput& input, const detail::Targeting& targeting,
                        std::vector<std::uint32_t>& candidates, const InputEvent& event,
                        std::optional<NodeHandle>& focused, std::vector<ActionRequest>& actions) {
@@ -216,7 +218,7 @@ bool navigate_or_leave(const HitTestInput& input, const detail::Targeting& targe
         if (const auto next = neighbor(*input.layout, members, from, direction)) {
             focused = boxes[*next].node;
             const auto& node = *input.tree->get(*focused);
-            if (const auto action = node.events.find("activate"); roving && action != node.events.end())
+            if (const auto action = node.events.find("activate"); role == "tab" && action != node.events.end())
                 actions.push_back({"activate", action->second, *focused});
             return true;
         }

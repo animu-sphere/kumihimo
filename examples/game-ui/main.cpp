@@ -533,15 +533,16 @@ std::vector<std::array<Shown, 2>> play_scenario(Size size, Source source) {
     player.press(down, "reduce-motion");
     player.press(a, "reduce-motion");
     require(game.settings() == Settings{}, "A draft must not apply itself");
-    // Directions alone enter the difficulty, choose in it and leave it at either end.
+    // Directions alone pass through the difficulty both ways and choose nothing; A chooses.
     player.press(down, "difficulty-option-story");
-    require(take(app.semantic("difficulty-option-normal")).selected == true, "Entering a group must choose nothing");
     player.press(up, "reduce-motion");
     player.press(down, "difficulty-option-story");
     player.press(down, "difficulty-option-normal");
     player.press(down, "difficulty-option-hard");
     player.press(down, "settings-back");
+    require(take(app.semantic("difficulty-option-normal")).selected == true, "Passing a group must choose nothing");
     player.press(up, "difficulty-option-hard");
+    player.press(a, "difficulty-option-hard");
     player.press(down, "settings-back");
     player.press(right, "settings-apply");
     player.press(a, "settings-back");
