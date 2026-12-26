@@ -114,7 +114,10 @@ struct StyleStates {
     // A node whose `selected` property is true, such as a checked Checkbox or Switch, a selected Tab or row; a node
     // without the property takes its parent's, so the parts of a checked Switch are selected with it.
     bool selected = false;
-    bool any() const noexcept { return hover || active || focus || disabled || drop_target || drop_over || selected; }
+    bool open = false; // A Tooltip the runtime facade shows.
+    bool any() const noexcept {
+        return hover || active || focus || disabled || drop_target || drop_over || selected || open;
+    }
     bool operator==(const StyleStates&) const = default;
 };
 
@@ -199,13 +202,15 @@ std::vector<Diagnostic> validate(const Theme&);
 // Hovered and active nodes match with their ancestors; focus matches the focused node only.
 // Drop targets, e.g. from DragDropDispatchResult::targets, match drop_target on the node only; the
 // drop_over node, from DragDropDispatchResult::target, matches drop_over and drop_target on the node only.
-// No state matches a node that is disabled by itself or an ancestor.
+// No state matches a node that is disabled by itself or an ancestor, except that the open node, the Tooltip being
+// shown, matches open whatever disables it.
 struct InteractionState {
     std::vector<NodeHandle> hovered;
     std::vector<NodeHandle> active;
     std::optional<NodeHandle> focused;
     std::vector<NodeHandle> drop_targets;
     std::optional<NodeHandle> drop_over;
+    std::optional<NodeHandle> open;
     bool operator==(const InteractionState&) const = default;
 };
 

@@ -185,6 +185,22 @@ inline constexpr P dialog_properties[] = {
      .event = true,
      .accepts = "a registered command without arguments, which clears what `open` reads"},
 };
+inline constexpr P tooltip_properties[] = {
+    {.name = "anchor", .type = identifier, .required = true, .accepts = "the author ID of the control it explains"},
+    {.name = "text",
+     .type = text,
+     .accepts = "a string, an expression or a text the view follows, in place of children"},
+    {.name = "open",
+     .type = boolean,
+     .accepts = "a bool, or a name or expression that reads one; without it the tooltip shows while its anchor is "
+                "hovered or focused"},
+    {.name = "side", .type = keyword, .fallback = "bottom", .accepts = "bottom, top, left or right of the anchor"},
+    {.name = "distance", .type = number, .fallback = "4", .accepts = "points between the anchor and the tooltip"},
+    {.name = "delay",
+     .type = number,
+     .fallback = "0",
+     .accepts = "seconds the anchor is hovered or focused before the tooltip shows, at least 0"},
+};
 inline constexpr P button_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "activate", .type = command, .required = true, .event = true, .accepts = "a registered command"},
@@ -422,6 +438,7 @@ inline constexpr W widgets[] = {
     {"Surface", {}, elements},
     {"Card", card_properties, elements, card_parts},
     {"Dialog", dialog_properties, elements, dialog_parts},
+    {"Tooltip", tooltip_properties, elements},
     {"Text", text_properties, none},
     {"Button", button_properties, none, button_parts},
     {"Checkbox", checkbox_properties, none, checkbox_parts},

@@ -8,6 +8,7 @@
 #include "../detail/layout_inputs.hpp"
 #include "../detail/layout_pass.hpp"
 #include "../detail/layout_snapshot.hpp"
+#include "../detail/modal.hpp"
 #include "../detail/node_facts.hpp"
 #include "../detail/semantic_projection.hpp"
 #include "../detail/style_resolution.hpp"
@@ -467,6 +468,11 @@ struct Runtime::View {
     // The menus and Modals whose refresh found them open while their anchor or owner takes no input, with the command
     // that closes each.
     std::vector<std::pair<std::string, std::string>> stranded;
+    // The Tooltips the runtime shows and hides, by their anchors' author IDs, the popups that take input, which hide
+    // them, and which one shows.
+    std::map<std::string, authoring::TooltipControl, std::less<>> tooltips;
+    std::vector<NodeHandle> popups;
+    Tip tip;
     // The row dragging of each ListView and TreeView that reorders, by author ID.
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace that rearranges, by author ID.
@@ -671,12 +677,94 @@ void Runtime::hold(const View& view, InteractionState& state) const {
         if (split.dragging()) active(id + "-handle");
 }
 
+Runtime::Tip Runtime::tip(const View& view, InteractionState& state) const {
+    Tip next = view.tip;
+    const auto& tree = *view.tree;
+    // The nearest control at or above the node that a Tooltip explains. Of those, the nearest has the highest index.
+    const auto explained = [&](NodeHandle node) {
+        std::optional<std::string> nearest;
+        std::uint32_t at = 0;
+        for (const auto& [id, control] : view.tooltips)
+            if (const auto found = tree.find(id);
+                found && (!nearest || found->index > at) && kumihimo::detail::tree_descendant(tree, node, *found)) {
+                nearest = id;
+                at = found->index;
+            }
+        return nearest;
+    };
+    std::optional<std::string> hovered, focused;
+    if (!view.tooltips.empty()) {
+        for (const auto node : state.hovered)
+            if (!hovered) hovered = explained(node);
+        if (state.focused) focused = explained(*state.focused);
+    }
+    auto anchor = next.by_focus && state.focused ? focused : hovered ? hovered : focused;
+    if (std::exchange(next.suppress, false))
+        next.suppressed = anchor;
+    else if (next.suppressed && next.suppressed != hovered && next.suppressed != focused)
+        next.suppressed.reset();
+    const auto held = [](const auto& drags) {
+        return std::ranges::any_of(drags, [](const auto& drag) { return drag.second.dispatcher.pressed(); });
+    };
+    const auto dragged = [](const auto& captures) {
+        return std::ranges::any_of(captures, [](const auto& capture) { return capture.second.dragging(); });
+    };
+    const auto covered = [&] {
+        const auto node = *tree.find(*anchor);
+        return std::ranges::any_of(view.popups, [&](NodeHandle popup) {
+            return view.box(popup) && !kumihimo::detail::tree_descendant(tree, node, popup);
+        });
+    };
+    if (anchor && (anchor == next.suppressed || slider_ || scrub_.pressed() || text_pointer_.pressed() ||
+                   held(node_drags_) || held(row_drags_) || held(tab_drags_) || dragged(view.splits) ||
+                   dragged(view.scrollbars) || dragged(view.pickers) || covered()))
+        anchor.reset();
+    if (!anchor) {
+        next.anchor.reset();
+        next.shown = false;
+        return next;
+    }
+    const auto& control = view.tooltips.find(*anchor)->second;
+    if (anchor != next.anchor) {
+        next.anchor = anchor;
+        // In the whole microseconds the clock keeps, so that advancing to it shows the Tooltip.
+        next.due = double(std::llround((time_ + double(control.delay)) * 1e6)) / 1e6;
+    }
+    // One that shows already moves to the next control without a delay.
+    next.shown = next.shown || time_ >= next.due;
+    if (next.shown) state.open = NodeHandle{tree.root().tree, control.node};
+    return next;
+}
+
+Result<RuntimeUpdate> Runtime::explain(Result<RuntimeUpdate> result) {
+    if (!accepted_) return result;
+    if (!result) {
+        accepted_->tip.suppress = false;
+        return result;
+    }
+    auto& view = *accepted_;
+    if (view.tooltips.empty() && !view.state.open) {
+        view.tip.suppress = false;
+        return result;
+    }
+    auto state = interaction(view.pointers, view.focused);
+    if (auto next = tip(view, state); state.open == view.state.open) {
+        view.tip = std::move(next);
+        return result;
+    }
+    auto shown = show(view, view.focus, view.focused, view.pointer, view.pointers);
+    if (!shown) return fail<RuntimeUpdate>(shown);
+    result.value->replaced = result.value->replaced || *shown.value;
+    return result;
+}
+
 // Pointer or focus state changed within the accepted tree. The view takes it only when its restyled layout,
 // inspection and paint succeed; the result says whether the frame changed.
 Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<NodeHandle> focused,
                            PointerDispatcher pointer, std::vector<PointerState> pointers) const {
     auto state = interaction(pointers, focused);
     hold(view, state);
+    auto tooltip = tip(view, state);
     if (options_.marks) options_.marks(*view.tree, state);
     std::optional<Restyled> restyled;
     if (state != view.state) {
@@ -722,6 +810,7 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     view.pointer = std::move(pointer);
     view.pointers = std::move(pointers);
     view.state = std::move(state);
+    view.tip = std::move(tooltip);
     const bool inspected = std::exchange(view.inspected, view.inspected && !observed);
     if (!restyled) {
         // A focus move replaces no presentation, so a reference the host holds follows it.
@@ -1308,6 +1397,16 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     }
     view->edits = std::move(authored.value->edits);
     view->sliders = std::move(authored.value->sliders);
+    view->tooltips = std::move(authored.value->tooltips);
+    if (accepted_) view->tip = accepted_->tip;
+    if (!view->tooltips.empty()) {
+        const auto generation = view->tree->root().tree;
+        for (std::uint32_t i = 0; i < view->tree->size(); ++i) {
+            const auto& node = *view->tree->get({generation, i});
+            if (kumihimo::detail::popup_anchor(node) && !node.properties.contains(property_names::pointer_events))
+                view->popups.push_back({generation, i});
+        }
+    }
     view->scrollbar_controls = std::move(authored.value->scrollbars);
     view->arguments = std::move(authored.value->arguments);
     for (auto& [id, reorder] : authored.value->reorders) {
@@ -1394,6 +1493,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     // Focus and pointers were recovered against the candidate's layout; their interaction rules apply now.
     auto state = interaction(view->pointers, view->focused);
     hold(*view, state);
+    view->tip = tip(*view, state);
     if (options_.marks) options_.marks(*view->tree, state);
     // The candidate's styles were resolved without any interaction, so they stand while there is none.
     if (state != view->state) {
@@ -1795,6 +1895,15 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& input, CommandSource s
         if (auto* navigate = std::get_if<Navigate>(&event.data); navigate && source == CommandSource::gamepad)
             navigate->leave_groups = true;
         if (!accepted_) return unmounted();
+        auto& tip = accepted_->tip;
+        if (std::holds_alternative<PointerMove>(event.data) || std::holds_alternative<PointerDown>(event.data))
+            tip.by_focus = false;
+        else if (std::holds_alternative<FocusNext>(event.data) || std::holds_alternative<FocusPrevious>(event.data) ||
+                 std::holds_alternative<Navigate>(event.data))
+            tip.by_focus = true;
+        const auto* key = std::get_if<KeyDown>(&event.data);
+        tip.suppress = std::holds_alternative<PointerDown>(event.data) || std::holds_alternative<Cancel>(event.data) ||
+                       (key && key->key == Key::escape);
         auto result = settle(route(event, source), source);
         if (replay_ && result && !std::holds_alternative<KeyDown>(event.data) &&
             !std::holds_alternative<KeyUp>(event.data) && !std::holds_alternative<kumihimo::TextInput>(event.data))
@@ -2976,7 +3085,7 @@ Result<RuntimeUpdate> Runtime::cancel(RuntimeUpdate update, CommandSource source
 }
 
 Result<RuntimeUpdate> Runtime::settle(Result<RuntimeUpdate> result, CommandSource source) {
-    result = follow(std::move(result));
+    result = explain(follow(std::move(result)));
     if (!composing_ || !accepted_) return result;
     const auto state = accepted_->edits.find(composing_->id);
     if (state != accepted_->edits.end()) {
@@ -3117,6 +3226,20 @@ Result<RuntimeUpdate> Runtime::advance(double time) {
         if (options_.transitions && time < time_)
             return fail<RuntimeUpdate>(
                 error("runtime_time", "Advance to a time no earlier than time() while the runtime eases transitions."));
+        // A Tooltip whose delay ends shows; its presentation is the one at this time.
+        if (accepted_->tip.pending() && time >= accepted_->tip.due) {
+            const auto from = std::exchange(time_, time);
+            auto shown =
+                show(*accepted_, accepted_->focus, accepted_->focused, accepted_->pointer, accepted_->pointers);
+            if (!shown || !*shown.value) time_ = from;
+            if (!shown) return fail<RuntimeUpdate>(shown);
+            if (*shown.value) {
+                mirror_clock();
+                RuntimeUpdate update;
+                update.replaced = true;
+                return recorded({std::move(update), {}});
+            }
+        }
         // A frame that shows the targets already, none of which follows time, stands at any later time.
         if (!accepted_->eased && !accepted_->moving.running(time_) && !accepted_->follows_time()) {
             time_ = time;
@@ -3198,12 +3321,16 @@ Result<std::vector<ExternalTextureRequest>> Runtime::external_texture_requests(f
         {accepted_->tree.get(), accepted_->shown_styles(), &accepted_->shown_layout(), device_scale});
 }
 
-bool Runtime::transitioning() const { return options_.transitions && accepted_ && accepted_->moving.running(time_); }
+bool Runtime::transitioning() const {
+    return accepted_ && (accepted_->tip.pending() || (options_.transitions && accepted_->moving.running(time_)));
+}
 
 std::optional<double> Runtime::transitions_settle() const {
-    if (!options_.transitions || !accepted_) return std::nullopt;
-    const auto& moving = accepted_->moving;
+    if (!accepted_) return std::nullopt;
     std::optional<double> end;
+    if (accepted_->tip.pending()) end = accepted_->tip.due;
+    if (!options_.transitions) return end;
+    const auto& moving = accepted_->moving;
     for (const auto& settles : {moving.fields.settles_at(), moving.boxes.settles_at(), moving.scrolls.settles_at(),
                                 moving.children.settles_at()})
         if (settles) end = std::max(end.value_or(*settles), *settles);

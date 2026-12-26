@@ -3768,6 +3768,34 @@ struct detail::ViewLoader {
         return Dialog(*arguments.get<Value<std::string>>("title"), std::move(composed),
                       {.node = std::move(props), .open = *arguments.get<bool>("open"), .close = close.id()});
     }
+    std::optional<Element> lower_tooltip(const Node& node, Props&& props, Arguments& arguments, bool root) {
+        std::vector<Element> composed;
+        children(node.children, composed);
+        if (root) {
+            report("view_property", node.span,
+                   "A Tooltip is a layer above other content: make the view's root a container, such as a Stack.");
+            return std::nullopt;
+        }
+        if (!arguments.valid) return std::nullopt;
+        const auto* text = arguments.get<Value<std::string>>("text");
+        if ((text != nullptr) == !node.children.empty()) {
+            report("view_property", node.span, "Give a Tooltip either `text` or children.");
+            return std::nullopt;
+        }
+        TooltipProps tooltip{.node = std::move(props)};
+        if (const auto* open = arguments.get<bool>("open")) tooltip.open = *open;
+        if (const auto* side = arguments.get<std::string>("side"))
+            tooltip.side = *side == "top"     ? PopupSide::top
+                           : *side == "left"  ? PopupSide::left
+                           : *side == "right" ? PopupSide::right
+                                              : PopupSide::bottom;
+        if (const auto* distance = arguments.get<float>("distance")) tooltip.gap = *distance;
+        if (const auto* delay = arguments.get<float>("delay")) tooltip.delay = *delay;
+        // An anchor written in a component's body names a control its body writes.
+        auto anchor = qualified(*arguments.get<std::string>("anchor"));
+        return text ? Tooltip(std::move(anchor), *text, std::move(tooltip))
+                    : Tooltip(std::move(anchor), std::move(composed), std::move(tooltip));
+    }
     // Whether the element has the ID its generated parts need, reporting its absence.
     bool identified(const Node& node, const Props& props) {
         if (props.id) return true;
@@ -4152,6 +4180,7 @@ constexpr Lowering lowerings[] = {
     {"Surface", &Loader::lower_container},
     {"Card", &Loader::lower_card},
     {"Dialog", &Loader::lower_dialog},
+    {"Tooltip", &Loader::lower_tooltip},
     {"Text", &Loader::lower_text},
     {"Button", &Loader::lower_button},
     {"Checkbox", &Loader::lower_checkbox},

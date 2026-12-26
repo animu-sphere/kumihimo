@@ -29,7 +29,7 @@ void check_handle(const UiTree& tree, NodeHandle node, const std::string& path, 
 
 struct NodeStates {
     bool hover = false, active = false, focus = false, disabled = false, drop_target = false, drop_over = false,
-         selected = false;
+         selected = false, open = false;
     bool operator==(const NodeStates&) const = default;
 };
 
@@ -37,7 +37,7 @@ bool matches(const StyleStates& required, const NodeStates& states) {
     return (!required.hover || states.hover) && (!required.active || states.active) &&
            (!required.focus || states.focus) && (!required.disabled || states.disabled) &&
            (!required.drop_target || states.drop_target) && (!required.drop_over || states.drop_over) &&
-           (!required.selected || states.selected);
+           (!required.selected || states.selected) && (!required.open || states.open);
 }
 
 bool matches(const StyleSelector& selector, const UiNode& node, const NodeStates& states) {
@@ -280,6 +280,7 @@ void check_state(const UiTree& tree, const InteractionState& state, std::vector<
     for (std::size_t i = 0; i < state.drop_targets.size(); ++i)
         check_handle(tree, state.drop_targets[i], index_path("/state/drop_targets", i), check);
     if (state.drop_over) check_handle(tree, *state.drop_over, "/state/drop_over", check);
+    if (state.open) check_handle(tree, *state.open, "/state/open", check);
 }
 
 std::vector<Diagnostic> validate_input_shape(const detail::StyleRequest& input) {
@@ -399,6 +400,7 @@ struct StyleResolution::Kept {
         if (state.focused) states[state.focused->index].focus = true;
         for (const auto node : state.drop_targets) states[node.index].drop_target = true;
         if (const auto over = state.drop_over) states[over->index].drop_target = states[over->index].drop_over = true;
+        if (state.open) states[state.open->index].open = true;
         for (auto& node : states)
             if (node.disabled) node.hover = node.active = node.focus = node.drop_target = node.drop_over = false;
         return states;

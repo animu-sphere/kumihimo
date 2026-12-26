@@ -2962,6 +2962,163 @@ void ime_routing() {
 }
 // A recording plays back to every presentation the runtime accepts: input it re-dispatches, and reloads with
 // requested offsets and focus steps for the presentations playback does not reach by itself.
+// The one Tooltip that shows follows hover and focus without its host: a press or Cancel hides it, a delay follows the
+// runtime's time, and an open popup, a drag or another state of the anchor keeps it away.
+void tooltips() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {360, 240}, .text = &text});
+    std::int64_t tick = 0;
+    const auto open = app.state("open", false);
+    const auto forced = app.state("forced", false);
+    const auto named = app.state("named", true);
+    const auto level = app.state("level", 40.f);
+    (void)app.command(Command("app.pick", "Pick").run([](Change&) {}));
+    (void)app.command(Command("menu.open", "Open").run([&](Change& c) { c.set(open, true); }));
+    (void)app.command(Command("menu.close", "Close").run([&](Change& c) { c.set(open, false); }));
+    take(app.mount([&] {
+        std::vector<Element> children{
+            Row({Button("Cut", "app.pick").id("cut"), Button("Copy", "app.pick").id("copy"),
+                 Button("Paste", "app.pick").id("paste"), Button("Edit", "menu.open").id("edit")})
+                .gap(8),
+            Slider("Level", bind(level), {0, 100, 10}).id("level"),
+            Tooltip("cut", "Removes it", {.node = {.id = "tip-cut"}}),
+            Tooltip("copy", {Text("Copy"), Text("Keeps the original")}, {.node = {.id = "tip-copy"}, .delay = 0.5f}),
+            Tooltip("level", "How much", {.node = {.id = "tip-level"}}),
+            Tooltip("edit", "More commands", {.node = {.id = "tip-edit"}}),
+            Tooltip("paste", "Its host decides", {.node = {.id = "tip-paste"}, .open = forced.read()}),
+            Menu("Edit", "edit", {{"all", "Select all", "app.pick"}}, {.node = {.id = "menu"}, .open = open.read()},
+                 {.close = "menu.close"})};
+        if (!named.read()) children.erase(children.begin() + 2);
+        return Column(std::move(children)).id("root").gap(8);
+    }));
+    const auto shown = [&] {
+        std::string ids;
+        for (const auto& element : app.inspection().elements)
+            if (element.id && element.id->starts_with("tip-") && element.geometry) ids += element.id->substr(4) + " ";
+        return ids;
+    };
+    std::vector<UiDrawList> frames;
+    const auto send = [&](decltype(InputEvent::data) data, CommandSource source = CommandSource::pointer) {
+        const auto before = app.frame();
+        const auto update = take(app.dispatch({std::chrono::microseconds{++tick}, std::move(data)}, source));
+        check(update.replaced == (app.frame() != before), "An update must say whether a Tooltip changed the frame");
+        frames.push_back(app.frame());
+        return shown();
+    };
+    const auto over = [&](std::string_view id) { return send(PointerMove{{1}, center(app, id)}); };
+    check(app.record().empty() && shown().empty(), "A Tooltip must start hidden");
+
+    check(over("cut") == "cut ", "Hover must show the Tooltip");
+    check(send(PointerMove{{1}, {355, 235}}).empty(), "Leaving the anchor must hide it");
+    (void)over("cut");
+    check(send(PointerDown{{1}, center(app, "cut")}).empty() && send(PointerUp{{1}, center(app, "cut")}).empty() &&
+              app.focused() == "cut",
+          "A press must hide it, though it focuses its anchor");
+    check(over("edit") == "edit " && send(PointerMove{{1}, {355, 235}}).empty(),
+          "A pressed anchor's Tooltip must stay hidden while the anchor keeps focus");
+
+    // Focus by a gamepad, with the pointer away.
+    (void)take(app.advance(1));
+    const auto pad = [&](decltype(InputEvent::data) data) { return send(std::move(data), CommandSource::gamepad); };
+    check(pad(Navigate{Direction::right}).empty() && app.focused() == "copy" && app.transitioning() &&
+              app.transitions_settle() == 1.5,
+          "A delayed Tooltip must wait, and say until when");
+    check(!take(app.advance(1.4)).replaced && shown().empty(), "It must stay hidden before its delay ends");
+    check(take(app.advance(1.5)).replaced && shown() == "copy " && !app.transitioning(),
+          "Its delay must end on the runtime's clock");
+    frames.push_back(app.frame());
+    check(pad(Navigate{Direction::left}) == "cut " && pad(Navigate{Direction::right}) == "copy ",
+          "Once one shows, moving to the next anchor must take no delay");
+    check(pad(Cancel{}).empty() && pad(Navigate{Direction::right}).empty() &&
+              pad(Navigate{Direction::right}) == "edit ",
+          "Cancel must hide it, and only the host shows one it controls");
+    // A pointer that rests on another anchor does not take over from focus until it moves.
+    check(over("cut") == "cut " && pad(Navigate{Direction::left}).empty() && app.focused() == "paste",
+          "The last input must decide between hover and focus");
+
+    // An open menu keeps every Tooltip but its own content's away.
+    (void)take(app.update([&](Change& c) { c.focus("edit"); }));
+    check(shown() == "edit ", "Focus a program moves must show the Tooltip too");
+    check(pad(Activate{}).empty() && open.read() && over("cut").empty(), "An open menu must hide Tooltips");
+    check(pad(Cancel{}).empty() && !open.read(), "Closing the menu by Cancel must leave them hidden");
+
+    // A drag holds its control without a Tooltip.
+    check(over("level") == "level " && send(PointerDown{{1}, center(app, "level-track")}).empty() &&
+              send(PointerMove{{1}, center(app, "cut")}).empty(),
+          "A drag must show no Tooltip");
+    (void)send(PointerUp{{1}, center(app, "cut")});
+    check(over("cut") == "cut ", "Hover must show one again after the drag");
+
+    // Replacements keep it by its anchor, and one that leaves is gone.
+    (void)take(app.update([&](Change& c) { c.set(forced, true); }));
+    check(shown() == "cut paste ", "A replacement must keep the shown Tooltip, and the host shows its own");
+    (void)take(app.update([&](Change& c) { c.set(named, false); }));
+    check(shown() == "paste ", "A Tooltip that leaves the composition must be gone");
+
+    const auto output = take(play_replay(take(app.stop_recording()), text));
+    check(output.generations.back().paint == app.frame() &&
+              std::ranges::all_of(frames,
+                                  [&](const UiDrawList& frame) {
+                                      return std::ranges::any_of(output.generations, [&](const auto& generation) {
+                                          return generation.paint == frame;
+                                      });
+                                  }),
+          "Playback must show the same Tooltips");
+
+    Session session;
+    const auto rejected = [&](Element tooltip, std::string_view code) {
+        return has(session.lower(Column({Text("A", {.id = "a"}), std::move(tooltip)})).diagnostics, code,
+                   "/root/children/1");
+    };
+    check(rejected(Tooltip("a", "A", {.delay = -1}), "tooltip_delay") &&
+              rejected(Tooltip("a", {Button("B", "app.pick")}), "tooltip_content"),
+          "A Tooltip must reject a delay it cannot wait and content that takes input");
+}
+// What a Dialog's controls open is declared in the Dialog and stands beside them: a ComboBox list and a Tooltip.
+void dialog_popups() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {360, 360}, .text = &text});
+    std::int64_t tick = 0;
+    const auto asking = app.state("asking", true);
+    const auto open = app.state("open", false);
+    const auto quality = app.state("quality", std::string("low"));
+    (void)app.command(Command("dialog.close", "Close").run([&](Change& c) { c.set(asking, false); }));
+    take(app.mount([&] {
+        auto choice = ComboBox("Quality", bind(quality), {{"low", "Low"}, {"high", "High"}}, bind(open),
+                               {.node = {.id = "quality"}});
+        return Column({Button("Behind", "dialog.close").id("behind"),
+                       Dialog("Settings",
+                              {std::move(choice.field), std::move(choice.list),
+                               Button("Close", "dialog.close").id("close"),
+                               Tooltip("close", "Leaves it", {.node = {.id = "tip"}})},
+                              {.node = {.id = "settings"}, .open = asking.read(), .close = "dialog.close"})})
+            .id("root");
+    }));
+    const auto send = [&](decltype(InputEvent::data) data, CommandSource source) {
+        (void)take(app.dispatch({std::chrono::microseconds{++tick}, std::move(data)}, source));
+    };
+    const auto click = [&](std::string_view id) {
+        const auto at = center(app, id);
+        send(PointerMove{{1}, at}, CommandSource::pointer);
+        send(PointerDown{{1}, at}, CommandSource::pointer);
+        send(PointerUp{{1}, at}, CommandSource::pointer);
+    };
+    const auto placed = [&](std::string_view id) {
+        return std::ranges::any_of(app.inspection().elements,
+                                   [&](const auto& element) { return element.id == id && element.geometry; });
+    };
+    click("quality");
+    check(open.read() && placed("quality-list"), "A ComboBox in a Dialog must open its list above the Dialog");
+    click("quality-option-high");
+    check(quality.read() == "high" && !open.read() && asking.read(), "Its option must be chosen by pointer");
+    send(Activate{}, CommandSource::gamepad);
+    send(Cancel{}, CommandSource::gamepad);
+    check(!open.read() && asking.read(), "Cancel must close the list before the Dialog");
+    send(PointerMove{{1}, center(app, "close")}, CommandSource::pointer);
+    check(placed("tip"), "A Tooltip must show for a control in the Dialog");
+    send(Cancel{}, CommandSource::gamepad);
+    check(!asking.read() && !placed("tip"), "Closing the Dialog must take its Tooltip with it");
+}
 void replay_recording() {
     PlaceholderTextShaper text;
     constexpr Color idle{0.5f, 0.5f, 0.5f, 1}, hover{0, 0, 1, 1}, focus{1, 0.5f, 0, 1};
@@ -5540,6 +5697,8 @@ int main() {
         command_palette_routing();
         modal_routing();
         gamepad_leaves_groups();
+        tooltips();
+        dialog_popups();
         number_scrub();
         number_adjust();
         number_binding();

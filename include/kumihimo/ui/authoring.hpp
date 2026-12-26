@@ -463,6 +463,17 @@ struct PopupProps {
     PopupSide side = PopupSide::bottom;
     float gap = 4;
 };
+struct TooltipProps {
+    Props node;
+    // Whether it shows, for a host that decides. Without it the runtime facade shows the Tooltip while its anchor or a
+    // node in it is hovered or focused; a presentation without the facade keeps it hidden.
+    std::optional<bool> open;
+    PopupSide side = PopupSide::bottom;
+    float gap = 4;
+    // Seconds of Runtime::time() the anchor is hovered or focused before the facade shows it. Moving to another
+    // anchor while a Tooltip shows takes no delay.
+    float delay = 0;
+};
 // Commands the runtime facade requests for a Menu or ContextMenu; it routes the menu when `close` is set.
 struct MenuActions {
     // Closes the open menu, for Escape, Cancel, Tab, a press outside it or its anchor leaving; the host clears its
@@ -838,7 +849,8 @@ private:
     friend Element PropertyGrid(std::vector<InspectorRow>, PropertyGridProps);
     friend Element Portal(std::vector<Element>, Props);
     friend Element Popup(std::string, std::vector<Element>, PopupProps);
-    friend Element Tooltip(std::string, Value<std::string>, PopupProps);
+    friend Element Tooltip(std::string, Value<std::string>, TooltipProps);
+    friend Element Tooltip(std::string, std::vector<Element>, TooltipProps);
     friend Element Menu(std::string, std::string, std::vector<MenuItem>, PopupProps, MenuActions);
     friend Element ContextMenu(std::string, std::string, Point, std::vector<MenuItem>, PopupProps, MenuActions);
     friend MenuBarParts MenuBar(std::string, std::vector<MenuBarMenu>, MenuBarProps);
@@ -1143,8 +1155,11 @@ Element Portal(std::vector<Element> children, Props = {});
 // An anchored Portal, usually declared beside its anchor. Missing, hidden or fully clipped anchors
 // suppress the subtree. No modal scope or focus trap.
 Element Popup(std::string anchor, std::vector<Element> children, PopupProps = {});
-// Noninteractive text popup; the host controls visibility from hover/focus.
-Element Tooltip(std::string anchor, Value<std::string> text, PopupProps = {});
+// Noninteractive popup that explains its anchor, with a text or with content such as a title over a description. It never
+// takes pointer input, and content that requests an action or edits text is rejected (tooltip_content). The runtime
+// facade shows at most one, for the hovered or focused control, unless TooltipProps::open decides.
+Element Tooltip(std::string anchor, Value<std::string> text, TooltipProps = {});
+Element Tooltip(std::string anchor, std::vector<Element> children, TooltipProps = {});
 // Single-level command menus. Require a stable node ID; item IDs are <id>-item-<key>.
 // ContextMenu uses a root-logical position, clamped to the viewport, while target
 // remains its visibility/focus-recovery anchor. The host owns open/close state; route input through
@@ -1593,6 +1608,12 @@ struct BoundCommand {
     std::optional<Signal<float>> value;
 };
 
+// A Tooltip the runtime facade shows and hides.
+struct TooltipControl {
+    std::uint32_t node = 0; // NodeHandle::index of the Tooltip.
+    float delay = 0;        // TooltipProps::delay.
+};
+
 struct Presentation {
     UiDocument document;
     std::vector<StyleDeclarations> styles; // Ordinary preorder instance overrides.
@@ -1616,6 +1637,8 @@ struct Presentation {
     std::map<std::string, HsvColor, std::less<>> color_pickers;
     // The commands of each Menu and ContextMenu with a close command, whose input the runtime facade routes.
     std::map<std::string, MenuActions, std::less<>> menus;
+    // Each Tooltip without TooltipProps::open under its anchor's author ID; the first of those that share an anchor.
+    std::map<std::string, TooltipControl, std::less<>> tooltips;
     // The bar author ID of each MenuBar, whose triggers and menus the runtime facade routes.
     std::set<std::string, std::less<>> menu_bars;
     // The commands of each CommandPalette with actions, whose Modal and rows the runtime facade routes.

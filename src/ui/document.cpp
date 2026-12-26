@@ -703,12 +703,14 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         const bool menu = std::ranges::any_of(layers, [&](const Layer& l) { return l.menu && l.index == index; });
         for (const auto& layer : layers) {
             if (target < layer.index || target >= layer.end) continue;
+            // A layer declared inside this one, outside the anchor, is placed after it.
+            if (layer.index < index && index < layer.end) continue;
             // A submenu anchors to a submenu item of an earlier menu popup, which is placed before it.
             if (target != layer.index && menu && layer.menu && submenu_items.contains(target) && layer.index < index)
                 continue;
             error("popup_anchor", node_pointer(root, index) + "/properties/popup_anchor",
-                  "Anchor to ordinary content or a submenu item of an earlier Menu, not a popup/modal layer or "
-                  "its other descendants.");
+                  "Anchor to ordinary content, to content of a layer that also declares this one, such as a Dialog, "
+                  "or to a submenu item of an earlier Menu.");
         }
     }
     // Only checking every node tells where each error is.

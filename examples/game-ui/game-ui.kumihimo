@@ -13,8 +13,8 @@ view GameMenus {
     input played: string
     input carried: list<record>
     input worn: list<record>
-    input item_name: string
-    input item_about: string
+    input items: list<record>
+    input pack_status: string
     binding volume: int
     binding reduce_motion: bool
     binding difficulty: string
@@ -119,13 +119,18 @@ view GameMenus {
                         }
                     }
                 }
-                Column {
-                    id: item
-                    gap: 4
-                    Text { id: "item-name"  text: item_name }
-                    Text { id: "item-about"  text: item_about  style: Muted }
-                }
+                Text { id: "pack-status"  text: pack_status  style: Muted }
                 Row { Button { id: "pack-back"  label: "Back"  on activate: pack.close } }
+                for item in items {
+                    Tooltip {
+                        key: item.slot
+                        id: "about-" + item.slot
+                        anchor: "slot-" + item.slot
+                        style: ItemTip
+                        Text { text: item.name }
+                        Text { text: item.about  style: Muted }
+                    }
+                }
             }
         }
         if editing {

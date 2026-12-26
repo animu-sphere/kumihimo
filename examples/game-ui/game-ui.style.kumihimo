@@ -76,6 +76,14 @@ style ItemSlot {
     }
 }
 
+// What an item is, beside the slot that holds it.
+style ItemTip {
+    max_width: 260
+    padding: 8 12
+    gap: 4
+    font_size: 14
+}
+
 // Supporting text, such as the play time.
 style Muted {
     color: token(text_secondary)

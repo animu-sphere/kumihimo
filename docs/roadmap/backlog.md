@@ -241,7 +241,7 @@ Further scenarios of the [game UI reference application](../integrations/game-ui
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Inventory and equipment | Beyond the [pack](../integrations/game-ui.md#pack): item tooltips that the runtime facade opens on hover and focus, and thousands of items on [virtual collections](#collections-and-containers) | A large inventory is browsed and rearranged by pointer and by gamepad alone, with the pack's rules for refused and cancelled moves |
+| Inventory and equipment | Beyond the [pack](../integrations/game-ui.md#pack): thousands of items on [virtual collections](#collections-and-containers) | A large inventory is browsed and rearranged by pointer and by gamepad alone, with the pack's rules for refused and cancelled moves |
 | Character preview and minimap | [External textures](../guides/external-texture.md) with markers and controls over them | Markers stay on their targets and presses map back to the producer through resize, scale and fit changes |
 | Skill tree and radial menu | Free placement, [pan and zoom](#p0--composition-and-layout), [shape-aware hit testing](#shape-and-vector-graphics) and selection by direction | Every node and sector is reached by direction and by pointer, and paint agrees with hit testing |
 | Dialogue and results | Text revealed by grapheme cluster without shaping or laying it out again, with pause, skip and show all; choices, and subtitles with adjustable size and background | Mixed Latin and Japanese dialogue reveals the same way in Replay, never splits a cluster, and exposes its full text in semantics |

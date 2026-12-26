@@ -88,7 +88,6 @@ constexpr CppWidget cpp_widgets[] = {
     {"ToastStack", {}},
     {"DockSpace", {}},
     {"Popup", "overlays"},
-    {"Tooltip", "overlays"},
     {"Menu", "overlays"},
     {"ContextMenu", "overlays"},
     {"DragPreview", "overlays"},
@@ -97,8 +96,8 @@ constexpr CppWidget cpp_widgets[] = {
     {"CommandPalette", "palette"},
 };
 
-// The view widget kinds that cover the screen, shown on the screen of the scenario that opens them.
-constexpr CppWidget view_overlays[] = {{"Dialog", "dialog"}};
+// The view widget kinds that lie over the screen, shown on the screen of the scenario that opens them.
+constexpr CppWidget view_overlays[] = {{"Dialog", "dialog"}, {"Tooltip", "overlays"}};
 
 constexpr Size viewport{1360, 1500};
 
@@ -149,6 +148,7 @@ public:
             change.set(theme_open_, choices);
             change.set(density_open_, choices);
             change.set(dialog_open_, overlays == "dialog");
+            change.set(tooltip_open_, overlays == "overlays");
             change.set(overlay_, std::move(overlays));
             change.set(context_, context);
             change.set(drag_, drag);
@@ -190,6 +190,7 @@ private:
         state("density", std::string("standard"));
         density_open_ = state("density_open", false);
         dialog_open_ = state("dialog_open", false);
+        tooltip_open_ = state("tooltip_open", false);
         state("quality", std::string("final"));
         state("tint", HsvColor{245, .6, .85});
         state("tint_open", false);
@@ -349,8 +350,6 @@ private:
             layers.push_back(
                 ui::Popup("spinner", {ui::Text("Popup: anchored content"), ui::Button("Apply", act).id("popup-apply")},
                           {.node = {.id = "popup"}, .open = true}));
-            layers.push_back(ui::Tooltip("toolbar-play", "Tooltip: a short hint",
-                                         {.node = {.id = "tooltip"}, .open = true, .side = ui::PopupSide::top}));
             layers.push_back(
                 ui::Menu("Layer", "list-view",
                          {{"rename", "Rename", act}, {"duplicate", "Duplicate", act}, {"delete", "Delete", act, true}},
@@ -395,7 +394,7 @@ private:
     ui::CommandHandle activate_, scroll_;
     Signal<TextEditState> notes_, search_;
     Signal<std::string> overlay_;
-    Signal<bool> theme_open_, density_open_, dialog_open_;
+    Signal<bool> theme_open_, density_open_, dialog_open_, tooltip_open_;
     Signal<Point> context_, drag_;
 };
 
