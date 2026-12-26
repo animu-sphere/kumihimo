@@ -208,6 +208,39 @@ void stages_and_gpu() {
           "A history without a GPU shows nothing about one");
 }
 
+// Work statistics cover the frames that counted them; a frame without a submission is not a zero.
+void gpu_work() {
+    SteppingClock clock(1'000'000);
+    auto profiler = take(FrameProfiler::create({.enabled = true, .clock = &clock}));
+    const auto frame = [&](std::uint64_t draws, std::uint64_t upload, std::uint64_t memory) {
+        profiler.begin();
+        profiler.count(WorkCounter::render_passes, 4);
+        profiler.count(WorkCounter::draw_calls, draws);
+        profiler.count(WorkCounter::upload_bytes, upload);
+        profiler.set(WorkCounter::surface_bytes, memory);
+        profiler.end(FrameOutcome::accepted);
+    };
+    frame(10, 6016, 1024 * 1024);
+    frame(30, 0, 1024 * 1024 * 5 / 2);
+    frame(12, 512, 1024 * 1024 * 5 / 2);
+    profiler.begin();
+    profiler.end(FrameOutcome::unchanged);
+    Fixture f(profiler.snapshot(), live());
+    const auto row = [&](std::string_view key) {
+        return f.cell("perf-gpu-work", key, "latest") + "/" + f.cell("perf-gpu-work", key, "median") + "/" +
+               f.cell("perf-gpu-work", key, "highest");
+    };
+    check(f.cell("perf-gpu-work", "draw_calls", "work") == "Draw calls" && row("draw_calls") == "12/12/30" &&
+              row("render_passes") == "4/4/4",
+          "GPU work shows the latest, median and highest count");
+    check(row("upload_bytes") == "512 B/512 B/5.88 KiB" && row("surface_bytes") == "2.5 MiB/2.5 MiB/2.5 MiB",
+          "Byte counts show their unit: " + row("upload_bytes") + " " + row("surface_bytes"));
+    check(!f.has_node(ui::table_cell_id("perf-gpu-work", "primitives", "latest")),
+          "Work that no shown frame counted has no row");
+    SteppingClock cpu(1'000'000);
+    check(!Fixture(recorded(cpu), live()).has_node("perf-gpu-work"), "A history without GPU work has no table");
+}
+
 void missing_and_empty() {
     SteppingClock clock(1'000'000);
     auto snapshot = recorded(clock);
@@ -297,6 +330,7 @@ int main() {
         selection_steps();
         composition();
         stages_and_gpu();
+        gpu_work();
         missing_and_empty();
         diagnostics();
         semantics();

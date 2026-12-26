@@ -62,6 +62,39 @@ std::optional<double> plotted(const DurationSample& sample) {
     return std::nullopt;
 }
 
+// A byte count in the largest binary unit it reaches.
+std::string bytes_text(std::uint64_t bytes) {
+    if (bytes < 1024) return std::to_string(bytes) + " B";
+    const bool mebibytes = bytes >= 1024 * 1024;
+    return format_plot_value(double(bytes) / (mebibytes ? 1024 * 1024 : 1024)) + (mebibytes ? " MiB" : " KiB");
+}
+
+// The GPU work of the shown frames that counted it, one row per counter any of them has.
+std::vector<TableRow> gpu_work_rows(const std::vector<FrameProfile>& frames) {
+    struct Kind {
+        WorkCounter counter;
+        const char* label;
+        bool bytes = false;
+    };
+    constexpr std::array kinds{
+        Kind{WorkCounter::render_passes, "Render passes"}, Kind{WorkCounter::draw_calls, "Draw calls"},
+        Kind{WorkCounter::primitives, "Primitives"},       Kind{WorkCounter::upload_bytes, "Uploaded", true},
+        Kind{WorkCounter::surfaces, "Surfaces held"},      Kind{WorkCounter::surface_bytes, "Surface memory", true}};
+    std::vector<TableRow> rows;
+    for (const auto& kind : kinds) {
+        std::vector<std::uint64_t> values;
+        for (const auto& frame : frames)
+            if (const auto value = frame.counter(kind.counter)) values.push_back(*value);
+        if (values.empty()) continue;
+        const auto text = [&](std::uint64_t value) { return kind.bytes ? bytes_text(value) : std::to_string(value); };
+        const auto latest = values.back();
+        std::sort(values.begin(), values.end());
+        rows.push_back({std::string(to_string(kind.counter)),
+                        {kind.label, text(latest), text(values[(values.size() - 1) / 2]), text(values.back())}});
+    }
+    return rows;
+}
+
 // A stage keeps its color whichever stages a history ran; neighbors in stage order differ in hue and lightness.
 constexpr std::array<Color, cpu_stage_count> stage_colors{{
     {0.00f, 0.45f, 0.70f, 1}, // document_update
@@ -189,6 +222,14 @@ Result<Element> PerformancePanel(const ProfilingSnapshot& snapshot, PerformanceP
             content.push_back(StackedBarPlot("CPU stages", stage_series(frames), std::move(stages)));
         }
     }
+
+    if (auto work = gpu_work_rows(frames); !work.empty())
+        content.push_back(Table("GPU work",
+                                {{"work", "GPU work", GridTrack::fraction()},
+                                 {"latest", "Latest", GridTrack::points(80)},
+                                 {"median", "Median", GridTrack::points(80)},
+                                 {"highest", "Highest", GridTrack::points(80)}},
+                                std::move(work), {.node = part("-gpu-work")}));
 
     {
         const bool oldest = selected && selected == &frames.front();

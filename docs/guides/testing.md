@@ -112,7 +112,7 @@ Add tests for new failure modes, state/command paths and actual regressions. One
 
 ### Performance view smoke
 
-`vulkan_menu_performance` runs `--performance-smoke`, which presents the menu beside its [performance view](../architecture/rendering.md#implemented-win32-vulkan-example-host) with validation enabled. Every presented menu frame must be recorded once with one submission and never the view's; only the frames in flight may have pending GPU intervals, and every earlier one must have arrived. Posted clicks then pause the display, stop capture, activate Start beside the view without recording a frame, and resume both, while a Tab after a press in the view leaves the menu's focus alone. No duration is compared with a threshold.
+`vulkan_menu_performance` runs `--performance-smoke`, which presents the menu beside its [performance view](../architecture/rendering.md#implemented-win32-vulkan-example-host) with validation enabled. Every presented menu frame must be recorded once with one submission and never the view's; only the frames in flight may have pending GPU intervals, and every earlier one must have arrived. Each frame must also count its render passes and held surfaces. Posted clicks then pause the display, stop capture, activate Start beside the view without recording a frame, and resume both, while a Tab after a press in the view leaves the menu's focus alone. No duration is compared with a threshold.
 
 ## Validation tiers
 

@@ -3384,6 +3384,11 @@ struct App {
                     ++submitted;
                     expect(frame.counter(kumihimo::WorkCounter::submissions) == 1 && *frame.submission % 2 == 1,
                            "A recorded frame holds the view's submission");
+                    // The pill's and the glass's layers, and the glass's blur.
+                    expect(frame.counter(kumihimo::WorkCounter::render_passes) == 4 &&
+                               frame.counter(kumihimo::WorkCounter::surfaces) >= 4 &&
+                               frame.counter(kumihimo::WorkCounter::surface_bytes) > 0,
+                           "A recorded frame lacks the menu's passes or surfaces");
                     measured += frame.gpu.status == kumihimo::SampleStatus::available;
                     pending += frame.gpu.status == kumihimo::SampleStatus::pending;
                 }
@@ -3395,6 +3400,7 @@ struct App {
                 expect(performance->snapshot().gpu.available > 0, "The view shows no GPU interval");
                 (void)box("performance-gpu-summary");
                 (void)box("performance-stage-plot");
+                (void)box("performance-gpu-work");
                 const auto ms = [](std::optional<std::uint64_t> ns) { return double(ns.value_or(0)) / 1e6; };
                 std::cout << "Menu frames: " << submitted << ", CPU median " << ms(recorded.total.median)
                           << " ms, GPU median " << ms(recorded.gpu.median) << " ms\n";
