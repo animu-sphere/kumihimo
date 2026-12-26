@@ -1,0 +1,1 @@
+{"format":"kumihimo-shader-parameters","parameters":[{"kind":"color","name":"top"},{"kind":"number","name":"cycles"},{"kind":"point","name":"band"},{"kind":"texture","name":"tiles"}],"profile":"fill-texture-v1","version":1}

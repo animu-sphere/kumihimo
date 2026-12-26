@@ -2,7 +2,8 @@
 # the shape's shaped fill with each, and checks that the set lists them all or the combinations it is limited to;
 # that editing a shared module, included or imported, rebuilds the shaders that use it and their shaped fills, with
 # manifests that record the new artifacts, and nothing else; that an ABI header rebuilds them all; and that a mistake
-# in a shared module fails the build at its line.
+# in a shared module fails the build at its line. The set's C++ header holds the shaders' parameters and changes only
+# with them.
 #   cmake -DSLANGC=<slangc> -DSOURCE=<repo> -DBINARY=<empty directory> -DCONFIG=<config>
 #         -DGENERATOR=<generator> [-DPLATFORM=<platform>] [-DINSTANCE=<instance>] [-DMAKE_PROGRAM=<program>]
 #         -P tests/cmake/check-shaders.cmake
@@ -134,7 +135,28 @@ function(edit file from to)
     file(WRITE "${file}" "${edited}")
 endfunction()
 
+# Whether the last build wrote the C++ header again, which would compile what includes it.
+set(header "${build}/shaders/host_shaders.hpp")
+function(expect_header step parameter)
+    cmake_parse_arguments(PARSE_ARGV 2 args "WRITTEN" "" "")
+    file(TIMESTAMP "${header}" written "%s")
+    file(READ "${header}" text)
+    string(FIND "${text}" "${parameter}" found)
+    if(found EQUAL -1)
+        message(FATAL_ERROR "${step}: the C++ header does not hold '${parameter}'.\n${text}")
+    endif()
+    set(changed TRUE)
+    if(written STREQUAL "${header_time}")
+        set(changed FALSE)
+    endif()
+    if(NOT changed STREQUAL args_WRITTEN)
+        message(FATAL_ERROR "${step}: the C++ header was written is ${changed}, expected ${args_WRITTEN}.")
+    endif()
+    set(header_time "${written}" PARENT_SCOPE)
+endfunction()
+
 build_host("First build" "${all}")
+expect_header("First build" "ShaderParameterHandle<petal, float> lobes{\"lobes\"}" WRITTEN)
 build_host("Unchanged build" "")
 edit("${project}/shared/wave.slang" "0.25" "0.5")
 build_host("Edited included module" "${sharing}")
@@ -142,6 +164,10 @@ edit("${project}/shared/falloff.slang" "-2" "-3")
 build_host("Edited imported module" "${sharing}")
 edit("${project}/petal.slang" "* 0.5;" "* 0.4;")
 build_host("Edited shape" "shape.petal;shaped.petal-ripple;shaped.petal-alone")
+expect_header("Edited code" "lobes{\"lobes\"}")
+edit("${project}/petal.slang" "lobes" "petals")
+build_host("Renamed parameter" "shape.petal;shaped.petal-ripple;shaped.petal-alone" SAME_CODE)
+expect_header("Renamed parameter" "petals{\"petals\"}" WRITTEN)
 edit("${abi}/primitive_common.slang" "#pragma once" "#pragma once\n// Edited.")
 build_host("Edited ABI header" "${all}" SAME_CODE)
 

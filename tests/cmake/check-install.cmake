@@ -31,7 +31,8 @@ foreach(file IN ITEMS "${LIBDIR}/${LIBRARY}" "${LIBDIR}/cmake/kumihimo/kumihimoC
     endif()
 endforeach()
 if(VULKAN)
-    set(vulkan_files "${LIBDIR}/cmake/kumihimo/KumihimoShaders.cmake" "${LIBDIR}/cmake/kumihimo/shader_parameters.cmake")
+    set(vulkan_files "${LIBDIR}/cmake/kumihimo/KumihimoShaders.cmake" "${LIBDIR}/cmake/kumihimo/shader_parameters.cmake"
+        "${LIBDIR}/cmake/kumihimo/shader_handles.cmake")
     foreach(stage IN ITEMS vertex batch fragment image backdrop)
         list(APPEND vulkan_files "${DATADIR}/kumihimo/shaders/primitive.${stage}.spv")
     endforeach()

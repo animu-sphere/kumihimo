@@ -1,0 +1,1 @@
+{"format":"kumihimo-shader-parameters","parameters":[{"kind":"number","name":"wash"},{"kind":"point","name":"wash_"},{"kind":"color","name":"identity"},{"kind":"number","name":"union"},{"kind":"number","name":"cycles"}],"profile":"sdf-v1","version":1}

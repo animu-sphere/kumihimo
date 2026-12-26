@@ -70,8 +70,10 @@ if("vulkan" IN_LIST KUMIHIMO_CONSUMER_COMPONENTS)
     # editor metadata runs the installed manifest tool.
     set(shaders "${CMAKE_CURRENT_BINARY_DIR}/shaders")
     kumihimo_add_shader_set(installed_consumer_shaders OUTPUT_DIRECTORY "${shaders}"
-        FILLS consumer_fill.slang SHAPES consumer_shape.slang IDENTITY_PREFIX consumer.)
+        FILLS consumer_fill.slang SHAPES consumer_shape.slang IDENTITY_PREFIX consumer.
+        CPP_NAMESPACE consumer)
     add_dependencies(installed_vulkan_consumer installed_consumer_shaders)
+    target_include_directories(installed_vulkan_consumer PRIVATE "${shaders}")
     string(FIND "${kumihimo_VULKAN_SHADER_DIR}" "${prefix}/" at)
     if(NOT at EQUAL 0)
         message(FATAL_ERROR "kumihimo_VULKAN_SHADER_DIR is outside the package: ${kumihimo_VULKAN_SHADER_DIR}")

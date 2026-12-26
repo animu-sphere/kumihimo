@@ -4,6 +4,7 @@
 // commands the view needs. It draws nothing and owns no Vulkan object or window, so any host that registers the
 // menu's shaders can present it.
 #include "shader_reload.hpp"
+#include "kumihimo_vulkan_menu_shaders.hpp" // Generated with the menu's shader set.
 #include <kumihimo/inspection/profiling.hpp>
 #ifdef KUMIHIMO_MENU_FONTS
 #include <kumihimo/fonts/font_shaper.hpp>
@@ -145,13 +146,13 @@ struct Menu {
     static constexpr kumihimo::Color focus_ring = rgb(255, 214, 102);
     // Backdrop drawn by aurora.slang; `screen` stays the declared fallback without that shader. The
     // wave drifts at `aurora_rate` shader seconds (radians of wave phase) per host second.
-    static constexpr const char* aurora = "kumihimo.example.aurora";
+    static constexpr std::string_view aurora = shaders::fills::aurora::identity;
     static constexpr kumihimo::Color aurora_bottom = rgb(34, 24, 58), aurora_glow{.25f, .78f, .67f, .55f};
     static constexpr float aurora_cycles = 1.5f, aurora_phase = 0.75f, aurora_rate = 0.8f;
     static constexpr kumihimo::Point aurora_band{.32f, .2f}; // Center and thickness, height fractions.
     // The title badge uses one shaped fill with a contour stroke and glow. The rim's lobes travel
     // in and out as the amplitude changes. The aurora wave travels at `badge_rate` radians per host second.
-    static constexpr const char* blob = "kumihimo.example.blob";
+    static constexpr std::string_view blob = shaders::shapes::blob::identity;
     static constexpr kumihimo::Color blob_core = rgb(255, 214, 102), blob_rim = rgb(214, 84, 120);
     static constexpr float blob_lobes = 5, blob_amplitude = .14f, blob_peak_amplitude = .34f, blob_phase = .5f;
     static constexpr kumihimo::Point blob_center{.38f, .34f}; // Radial gradient center, box fractions.
@@ -170,7 +171,7 @@ struct Menu {
     // as `mosaic_tiles` with one sRGB texel per kumihimo; its grout-colored background is the declared fallback.
     // The theme's `grout` variable supplies the shader's grout parameter and that fallback through the view's token.
     // A glint sweeps the tiles at `mosaic_rate` radians per host second.
-    static constexpr const char* mosaic = "kumihimo.example.mosaic";
+    static constexpr std::string_view mosaic = shaders::fills::mosaic::identity;
     static constexpr kumihimo::ImageHandle mosaic_tiles{atlas_pages_per_slot * frames_in_flight + 1};
     static constexpr std::uint32_t mosaic_cells = 8;
     static constexpr kumihimo::Color grout = rgb(28, 30, 38), glint{1, .95f, .8f, .6f};
