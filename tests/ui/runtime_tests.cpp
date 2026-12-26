@@ -3630,6 +3630,165 @@ void virtual_rows() {
 }
 
 // Focus that moved within view without a new composition still goes on to a row that was not realized for it.
+// Every virtual collection requests more rows near an end that has them, once for each end, and keeps its place as they
+// arrive.
+void virtual_loading() {
+    PlaceholderTextShaper text;
+    struct Feed {
+        Runtime app;
+        Signal<std::vector<int>> rows;
+        Signal<bool> before, after, on;
+        std::string requests; // B or A for each.
+        bool at_once = false;
+        Feed(TextShaper& text, int kind, std::vector<int> first, bool more_before, bool more_after)
+            : app({.viewport = {300, 300}, .text = &text}), rows(app.state("rows", std::move(first))),
+              before(app.state("before", more_before)), after(app.state("after", more_after)),
+              on(app.state("on", true)) {
+            (void)take(app.command(Command("app.pick", "Pick").run([](Change&) {})));
+            const auto load = take(app.command(Command("feed.load", "Load")
+                                                   .parameter({.name = "older", .type = CommandParameterType::boolean})
+                                                   .enabled(on)
+                                                   .run([this](Change& c) {
+                                                       const bool older = std::get<bool>(c.arguments().at("older"));
+                                                       requests += older ? 'B' : 'A';
+                                                       if (at_once) c.set(rows, grown(older));
+                                                   })));
+            take(app.mount([this, kind, load] {
+                const VirtualLoading loading{before.read() ? std::optional(load.with({{"older", true}})) : std::nullopt,
+                                             after.read() ? std::optional(load.with({{"older", false}}))
+                                                          : std::nullopt};
+                const VirtualRows near{.layout = app.virtual_layout("feed"), .estimate = 30, .loading = loading};
+                const Props node{.id = "feed", .style = {.height = Dimension::points(120)}};
+                std::vector<std::string> keys;
+                for (const auto row : rows.read()) keys.push_back("r" + std::to_string(row));
+                const auto each = [&]<class Row>(auto make) {
+                    std::vector<Row> made;
+                    for (const auto& key : keys) made.push_back(make(key));
+                    return made;
+                };
+                const std::vector<TableColumn> columns{{"name", "Name"}};
+                const auto made = [&]() -> Element {
+                    if (kind == 0)
+                        return ListView("Feed", std::nullopt, each.operator()<ListItem>([](const auto& key) {
+                            return ListItem{.key = key, .label = key, .action = "app.pick"};
+                        }),
+                                        {.node = node, .virtual_rows = near});
+                    if (kind == 1)
+                        return TreeView("Feed", std::nullopt, each.operator()<TreeItem>([](const auto& key) {
+                            return TreeItem{.key = key, .label = key, .action = "app.pick"};
+                        }),
+                                        {.node = node, .virtual_rows = near});
+                    if (kind == 2)
+                        return Table("Feed", columns,
+                                     each.operator()<TableRow>([](const auto& key) { return TableRow{key, {key}}; }),
+                                     {.node = node, .virtual_rows = near});
+                    if (kind == 4)
+                        return DataGrid("Feed", columns, each.operator()<DataGridRow>([](const auto& key) {
+                            return DataGridRow{key, {DataGridCell{.text = key}}};
+                        }),
+                                        {.node = node, .virtual_rows = near});
+                    if (kind == 5)
+                        return TreeTable("Feed", std::nullopt, columns,
+                                         each.operator()<TreeTableRow>([](const auto& key) {
+                                             return TreeTableRow{.key = key,
+                                                                 .cells = {DataGridCell{.text = key}},
+                                                                 .action = "app.pick"};
+                                         }),
+                                         {.node = node, .virtual_rows = near});
+                    return VirtualGrid(
+                        "Feed", each.operator()<VirtualItem>([](const auto& key) { return VirtualItem{key, key}; }),
+                        [&](std::size_t i) { return Text(keys[i]).height(Dimension::points(30)); },
+                        {.node = node, .layout = app.virtual_layout("feed"), .estimate = 30, .loading = loading});
+                }();
+                return Column({made}).id("root");
+            }));
+        }
+        std::vector<int> grown(bool older) const {
+            auto next = rows.read();
+            for (int i = 0; i < 20; ++i)
+                if (older)
+                    next.insert(next.begin(), next.empty() ? 0 : next.front() - 1);
+                else
+                    next.push_back(next.empty() ? 0 : next.back() + 1);
+            return next;
+        }
+        void arrive(bool older) {
+            take(app.update([&](Change& c) { c.set(rows, grown(older)); }));
+        }
+        void scroll(float to) {
+            take(app.update([&](Change& c) { c.scroll("feed", {0, to}); }));
+        }
+        float offset() const { return app.scroll("feed")->geometry.offset.y; }
+        float end() const { return app.scroll("feed")->geometry.extent.height - 120; }
+    };
+    std::vector<int> first;
+    for (int i = 0; i < 20; ++i) first.push_back(i);
+    for (int kind = 0; kind < 6; ++kind) {
+        const auto named = [&](const char* what) { return std::string(what) + " in kind " + std::to_string(kind); };
+        Feed feed(text, kind, first, false, true);
+        check(feed.requests.empty(), named("An end that is far requests nothing"));
+        feed.scroll(feed.end() - 100);
+        check(feed.requests == "A", named("An end within a viewport requests more rows"));
+        feed.scroll(feed.end());
+        feed.scroll(0);
+        feed.scroll(feed.end());
+        check(feed.requests == "A", named("One end requests its rows once"));
+        // A failed load is withdrawn and offered again.
+        take(feed.app.update([&](Change& c) { c.set(feed.after, false); }));
+        take(feed.app.update([&](Change& c) { c.set(feed.after, true); }));
+        check(feed.requests == "AA", named("A command that returns is requested again"));
+        const float at = feed.offset();
+        feed.arrive(false);
+        check(feed.offset() == at && feed.requests == "AA", named("Rows that arrive after the last keep the place"));
+
+        // Rows before the first ones push what is shown nowhere.
+        Feed past(text, kind, first, true, false);
+        check(past.requests == "B", named("The first frame requests the rows before it"));
+        const auto row = [&] {
+            for (const auto& element : past.app.inspection().elements)
+                if (element.id && element.id->ends_with("-r0") && element.geometry)
+                    return element.geometry->border_box.origin.y;
+            return -1.f;
+        };
+        const float shown = row();
+        past.arrive(true);
+        check(past.offset() > 400 && std::abs(row() - shown) < .1f && past.requests == "B",
+              named("Rows that arrive before the first keep the place"));
+
+        // An empty collection fills until an end is a viewport away, in the call that found it empty.
+        Feed empty(text, kind, {}, true, true);
+        check(empty.requests == "A", named("An empty collection requests its first rows"));
+        empty.at_once = true;
+        take(empty.app.update([&](Change& c) {
+            c.set(empty.after, false);
+            c.set(empty.before, false);
+        }));
+        const auto filled = take(empty.app.update([&](Change& c) { c.set(empty.after, true); }));
+        check(empty.rows.read().size() == 20 && filled.executions.size() == 1 && empty.offset() == 0,
+              named("Rows that arrive at once stop when there are enough"));
+
+        // A command that is disabled fails nothing, and is requested again when the end is reached again.
+        Feed off(text, kind, first, false, true);
+        take(off.app.update([&](Change& c) { c.set(off.on, false); }));
+        off.scroll(off.end());
+        check(off.requests.empty() && off.offset() > 200, named("A disabled command does not stop the scroll"));
+        take(off.app.update([&](Change& c) { c.set(off.on, true); }));
+        off.scroll(0);
+        off.scroll(off.end());
+        check(off.requests == "A", named("A refused request is made again at the end"));
+    }
+
+    Runtime app({.viewport = {300, 300}, .text = &text});
+    const auto load = take(app.command(Command("feed.load", "Load").run([](Change&) {})));
+    const auto refused = app.mount([&] {
+        return ListView("Feed", std::nullopt, std::vector<ListItem>{},
+                        {.node = {.id = "feed", .style = {.height = Dimension::points(120)}},
+                         .virtual_rows = VirtualRows{
+                             .layout = app.virtual_layout("feed"), .follow_end = true, .loading = {{}, load}}});
+    });
+    check(!refused && refused.diagnostics.front().code == "virtual_load", "A followed end must not load rows");
+}
+
 void virtual_rows_far_apart() {
     PlaceholderTextShaper text;
     Runtime app({.viewport = {300, 300}, .text = &text});
@@ -6763,6 +6922,7 @@ int main() {
         virtual_rows();
         virtual_tables();
         virtual_rows_far_apart();
+        virtual_loading();
         virtual_columns();
         shared_rows();
         number_scrub();

@@ -706,6 +706,14 @@ struct VirtualLayout {
     std::vector<std::string> pinned_columns;
     bool operator==(const VirtualLayout& other) const;
 };
+// The commands that bring more rows to a virtual collection, each set only while there are more on that side. The runtime
+// facade requests one when less than a viewport of rows is left there, at most once for each row that ends the
+// collection on that side, and an empty collection requests `after`, or `before` without it. Leave a command out while
+// its rows are on their way, or after it failed; setting it again requests it again.
+struct VirtualLoading {
+    std::optional<CommandHandle> before, after;
+    bool operator==(const VirtualLoading&) const = default;
+};
 struct VirtualGridProps {
     Props node; // Required stable ID. Padding is zero and the gaps are the ones below.
     VirtualLayout layout;
@@ -716,6 +724,7 @@ struct VirtualGridProps {
     float row_gap = 0;
     std::size_t overscan = 2; // Lines realized beyond each viewport edge, at most 64.
     bool follow_end = false;  // Stays at the end while items are added, until the user scrolls away.
+    VirtualLoading loading;   // Only `before` with follow_end.
 };
 // Realizes only the rows of a collection near its viewport, so it can have any number of them. With `layout` from
 // Runtime::virtual_layout, the runtime facade settles the realized rows, their measured heights and the scroll offset in
@@ -728,6 +737,7 @@ struct VirtualRows {
     float estimate = 24;      // The height of a row that was never realized; positive.
     std::size_t overscan = 2; // Rows realized beyond each viewport edge, at most 64.
     bool follow_end = false;  // Stays at the end while rows are added, until the user scrolls away.
+    VirtualLoading loading;   // Only `before` with follow_end.
 };
 struct CollectionProps {
     Props node; // Required stable ID; item keys are unique across the collection.
@@ -1713,6 +1723,7 @@ struct VirtualControl {
     std::shared_ptr<const detail::TableColumns> table; // Set for virtual columns.
     std::vector<std::size_t> realized_columns;         // Those realized, ascending.
     float offset_x = 0;                                // The horizontal offset they are realized for.
+    VirtualLoading loading;                            // The commands that bring more rows.
 };
 // A Tooltip the runtime facade shows and hides.
 struct TooltipControl {

@@ -321,7 +321,8 @@ struct RuntimePresentation {
 };
 
 struct RuntimeUpdate {
-    std::vector<CommandExecution> executions; // Commands that ran, in request order, including failed ones.
+    // Commands that ran, in request order, including failed ones and those that load rows of a virtual collection.
+    std::vector<CommandExecution> executions;
     // Whether a new presentation was accepted: a replacement, or the same tree restyled because hover, a press
     // or focus changed which interaction rules match.
     bool replaced = false;
@@ -877,6 +878,8 @@ private:
     // take input or absent; keeps the composition when its command cannot run, to try again later.
     Result<RuntimeUpdate> settle(Result<RuntimeUpdate>, CommandSource);
     Result<RuntimeUpdate> reveal(RuntimeUpdate);
+    // Requests the VirtualLoading commands of the virtual collections shown near an end that has more rows.
+    Result<RuntimeUpdate> load(Result<RuntimeUpdate>, CommandSource);
     Result<RuntimeUpdate> perform(NodeHandle, std::string_view binding, CommandSource);
     Result<RuntimeUpdate> replace_text(NodeHandle, std::string, CommandSource);
     void accept(std::unique_ptr<View>);
@@ -948,6 +951,12 @@ private:
     // How each virtual collection was laid out, and what the candidate being composed uses in its place.
     VirtualLayouts virtuals_;
     std::optional<VirtualLayouts> arranging_;
+    // The row that ended a virtual collection when more were requested on that side, so that they are requested once.
+    struct LoadRequest {
+        std::string end;        // Empty for a collection without rows.
+        bool succeeded = false; // A command that did not is requested again after that end was scrolled away.
+    };
+    std::map<std::pair<std::string, bool>, LoadRequest> loads_; // By author ID and whether it is the trailing end.
     // The Slider holding a pointer, by author ID and pointer identity, never by tree handle.
     struct SliderDrag {
         std::string id;

@@ -192,6 +192,7 @@ constexpr int composition_limit = 4;
 // A replacement whose virtual collections still realize other lines than they show after this many compositions is rejected.
 // Each composition realizes twice as many more lines, so the limit is reached only past the lines a grid may realize.
 constexpr int virtual_composition_limit = 12;
+constexpr int virtual_load_limit = 16; // Requests for more rows after one call.
 // Stage diagnostics address preorder nodes as /nodes/<index>, and the source map addresses document pointers;
 // translating one into the other lets a rejected stage name the expression its node was composed from.
 std::vector<Diagnostic> locate(const UiDocument& document, const DocumentSourceMap& sources,
@@ -1057,7 +1058,7 @@ Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {
         session_.publish();
         accept(std::move(*view.value));
         locals_.collect();
-        return {RuntimeUpdate{{}, true}, {}};
+        return load({RuntimeUpdate{{}, true}, {}}, CommandSource::agent);
     });
 }
 
@@ -1225,6 +1226,10 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         auto& offset = requested[view->tree->find(id)->index];
         offset.y = control.offset;
         if (control.table) offset.x = control.offset_x;
+        for (const auto* load : {&control.loading.before, &control.loading.after})
+            if (*load && !view->commands.lookup((*load)->id()))
+                return fail<R>(error("runtime_virtual_load",
+                                     "Register the command '" + (*load)->id() + "' that loads rows of '" + id + "'."));
         view->requested[id] = offset;
     }
     auto layout =
@@ -3302,8 +3307,67 @@ Result<RuntimeUpdate> Runtime::cancel(RuntimeUpdate update, CommandSource source
     return execute(std::move(invocation), std::move(update), std::move(change), false);
 }
 
+Result<RuntimeUpdate> Runtime::load(Result<RuntimeUpdate> result, CommandSource source) {
+    if (!result || !accepted_) return result;
+    struct Wanted {
+        std::pair<std::string, bool> side;
+        std::string end;
+        CommandHandle command;
+    };
+    // The next command to request; forgets the requests that no longer stand.
+    const auto next = [&]() -> std::optional<Wanted> {
+        std::optional<Wanted> wanted;
+        const auto& view = *accepted_;
+        std::erase_if(loads_, [&](const auto& entry) { return !view.virtuals.contains(entry.first.first); });
+        for (const auto& [id, control] : view.virtuals) {
+            const auto& [before, after] = control.loading;
+            if (!before) loads_.erase({id, false});
+            if (!after) loads_.erase({id, true});
+            if (!before && !after) continue;
+            const auto node = *view.tree->find(id);
+            const auto box = std::ranges::find(view.layout.boxes, node, &LayoutBox::node);
+            if (box == view.layout.boxes.end() || !box->scroll) continue; // Not displayed.
+            const float viewport = box->padding_box().size.height, offset = box->scroll->offset.y;
+            if (viewport <= 0) continue;
+            const auto& rows = control.rows->rows;
+            for (const bool trailing : {true, false}) {
+                const auto& command = trailing ? after : before;
+                if (!command || (rows.empty() && !trailing && after)) continue;
+                const auto stands = loads_.find({id, trailing});
+                const float left = trailing ? box->scroll->extent.height - viewport - offset : offset;
+                if (left >= viewport) {
+                    if (stands != loads_.end() && !stands->second.succeeded) loads_.erase(stands);
+                    continue;
+                }
+                // The last logical row, which a collapsed branch may hide.
+                const auto end = rows.empty() ? std::string() : *(trailing ? rows.back() : rows.front()).key;
+                if (!wanted && (stands == loads_.end() || stands->second.end != end))
+                    wanted = Wanted{{id, trailing}, end, *command};
+            }
+        }
+        return wanted;
+    };
+    // Rows that arrive at once are followed by the next ones until the viewport has enough; the rest wait for the next call.
+    for (int requests = 0; requests < virtual_load_limit; ++requests) {
+        auto wanted = next();
+        if (!wanted) break;
+        loads_[wanted->side] = {std::move(wanted->end)};
+        auto invocation = accepted_->commands.resolve(
+            {accepted_->commands.generation(), wanted->command.id(), wanted->command.arguments(), source, ++sequence_});
+        auto loaded = execute(std::move(invocation), *result.value, {}, false);
+        if (!loaded) { // What led here stands without the rows.
+            for (auto& diagnostic : loaded.diagnostics) result.value->diagnostics.push_back(std::move(diagnostic));
+            continue;
+        }
+        result = std::move(loaded);
+        loads_[wanted->side].succeeded =
+            result.value->executions.back().outcome.status == CommandOutcomeStatus::success;
+    }
+    return result;
+}
+
 Result<RuntimeUpdate> Runtime::settle(Result<RuntimeUpdate> result, CommandSource source) {
-    result = explain(follow(std::move(result)));
+    result = explain(follow(load(std::move(result), source)));
     if (!composing_ || !accepted_) return result;
     const auto state = accepted_->edits.find(composing_->id);
     if (state != accepted_->edits.end()) {
