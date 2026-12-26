@@ -119,18 +119,18 @@ The baseline, from Release builds of 58267a5 with this benchmark on an AMD Ryzen
 | `hud-active` | 134 µs / 233 µs / 324 µs | 83 µs / 101 µs / 146 µs | 6.9 µs / 7.9 µs / 14 µs | 2.7 µs / 26 µs / 35 µs | 3.0 µs / 7.5 µs / 9.2 µs | 10 µs / 20 µs / 25 µs | 1,382 |
 | `hud-active-cpp` | 106 µs / 196 µs / 238 µs | 55 µs / 67 µs / 87 µs | 6.5 µs / 7.7 µs / 12 µs | 2.5 µs / 25 µs / 34 µs | 2.7 µs / 7.2 µs / 8.3 µs | 9.7 µs / 19 µs / 25 µs | 1,239 |
 
-| Operation | Median | Allocations |
-| --- | --- | --- |
-| `first-frame` | 13.1 ms | 202,416 |
-| `pause-open`, the press | 5.0 ms | 99,755 |
-| `pack-open`, the press | 14.9 ms | 216,521 |
-| `pack-scroll`, one frame | 8.6 ms | 131,249 |
+| Operation | Median | Allocations | With shared drop targets | Allocations |
+| --- | --- | --- | --- | --- |
+| `first-frame` | 13.1 ms | 202,416 | 8.5 ms | 95,527 |
+| `pause-open`, the press | 5.0 ms | 99,755 | 0.46 ms | 3,526 |
+| `pack-open`, the press | 14.9 ms | 216,521 | 7.8 ms | 84,662 |
+| `pack-scroll`, one frame | 8.6 ms | 131,249 | 4.1 ms | 35,020 |
 
 What it showed:
 
 - The HUD takes about 1% of a 60 Hz frame while every value changes. An idle one still composes and accepts a new presentation each frame, because the host projects its unchanged world again.
-- Opening the pause menu spends less than a tenth of its time in the profiled stages. The rest copies and checks the drop targets of all 2,000 slots, which every accepted presentation of the menus' runtime does, although no pack is open.
-- More than half of a `pack-scroll` frame is outside the profiled stages too, and the frame alone exceeds one at 120 frames per second.
+- Opening the pause menu spent less than a tenth of its time in the profiled stages. The rest copied and checked the drop targets of all 2,000 slots, although no pack was open. Presentations now [share them until they change](../architecture/ui-model.md#implemented-c-runtime-facade). The last two columns are the same workloads with that change, over 10 samples.
+- Opening the pack still composes and styles its first rows for most of its time.
 
 An optimization follows a measured cost, matches the full-tree reference and belongs to the [performance candidates](../roadmap/backlog.md#performance).
 

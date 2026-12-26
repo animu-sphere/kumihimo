@@ -60,6 +60,8 @@ template<class T, class Visit> decltype(auto) reactive_visit(const ReactiveRef& 
     return std::invoke(std::forward<Visit>(visit), std::any_cast<const T&>(*value));
 }
 std::any reactive_snapshot_read(const ReactiveRef&, const std::shared_ptr<ReactiveState>&);
+// Reads like reactive_snapshot_read and shares the stored value, which stays the same object until it changes.
+std::shared_ptr<const std::any> reactive_snapshot_share(const ReactiveRef&, const std::shared_ptr<ReactiveState>&);
 std::uint64_t reactive_revision(const ReactiveRef&);
 std::string reactive_path(const ReactiveRef&);
 bool reactive_write(const ReactiveRef&, std::any);
@@ -204,6 +206,13 @@ public:
     }
     template<class T> T snapshot(const Computed<T>& value) const {
         return std::any_cast<T>(detail::reactive_snapshot_read(value.ref_, state_));
+    }
+    // Reads a Signal or Computed like snapshot() and shares the stored value instead of copying it. The value stays
+    // the same object until it changes, so a host can tell by its address that it did not.
+    template<class T, class Handle> std::shared_ptr<const T> share_snapshot(const Handle& value) const {
+        auto held = detail::reactive_snapshot_share(value.ref_, state_);
+        const auto* shared = &std::any_cast<const T&>(*held);
+        return {std::move(held), shared};
     }
     // Accepts the settled graph as the published candidate after the host has
     // built its presentation. Captures changed effect values and returns how

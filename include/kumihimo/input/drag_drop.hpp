@@ -88,6 +88,10 @@ struct DragDropDispatchResult {
     bool operator==(const DragDropDispatchResult&) const = default;
 };
 
+namespace detail {
+struct CheckedDragDrop;
+}
+
 // Host-owned single-pointer typed drag and drop between the sources and targets of a scope, passed
 // with every call so it can follow each replacement. Dispatch before ordinary pointer routing. A
 // primary press on an eligible source (the innermost when sources nest) is observed, not consumed,
@@ -120,6 +124,10 @@ private:
         Modifiers modifiers;
         bool dragging = false;
     };
+    friend struct detail::CheckedDragDrop;
+    // dispatch() and refresh() with a scope that the caller has already checked, or has not.
+    Result<DragDropDispatchResult> route(const HitTestInput&, const DragDropScope&, const InputEvent&, bool checked);
+    Result<DragDropDispatchResult> follow(const HitTestInput&, const DragDropScope&, bool checked);
     DragDropOptions options_;
     std::optional<Drag> drag_;
 };

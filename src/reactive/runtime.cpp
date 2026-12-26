@@ -293,6 +293,10 @@ std::shared_ptr<const std::any> reactive_share(const ReactiveRef& ref) {
 }
 std::any reactive_read(const ReactiveRef& ref) { return *reactive_share(ref); }
 std::any reactive_snapshot_read(const ReactiveRef& ref, const std::shared_ptr<ReactiveState>& expected) {
+    return *reactive_snapshot_share(ref, expected);
+}
+std::shared_ptr<const std::any> reactive_snapshot_share(const ReactiveRef& ref,
+                                                        const std::shared_ptr<ReactiveState>& expected) {
     expected->structural();
     if (expected->batches)
         fail("reactive_open_batch", "/reactive", "Close the outer batch before capturing presentation values.");
@@ -304,7 +308,7 @@ std::any reactive_snapshot_read(const ReactiveRef& ref, const std::shared_ptr<Re
         fail("reactive_faulted_snapshot", n.path, "Map the faulted subtree to explicit host fallback content.");
     if (n.calculate && (n.dirty || n.failed))
         fail("reactive_unsettled", n.path, "Flush successfully before capturing this presentation value.");
-    return *n.value;
+    return n.value;
 }
 std::uint64_t reactive_revision(const ReactiveRef& ref) {
     auto state = lock(ref);

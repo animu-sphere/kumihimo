@@ -5,6 +5,7 @@
 #include <kumihimo/text/text_caret.hpp>
 #include <kumihimo/ui/property_metadata.hpp>
 #include <kumihimo/ui/tree.hpp>
+#include "../detail/checked_drag_drop.hpp"
 #include "../detail/layout_inputs.hpp"
 #include "../detail/layout_pass.hpp"
 #include "../detail/layout_snapshot.hpp"
@@ -1453,8 +1454,11 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         if (!view->commands.lookup(route->command))
             return fail<R>(error("runtime_drag_drop",
                                  "Register the command '" + route->command + "' that a typed drop requests."));
-        auto scope = route->scope.snapshot(session_.runtime_);
-        if (auto errors = kumihimo::validate(scope); !errors.empty()) return {std::nullopt, std::move(errors)};
+        auto scope = route->scope.share_snapshot(session_.runtime_);
+        // The scope the accepted presentation holds was checked with it.
+        const auto held = accepted_ ? accepted_->drops.find(route->command) : view->drops.end();
+        if (!accepted_ || held == accepted_->drops.end() || held->second.scope != scope)
+            if (auto errors = kumihimo::validate(*scope); !errors.empty()) return {std::nullopt, std::move(errors)};
         view->drops.emplace(route->command, authoring::detail::DropRouting{route.get(), std::move(scope)});
     }
     for (const auto& id : authored.value->splits) {
@@ -2862,11 +2866,11 @@ DragDropDispatcher dispatcher_for(const std::string&, const authoring::detail::D
 }
 Result<DragDropDispatchResult> dispatched(DragDropDispatcher& dispatcher, const HitTestInput& hit,
                                           const authoring::detail::DropRouting& routing, const InputEvent& event) {
-    return dispatcher.dispatch(hit, routing.scope, event);
+    return kumihimo::detail::CheckedDragDrop::dispatch(dispatcher, hit, *routing.scope, event);
 }
 Result<DragDropDispatchResult> refreshed(DragDropDispatcher& dispatcher, const HitTestInput& hit,
                                          const authoring::detail::DropRouting& routing) {
-    return dispatcher.refresh(hit, routing.scope);
+    return kumihimo::detail::CheckedDragDrop::refresh(dispatcher, hit, *routing.scope);
 }
 Result<CollectionDragDispatchResult> refreshed(CollectionDragDispatcher& dispatcher, const HitTestInput& hit,
                                                const CollectionReorder&) {

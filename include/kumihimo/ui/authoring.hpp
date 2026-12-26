@@ -67,6 +67,18 @@ private:
             },
             value_);
     }
+    // The value as snapshot() gives it, not copied, and the same object until it changes. A literal is this Value's own
+    // and lasts only as long as it does.
+    std::shared_ptr<const T> share_snapshot(const ReactiveRuntime& runtime) const {
+        return std::visit(
+            [&](const auto& value) -> std::shared_ptr<const T> {
+                if constexpr (std::is_same_v<std::decay_t<decltype(value)>, T>)
+                    return {std::shared_ptr<const void>(), &value};
+                else
+                    return runtime.share_snapshot<T>(value);
+            },
+            value_);
+    }
     // The value as read() gives it, not copied. A literal is this Value's own and lasts only as long as it does.
     std::shared_ptr<const T> share() const {
         return std::visit(

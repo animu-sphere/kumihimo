@@ -83,10 +83,11 @@ struct StateRules {
     std::vector<std::function<void()>> accepted;                     // Each reads the accepted state itself.
 };
 using StateRuleMap = std::map<std::string, StateRules, std::less<>>;
-// A DragDropRoute with the scope one presentation read from it.
+// A DragDropRoute with the scope one presentation read from it, which passed validation. Presentations share it until
+// its value changes.
 struct DropRouting {
     const DragDropRoute* route = nullptr;
-    DragDropScope scope;
+    std::shared_ptr<const DragDropScope> scope;
 };
 } // namespace detail
 
