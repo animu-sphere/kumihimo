@@ -13,6 +13,7 @@
 #include <kumihimo/ui/dock_layout.hpp>
 #include <kumihimo/ui/shape_fill.hpp>
 #include <kumihimo/style/vector_path.hpp>
+#include <concepts>
 #include <functional>
 #include <map>
 #include <memory>
@@ -24,6 +25,9 @@ namespace detail {
 struct ElementData;
 struct Lowerer;
 struct Lowered;
+struct RowIndex;
+struct LazyRowIndex;
+class RowHeights;
 } // namespace detail
 class Element;
 class Runtime;
@@ -626,6 +630,34 @@ struct MultipleSelection {
     std::vector<std::string> keys;
     bool operator==(const MultipleSelection&) const = default;
 };
+template<class Item> class SharedRows;
+template<class Item> SharedRows<Item> share_rows(std::vector<Item> rows);
+// The rows of a collection, which never change once shared, with what composing the collection needs to know of all of
+// them. Copies share both. A collection given the same SharedRows again looks only at the rows it realizes, so with
+// virtual rows an update costs the same for any number of them. A host makes one with share_rows when its rows change,
+// such as in a state or a computed value, and passes it to every composition; it equals only its own copies. Rows given
+// as a vector are shared by each composition anew. Item is a ListItem, TreeItem, TableRow, DataGridRow, TreeTableRow or
+// VirtualItem.
+template<class Item> class SharedRows {
+public:
+    const std::vector<Item>& operator*() const { return *items_; }
+    const std::vector<Item>* operator->() const { return items_.get(); }
+    bool operator==(const SharedRows& other) const { return items_ == other.items_; }
+
+private:
+    friend SharedRows share_rows<Item>(std::vector<Item>);
+    friend struct detail::Lowerer;
+    enum class Made { made };
+    // No braced list converts to a deduced parameter, so one of rows always means the vector.
+    template<class Tag>
+        requires std::same_as<Tag, Made>
+    SharedRows(Tag, std::shared_ptr<const std::vector<Item>> items, std::shared_ptr<detail::LazyRowIndex> index)
+        : items_(std::move(items)), index_(std::move(index)) {}
+    std::shared_ptr<const detail::RowIndex> index() const;
+
+    std::shared_ptr<const std::vector<Item>> items_;
+    std::shared_ptr<detail::LazyRowIndex> index_;
+};
 // A scroll position as the logical row at the viewport's leading edge plus the offset within it.
 struct VirtualAnchor {
     std::string key;
@@ -650,8 +682,8 @@ struct VirtualLayout {
     bool following = true;               // Whether a grid that follows its end still does.
     std::optional<std::string> reveal;   // The key of an item to bring into view with the least movement.
     std::vector<std::string> pinned;     // Items kept realized with the lines beside them, such as the focused one.
-    // The height each measured item's line had, by key; lines without a measured item use the estimate.
-    std::shared_ptr<const std::unordered_map<std::string, float>> extents;
+    // The heights of the measured items; a line without one uses the estimate.
+    std::shared_ptr<const detail::RowHeights> heights;
     std::size_t slack = 0; // Lines realized beyond the overscan while the layout settles.
     bool operator==(const VirtualLayout& other) const;
 };
@@ -895,7 +927,7 @@ private:
                                   std::vector<CommandPaletteItem>, std::optional<std::string>, CommandPaletteProps);
     friend Element ListView(std::string, std::optional<std::string>, std::vector<ListItem>, CollectionProps);
     friend Element TreeView(std::string, std::optional<std::string>, std::vector<TreeItem>, CollectionProps);
-    friend Element VirtualGrid(std::string, std::vector<VirtualItem>, std::function<Element(std::size_t)>,
+    friend Element VirtualGrid(std::string, SharedRows<VirtualItem>, std::function<Element(std::size_t)>,
                                VirtualGridProps);
     friend Element RadioGroup(std::string, std::optional<std::string>, std::vector<RadioOption>, CollectionProps);
     friend Element Tabs(std::string, std::string, std::vector<TabOption>, std::vector<Element>, CollectionProps);
@@ -1099,15 +1131,19 @@ struct TableProps {
 // A labelled, scrollable table. Each row supplies one cell per column in column order.
 // Use point or fractional column widths so every row uses the same tracks.
 Element Table(std::string label, std::vector<TableColumn>, std::vector<TableRow>, TableProps = {});
+Element Table(std::string label, std::vector<TableColumn>, SharedRows<TableRow>, TableProps = {});
 // A Table whose rows select: activating a row, or moving to it with the arrow keys and activating it, sets the bound
 // state to the row's key. The row whose key the state holds shows as selected, and no row does while it holds the
 // empty string or a key no row has, as when the rows change under it. Lowers to a TreeTable without branches, so rows
 // are its tree items with IDs <id>-item-<key>, and every row requests the generated state.<name> with its key.
 Element Table(std::string label, Binding<std::string> selected, std::vector<TableColumn>, std::vector<TableRow>,
               TableProps = {});
+Element Table(std::string label, Binding<std::string> selected, std::vector<TableColumn>, SharedRows<TableRow>,
+              TableProps = {});
 // A table with interactive cells. The host owns values, command execution and editor lifetime.
 // Static, actionable and edited cells all keep the same address and semantic value.
 Element DataGrid(std::string label, std::vector<TableColumn>, std::vector<DataGridRow>, TableProps = {});
+Element DataGrid(std::string label, std::vector<TableColumn>, SharedRows<DataGridRow>, TableProps = {});
 // Stable author ID of a cell in any table widget, including after reordering.
 std::string table_cell_id(std::string_view table, std::string_view row, std::string_view column);
 
@@ -1144,7 +1180,11 @@ struct TreeTableProps {
 // disclosures and table_cell_id(id, key, column) cells. Rows under a collapsed branch stay display-none.
 Element TreeTable(std::string label, std::optional<std::string> selected, std::vector<TableColumn>,
                   std::vector<TreeTableRow>, TreeTableProps = {});
+Element TreeTable(std::string label, std::optional<std::string> selected, std::vector<TableColumn>,
+                  SharedRows<TreeTableRow>, TreeTableProps = {});
 Element TreeTable(std::string label, MultipleSelection, std::vector<TableColumn>, std::vector<TreeTableRow>,
+                  TreeTableProps = {});
+Element TreeTable(std::string label, MultipleSelection, std::vector<TableColumn>, SharedRows<TreeTableRow>,
                   TreeTableProps = {});
 // The visible rows a user can select, in order, without disabled rows or descendants of a disabled branch.
 std::vector<std::string> selectable_keys(const std::vector<TreeTableRow>&);
@@ -1273,12 +1313,16 @@ Element HorizontalScrollbar(std::string label, float viewport, ScrollGeometry, c
 // Both are scrollable Columns; constrain their size and retain host scroll offsets.
 // Arrow navigation moves focus, Activate selects; tree Left/Right collapse/expand.
 Element ListView(std::string label, std::optional<std::string> selected, std::vector<ListItem>, CollectionProps = {});
+Element ListView(std::string label, std::optional<std::string> selected, SharedRows<ListItem>, CollectionProps = {});
 Element TreeView(std::string label, std::optional<std::string> selected, std::vector<TreeItem>, CollectionProps = {});
+Element TreeView(std::string label, std::optional<std::string> selected, SharedRows<TreeItem>, CollectionProps = {});
 // Multiselectable forms: the same rows, IDs, actions and navigation, marking every selected row and the
 // collection `multiselectable`. Activation still requests the item's action; the host decides how a
 // request changes its selection, for example with select_items in input/collection_selection.
 Element ListView(std::string label, MultipleSelection, std::vector<ListItem>, CollectionProps = {});
+Element ListView(std::string label, MultipleSelection, SharedRows<ListItem>, CollectionProps = {});
 Element TreeView(std::string label, MultipleSelection, std::vector<TreeItem>, CollectionProps = {});
+Element TreeView(std::string label, MultipleSelection, SharedRows<TreeItem>, CollectionProps = {});
 // A scrolling grid of any number of items that composes only the ones near its viewport: `item` makes the content of the
 // item at an index, any elements of any height. Lines are as tall as their tallest item, measured once realized and
 // estimated until then. With props.layout from Runtime::virtual_layout, the runtime facade settles the realized lines,
@@ -1287,6 +1331,8 @@ Element TreeView(std::string label, MultipleSelection, std::vector<TreeItem>, Co
 // a log. Items are <id>-item-<key>, list items with their logical position. At most 256 lines and 1024 items are
 // realized at once.
 Element VirtualGrid(std::string label, std::vector<VirtualItem>, std::function<Element(std::size_t)> item,
+                    VirtualGridProps = {});
+Element VirtualGrid(std::string label, SharedRows<VirtualItem>, std::function<Element(std::size_t)> item,
                     VirtualGridProps = {});
 // The visible logical rows in order: every list key, or each tree key whose ancestors are all expanded.
 std::vector<std::string> virtual_keys(const std::vector<ListItem>&);
@@ -1624,29 +1670,23 @@ struct BoundCommand {
     std::optional<Signal<float>> value;
 };
 
-// How the rows of a collection with VirtualRows relate, one per item.
-struct VirtualOutline {
-    std::vector<std::size_t> parents; // The row of its logical parent, or its own.
-    std::vector<bool> stops;          // Whether it can take focus.
-    std::vector<std::size_t> kept;    // Rows realized wherever the viewport is.
-};
 // A VirtualGrid, or a collection with VirtualRows, as lowering presented it, for the runtime facade to settle: what it
 // was composed from and what that realized.
 struct VirtualControl {
-    std::shared_ptr<const std::vector<VirtualItem>> items;
+    std::shared_ptr<const detail::RowIndex> rows;
     VirtualLayout layout;
     std::size_t columns = 1; // VirtualGridProps, before the columns that fit are counted.
     float min_item_width = 0, estimate = 40, column_gap = 0, row_gap = 0;
     std::size_t overscan = 2;
     bool follow_end = false;
-    std::size_t across = 1;                        // The columns it is laid out in.
-    std::vector<double> starts;                    // Where each line starts, then where another would.
-    std::vector<std::size_t> lines;                // The realized lines, ascending.
-    float offset = 0;                              // The scroll offset its lines are realized for.
-    float lead = 0, tail = 0;                      // Its padding above the header and below the last line.
-    std::string header;                            // The author ID of the element above its first line, if any.
-    std::string prefix;                            // What an item's key follows in its author ID.
-    std::shared_ptr<const VirtualOutline> outline; // Set for a collection's rows.
+    std::size_t across = 1;         // The columns it is laid out in.
+    std::vector<std::size_t> lines; // The realized lines, ascending.
+    float offset = 0;               // The scroll offset its lines are realized for.
+    float lead = 0, tail = 0;       // Its padding above the header and below the last line.
+    std::string header;             // The author ID of the element above its first line, if any.
+    std::string prefix;             // What an item's key follows in its author ID.
+    bool disabled = false;          // Whether no row takes focus.
+    std::vector<std::size_t> kept;  // Rows realized wherever the viewport is.
 };
 // A Tooltip the runtime facade shows and hides.
 struct TooltipControl {
@@ -1701,14 +1741,6 @@ struct Presentation {
 };
 
 namespace detail {
-// Arranges a virtual collection's items for `layout`: its columns, line positions, offset and realized lines.
-void arrange_virtual(VirtualControl&, VirtualLayout layout);
-// The furthest a virtual collection scrolls.
-double virtual_end(const VirtualControl&);
-// The items focus goes to from the one at `item`, before and after it.
-std::vector<std::size_t> virtual_neighbors(const VirtualControl&, std::size_t item);
-// The item at `offset` with the offset within its line.
-std::optional<VirtualAnchor> virtual_anchor_at(const VirtualControl&, float offset);
 // What an accepted lowering made, in preorder, for the next one to reuse. Its caller adds the document and what
 // eligibility changed in it.
 struct Lowered {

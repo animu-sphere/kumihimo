@@ -86,7 +86,7 @@ These rows are realized besides the ones near the viewport:
 - every logical parent of a realized tree row, so Left and disabled ancestry reach it;
 - a focused row that a collapsed branch hides, not displayed, so focus goes to that branch. When the row at the leading edge is hidden, the branch takes its place there.
 
-A row scrolled out of view may therefore still be in the document. `Change::reveal_item(id, key)` reaches any row that is not under a collapsed branch, realized or not. Every key, selection and branch is validated, including rows that are not realized, and each update visits all of them, so its cost still grows a little with the row count. At most 1024 rows are realized (`collection_limit`), and all rows must fit in 2^24 logical units (`virtual_extent`).
+A row scrolled out of view may therefore still be in the document. `Change::reveal_item(id, key)` reaches any row that is not under a collapsed branch, realized or not. Every key, selection and branch is validated, including rows that are not realized, once for each vector of rows. [Share the rows](#share-the-rows) so that an update does not do that again. At most 1024 rows are realized (`collection_limit`), and all rows must fit in 2^24 logical units (`virtual_extent`).
 
 For a [`MultipleSelection`](tree-list.md#select-several-items), pass `selectable_keys(items)` as the selection order, not the realized rows. `virtual_keys(items)` lists the visible logical keys in order.
 
@@ -109,6 +109,22 @@ Table {
 
 Without the runtime facade, a host supplies its own `VirtualLayout`: the viewport's size, the scroll offset, the header's height and the keys to pin. Nothing then measures the rows, so they must be as tall as `estimate`.
 
+## Share the rows
+
+A composition that is given its rows as a vector copies and checks every one of them, so each update, such as a step of the wheel, costs more the more rows there are. Give a large collection `SharedRows` that outlive the composition instead:
+
+```cpp
+const auto rows = app.computed("rows", [events] { return ui::share_rows(list_items(events.read())); });
+// In the composition function:
+ui::ListView("Event log", selected_event, rows.read(),
+    {.node = {.id = "log", .style = {.height = Dimension::points(160)}},
+     .virtual_rows = ui::VirtualRows{app.virtual_layout("log")}});
+```
+
+`share_rows` takes the rows of a ListView, TreeView, Table, DataGrid, TreeTable or VirtualGrid, which never change after that. The computed value above makes new ones when `events` changes; a host can also keep them in a state. The first composition with new rows checks and indexes all of them. Later ones look up only the realized rows, the selection and the leading row, however many rows there are. `SharedRows` equal only their own copies, and `*rows` is the vector.
+
+Keep the rows and their selection apart: a computed value that reads the selection makes the rows again when it changes. In a `.kumihimo` view, a Table and a VirtualGrid make their rows from the host's records in every composition, so their updates still visit every record.
+
 ## Observe and operate
 
 Only realized items are semantic entries. The collection reports `item_count`, the number of visible logical items, and each displayed item its 1-based `item_position`. Both reach [semantics and owned snapshots](../architecture/semantics.md#implemented-prototype-projection), inspection, Semantic JSON v1 and Replay observations, and round trip through UI JSON v1. An agent or test can tell how many items exist and where each realized one sits. Semantic actions, replay steps and inspection targets address realized items only.
@@ -123,6 +139,6 @@ ctest --test-dir build -C Debug -R '^virtual_collection$' --output-on-failure --
 
 The [owner fixture](../../tests/input/virtual_collection_tests.cpp) covers lowering without the runtime facade: a bounded realized set of 10,000 rows, tree parents, collapse recovery, codecs, replay and rejection.
 
-The [runtime tests](../../tests/ui/runtime_tests.cpp) cover VirtualGrid against a Grid of every item in geometry and CPU pixels, in one column and several; places held across insertion, removal and resize; following the end; revealed items; and keyboard movement and focus beyond the viewport. They compare a ListView and a TreeView of 280 rows of different heights, with and without virtual rows, in the rows shown, pixels and focus: scrolled, by arrows, Tab, Home and End, after the focused row is removed out of view and after a branch collapses. A row drag scrolls to a row that was not realized. Tables of 160 rows, some with wrapped cells, are compared the same way for a Table, a selectable Table, a DataGrid and a TreeTable, and a row of a 20,000-row Table is revealed. The [view tests](../../tests/ui/view_source_tests.cpp) compare the `.kumihimo` forms with the C++ ones, and the [game UI](../../examples/game-ui/main.cpp) moves items across its pack by gamepad and by a drag that a wheel scrolls under.
+The [runtime tests](../../tests/ui/runtime_tests.cpp) cover VirtualGrid against a Grid of every item in geometry and CPU pixels, in one column and several; places held across insertion, removal and resize; following the end; revealed items; and keyboard movement and focus beyond the viewport. They compare a ListView and a TreeView of 280 rows of different heights, with and without virtual rows, in the rows shown, pixels and focus: scrolled, by arrows, Tab, Home and End, after the focused row is removed out of view and after a branch collapses. A row drag scrolls to a row that was not realized. Tables of 160 rows, some with wrapped cells, are compared the same way for a Table, a selectable Table, a DataGrid and a TreeTable, and a row of a 20,000-row Table is revealed. Every collection is compared with shared rows and with a vector of the same ones, scrolled, with rows revealed and removed, and with branches collapsed. The [view tests](../../tests/ui/view_source_tests.cpp) compare the `.kumihimo` forms with the C++ ones, and the [game UI](../../examples/game-ui/main.cpp) moves items across its pack by gamepad and by a drag that a wheel scrolls under.
 
 Columns are not virtualized. Recycled item instances, automatic scrolling while dragging, lazy loading, native accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.
