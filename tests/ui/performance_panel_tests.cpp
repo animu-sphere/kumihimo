@@ -113,8 +113,8 @@ void composition() {
     Fixture f(recorded(clock), props);
     for (const auto* id :
          {"perf-controls", "perf-capture", "perf-pause", "perf-clear", "perf-status", "perf-summary", "perf-plot",
-          "perf-plot-reference-0", "perf-navigation", "perf-older", "perf-newer", "perf-latest", "perf-selected",
-          "perf-frames", "perf-detail", "perf-detail-title", "perf-stages", "perf-counters"})
+          "perf-plot-reference-0", "perf-stage-plot", "perf-navigation", "perf-older", "perf-newer", "perf-latest",
+          "perf-selected", "perf-frames", "perf-detail", "perf-detail-title", "perf-stages", "perf-counters"})
         check(f.has_node(id), std::string("The PerformancePanel generates ") + id);
     check(f.text_of("perf-status") ==
               "Capturing. 5 frames shown of 5 recorded. Figures include this panel's own updates.",
@@ -144,6 +144,68 @@ void composition() {
               f.cell("perf-counters", "layout_passes", "value") == "1" &&
               !f.has_node(ui::table_cell_id("perf-counters", "nodes", "counter")),
           "The work table lists the counters the frame observed");
+}
+
+// The stages stack to the frame's total, each counted once, and GPU results join later.
+void stages_and_gpu() {
+    SteppingClock clock(1'000'000);
+    auto profiler = take(FrameProfiler::create({.enabled = true, .clock = &clock}));
+    std::vector<std::uint64_t> tickets;
+    const auto frame = [&](std::uint64_t submission) {
+        profiler.begin();
+        {
+            auto update = profiler.stage(CpuStage::document_update);
+            auto layout = profiler.stage(CpuStage::layout); // Nested: 1 of the update's 3 ms.
+        }
+        profiler.submitted(submission);
+        tickets.push_back(profiler.gpu_pending());
+        profiler.end(FrameOutcome::accepted, submission);
+    };
+    frame(1);
+    frame(2);
+    auto props = live();
+    props.selected = 1;
+    Fixture waiting(profiler.snapshot(), props);
+    check(waiting.text_of("perf-stage-plot-summary") ==
+              "2 samples, latest total 5 ms, highest total 5 ms, 0 missing values. Selected 1: Document update 2 ms, "
+              "Layout 1 ms, Other 2 ms, total 5 ms",
+          "Exclusive stage times and the rest stack to the frame's total");
+    check(!waiting.has_node("perf-stage-plot-series-paint"), "A stage no shown frame ran has no series");
+    check(waiting.text_of("perf-gpu-summary") == "GPU over 2 frames: no measured frames, 2 missing." &&
+              waiting.cell("perf-frames", "2", "gpu") == "pending" &&
+              waiting.text_of("perf-detail-gpu") == "GPU: pending" &&
+              waiting.text_of("perf-plot-summary").ends_with("Selected 1: CPU update 5 ms, GPU missing"),
+          "A GPU result that has not arrived shows as pending, never 0 ms");
+
+    // The second frame's result arrives first; each fills its own frame.
+    check(profiler.gpu_result(tickets[1], DurationSample::measured(0)) &&
+              profiler.gpu_result(tickets[0], DurationSample::measured(1'500'000)),
+          "Both results join");
+    Fixture arrived(profiler.snapshot(), props);
+    check(arrived.cell("perf-frames", "1", "gpu") == "1.5 ms" && arrived.cell("perf-frames", "2", "gpu") == "0 ms" &&
+              arrived.cell("perf-frames", "1", "cpu") == "5 ms" &&
+              arrived.text_of("perf-detail-gpu") == "GPU: 1.5 ms" &&
+              arrived.text_of("perf-gpu-summary") ==
+                  "GPU over 2 frames: median 0 ms, p95 1.5 ms, p99 1.5 ms, highest 1.5 ms.",
+          "Late GPU results update their own frames and no CPU figure");
+    check(arrived.text_of("perf-stage-plot-summary") == waiting.text_of("perf-stage-plot-summary"),
+          "GPU time never enters the CPU stages");
+
+    auto snapshot = profiler.snapshot();
+    snapshot.frames[0].stages[std::size_t(CpuStage::layout)].exclusive = DurationSample::missing(SampleStatus::dropped);
+    Fixture dropped(snapshot, props);
+    check(dropped.text_of("perf-stage-plot-summary")
+              .ends_with("Selected 1: Document update 2 ms, Layout missing, Other missing, total 2 ms"),
+          "A dropped stage is missing, and so is the rest it belongs to");
+
+    props.stage_height = 0;
+    Fixture without(profiler.snapshot(), props);
+    check(!without.has_node("perf-stage-plot") && without.has_node("perf-plot"), "The stages plot can be left out");
+    SteppingClock cpu(1'000'000);
+    Fixture none(recorded(cpu), live());
+    check(!none.has_node("perf-gpu-summary") && !none.has_node("perf-plot-series-gpu") &&
+              !none.has_node(ui::table_cell_id("perf-frames", "5", "gpu")),
+          "A history without a GPU shows nothing about one");
 }
 
 void missing_and_empty() {
@@ -223,8 +285,9 @@ void semantics() {
     check(!find("perf-newer").enabled && !find("perf-latest").enabled && find("perf-older").enabled &&
               find("perf-older").actions == std::vector<SemanticAction>{{"activate", "performance.older"}},
           "At the newest frame only Older can change the selection");
-    check(find("perf-plot").role == SemanticRole::group && find("perf-plot").name == "CPU update",
-          "The plot is a named group");
+    check(find("perf-plot").role == SemanticRole::group && find("perf-plot").name == "Frame time" &&
+              find("perf-stage-plot").role == SemanticRole::group && find("perf-stage-plot").name == "CPU stages",
+          "The plots are named groups");
 }
 } // namespace
 
@@ -233,6 +296,7 @@ int main() {
         actions();
         selection_steps();
         composition();
+        stages_and_gpu();
         missing_and_empty();
         diagnostics();
         semantics();

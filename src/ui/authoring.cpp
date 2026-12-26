@@ -197,6 +197,8 @@ std::shared_ptr<const WidgetLook> choice_check_look();
 const std::shared_ptr<const WidgetLook>& focus_ring_look();
 
 struct Lowerer {
+    // LinePlot, or StackedBarPlot when stacked.
+    static Element plot(std::string label, std::vector<PlotSeries> series, LinePlotProps props, bool stacked);
     // Makes this generated element the named public part of the widget that owns it.
     static Element part(Element element, std::string name) {
         auto data = element.data_.use_count() == 1 ? std::const_pointer_cast<ElementData>(element.data_)
@@ -5177,49 +5179,93 @@ std::string plot_path_data(const VectorPath& path) {
 
 } // namespace
 
-Result<LinePlotGeometry> line_plot_geometry(std::span<const PlotSeries> series, const LinePlotProps& props) {
+namespace {
+std::string plot_code(bool stacked, const char* name) {
+    return (stacked ? "stacked_bar_plot_" : "line_plot_") + std::string(name);
+}
+std::size_t plot_samples(std::span<const PlotSeries> series, const LinePlotProps& props) {
+    return series.empty() ? props.keys.size() : series.front().values.size();
+}
+// The sum of the values a sample has, or nothing when it has none.
+std::optional<double> plot_total(std::span<const PlotSeries> series, std::size_t sample) {
+    std::optional<double> total;
+    for (const auto& part : series)
+        if (sample < part.values.size())
+            if (const auto v = plot_value(part.values[sample])) total = total.value_or(0) + *v;
+    return total;
+}
+// Checks a plot's series and props and resolves its range.
+Result<PlotRange> plot_range(std::span<const PlotSeries> series, const LinePlotProps& props, bool stacked) {
+    const std::string plot = stacked ? "StackedBarPlot" : "LinePlot";
     std::vector<Diagnostic> diagnostics;
     auto error = [&](const char* code, std::string message) {
-        diagnostics.push_back({code, Severity::error, {}, std::move(message)});
+        diagnostics.push_back({plot_code(stacked, code), Severity::error, {}, std::move(message)});
     };
     if (!std::isfinite(props.width) || !std::isfinite(props.height) || props.width < 1 || props.height < 1)
-        error("line_plot_size", "Give the LinePlot area a finite width and height of at least 1.");
-    if (series.size() > max_line_plot_series) error("line_plot_series", "Give the LinePlot at most 8 series.");
-    const std::size_t samples = series.empty() ? props.keys.size() : series.front().values.size();
+        error("size", "Give the " + plot + " area a finite width and height of at least 1.");
+    const auto most = stacked ? max_stacked_bar_plot_series : max_line_plot_series;
+    if (series.size() > most) error("series", "Give the " + plot + " at most " + std::to_string(most) + " series.");
+    const std::size_t samples = plot_samples(series, props);
     std::set<std::string_view> keys;
     for (const auto& line : series) {
         if (!plot_key(line.key) || !keys.insert(line.key).second)
-            error("line_plot_series",
-                  "Give each LinePlot series a unique nonempty key of letters, digits, '-' and '_'.");
-        if (line.values.size() != samples)
-            error("line_plot_series", "Give every LinePlot series the same number of values.");
+            error("series", "Give each " + plot + " series a unique nonempty key of letters, digits, '-' and '_'.");
+        if (line.values.size() != samples) error("series", "Give every " + plot + " series the same number of values.");
+        if (stacked && std::any_of(line.values.begin(), line.values.end(), [](const std::optional<double>& value) {
+                return plot_value(value).value_or(0) < 0;
+            }))
+            error("value", "Give every StackedBarPlot value of at least 0; a stack has no place for a negative one.");
     }
-    if (samples > max_line_plot_samples) error("line_plot_series", "Give the LinePlot at most 16384 samples.");
+    if (samples > max_line_plot_samples) error("series", "Give the " + plot + " at most 16384 samples.");
     if (!props.keys.empty() && props.keys.size() != samples)
-        error("line_plot_keys", "Give the LinePlot one key per sample, or none.");
+        error("keys", "Give the " + plot + " one key per sample, or none.");
     const std::size_t capacity = props.capacity ? props.capacity : samples;
     if (capacity < samples || capacity > max_line_plot_samples)
-        error("line_plot_capacity", "Give the LinePlot a capacity of at least its samples and at most 16384.");
+        error("capacity", "Give the " + plot + " a capacity of at least its samples and at most 16384.");
     if (props.range && (!std::isfinite(props.range->minimum) || !std::isfinite(props.range->maximum) ||
                         props.range->maximum <= props.range->minimum))
-        error("line_plot_range", "Give the LinePlot a finite range whose maximum exceeds its minimum.");
+        error("range", "Give the " + plot + " a finite range whose maximum exceeds its minimum.");
     for (const auto& reference : props.references)
         if (reference.label.empty() || !std::isfinite(reference.value))
-            error("line_plot_reference", "Give each LinePlot reference a nonempty label and a finite value.");
+            error("reference", "Give each " + plot + " reference a nonempty label and a finite value.");
     if (!diagnostics.empty()) return {std::nullopt, std::move(diagnostics)};
 
-    LinePlotGeometry geometry;
-    if (props.range) {
-        geometry.range = *props.range;
-    } else {
-        double low = 0, high = 0;
+    if (props.range) return {*props.range, {}};
+    double low = 0, high = 0;
+    if (stacked)
+        for (std::size_t i = 0; i < samples; ++i) high = std::max(high, plot_total(series, i).value_or(0));
+    else
         for (const auto& line : series)
             for (const auto& value : line.values)
                 if (const auto v = plot_value(value)) low = std::min(low, *v), high = std::max(high, *v);
-        for (const auto& reference : props.references)
-            low = std::min(low, reference.value), high = std::max(high, reference.value);
-        geometry.range = {low, high > low ? low + nice_span(high - low) : low + 1};
-    }
+    for (const auto& reference : props.references)
+        low = std::min(low, reference.value), high = std::max(high, reference.value);
+    return {PlotRange{low, high > low ? low + nice_span(high - low) : low + 1}, {}};
+}
+// Where the references and the selected position lie, given the x of a position.
+template<class X>
+void place_plot_marks(LinePlotGeometry& geometry, const LinePlotProps& props, std::size_t samples, X x_of) {
+    const auto [low, high] = geometry.range;
+    for (const auto& reference : props.references)
+        geometry.references.push_back(
+            reference.value >= low && reference.value <= high
+                ? std::optional<float>(static_cast<float>(props.height * (1 - (reference.value - low) / (high - low))))
+                : std::nullopt);
+    if (!props.selected) return;
+    for (std::size_t i = 0; i < samples; ++i)
+        if ((props.keys.empty() ? i + 1 : props.keys[i]) == *props.selected) {
+            geometry.selected = x_of(i);
+            return;
+        }
+}
+} // namespace
+
+Result<LinePlotGeometry> line_plot_geometry(std::span<const PlotSeries> series, const LinePlotProps& props) {
+    auto range = plot_range(series, props, false);
+    if (!range) return {std::nullopt, std::move(range.diagnostics)};
+    LinePlotGeometry geometry{.range = *range.value};
+    const std::size_t samples = plot_samples(series, props);
+    const std::size_t capacity = props.capacity ? props.capacity : samples;
     const double low = geometry.range.minimum, span = geometry.range.maximum - geometry.range.minimum;
     const auto y_of = [&](double value) {
         const double t = std::clamp((value - low) / span, 0.0, 1.0);
@@ -5272,17 +5318,52 @@ Result<LinePlotGeometry> line_plot_geometry(std::span<const PlotSeries> series, 
         end_run();
         geometry.series.push_back(std::move(path));
     }
-    for (const auto& reference : props.references)
-        geometry.references.push_back(reference.value >= low && reference.value <= geometry.range.maximum
-                                          ? std::optional<float>(y_of(reference.value))
-                                          : std::nullopt);
-    if (props.selected) {
-        for (std::size_t i = 0; i < samples; ++i)
-            if ((props.keys.empty() ? i + 1 : props.keys[i]) == *props.selected) {
-                geometry.selected = x_of(i);
-                break;
-            }
+    place_plot_marks(geometry, props, samples, x_of);
+    return {std::move(geometry), {}};
+}
+
+Result<LinePlotGeometry> stacked_bar_plot_geometry(std::span<const PlotSeries> series, const LinePlotProps& props) {
+    auto range = plot_range(series, props, true);
+    if (!range) return {std::nullopt, std::move(range.diagnostics)};
+    LinePlotGeometry geometry{.range = *range.value, .series = std::vector<VectorPath>(series.size())};
+    const std::size_t samples = plot_samples(series, props);
+    const std::size_t capacity = props.capacity ? props.capacity : samples;
+    const double low = geometry.range.minimum, span = geometry.range.maximum - low;
+    const auto y_of = [&](double value) {
+        return static_cast<float>(props.height * (1 - std::clamp((value - low) / span, 0.0, 1.0)));
+    };
+    const double slot = capacity ? double(props.width) / double(capacity) : 0;
+    const auto left_of = [&](std::size_t sample) { return double(capacity - samples + sample) * slot; };
+    const auto bar = [&](std::size_t sample, double left, double right) {
+        double below = 0;
+        for (std::size_t s = 0; s < series.size(); ++s) {
+            const auto value = plot_value(series[s].values[sample]);
+            if (!value) continue;
+            const float bottom = y_of(below), top = y_of(below += *value);
+            if (bottom <= top) continue;
+            auto& path = geometry.series[s];
+            path.move_to({float(left), bottom});
+            path.line_to({float(left), top});
+            path.line_to({float(right), top});
+            path.line_to({float(right), bottom});
+        }
+    };
+    if (slot >= 1) {
+        const double inset = slot >= 3 ? 0.5 : 0; // Half the space between two bars wide enough to spare it.
+        for (std::size_t i = 0; i < samples; ++i) bar(i, left_of(i) + inset, left_of(i) + slot - inset);
+    } else {
+        for (std::size_t i = 0; i < samples;) {
+            const double column = std::floor(left_of(i));
+            std::optional<std::size_t> highest;
+            for (; i < samples && std::floor(left_of(i)) == column; ++i)
+                if (const auto total = plot_total(series, i);
+                    total && (!highest || *total > *plot_total(series, *highest)))
+                    highest = i;
+            if (highest) bar(*highest, column, std::min(column + 1, double(props.width)));
+        }
     }
+    place_plot_marks(geometry, props, samples,
+                     [&](std::size_t sample) { return static_cast<float>(left_of(sample) + slot / 2); });
     return {std::move(geometry), {}};
 }
 
@@ -5308,15 +5389,25 @@ const LinePlotLooks& line_plot_looks() {
 } // namespace
 
 Element LinePlot(std::string label, std::vector<PlotSeries> series, LinePlotProps props) {
-    const auto again = detail::again(props, [=](LinePlotProps p) { return LinePlot(label, series, std::move(p)); });
+    return detail::Lowerer::plot(std::move(label), std::move(series), std::move(props), false);
+}
+Element StackedBarPlot(std::string label, std::vector<PlotSeries> series, LinePlotProps props) {
+    return detail::Lowerer::plot(std::move(label), std::move(series), std::move(props), true);
+}
+
+Element detail::Lowerer::plot(std::string label, std::vector<PlotSeries> series, LinePlotProps props, bool stacked) {
+    const auto again =
+        detail::again(props, [=](LinePlotProps p) { return plot(label, series, std::move(p), stacked); });
+    const std::string widget = stacked ? "StackedBarPlot" : "LinePlot";
     auto data = std::make_shared<detail::ElementData>();
     const auto prefix = props.node.id.value_or("");
     if (prefix.empty())
         data->diagnostics.push_back(
-            {"line_plot_id", Severity::error, {}, "Give the LinePlot a stable nonempty author ID."});
+            {plot_code(stacked, "id"), Severity::error, {}, "Give the " + widget + " a stable nonempty author ID."});
     if (label.empty())
-        data->diagnostics.push_back({"line_plot_label", Severity::error, {}, "Give the LinePlot a nonempty label."});
-    auto geometry = line_plot_geometry(series, props);
+        data->diagnostics.push_back(
+            {plot_code(stacked, "label"), Severity::error, {}, "Give the " + widget + " a nonempty label."});
+    auto geometry = stacked ? stacked_bar_plot_geometry(series, props) : line_plot_geometry(series, props);
     for (auto& diagnostic : geometry.diagnostics) data->diagnostics.push_back(std::move(diagnostic));
     auto part = [&](std::string suffix, StyleDeclarations style = {}) {
         return Props{.id = prefix + suffix, .style = std::move(style), .source = props.node.source};
@@ -5345,6 +5436,12 @@ Element LinePlot(std::string label, std::vector<PlotSeries> series, LinePlotProp
             shapes += "<path d=\"" + d + "\" fill=\"none\" stroke=\"" + stroke + "\" stroke-width=\"" + stroke_width +
                       "\"" + extra + "/>";
         };
+        // Lines cross over the marks, but bars would hide them.
+        if (stacked)
+            for (std::size_t i = 0; i < g.series.size(); ++i)
+                if (!g.series[i].verbs.empty())
+                    shapes += "<path d=\"" + plot_path_data(g.series[i]) + "\" fill=\"" +
+                              format_hex_color(series[i].color) + "\"/>";
         for (std::size_t i = 0; i < g.references.size(); ++i)
             if (g.references[i]) {
                 const auto y = plot_coordinate(*g.references[i]);
@@ -5356,7 +5453,7 @@ Element LinePlot(std::string label, std::vector<PlotSeries> series, LinePlotProp
             line("M" + x + " 0 L" + x + " " + height, "currentColor", "1");
         }
         for (std::size_t i = 0; i < g.series.size(); ++i)
-            if (!g.series[i].verbs.empty())
+            if (!stacked && !g.series[i].verbs.empty())
                 line(plot_path_data(g.series[i]), format_hex_color(series[i].color), "1.5",
                      " stroke-linecap=\"round\" stroke-linejoin=\"round\"");
         if (!shapes.empty())
@@ -5399,7 +5496,22 @@ Element LinePlot(std::string label, std::vector<PlotSeries> series, LinePlotProp
                   (std::isfinite(props.references[i].value) ? present(props.references[i].value) : std::string()));
 
     std::string summary;
+    if (stacked && !series.empty()) {
+        std::size_t missing = 0;
+        std::optional<double> latest, highest;
+        for (std::size_t i = 0; i < samples; ++i) {
+            latest = plot_total(series, i);
+            if (latest) highest = std::max(highest.value_or(*latest), *latest);
+            for (const auto& bar : series) missing += i < bar.values.size() && !plot_value(bar.values[i]);
+        }
+        summary = samples ? std::to_string(samples) + " samples, latest total " +
+                                (latest ? present(*latest) : std::string("missing"))
+                          : std::string("No samples");
+        if (highest) summary += ", highest total " + present(*highest);
+        if (samples) summary += ", " + std::to_string(missing) + " missing values";
+    }
     for (const auto& line : series) {
+        if (stacked) break;
         if (!summary.empty()) summary += "; ";
         summary += line.label + ": ";
         if (line.values.empty()) {
@@ -5429,6 +5541,7 @@ Element LinePlot(std::string label, std::vector<PlotSeries> series, LinePlotProp
                     summary += std::string(s ? ", " : " ") + series[s].label + " " +
                                (value ? present(*value) : std::string("missing"));
                 }
+                if (const auto total = plot_total(series, i); stacked && total) summary += ", total " + present(*total);
                 break;
             }
 

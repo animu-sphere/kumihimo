@@ -1,6 +1,6 @@
 # Performance Inspector
 
-> Proposed design, partly implemented. The [frame profiler](../architecture/inspection.md#implemented-frame-profiling), its [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) frames, renderer submission records, [Vulkan GPU intervals](../architecture/rendering.md#implemented-vulkan-gpu-timing), the [LinePlot](../guides/line-plot.md) and the live [PerformancePanel](../guides/performance-panel.md) of CPU update history are the implemented part; active scope is in [current work](../roadmap/current.md).
+> Proposed design, partly implemented. The [frame profiler](../architecture/inspection.md#implemented-frame-profiling), its [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) frames, renderer submission records, [Vulkan GPU intervals](../architecture/rendering.md#implemented-vulkan-gpu-timing), the [LinePlot](../guides/line-plot.md) and the live [PerformancePanel](../guides/performance-panel.md) of CPU update, stage and GPU history are the implemented part; active scope is in [current work](../roadmap/current.md).
 
 ## Goal
 
@@ -26,7 +26,7 @@ Each slice is an independent pull request. Slice 1 completes the first usable ve
 
 | Slice | Content | Done when |
 | --- | --- | --- |
-| 1 | Combined CPU/GPU view and stacked CPU-stage bars in the PerformancePanel, hosted in the [Vulkan menu](../../examples/vulkan-menu/main.cpp) | Late GPU results update the right frame; no CPU stage is counted twice |
+| 1 | The [PerformancePanel](../guides/performance-panel.md) with GPU intervals hosted in the [Vulkan menu](../../examples/vulkan-menu/main.cpp) | The panel shows the menu's own CPU and GPU time, without its own cost, while frames are in flight |
 | 2 | Benchmark scenarios and regression tooling | The remaining [workloads](#benchmarks-and-export) have recorded conditions, and profiling off/on overhead is measured |
 | 3 | Timeline, trace export and histogram | Only what a concrete consumer needs |
 | 4 | Invalidation explanation | Follows stage-based invalidation, showing causes and reduced work |
@@ -49,7 +49,7 @@ Update reasons the runtime can already tell apart, such as a document replacemen
 
 A frame rate counts declared host frame intervals over their total time and adds no virtual zero-length frames while idle. Pending GPU values are filled in later and show as pending until they arrive. The Inspector's own runtime and renderer cost becomes a separate stream where it can be; until then the [PerformancePanel](../guides/performance-panel.md) labels shared figures inclusive and subtracts nothing by estimate.
 
-Beside the PerformancePanel's CPU update plot, frame table and selected-frame stages and counters, the panel adds the frame interval and GPU interval against the budget, CPU stage bars per frame and GPU and resource plots. New plots draw with the existing paths, rectangles, clips, text, styles and input, without a chart renderer or second widget runtime of their own, and keep each series a bounded owned model rather than a node per sample. Hover and keyboard selection in a plot return a frame, and series are not told apart by color alone.
+The panel still lacks the frame interval against the budget and resource plots. New plots draw with the existing paths, rectangles, clips, text, styles and input, without a chart renderer or second widget runtime of their own, and keep each series a bounded owned model rather than a node per sample. Hover and keyboard selection in a plot return a frame, and series are not told apart by color alone.
 
 ## Benchmarks and export
 

@@ -358,6 +358,7 @@ struct PlotRange {
 };
 inline constexpr std::size_t max_line_plot_samples = 16384;
 inline constexpr std::size_t max_line_plot_series = 8;
+inline constexpr std::size_t max_stacked_bar_plot_series = 16;
 struct LinePlotProps {
     Props node;        // Required stable ID; generated parts use it as a prefix.
     std::string unit;  // Follows every presented value after a space, such as "ms"; empty shows none.
@@ -388,6 +389,12 @@ struct LinePlotGeometry {
 // bounded by the area's width. An isolated sample is a zero-length subpath, drawn as a dot by a round cap.
 // Reports the diagnostics LinePlot reports for its series and props.
 Result<LinePlotGeometry> line_plot_geometry(std::span<const PlotSeries>, const LinePlotProps&);
+// A StackedBarPlot's geometry: each path in `series` holds that series' segments, one rectangle per bar, to be
+// filled. A position's bar is centered in its share of the width across `capacity` positions, and stacks the series
+// in order from 0. A missing value adds no segment and values outside the range are cut at its edge. Where bars would
+// be narrower than a logical unit, each unit column shows the bar with the highest total, so a spike survives.
+// Reports the diagnostics StackedBarPlot reports for its series and props.
+Result<LinePlotGeometry> stacked_bar_plot_geometry(std::span<const PlotSeries>, const LinePlotProps&);
 // A value as plots present it: at most two decimals and no trailing zeros, such as 16.67 or 4.
 std::string format_plot_value(double);
 // A Spinner's ring holds spinner_dots dots; its head moves one dot clockwise every spinner_step_seconds,
@@ -988,6 +995,7 @@ private:
     friend Element ProgressBar(std::string, std::optional<double>, ProgressBarProps);
     friend Element Spinner(std::string, std::uint32_t, SpinnerProps);
     friend Element LinePlot(std::string, std::vector<PlotSeries>, LinePlotProps);
+    friend Element StackedBarPlot(std::string, std::vector<PlotSeries>, LinePlotProps);
     friend Element ToastStack(std::vector<Toast>, ToastStackProps);
     friend Element Notice(std::string, NoticeProps);
     friend Element StatusBar(std::string, std::vector<StatusItem>, StatusBarProps);
@@ -1621,6 +1629,12 @@ Element Spinner(std::string label, std::uint32_t step, SpinnerProps = {});
 // value and missing count, and the selected key's values. No focus, actions or clock: the host composes it again
 // when its samples change, and selects a sample through its own controls, such as a frame table.
 Element LinePlot(std::string label, std::vector<PlotSeries>, LinePlotProps = {});
+// The same plot with one bar per sample position, which stacks the series' values, such as the stages of a frame:
+// give it parts of a whole that overlap nowhere. Its props, parts and semantics are LinePlot's, with the references
+// and the marker over the bars; its summary reports the latest and highest total and the selected key's values with
+// their total. Takes up to max_stacked_bar_plot_series series of values of at least 0. Its diagnostics are LinePlot's
+// under the prefix stacked_bar_plot, and stacked_bar_plot_value for a negative value.
+Element StackedBarPlot(std::string label, std::vector<PlotSeries>, LinePlotProps = {});
 // Controlled notifications in a corner: an absolute Column <id>, `inset` units from its parent's right and
 // bottom padding edges and `width` units wide, holding the toasts in order from top to bottom, 8 units apart.
 // Compose it directly under the root after ordinary content; popups, a Modal and other layers cover

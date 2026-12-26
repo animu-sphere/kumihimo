@@ -224,7 +224,7 @@ Specialized, GPU-native and developer-tool widgets on the shared UI model. Write
 | Timeline / KeyframeEditor | Time-axis navigation, tracks, key selection and movement, interpolation and scrubbing | An animation consumer edits keys and seeks through the host clock with consistent preview and history |
 | GradientEditor | Stable keyed stops, adding, removing and moving them, color and alpha editing, interpolation and preview | A material or theme consumer edits a gradient through the existing paint contract; reordering and cancellation keep identity |
 | CurveEditor | Control points, interpolation, tangent handles, pan/zoom and snapping | An animation or parameter-mapping consumer edits and samples a curve consistently; undo and replay are verified |
-| Plots and ProfilerView | Bar, area and scatter plots, histograms, waveforms and profiling tracks beyond the [LinePlot](../guides/line-plot.md), starting with the stacked CPU-stage bars the [Performance Inspector](../proposals/performance-inspector.md) needs | A representative live workload displays and inspects data with measured update and render costs and deterministic sample input |
+| Plots and ProfilerView | Area and scatter plots, histograms, waveforms and profiling tracks beyond the [LinePlot and StackedBarPlot](../guides/line-plot.md), and stacked bars in `.kumihimo` | A representative live workload displays and inspects data with measured update and render costs and deterministic sample input |
 | ShaderPreview and shader tools | A preview beside the [shader parameter editor](../guides/property-reflection.md#edit-shader-parameters), texture parameter selection | A graphics application edits its shaders' parameters live and keeps the last accepted values and paint on rejection |
 | Viewport composition | Overlay controls on an [external texture](../guides/external-texture.md) viewport, gizmos and virtual joystick | A graphics host composes overlays with correct coordinates, focus and input |
 
@@ -312,7 +312,7 @@ Done when, for every performance row: a concrete consumer, a baseline, reference
 | Candidate | Remaining scope |
 | --- | --- |
 | Benchmark workloads | Focus moves, mixed Japanese text, real fonts, DPI changes and resource churn in the [benchmark suite](../guides/development.md#performance-benchmark-suite), with cache statistics |
-| Performance Inspector | GPU intervals and stacked CPU-stage bars in the [PerformancePanel](../guides/performance-panel.md), then the later [proposal slices](../proposals/performance-inspector.md#remaining-slices); timing stays outside replay equality |
+| Performance Inspector | The [PerformancePanel](../guides/performance-panel.md) in the Vulkan menu, then the later [proposal slices](../proposals/performance-inspector.md#remaining-slices); timing stays outside replay equality |
 | Regression comparisons | Stored work-count and timing baselines that a run is [compared](../guides/development.md#performance-benchmark-suite) with outside a developer's machine, outside required PR checks unless evidence justifies promotion |
 
 #### Startup and footprint
