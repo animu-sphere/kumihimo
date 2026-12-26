@@ -3119,6 +3119,50 @@ void dialog_popups() {
     send(Cancel{}, CommandSource::gamepad);
     check(!asking.read() && !placed("tip"), "Closing the Dialog must take its Tooltip with it");
 }
+// A control can be named apart from its label, by a value that follows a state, through every modifier and observer.
+void accessible_names() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text});
+    const auto place = app.state("place", std::string("Empty slot 1"));
+    const auto on = app.state("on", false);
+    int used = 0;
+    const auto use = take(app.command(Command("app.use", "Use").run([&](Change&) { ++used; })));
+    const std::string icon = "<svg viewBox=\"0 0 8 8\"><rect width=\"8\" height=\"8\"/></svg>";
+    take(app.mount([&] {
+        return Column(
+                   {Button("Empty", use, {.accessible_name = Value<std::string>(place)}).id("slot").classes({"cell"}),
+                    Button("", use, {.node = {.id = "close"}, .icon = icon, .accessible_name = "Close"}),
+                    Button("Save", use).id("save"),
+                    Checkbox("Mute", bind(on), {.node = {.id = "mute"}, .accessible_name = "Mute the lamp"}),
+                    Switch("", bind(on), {.node = {.id = "dim"}, .accessible_name = "Dim the lamp"})})
+            .id("root");
+    }));
+    const auto name = [&](std::string_view id) { return take(app.semantic(id)).name; };
+    check(name("slot") == "Empty slot 1" && name("close") == "Close" && name("save") == "Save" &&
+              name("mute") == "Mute the lamp" && name("dim") == "Dim the lamp",
+          "A control must take its accessible name, and its label without one");
+    const auto frame = app.frame();
+    check(app.record().empty(), "Recording must start");
+    (void)take(app.update([&](Change& c) { c.set(place, std::string("Empty slot 2")); }));
+    check(name("slot") == "Empty slot 2" && app.frame() == frame, "The name must follow its state and paint nothing");
+    (void)take(app.activate("slot"));
+    check(used == 1, "Naming a control must leave its action");
+    const auto output = take(play_replay(take(app.stop_recording()), text));
+    check(std::ranges::any_of(output.semantics.back().nodes,
+                              [](const auto& node) { return node.name == "Empty slot 2"; }),
+          "Playback must keep the name");
+
+    Session session;
+    const ValidationContext actions{{"use"}};
+    const auto rejected = [&](Element control) {
+        return has(session.lower(Column({std::move(control)}), actions).diagnostics, "accessible_name",
+                   "/root/children/0");
+    };
+    check(rejected(Button("", "use", {.node = {.id = "a"}})) &&
+              rejected(Button("A", "use", {.node = {.id = "a"}, .accessible_name = ""})) &&
+              rejected(Button("A", "use", {.accessible_name = "Named"})),
+          "A control must be named by its label or by a name under its ID");
+}
 void replay_recording() {
     PlaceholderTextShaper text;
     constexpr Color idle{0.5f, 0.5f, 0.5f, 1}, hover{0, 0, 1, 1}, focus{1, 0.5f, 0, 1};
@@ -5699,6 +5743,7 @@ int main() {
         gamepad_leaves_groups();
         tooltips();
         dialog_popups();
+        accessible_names();
         number_scrub();
         number_adjust();
         number_binding();

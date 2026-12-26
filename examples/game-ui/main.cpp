@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -386,7 +387,7 @@ private:
     }
     ui::Element slot(const ui::ViewRecord& record) const {
         const auto text = [&](const char* field) { return std::get<std::string>(record.find(field)->second); };
-        return ui::Button(text("label"), use_.with({{"slot", text("id")}}))
+        return ui::Button(text("label"), use_.with({{"slot", text("id")}}), {.accessible_name = text("name")})
             .id("slot-" + text("id"))
             .classes({style("ItemSlot"), look_.style("ItemSlot", text("look"))});
     }
@@ -477,8 +478,11 @@ private:
                                                                                           : "empty";
             auto caption = slot.takes;
             if (!caption.empty()) caption.front() = static_cast<char>(caption.front() - 'a' + 'A');
+            // Every slot has a name of its own, which says where an item or a free place is.
+            const auto place = worn ? slot.takes + " slot" : "slot " + slot.id.substr(slot.id.find('-') + 1);
             records.push_back({{"id", slot.id},
                                {"label", slot.item ? slot.item->name : std::string("Empty")},
+                               {"name", slot.item ? slot.item->name + ", " + place : "Empty " + place},
                                {"caption", std::move(caption)},
                                {"look", look}});
         }
@@ -1006,6 +1010,12 @@ std::vector<std::array<Shown, 2>> play_pack(Size size, Source source) {
     player.press(menu, "resume");
     player.press(down, "pause-pack");
     player.press(a, "slot-pack-1");
+    std::set<std::string> names;
+    for (const auto& element : app.inspection().elements)
+        if (element.id && element.id->starts_with("slot-") && element.semantic) names.insert(name(*element.id));
+    require(names.size() == pack().slots.size() && names.contains("Staff, slot 1") && names.contains("Empty slot 12") &&
+                names.contains("Empty weapon slot"),
+            "Every slot must have a name of its own");
     require(described() == "pack-1", "The pack must describe the item that has focus");
 
     // Lifted and put back, by Cancel from another slot and by A on its own.

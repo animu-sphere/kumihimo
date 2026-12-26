@@ -21,7 +21,7 @@ A checked read from a foreign or expired reference fails at the owner's `selecte
 
 ## Semantics and document vocabulary
 
-A Checkbox projects the `checkbox` role and a Switch the `switch` role. Each is named only by its label through `labelled_by` and carries `selected` as its checked/on state. While enabled, it exposes one ordinary `activate` action and focus. The marker, track and thumb are presentational. A disabled control stays exposed with its state but without actions or focus.
+A Checkbox projects the `checkbox` role and a Switch the `switch` role. Each is named by its label, or by `CheckboxProps::accessible_name` in its place, through `labelled_by` and carries `selected` as its checked/on state. While enabled, it exposes one ordinary `activate` action and focus. The marker, track and thumb are presentational. A disabled control stays exposed with its state but without actions or focus.
 
 In UI JSON v1, the Box-only string `toggle_role` is `checkbox` or `switch`. A toggle requires a `selected` boolean and an activate action, and cannot combine with a collection role, `modal`, `separator` or `scrollbar`. `selected` on any other Box still requires a list/tree item or radio. Both roles are serialized like every [semantic role](../architecture/semantics.md#implemented-prototype-projection). Older readers reject the additions; existing documents keep their encoding.
 

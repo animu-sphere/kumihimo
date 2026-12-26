@@ -4963,6 +4963,58 @@ view Tools {
     expect("Tooltip { anchor: root text: \"T\" side: over }", "view_value", "over");
 }
 
+// `accessible_name` names a control apart from its label as the C++ prop does, and a control nothing names is reported at
+// the empty text.
+void accessible_names() {
+    PlaceholderTextShaper text;
+    const auto loaded = take(Runtime::load_view(R"view(
+view Slots {
+    input place: string
+    binding on: bool
+    command app.press
+    Column {
+        id: root
+        Button { id: slot  label: "Empty"  accessible_name: "Empty " + place  on activate: app.press }
+        Button { id: blank  label: ""  accessible_name: place  on activate: app.press }
+        Checkbox { id: mute  label: "Mute"  checked: bind(on)  accessible_name: "Mute the lamp" }
+        Switch { id: dim  label: ""  on: bind(on)  accessible_name: "Dim the lamp" }
+    }
+}
+)view",
+                                                "test.kumihimo"));
+    Runtime cpp({.viewport = {320, 240}, .text = &text}), view({.viewport = {320, 240}, .text = &text});
+    std::vector<Signal<std::string>> places;
+    std::vector<Signal<bool>> toggles;
+    for (auto* app : {&cpp, &view}) {
+        take(app->command(Command("app.press", "Press").run([](Change&) {})));
+        places.push_back(app->state("place", std::string("slot 1")));
+        toggles.push_back(app->state("on", false));
+    }
+    take(view.mount(loaded));
+    take(cpp.mount([&] {
+        const auto place = places[0].read();
+        return Column({Button("Empty", "app.press", {.node = {.id = "slot"}, .accessible_name = "Empty " + place}),
+                       Button("", "app.press", {.node = {.id = "blank"}, .accessible_name = place}),
+                       Checkbox("Mute", bind(toggles[0]), {.node = {.id = "mute"}, .accessible_name = "Mute the lamp"}),
+                       Switch("", bind(toggles[0]), {.node = {.id = "dim"}, .accessible_name = "Dim the lamp"})})
+            .id("root");
+    }));
+    same(cpp, view, "A view's names must be the C++ ones");
+    take(cpp.update([&](Change& c) { c.set(places[0], std::string("slot 2")); }));
+    take(view.update([&](Change& c) { c.set(places[1], std::string("slot 2")); }));
+    same(cpp, view, "Both must follow the value they read");
+    check(take(view.semantic("slot")).name == "Empty slot 2" && take(view.semantic("blank")).name == "slot 2",
+          "A view's control must take the name it states");
+
+    const auto expect = [&](const std::string& body, std::string_view covered) {
+        const auto source = "view V { command app.press Column { id: root " + body + " } }";
+        const Result<bool> checked{std::nullopt, check_view(take(LoadedView::parse(source, "test.kumihimo")))};
+        check(reports(checked, "accessible_name", source, covered), "The view check must report: " + body);
+    };
+    expect("Button { id: a label: \"\" on activate: app.press }", "\"\"");
+    expect("Button { id: a label: \"A\" accessible_name: \"\" on activate: app.press }", "\"\"");
+}
+
 // ProgressBar and Notice present what their C++ forms present as the values they read change, with their roles, parts
 // and the arguments their buttons request commands with, and report values they cannot show where they are read.
 void progress_and_notices() {
@@ -7352,6 +7404,7 @@ int main() {
         presence_and_clip();
         progress_and_notices();
         tooltips();
+        accessible_names();
         resource_types();
         diagnostics();
         runtime_names();

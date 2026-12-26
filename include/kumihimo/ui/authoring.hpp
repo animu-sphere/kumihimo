@@ -170,10 +170,15 @@ struct ButtonProps {
     Value<bool> disabled = false;
     // Optional SVG markup in the vector_image subset, shown before the label; empty shows none.
     std::string icon;
+    // What the control is called in semantics, for assistive technology and programs, in place of its label: a control
+    // that shows only an icon, or one of many with the same label. Keep the visible words in it. The control needs a
+    // stable node ID; the generated <id>-name Text that holds the name is not displayed.
+    std::optional<Value<std::string>> accessible_name;
 };
 struct CheckboxProps {
     Props node;
     Value<bool> disabled = false;
+    std::optional<Value<std::string>> accessible_name; // As ButtonProps::accessible_name.
 };
 using SwitchProps = CheckboxProps;
 struct TextInputProps {

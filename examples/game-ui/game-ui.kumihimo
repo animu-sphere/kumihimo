@@ -98,6 +98,7 @@ view GameMenus {
                                 style: ItemSlot
                                 variant: slot.look
                                 label: slot.label
+                                accessible_name: slot.name
                                 on activate: pack.use(slot: slot.id)
                             }
                         }
@@ -114,6 +115,7 @@ view GameMenus {
                                 style: ItemSlot
                                 variant: slot.look
                                 label: slot.label
+                                accessible_name: slot.name
                                 on activate: pack.use(slot: slot.id)
                             }
                         }

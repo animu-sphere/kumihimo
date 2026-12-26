@@ -79,7 +79,8 @@ struct Fixture {
                                            {.node = {.id = "item-" + std::to_string(i),
                                                      .style = {.width = Dimension::points(item.width),
                                                                .height = Dimension::points(item.height),
-                                                               .background = Color{.8f, .9f, 1, 1}}}}));
+                                                               .background = Color{.8f, .9f, 1, 1}}},
+                                            .accessible_name = "Item " + std::to_string(i)}));
             ui::ScrollbarProps props{.node = {.id = "bar"},
                                      .minimum_thumb = minimum_thumb,
                                      .disabled = disabled,
