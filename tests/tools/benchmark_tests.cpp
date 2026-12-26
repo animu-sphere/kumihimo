@@ -8,6 +8,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <thread>
 
@@ -21,10 +22,11 @@ using benchmark::Sample;
 namespace {
 std::string directory;
 
-int run(std::vector<std::string> args, std::span<const benchmark::Workload> workloads) {
+int run(std::vector<std::string> args, std::span<const benchmark::Workload> workloads,
+        std::function<std::string()> device = {}) {
     std::vector<char*> pointers;
     for (auto& arg : args) pointers.push_back(arg.data());
-    return benchmark::run(pointers, {"benchmark_tests", "none", workloads});
+    return benchmark::run(pointers, {"benchmark_tests", "none", workloads, std::move(device)});
 }
 std::string path(const char* name) { return directory + "/benchmark-tests-" + name + ".json"; }
 JsonValue report(const std::string& file) {
@@ -56,6 +58,36 @@ benchmark::Workload frames(int blocks, std::size_t items = 5) {
                     kept.push_back(std::make_unique<int>(frame)); // Outside the timed operation.
                 }
                 return Counters{{"items", items}};
+            }};
+}
+
+// Four operations whose GPU interval arrives after the timed work, as after waiting for a GPU: 1000, 2000 and 3000 ns,
+// and one that fails. Each holds 64 bytes of surfaces after the frame, and settling is slow and allocates.
+benchmark::Workload gpu_frames() {
+    return {"gpu", "Four GPU frames", [](Sample& sample) {
+                std::unique_ptr<int> kept;
+                for (std::uint64_t frame = 1; frame <= 4; ++frame) {
+                    std::uint64_t ticket = 0;
+                    const auto work = [&] {
+                        if (!sample.profiler) return;
+                        sample.profiler->begin(frame);
+                        sample.profiler->submitted(frame);
+                        sample.profiler->count(WorkCounter::render_passes, 2);
+                        sample.profiler->set(WorkCounter::surface_bytes, 64);
+                        ticket = sample.profiler->gpu_pending();
+                        sample.profiler->end(FrameOutcome::accepted);
+                    };
+                    const auto settle = [&] {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                        kept = std::make_unique<int>(0);
+                        if (sample.profiler)
+                            (void)sample.profiler->gpu_result(ticket,
+                                                              frame == 4 ? DurationSample::missing(SampleStatus::failed)
+                                                                         : DurationSample::measured(frame * 1000));
+                    };
+                    sample.time(work, settle);
+                }
+                return Counters{};
             }};
 }
 } // namespace
@@ -95,6 +127,39 @@ int main(int argc, char** argv) try {
     CHECK(benchmark::compare(path("few"), path("missing")) == 2);
     std::ofstream(path("old"), std::ios::binary) << R"({"version": 1})";
     CHECK(benchmark::compare(path("few"), path("old")) == 2);
+
+    // A GPU interval that arrives while settling belongs to its operation, whose time and allocations exclude the
+    // settling. A failed one is missing rather than zero, and held resources are a level rather than a sum.
+    const std::array drawn{gpu_frames()};
+    const auto on_gpu = [&](const char* file, const char* device) {
+        return run({"gpu", "--warmup", "0", "--samples", "2", "--profile", "--out", path(file)}, drawn,
+                   [device] { return std::string(device); });
+    };
+    CHECK(on_gpu("gpu", "GPU A") == 0 && on_gpu("other-gpu", "GPU B") == 0);
+    const auto drew = report(path("gpu"));
+    CHECK(std::get<std::string>(at(drew, "device").value) == "GPU A");
+    const auto& draws = std::get<JsonValue::Array>(at(drew, "workloads").value).front();
+    const auto& gpu = at(at(draws, "profile"), "gpu_ns");
+    CHECK(number(gpu, "median") == 2000 && number(gpu, "p99") == 3000);
+    CHECK(number(gpu, "measured") == 6 && number(gpu, "missing") == 2);
+    CHECK(number(at(draws, "timing_ns"), "median") < 20e6 && number(at(at(draws, "allocations"), "count"), "p99") == 0);
+    const auto& drew_work = at(at(draws, "profile"), "work");
+    CHECK(number(drew_work, "render_passes") == 8 && number(drew_work, "surface_bytes") == 64);
+    CHECK(!std::get<JsonValue::Object>(profile.value).contains("gpu_ns"));
+    CHECK(!std::get<JsonValue::Object>(written.value).contains("device"));
+    // Another GPU is another machine: its times are not compared, and its work still is.
+    const auto compared = [](const std::string& before, const std::string& after) {
+        std::ostringstream text;
+        auto* const output = std::cout.rdbuf(text.rdbuf());
+        const auto status = benchmark::compare(before, after);
+        std::cout.rdbuf(output);
+        return std::pair{status, text.str()};
+    };
+    const auto [same, same_text] = compared(path("gpu"), path("gpu"));
+    CHECK(same == 0 && same_text.find("gpu median: ") != std::string::npos);
+    const auto [other, other_text] = compared(path("gpu"), path("other-gpu"));
+    CHECK(other == 0 && other_text.find("differ in device") != std::string::npos &&
+          other_text.find("median: ") == std::string::npos);
 
     // Work that varies between samples and a workload that times nothing are failures, not reports.
     const auto fails = [](std::function<Counters(Sample&)> work) {

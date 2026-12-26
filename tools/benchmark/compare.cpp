@@ -68,6 +68,16 @@ bool counts_differ(const JsonValue& before, const JsonValue& after, std::string_
     return differ;
 }
 
+// The workload's GPU times, or nothing when none was measured.
+const JsonValue* gpu_times(const JsonValue& workload) {
+    const auto& object = std::get<Object>(workload.value);
+    const auto profile = object.find("profile");
+    if (profile == object.end()) return nullptr;
+    const auto& profiled = std::get<Object>(profile->second.value);
+    const auto gpu = profiled.find("gpu_ns");
+    return gpu != profiled.end() && std::get<Object>(gpu->second.value).contains("median") ? &gpu->second : nullptr;
+}
+
 // Whether the workload did other work. Its times are printed only when the runs' conditions match.
 bool compare_workload(const JsonValue& before, const JsonValue& after, bool same_build, bool same_conditions) {
     bool differ = counts_differ(before, after, "counters");
@@ -94,6 +104,13 @@ bool compare_workload(const JsonValue& before, const JsonValue& after, bool same
             std::cout << "  " << statistic << ": " << microseconds(from) << " -> " << microseconds(to) << " us ("
                       << change(from, to) << ")\n";
         }
+        const auto *gpu = gpu_times(before), *other = gpu_times(after);
+        for (const auto* statistic : {"median", "p95", "p99"}) {
+            if (!gpu || !other) break;
+            const auto from = get<double>(*gpu, statistic), to = get<double>(*other, statistic);
+            std::cout << "  gpu " << statistic << ": " << microseconds(from) << " -> " << microseconds(to) << " us ("
+                      << change(from, to) << ")\n";
+        }
     }
     return differ;
 }
@@ -115,7 +132,15 @@ int compare(const std::string& before_path, const std::string& after_path) {
         };
         // A build decides how often the standard library allocates, and profiling allocates nothing.
         const bool same_build = same({"configuration", "compiler", "system", "pointer_bits"});
-        const bool same_conditions = same({"machine", "logical_processors", "profiling"}) && same_build;
+        // Only a report of a program that draws on a GPU names one.
+        const auto device = [](const JsonValue& report) {
+            const auto& object = std::get<Object>(report.value);
+            const auto found = object.find("device");
+            return found == object.end() ? JsonValue{std::string()} : found->second;
+        };
+        const bool same_device = device(before) == device(after);
+        if (!same_device) std::cout << "The reports differ in device.\n";
+        const bool same_conditions = same({"machine", "logical_processors", "profiling"}) && same_device && same_build;
         if (!same_build) std::cout << "Allocations are not compared.\n";
         if (!same_conditions) std::cout << "Times are not compared.\n";
         bool differ = false;

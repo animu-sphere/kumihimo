@@ -61,6 +61,30 @@ JsonValue::Object summary(std::vector<double> values) {
     return {{"median", {median_of(values)}}, {"p95", {rank(95)}}, {"p99", {rank(99)}}};
 }
 
+bool held(WorkCounter counter) {
+    return counter == WorkCounter::pending_uploads || counter == WorkCounter::retiring_shaders ||
+           counter == WorkCounter::surfaces || counter == WorkCounter::surface_bytes;
+}
+
+// The GPU time of the frames one operation recorded, or why it is incomplete.
+struct Gpu {
+    bool used = false;
+    bool missing = false; // A frame submitted work whose interval has no value.
+    double nanoseconds = 0;
+};
+Gpu gpu_of(const ProfilingSnapshot& snapshot) {
+    Gpu gpu;
+    for (const auto& frame : snapshot.frames) {
+        if (frame.gpu.status == SampleStatus::not_applicable) continue;
+        gpu.used = true;
+        if (frame.gpu.nanoseconds)
+            gpu.nanoseconds += static_cast<double>(*frame.gpu.nanoseconds);
+        else
+            gpu.missing = true;
+    }
+    return gpu;
+}
+
 // Adds the runtime frames one operation recorded to the sample's work and returns each stage's exclusive time.
 Stages profiled(const ProfilingSnapshot& snapshot, Counters& work) {
     if (snapshot.evicted > 0) throw std::runtime_error("The profiler dropped a frame");
@@ -74,8 +98,14 @@ Stages profiled(const ProfilingSnapshot& snapshot, Counters& work) {
         add("outcome_" + std::string(to_string(frame.outcome)), 1);
         // Node counts describe the accepted presentation rather than work; the workload counters report them.
         for (std::size_t c = 0; c < work_counter_count; ++c)
-            if (const auto value = frame.counters[c]; value && WorkCounter(c) != WorkCounter::nodes)
-                add(std::string(to_string(WorkCounter(c))), static_cast<std::size_t>(*value));
+            if (const auto value = frame.counters[c]; value && WorkCounter(c) != WorkCounter::nodes) {
+                const auto name = std::string(to_string(WorkCounter(c)));
+                // What a renderer holds after a frame is a level, so a sample reports its highest.
+                if (held(WorkCounter(c))) {
+                    if (*value > 0) work[name] = std::max(work[name], static_cast<std::size_t>(*value));
+                } else
+                    add(name, static_cast<std::size_t>(*value));
+            }
         for (std::size_t s = 0; s < cpu_stage_count; ++s) {
             const auto& stage = frame.stages[s];
             add(std::string(to_string(CpuStage(s))) + "_calls", stage.calls);
@@ -108,6 +138,8 @@ JsonValue measure(const Workload& workload, std::size_t warmup, std::size_t samp
     std::vector<double> times;                 // Every recorded operation, in order.
     std::vector<double> counts, bytes, totals; // Allocations per operation, and per sample.
     std::array<std::vector<double>, cpu_stage_count> stages;
+    std::vector<double> gpu_times;
+    std::size_t gpu_missing = 0;
     for (std::size_t i = 0; i < warmup + samples; ++i) {
         Sample sample;
         sample.profiler = profiler ? &*profiler : nullptr;
@@ -136,6 +168,11 @@ JsonValue measure(const Workload& workload, std::size_t warmup, std::size_t samp
             total += counts.back();
         }
         totals.push_back(total);
+        for (const auto& operation : sample.operations)
+            if (const auto gpu = gpu_of(operation.profile); gpu.missing)
+                ++gpu_missing;
+            else if (gpu.used)
+                gpu_times.push_back(gpu.nanoseconds);
         for (const auto& operation : sample_stages)
             for (std::size_t s = 0; s < cpu_stage_count; ++s)
                 if (operation[s]) stages[s].push_back(*operation[s]);
@@ -186,8 +223,16 @@ JsonValue measure(const Workload& workload, std::size_t warmup, std::size_t samp
             times_of_stage.emplace("operations", json(ran));
             stage_times.emplace(std::string(to_string(CpuStage(s))), JsonValue{std::move(times_of_stage)});
         }
-        result.emplace("profile", JsonValue{JsonValue::Object{{"work", json(work)},
-                                                              {"stage_exclusive_ns", {std::move(stage_times)}}}});
+        JsonValue::Object profile_result{{"work", json(work)}, {"stage_exclusive_ns", {std::move(stage_times)}}};
+        // Absent without a GPU. Both counts cover every sample; an operation whose interval did not arrive is counted, never timed as zero.
+        if (!gpu_times.empty() || gpu_missing > 0) {
+            const auto measured = gpu_times.size();
+            auto gpu = gpu_times.empty() ? JsonValue::Object{} : summary(std::move(gpu_times));
+            gpu.emplace("measured", json(measured));
+            gpu.emplace("missing", json(gpu_missing));
+            profile_result.emplace("gpu_ns", JsonValue{std::move(gpu)});
+        }
+        result.emplace("profile", JsonValue{std::move(profile_result)});
     }
     return {std::move(result)};
 }
@@ -250,7 +295,7 @@ int run(std::span<char*> args, const Suite& suite) {
     for (const auto& workload : workloads)
         if (selected == "all" || selected == workload.name)
             results.push_back(measure(workload, warmup, samples, profile));
-    const JsonValue report{JsonValue::Object{
+    JsonValue report{JsonValue::Object{
         {"version", {static_cast<double>(report_version)}},
         {"program", {std::string(suite.program)}},
         {"configuration", {std::string(KUMIHIMO_BENCHMARK_CONFIG)}},
@@ -266,6 +311,7 @@ int run(std::span<char*> args, const Suite& suite) {
         {"profiling", {profile}},
         {"workloads", {std::move(results)}},
     }};
+    if (suite.device) std::get<JsonValue::Object>(report.value).emplace("device", JsonValue{suite.device()});
     if (out.empty()) {
         std::cout << snapshot_detail::write_json(report) << '\n';
         return std::cout ? 0 : 1;

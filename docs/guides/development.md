@@ -658,7 +658,26 @@ The game UI's time a frame at 60 frames per second: the world's new values proje
 | `pack-open` | The press that opens the pack of 2,000 slots, then each frame of its fade. |
 | `pack-scroll` | 60 frames that each scroll the open pack by 48 logical units. |
 
-Each sample prepares its starting state outside the timed interval. The Inspector's benchmark checks the published name, focus, history and resized geometry. It compares layout and Replay results with the reference fixtures and checks repeated CPU pixels. The game UI's checks that every active frame differs, that the idle HUD stays as it is without being presented again and that the screens open and scroll. The versioned JSON report writes deterministic workload counters separately from wall-clock times. `timing_ns` contains every operation in collection order, minimum, median, nearest-rank p95 and p99 and maximum. A percentile needs enough operations to mean something: p99 of 20 is their maximum. For a sequence, `slowest_operation` names the one with the highest median over the samples, which is slow every time, unlike a maximum that the machine caused once. The process publishes a report after all selected checks succeed and returns a nonzero status on invalid arguments or a failed workload.
+The Vulkan benchmark draws two existing screens offscreen, without a window or presentation. It needs a Windows build with `KUMIHIMO_BUILD_VULKAN` and examples, and a Vulkan 1.1 GPU:
+
+```powershell
+cmake --build build-vulkan --config Release --target kumihimo_vulkan_benchmark
+$benchmark = '.\build-vulkan\backends\vulkan\Release\kumihimo_vulkan_benchmark.exe'
+& $benchmark --benchmark all --profile --machine $processor --revision $revision --out build\vulkan.json
+```
+
+Its workloads each time 60 frames, a frame being the UI update and the recording of the renderer's commands:
+
+| Workload | Timed operations |
+| --- | --- |
+| `ui-kit-idle` | The [UI Kit](ui-kit.md)'s unchanged launch screen, 1360 × 1500 pixels, recorded again. |
+| `ui-kit-hover` | The pointer moves between two buttons of that screen. |
+| `ui-kit-theme` | The screen switches between the dark and the default theme. |
+| `slang-menu` | The [Vulkan menu](../architecture/rendering.md#implemented-win32-vulkan-example-host) at 1920 × 1080 pixels, with its moving Slang shaders, layers and backdrop blur. |
+
+The benchmark waits for the GPU after each frame, outside the timed interval. With `--profile` the report adds `profile.gpu_ns`, the median, p95 and p99 of the frames' [GPU intervals](../architecture/rendering.md#implemented-vulkan-gpu-timing) with how many were `measured` and `missing` over all samples, and `profile.work` counts draw calls, render passes and uploads. What the renderer holds, such as surfaces and their memory, is reported as a sample's highest value rather than a sum. `device` names the GPU and its driver. A leading `--validate` enables the Khronos validation layer and fails on its errors; leave it out when timing. The [recorded baseline](../architecture/rendering.md#recorded-frame-cost) is with the renderer.
+
+Each sample prepares its starting state outside the timed interval. The Inspector's benchmark checks the published name, focus, history and resized geometry. It compares layout and Replay results with the reference fixtures and checks repeated CPU pixels. The game UI's checks that every active frame differs, that the idle HUD stays as it is without being presented again and that the screens open and scroll. The Vulkan benchmark's checks which frames change and that no shader falls back. The versioned JSON report writes deterministic workload counters separately from wall-clock times. `timing_ns` contains every operation in collection order, minimum, median, nearest-rank p95 and p99 and maximum. A percentile needs enough operations to mean something: p99 of 20 is their maximum. For a sequence, `slowest_operation` names the one with the highest median over the samples, which is slow every time, unlike a maximum that the machine caused once. The process publishes a report after all selected checks succeed and returns a nonzero status on invalid arguments or a failed workload.
 
 Compare the reports of two builds:
 
@@ -666,9 +685,9 @@ Compare the reports of two builds:
 & $benchmark --benchmark --compare build\before.json build\after.json
 ```
 
-It prints each count that differs, allocations included, then the change of median, p95 and p99. It exits with 0 when both did the same work, 1 when the work differs and 2 when it cannot read a report. Times never decide the status. They are compared only between runs that agree on build, machine label and profiling, and allocations only between equal builds.
+It prints each count that differs, allocations included, then the change of median, p95 and p99, and of the GPU's when both reports have them. It exits with 0 when both did the same work, 1 when the work differs and 2 when it cannot read a report. Times never decide the status. They are compared only between runs that agree on build, machine label, GPU and profiling, and allocations only between equal builds.
 
-For before/after measurements, keep the compiler, build configuration, machine, warmup, sample count and workload inputs fixed. Use the counters to identify workload changes, such as an edited item against a larger document tree, and compare repeated runs when shifts are close to the observed timing spread. The suite measures in-process host and core work plus scalar CPU capture. Its reporting excludes native presentation, GPU execution, real-font shaping, file IO and process startup.
+For before/after measurements, keep the compiler, build configuration, machine, warmup, sample count and workload inputs fixed. Use the counters to identify workload changes, such as an edited item against a larger document tree, and compare repeated runs when shifts are close to the observed timing spread. The suite measures in-process host and core work plus scalar CPU capture. Only the Vulkan benchmark executes on a GPU. The suite's reporting excludes native presentation, real-font shaping, file IO and process startup.
 
 ## Documentation checks
 
