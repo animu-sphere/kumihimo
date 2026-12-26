@@ -113,6 +113,30 @@ std::vector<DragOver> reachable_targets(const HitTestInput& input, const detail:
     return targets;
 }
 
+// Whether nothing in the scope is wrong. A scope can list thousands of targets, so this makes no path or message.
+bool valid(const DragDropScope& scope) {
+    std::vector<std::string_view> ids;
+    ids.reserve(std::max(scope.sources.size(), scope.targets.size()));
+    const auto distinct = [&ids] {
+        std::ranges::sort(ids);
+        const bool named = ids.empty() || !ids.front().empty();
+        return named && std::ranges::adjacent_find(ids) == ids.end();
+    };
+    for (const auto& source : scope.sources) {
+        if (!type_id(source.type) || source.operations.empty()) return false;
+        ids.push_back(source.id);
+    }
+    if (!distinct()) return false;
+    ids.clear();
+    for (const auto& target : scope.targets) {
+        if (target.types.empty() || target.operations.empty()) return false;
+        for (auto type = target.types.begin(); type != target.types.end(); ++type)
+            if (!type_id(*type) || std::find(target.types.begin(), type, *type) != type) return false;
+        ids.push_back(target.id);
+    }
+    return distinct();
+}
+
 Modifiers modifiers_of(const InputEvent& event) {
     if (const auto* move = std::get_if<PointerMove>(&event.data)) return move->modifiers;
     if (const auto* up = std::get_if<PointerUp>(&event.data)) return up->modifiers;
@@ -148,6 +172,7 @@ std::optional<DragOperation> drag_operation(DragOperations allowed, Modifiers mo
 }
 
 std::vector<Diagnostic> validate(const DragDropScope& scope) {
+    if (valid(scope)) return {};
     std::vector<Diagnostic> errors;
     std::set<std::string_view> sources, targets;
     for (std::size_t i = 0; i < scope.sources.size(); ++i) {
@@ -201,8 +226,13 @@ Result<std::vector<DragOver>> drop_targets(const HitTestInput& input, const Drag
 }
 
 Result<DragDropDispatchResult> DragDropDispatcher::refresh(const HitTestInput& input, const DragDropScope& scope) {
+    return follow(input, scope, false);
+}
+
+Result<DragDropDispatchResult> DragDropDispatcher::follow(const HitTestInput& input, const DragDropScope& scope,
+                                                          bool checked) {
     auto errors = validate(input);
-    auto scoped = validate(scope);
+    auto scoped = checked ? std::vector<Diagnostic>{} : validate(scope);
     auto options = option_errors(options_);
     errors.insert(errors.end(), scoped.begin(), scoped.end());
     errors.insert(errors.end(), options.begin(), options.end());
@@ -228,16 +258,21 @@ Result<DragDropDispatchResult> DragDropDispatcher::refresh(const HitTestInput& i
 
 Result<DragDropDispatchResult> DragDropDispatcher::dispatch(const HitTestInput& input, const DragDropScope& scope,
                                                             const InputEvent& event) {
+    return route(input, scope, event, false);
+}
+
+Result<DragDropDispatchResult> DragDropDispatcher::route(const HitTestInput& input, const DragDropScope& scope,
+                                                         const InputEvent& event, bool checked) {
     auto errors = validate(event);
-    auto checked = validate(input);
-    auto scoped = validate(scope);
+    auto presented = validate(input);
+    auto scoped = checked ? std::vector<Diagnostic>{} : validate(scope);
     auto options = option_errors(options_);
-    errors.insert(errors.begin(), checked.begin(), checked.end());
+    errors.insert(errors.begin(), presented.begin(), presented.end());
     errors.insert(errors.end(), scoped.begin(), scoped.end());
     errors.insert(errors.end(), options.begin(), options.end());
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
     // A replacement may already have removed the source.
-    auto refreshed = refresh(input, scope);
+    auto refreshed = follow(input, scope, true);
     if (!refreshed) return refreshed;
     DragDropDispatchResult result;
     result.ended = refreshed.value->ended;

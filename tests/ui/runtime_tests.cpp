@@ -5980,6 +5980,47 @@ void typed_drag_drop() {
             return other.drag_drop({DragDropScope{}, state, "app.paint", arguments});
         },
         "drag_drop_route");
+
+    // A scope is checked again whenever its value changes, and only the accepted one routes.
+    {
+        Runtime changing({.viewport = viewport, .text = &text});
+        const auto state = changing.state("drag", std::optional<TypedDrag>{});
+        const auto type = changing.state("type", std::string("app/x"));
+        const auto other = changing.state("other", 0);
+        (void)changing.command(Command("app.press", "Press").action("press"));
+        (void)changing.command(Command("app.paint", "Paint"));
+        int made = 0;
+        const auto scope = changing.computed("scope", [&, type] {
+            ++made;
+            return DragDropScope{{{"swatch", type.read(), {.copy = true}}}, {{"spot", {"app/y"}, {.copy = true}}}};
+        });
+        check(changing.drag_drop({scope, state, "app.paint", arguments}).empty(), "The changing route differs");
+        (void)take(changing.mount(
+            [] { return Column({Button("Swatch", "press").id("swatch"), Button("Spot", "press").id("spot")}); }));
+        const auto set = [&](const char* value) {
+            return changing.update([&](Change& change) { change.set(type, std::string(value)); });
+        };
+        const auto targeted = [&](std::uint32_t pointer) {
+            const PointerId id{pointer};
+            (void)take(changing.dispatch({at(), PointerDown{id, center(changing, "swatch")}}, CommandSource::pointer));
+            (void)take(changing.dispatch({at(), PointerMove{id, center(changing, "spot")}}, CommandSource::pointer));
+            const bool over = state.read() && state.read()->target;
+            (void)take(changing.dispatch({at(), PointerCancel{id}}, CommandSource::pointer));
+            return over;
+        };
+        check(!targeted(1), "A target must refuse another type");
+        for (int i = 0; i < 2; ++i) {
+            const auto refused = set("bad");
+            check(!refused && has(refused.diagnostics, "invalid_drag_type", "/sources/0/type") &&
+                      type.read() == "app/x" && !targeted(i == 0 ? 2 : 3),
+                  "An invalid scope must be refused each time and leave the accepted one");
+        }
+        (void)take(set("app/y"));
+        check(targeted(4), "The changed scope must route");
+        const auto before = made;
+        (void)take(changing.update([&](Change& change) { change.set(other, 1); }));
+        check(made == before && targeted(5), "An unchanged scope must stand");
+    }
 }
 
 // Row drags in a ListView with CollectionProps::reorder stage the drag on its state, whose checks refuse a source or

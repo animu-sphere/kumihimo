@@ -128,6 +128,27 @@ void operations() {
 
 void validation() {
     check(validate(Fixture{}.scope).empty(), "The fixture scope must be valid");
+    // One defect alone is found among entries that are right.
+    const DragDropScope right{{{"a", "app/x", {.move = true}}, {"b", "app/y", {.copy = true}}},
+                              {{"a", {"app/x", "app/y"}, {.move = true}}, {"b", {"app/x"}, {.link = true}}}};
+    check(validate(right).empty(), "A valid scope must have no errors, though a source and a target share an ID");
+    const auto only = [&](auto&& change, std::string_view code, std::string_view path) {
+        auto scope = right;
+        change(scope);
+        const auto found = validate(scope);
+        check(found.size() == 1 && has(found, code, path),
+              "A scope must report its one defect at " + std::string(path));
+    };
+    only([](auto& s) { s.sources[1].id.clear(); }, "invalid_identifier", "/sources/1/id");
+    only([](auto& s) { s.sources[1].id = "a"; }, "duplicate_identifier", "/sources/1/id");
+    only([](auto& s) { s.sources[1].type = "App/x"; }, "invalid_drag_type", "/sources/1/type");
+    only([](auto& s) { s.sources[1].operations = {}; }, "drag_operations", "/sources/1/operations");
+    only([](auto& s) { s.targets[1].id.clear(); }, "invalid_identifier", "/targets/1/id");
+    only([](auto& s) { s.targets[1].id = "a"; }, "duplicate_identifier", "/targets/1/id");
+    only([](auto& s) { s.targets[0].types[1] = "app"; }, "invalid_drag_type", "/targets/0/types/1");
+    only([](auto& s) { s.targets[0].types[1] = "app/x"; }, "duplicate_drag_type", "/targets/0/types/1");
+    only([](auto& s) { s.targets[1].types.clear(); }, "invalid_drag_type", "/targets/1/types");
+    only([](auto& s) { s.targets[1].operations = {}; }, "drag_operations", "/targets/1/operations");
     const DragDropScope invalid{
         {{"", color, copy}, {"a", "Application/X-Color", copy}, {"a", "text", copy}, {"b", "text/", {}}},
         {{"t", {}, copy}, {"t", {"text/plain", "text/plain", "a/b c"}, {}}}};
