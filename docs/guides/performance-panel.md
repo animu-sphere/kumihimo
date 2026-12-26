@@ -1,6 +1,6 @@
 # PerformancePanel
 
-`authoring::PerformancePanel` shows a [frame profiler](../architecture/inspection.md#implemented-frame-profiling) history: the CPU update and GPU time of each frame against a budget, the CPU stages each update spent its time in, summaries, capture and display controls, the newest frames and the selected frame's stages and work counters. It is the first panel of the [Performance Inspector](../proposals/performance-inspector.md) and draws its history with a [LinePlot](line-plot.md) and a [StackedBarPlot](line-plot.md#stacked-bars). The [Hierarchy / Inspector](inspector-hierarchy.md#performance-panel) hosts it.
+`authoring::PerformancePanel` shows a [frame profiler](../architecture/inspection.md#implemented-frame-profiling) history: the CPU update and GPU time of each frame against a budget, the CPU stages each update spent its time in, summaries, capture and display controls, the newest frames and the selected frame's stages and work counters. It is the first panel of the [Performance Inspector](../proposals/performance-inspector.md) and draws its history with a [LinePlot](line-plot.md) and a [StackedBarPlot](line-plot.md#stacked-bars). The [Hierarchy / Inspector](inspector-hierarchy.md#performance-panel) hosts it with its own updates included, and the [Vulkan menu](../architecture/rendering.md#implemented-win32-vulkan-example-host) with GPU intervals and in a runtime of its own, so its cost stays out of the figures.
 
 ## Compose the panel
 

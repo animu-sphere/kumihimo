@@ -487,6 +487,12 @@ With `KUMIHIMO_BUILD_VULKAN=ON` and examples enabled on Windows, the build above
 & .\build-vulkan\backends\vulkan\Debug\kumihimo_vulkan_menu.exe --smoke  # scripted; exits 0 on success
 ```
 
+Add `--performance` to see the menu's CPU and GPU time in a [performance view](../architecture/rendering.md#implemented-win32-vulkan-example-host) beside it. It needs `KUMIHIMO_BUILD_FONTS_BUILTIN` and `KUMIHIMO_BUILD_DEFAULT_FONTS`, both on by default. Use a Release build for times worth comparing.
+
+```powershell
+& .\build-vulkan\backends\vulkan\Release\kumihimo_vulkan_menu.exe --performance
+```
+
 Add `--record-clock` with an output file in an existing directory to save a [live clock recording](../architecture/replay.md#implemented-live-animation-clock-recording) when the menu closes. Use the default placeholder text. The recording holds the scene's initial styles and the presented frames' clock, viewport and scale. The snapshot command below exports the last generation using the scalar CPU renderer's shader fallbacks.
 
 ```powershell

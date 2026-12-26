@@ -110,6 +110,10 @@ Add tests for new failure modes, state/command paths and actual regressions. One
 
 `vulkan_menu_ui_reload` runs `--ui-reload-smoke <directory>`, which copies the [reloaded view](../architecture/rendering.md#implemented-menu-view-reload) there and loads it from that copy. With the list scrolled, Quit focused and a press held on Start, it writes six files: a label change, a view that does not parse, a command the view does not declare, a reorder that puts Quit first, Quit removed, and the original. It requires four reloads and two rejections, located as `view_syntax` and `view_name` at the offending byte of the copied file and leaving the same tree. Focus stays on Quit through the label change and the reorder and recovers on Start when Quit is removed. The list keeps its offset through the label change; the reorder scrolls it back so the focused Quit, now first, stays in view, and later reloads and the restore keep that offset. The press stays active through the label change, becomes inactive while the reorder puts Quit under the pointer and is active again once Start returns; releasing it after the restore requests `start-game`. The restored view presents the original author IDs in their original order. Captures after the label change and after the restore pass the ordinary placeholder capture checks under the validation layer.
 
+### Performance view smoke
+
+`vulkan_menu_performance` runs `--performance-smoke`, which presents the menu beside its [performance view](../architecture/rendering.md#implemented-win32-vulkan-example-host) with validation enabled. Every presented menu frame must be recorded once with one submission and never the view's; only the frames in flight may have pending GPU intervals, and every earlier one must have arrived. Posted clicks then pause the display, stop capture, activate Start beside the view without recording a frame, and resume both, while a Tab after a press in the view leaves the menu's focus alone. No duration is compared with a threshold.
+
 ## Validation tiers
 
 | Tier | Scope |

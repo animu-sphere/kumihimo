@@ -30,6 +30,9 @@
 #include "host/directinput.hpp"
 #include "host/window_visibility.hpp"
 #include "host/shader_reload.hpp"
+#ifdef KUMIHIMO_MENU_PERFORMANCE
+#include "host/performance_view.hpp"
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -58,6 +61,9 @@ namespace {
 
 constexpr std::uint32_t frames_in_flight = 2;
 constexpr std::uint32_t atlas_pages_per_slot = 16;
+// Handles past the menu's atlas pages and its tile image, for the performance view's text.
+constexpr std::uint32_t view_pages_per_slot = 16;
+constexpr std::uint32_t first_view_page = atlas_pages_per_slot * frames_in_flight + 2;
 constexpr kumihimo::PointerId mouse{1};
 constexpr float base_dpi = 96;
 constexpr UINT_PTR restore_timer = 2; // Smoke-only: shows the window again after a hidden interval.
@@ -329,7 +335,7 @@ struct Menu {
 
     // Reads the fonts, manifests, tile image and view and mounts the menu. Throws, printing located diagnostics, when
     // the view cannot be read or is rejected.
-    void open(const std::vector<std::filesystem::path>& fonts) {
+    void open(const std::vector<std::filesystem::path>& fonts, kumihimo::FrameProfiler* profiler = nullptr) {
         text = std::make_unique<kumihimo::PlaceholderTextShaper>();
         if (!fonts.empty()) {
 #ifdef KUMIHIMO_MENU_FONTS
@@ -393,7 +399,8 @@ struct Menu {
                                                                                                .sheet = &sheet,
                                                                                                .theme = &theme,
                                                                                                .shaders = &catalog,
-                                                                                               .transitions = true});
+                                                                                               .transitions = true,
+                                                                                               .profiler = profiler});
         // Every composition resolves the view's imports again, so a reloaded manifest checks the next one.
         runtime->view_shaders([this](std::string_view file) { return shader_of(file); });
         runtime->view_images([](std::string_view file) -> std::optional<kumihimo::ImageHandle> {
@@ -817,6 +824,16 @@ struct App {
     std::uint64_t tree_identity = 0;          // Smoke-only: the tree shown when the last file was written.
     kumihimo::Point scrolled;                 // Smoke-only: the list offset each reload keeps.
     std::chrono::microseconds smoke_clock{0}; // Smoke-only scripted source: 60 Hz frames plus 1 s per step.
+    // With --performance, records the menu's frames and shows them beside it. The menu's runtime and the renderer
+    // borrow the profiler, so it is declared before both.
+    std::optional<kumihimo::FrameProfiler> profiler;
+#ifdef KUMIHIMO_MENU_PERFORMANCE
+    std::optional<PerformanceView> performance;
+#endif
+    bool performance_smoke = false;
+    std::uint64_t view_recorded = 0; // Smoke-only: the recorded frames when capture stopped.
+    bool keys_to_view = false;       // The last press was in the performance view, so it takes the keyboard.
+    bool pointer_in_view = false;    // The performance view takes the pointer; a held press keeps it.
     // Its runtime keeps the pointer and focus state: a reloaded view is hit-tested again, and focus and a held
     // press follow their author IDs.
     Menu menu;
@@ -1103,9 +1120,11 @@ struct App {
                    image = shader("primitive.image.spv");
         const auto batch = shader("primitive.batch.spv"), backdrop = shader("primitive.backdrop.spv");
         // Real runs are explicitly lowered to images; direct glyph submission stays disabled.
-        renderer = std::make_unique<kumihimo::VulkanRenderer>(
-            kumihimo::VulkanContext{physical, device, present_pass, format.format, vertex, fragment, image,
-                                    atlas_pages_per_slot * frames_in_flight + 1, !menu.glyph_cache, batch, backdrop});
+        renderer = std::make_unique<kumihimo::VulkanRenderer>(kumihimo::VulkanContext{
+            physical, device, present_pass, format.format, vertex, fragment, image,
+            first_view_page - 1 + (profiler ? view_pages_per_slot * frames_in_flight : 0), !menu.glyph_cache, batch,
+            backdrop, profiler ? std::optional(family) : std::nullopt});
+        renderer->set_profiler(profiler ? &*profiler : nullptr);
         // Build-time Slang artifacts and their reflected manifests: the aurora's top, bottom, glow, cycles and band;
         // the blob's lobes and amplitude; both for the badge pair; the mosaic's tiles, grout, joint and glint.
         for (auto& shader : shaders) {
@@ -1137,7 +1156,7 @@ struct App {
         // construction.
         if (auto registered = offered_manifests(); registered != menu.manifests) menu.declare(std::move(registered));
         create_mosaic();
-        if (menu.glyph_cache) {
+        if (menu.glyph_cache || profiler) {
             VkFormatProperties properties;
             vkGetPhysicalDeviceFormatProperties(physical, VK_FORMAT_R8G8B8A8_UNORM, &properties);
             constexpr auto features = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
@@ -1429,11 +1448,11 @@ struct App {
     // Record host transfers before the render pass on the same queue. No queue idle/upload
     // helper submission: retain staging and sampled images with the frame that consumes them.
     void upload_atlas(FrameSlot& slot, const kumihimo::GlyphAtlasFrame& atlas) {
-        if (!slot.atlas.empty()) throw std::logic_error("Old menu atlas was not retired");
-        slot.atlas.resize(atlas.pages.size());
+        const auto first = slot.atlas.size();
+        slot.atlas.resize(first + atlas.pages.size());
         for (std::size_t i = 0; i < atlas.pages.size(); ++i) {
             const auto& source = atlas.pages[i];
-            auto& page = slot.atlas[i];
+            auto& page = slot.atlas[first + i];
             page.handle = source.image;
             VkBufferCreateInfo buffer{};
             buffer.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -1599,7 +1618,14 @@ struct App {
                   << logical.width << 'x' << logical.height << '\n';
         // The runtime's reveal policy: focus in view before the resize is revealed again if the new layout hides it;
         // focus the user scrolled away from stays where it is.
-        take(menu.runtime->resize(logical), "Menu layout rejected");
+        auto menu_size = logical;
+#ifdef KUMIHIMO_MENU_PERFORMANCE
+        if (performance) {
+            menu_size.width = std::max(logical.width - PerformanceView::width, logical.width / 2);
+            performance->place(logical, menu_size.width);
+        }
+#endif
+        take(menu.runtime->resize(menu_size), "Menu layout rejected");
         menu.changed = menu.laid_out = true;
     }
     void shutdown_vulkan() {
@@ -1678,19 +1704,34 @@ struct App {
                 (std::any_of(shaders.begin(), shaders.end(), [](const auto& shader) { return shader.registered; }) &&
                  kumihimo::time_dependent(menu.paint(), {{0, 0}, menu.viewport()})));
     }
+    // Shows the profiler's newest frames in the performance view when they are due. Returns whether the view differs
+    // from the last presented frame.
+    bool refresh_view() {
+#ifdef KUMIHIMO_MENU_PERFORMANCE
+        if (performance && performance->placed()) {
+            performance->refresh(std::chrono::duration<double>(clock_source()).count());
+            return performance->changed;
+        }
+#endif
+        return false;
+    }
     // Presents a frame only for visible change: motion, new paint, a new swapchain or exposure.
     // Returns whether one was presented; otherwise the caller waits for messages.
     bool frame() {
         if (hidden) return false;
-        if (moving()) menu.advance(clock.elapsed(clock_source()));
-        if (!menu.changed && !exposed && !swapchain_dirty && !capture_next) return false;
+        const bool motion = moving();
+        const bool menu_frame = motion || menu.changed || exposed || swapchain_dirty || capture_next;
+        if (!menu_frame && !refresh_view()) return false;
         const auto before = presented;
-        render();
+        render(motion, menu_frame);
         return presented != before;
     }
 
     // ---- Frame ---------------------------------------------------------------------------
-    void render() {
+    // `motion` advances the menu to the current host time first. `menu_frame` is false when only the performance
+    // view changed: the menu's unchanged paint is then submitted again without recording a frame, so showing the
+    // figures adds none.
+    void render(bool motion, bool menu_frame) {
         if (hidden || quit || !device) return;
         if (swapchain_dirty) {
             recreate_swapchain();
@@ -1716,6 +1757,10 @@ struct App {
         }
         target.fence = slot.fence;
         require(vkResetFences(device, 1, &slot.fence), "reset fence");
+        // The recorded frame starts after the waits for the GPU and the swapchain, which are not the menu's work.
+        const bool profiled = profiler && menu_frame;
+        if (profiled) profiler->begin(presented + 1);
+        if (motion) menu.advance(clock.elapsed(clock_source()));
         // Captures compare pixels with the target styles, so they wait for button colors to settle.
         const bool capture = smoke && capture_next && !menu.runtime->transitioning();
         require(vkResetCommandBuffer(slot.commands, 0), "reset commands");
@@ -1728,6 +1773,8 @@ struct App {
         upload_mosaic(slot.layers);
         std::optional<kumihimo::GlyphAtlasFrame> atlas;
         if (menu.glyph_cache) {
+            const auto stage =
+                kumihimo::profile_stage(profiler ? &*profiler : nullptr, kumihimo::CpuStage::render_prepare);
             atlas = take(kumihimo::prepare_glyph_atlas(menu.paint(), *menu.glyph_cache, scale,
                                                        {1 + slot_index * atlas_pages_per_slot},
                                                        {256, atlas_pages_per_slot, 4096}),
@@ -1750,8 +1797,11 @@ struct App {
                               slot.layers,
                               {target.image, target.framebuffer, capture ? capture_resume : present_resume,
                                capture ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR}});
-        const kumihimo::FrameInfo frame{last_frame + 1, menu.viewport(), scale};
+        // The target is the whole window, which the menu shares with the performance view when there is one.
+        const kumihimo::FrameInfo frame{last_frame + 1, window_size(), scale};
         const auto diagnostics = renderer->submit(frame, atlas ? atlas->draw_list : menu.paint());
+        if (profiled)
+            profiler->end(diagnostics.empty() ? kumihimo::FrameOutcome::unchanged : kumihimo::FrameOutcome::rejected);
         if (smoke && diagnostics.empty()) {
             const auto stats = renderer->submission_stats();
             // Placeholder: the procedural backdrop, two solid batches, the shaped-fill badge, the preview
@@ -1766,7 +1816,7 @@ struct App {
             const std::uint64_t fill_data = ((backdrop + 1) / 2 + 11) * 32;
             if ((!atlas && stats.draw_calls != 10) || stats.primitives <= stats.draw_calls ||
                 stats.upload_bytes < vertices + fill_data || stats.upload_bytes >= vertices + fill_data + 256 ||
-                renderer->pending_uploads() > frames_in_flight)
+                renderer->pending_uploads() > frames_in_flight * (profiler ? 2 : 1))
                 fail("Menu adjacent batching or upload retirement counters disagree");
             if (stats.procedural_fills != 3 || stats.procedural_fallbacks != 0)
                 fail("Menu aurora backdrop, badge and mosaic emblem did not execute their registered procedural fills");
@@ -1800,6 +1850,7 @@ struct App {
             print(diagnostics);
             ++submit_errors;
         }
+        submit_view(slot);
         vkCmdEndRenderPass(slot.commands);
         if (capture) record_capture(slot.commands, target.image);
         require(vkEndCommandBuffer(slot.commands), "end commands");
@@ -1842,6 +1893,36 @@ struct App {
             renderer->retire(slot.frame);
             verify_capture();
         }
+    }
+    // The logical size of the presented window.
+    kumihimo::Size window_size() const {
+#ifdef KUMIHIMO_MENU_PERFORMANCE
+        if (performance) return performance->runtime().viewport();
+#endif
+        return menu.viewport();
+    }
+    // Draws the performance view over its part of the window as a second submission. No profiler frame is open, so
+    // neither its CPU nor its GPU time joins the menu's: it follows the menu's commands, after their last timestamp.
+    void submit_view(FrameSlot& slot) {
+#ifdef KUMIHIMO_MENU_PERFORMANCE
+        if (!performance) return;
+        refresh_view();
+        auto atlas = take(kumihimo::prepare_glyph_atlas(performance->runtime().frame(), performance->glyphs(), scale,
+                                                        {first_view_page + slot_index * view_pages_per_slot},
+                                                        {512, view_pages_per_slot, 8192}),
+                          "Performance view glyph preparation rejected");
+        upload_atlas(slot, atlas);
+        const auto diagnostics = renderer->submit({last_frame + 1, window_size(), scale}, atlas.draw_list);
+        if (diagnostics.empty())
+            ++last_frame;
+        else {
+            print(diagnostics);
+            ++submit_errors;
+        }
+        performance->changed = false;
+#else
+        (void)slot;
+#endif
     }
     void record_capture(VkCommandBuffer commands, VkImage image) {
         const VkDeviceSize size = VkDeviceSize(extent.width) * extent.height * 4;
@@ -2258,8 +2339,10 @@ struct App {
         vkUnmapMemory(device, readback_memory);
         if (format.format == VK_FORMAT_B8G8R8A8_SRGB)
             for (std::size_t i = 0; i < pixels.size(); i += 4) std::swap(pixels[i], pixels[i + 2]);
-        const auto name =
-            std::string(menu.glyph_cache ? "vulkan-menu-real-" : "vulkan-menu-") + std::to_string(++captures) + ".ppm";
+        const auto name = std::string(performance_smoke  ? "vulkan-menu-performance-"
+                                      : menu.glyph_cache ? "vulkan-menu-real-"
+                                                         : "vulkan-menu-") +
+                          std::to_string(++captures) + ".ppm";
         wchar_t* output = nullptr;
         std::size_t length = 0;
         if (_wdupenv_s(&output, &length, L"KUMIHIMO_GPU_OUTPUT") != 0)
@@ -2398,12 +2481,56 @@ struct App {
     // click requests keeps the scroll offsets, so a click never moves its button out from under the cursor.
     void pointer(const kumihimo::InputEvent& event) {
         if (!menu.laid_out) return; // Nothing is presented before the first swapchain.
+        if (route_to_view(event)) return;
         (void)menu.took(menu.runtime->dispatch(event, kumihimo::CommandSource::pointer), input_errors);
+    }
+    // Gives pointer input to the runtime under the pointer: a press keeps its runtime until every button is up, and
+    // a runtime the pointer left is told so. Returns whether the performance view took the event.
+    bool route_to_view(const kumihimo::InputEvent& event) {
+#ifdef KUMIHIMO_MENU_PERFORMANCE
+        if (!performance) return false;
+        const auto position = std::visit(
+            [](const auto& data) -> std::optional<kumihimo::Point> {
+                if constexpr (requires { data.position; })
+                    return data.position;
+                else
+                    return std::nullopt;
+            },
+            event.data);
+        const bool pressing = std::holds_alternative<kumihimo::PointerDown>(event.data);
+        const bool held = (buttons & (buttons - 1)) != 0 || (buttons && !pressing);
+        if (position && !held) {
+            const bool inside = position->x >= performance->left();
+            if (inside != pointer_in_view) {
+                const kumihimo::InputEvent leave{event.timestamp, kumihimo::PointerCancel{mouse}};
+                if (pointer_in_view)
+                    view_input(leave, kumihimo::CommandSource::pointer);
+                else
+                    (void)menu.took(menu.runtime->dispatch(leave, kumihimo::CommandSource::pointer), input_errors);
+                pointer_in_view = inside;
+            }
+        }
+        if (pressing) keys_to_view = pointer_in_view;
+        if (pointer_in_view) view_input(event, kumihimo::CommandSource::pointer);
+        return pointer_in_view;
+#else
+        (void)event;
+        return false;
+#endif
+    }
+    void view_input(const kumihimo::InputEvent& event, kumihimo::CommandSource source) {
+#ifdef KUMIHIMO_MENU_PERFORMANCE
+        if (performance && !performance->dispatch(event, source)) ++input_errors;
+#else
+        (void)event;
+        (void)source;
+#endif
     }
     // Logical focus input. The runtime's focus policy: focus moved by a logical command scrolls into view.
     void command(const kumihimo::InputEvent& event,
                  kumihimo::CommandSource source = kumihimo::CommandSource::keyboard) {
         if (!menu.laid_out) return;
+        if (keys_to_view && source == kumihimo::CommandSource::keyboard) return view_input(event, source);
         (void)menu.took(menu.runtime->dispatch(event, source), input_errors);
     }
     // Wheel policy: WHEEL_DELTA scrolls wheel_step logical units. A forward vertical wheel reveals content
@@ -2417,7 +2544,7 @@ struct App {
         const kumihimo::Scroll scroll{logical_point(p.x, p.y, scale),
                                       horizontal ? kumihimo::Point{amount, 0} : kumihimo::Point{0, -amount},
                                       modifiers(GET_KEYSTATE_WPARAM(wparam))};
-        (void)menu.took(menu.runtime->dispatch({now(), scroll}, kumihimo::CommandSource::pointer), input_errors);
+        pointer({now(), scroll});
     }
     // Keyboard policy: each handled key press becomes one logical command and never also a
     // KeyDown. Navigation repeats with the OS auto-repeat; Activate/Cancel fire once per press.
@@ -2782,6 +2909,7 @@ struct App {
         if (!smoke || quit || presented < step_ready) return;
         if (hot_reload_smoke) return hot_reload_step();
         if (ui_reload_smoke) return ui_reload_step();
+        if (performance_smoke) return performance_step();
         switch (step) {
             case 0:
                 expect(captures == 1, "initial presentation was not captured");
@@ -3232,6 +3360,83 @@ struct App {
         step_ready = presented + 2;
         smoke_clock += std::chrono::seconds(1);
     }
+    // Records the menu while its frames are in flight, then operates the view and the menu beside it.
+    void performance_step() {
+#ifdef KUMIHIMO_MENU_PERFORMANCE
+        const auto box = [&](std::string_view id) {
+            for (const auto& element : performance->runtime().inspection().elements)
+                if (element.id == id && element.geometry) return element.geometry->border_box;
+            throw std::logic_error("Performance view part missing: " + std::string(id));
+        };
+        const auto view_click = [&](std::string_view id) {
+            const auto r = box(id);
+            click(POINT{LONG((r.origin.x + r.size.width / 2) * scale), LONG((r.origin.y + r.size.height / 2) * scale)});
+        };
+        switch (step) {
+            case 0: {
+                if (presented < 40) return;
+                // Every presented menu frame was recorded once, with one submission: the view's own submission, the
+                // other half of the renderer's frames, is in none.
+                const auto recorded = profiler->snapshot();
+                std::size_t submitted = 0, measured = 0, pending = 0;
+                for (const auto& frame : recorded.frames) {
+                    if (!frame.submission) continue;
+                    ++submitted;
+                    expect(frame.counter(kumihimo::WorkCounter::submissions) == 1 && *frame.submission % 2 == 1,
+                           "A recorded frame holds the view's submission");
+                    measured += frame.gpu.status == kumihimo::SampleStatus::available;
+                    pending += frame.gpu.status == kumihimo::SampleStatus::pending;
+                }
+                expect(submitted == presented && last_frame == presented * 2, "Recorded and presented frames differ");
+                // The results of the frames in flight are pending and every earlier one arrived.
+                expect(pending >= 1 && pending <= frames_in_flight && measured + pending == submitted,
+                       "GPU intervals did not arrive as their frames retired");
+                expect(recorded.gpu.max && *recorded.gpu.max > 0, "No GPU interval has a duration");
+                expect(performance->snapshot().gpu.available > 0, "The view shows no GPU interval");
+                (void)box("performance-gpu-summary");
+                (void)box("performance-stage-plot");
+                const auto ms = [](std::optional<std::uint64_t> ns) { return double(ns.value_or(0)) / 1e6; };
+                std::cout << "Menu frames: " << submitted << ", CPU median " << ms(recorded.total.median)
+                          << " ms, GPU median " << ms(recorded.gpu.median) << " ms\n";
+                view_click("performance-pause");
+                break;
+            }
+            case 1:
+                expect(performance->paused() && actions.empty(), "Pause display did not reach the view alone");
+                view_click("performance-capture");
+                break;
+            case 2:
+                expect(!profiler->enabled() && !performance->capturing(), "Capture did not stop");
+                view_recorded = profiler->snapshot().recorded;
+                click("start");
+                break;
+            case 3:
+                expect(actions == std::vector<std::string>{"start-game"}, "Start beside the view did not activate");
+                expect(focused_on("start") && !keys_to_view, "The press did not give the menu the keyboard");
+                expect(profiler->snapshot().recorded == view_recorded, "A stopped capture recorded frames");
+                view_click("performance-capture");
+                break;
+            case 4:
+                expect(profiler->enabled() && keys_to_view, "Capture did not resume from the view");
+                post_key(VK_TAB);
+                view_click("performance-pause");
+                break;
+            case 5:
+                expect(!performance->paused() && focused_on("start"), "The view's keyboard moved the menu's focus");
+                capture_next = true;
+                break;
+            case 6:
+                if (capture_next) return;
+                expect(captures == 1, "The view was not captured");
+                quit = true;
+                break;
+            default:
+                return;
+        }
+        ++step;
+        step_ready = presented + 8;
+#endif
+    }
     static const char* hiding_name(Hiding kind) {
         switch (kind) {
             case Hiding::minimize:
@@ -3363,7 +3568,7 @@ int wmain(int argc, wchar_t** argv) {
     try {
         std::vector<std::filesystem::path> fonts;
         std::optional<std::filesystem::path> clock_path, reload_smoke, ui_reload_smoke;
-        bool watch_sources = false;
+        bool watch_sources = false, show_performance = false;
         for (int i = 1; i < argc; ++i) {
             if (std::wcscmp(argv[i], L"--smoke") == 0)
                 app.smoke = true;
@@ -3377,19 +3582,39 @@ int wmain(int argc, wchar_t** argv) {
                 reload_smoke.emplace(argv[++i]);
             else if (std::wcscmp(argv[i], L"--ui-reload-smoke") == 0 && !ui_reload_smoke && i + 1 < argc)
                 ui_reload_smoke.emplace(argv[++i]);
+            else if (std::wcscmp(argv[i], L"--performance") == 0)
+                show_performance = true;
+            else if (std::wcscmp(argv[i], L"--performance-smoke") == 0)
+                show_performance = app.performance_smoke = true;
             else if (std::wcscmp(argv[i], L"--fonts") == 0 && fonts.empty() && i + 2 < argc) {
                 fonts.emplace_back(argv[++i]);
                 fonts.emplace_back(argv[++i]);
             } else
-                throw std::runtime_error("Usage: kumihimo_vulkan_menu [--smoke | --hot-reload-smoke <directory> | "
-                                         "--ui-reload-smoke <directory>] [--joycons] [--record-clock <file>] "
-                                         "[--hot-reload] "
-                                         "[--fonts <Latin.ttf/otf> <Japanese.ttf/otf>]");
+                throw std::runtime_error(
+                    "Usage: kumihimo_vulkan_menu [--smoke | --hot-reload-smoke <directory> | "
+                    "--ui-reload-smoke <directory> | --performance-smoke] [--performance] [--joycons] [--record-clock <file>] "
+                    "[--hot-reload] "
+                    "[--fonts <Latin.ttf/otf> <Japanese.ttf/otf>]");
         }
         if (reload_smoke && (app.smoke || watch_sources || clock_path || !fonts.empty() || ui_reload_smoke))
             throw std::runtime_error("--hot-reload-smoke runs alone with placeholder text");
         if (ui_reload_smoke && (app.smoke || watch_sources || clock_path || !fonts.empty()))
             throw std::runtime_error("--ui-reload-smoke runs alone with placeholder text");
+        if (app.performance_smoke &&
+            (app.smoke || watch_sources || clock_path || !fonts.empty() || reload_smoke || ui_reload_smoke))
+            throw std::runtime_error("--performance-smoke runs alone with placeholder menu text");
+        if (show_performance && (app.smoke || clock_path || reload_smoke || ui_reload_smoke))
+            throw std::runtime_error("--performance cannot join another smoke or --record-clock");
+        if (show_performance) {
+#ifdef KUMIHIMO_MENU_PERFORMANCE
+            app.profiler.emplace(take(kumihimo::FrameProfiler::create({.enabled = true}), "Profiler rejected"));
+            app.performance.emplace(*app.profiler);
+            app.smoke = app.performance_smoke;
+#else
+            throw std::runtime_error("--performance requires a build with KUMIHIMO_BUILD_FONTS_BUILTIN=ON and "
+                                     "KUMIHIMO_BUILD_DEFAULT_FONTS=ON");
+#endif
+        }
         // A recording replays one set of styles, which a reload would change.
         if (watch_sources && clock_path) throw std::runtime_error("--hot-reload cannot record the clock");
         if (clock_path) {
@@ -3398,7 +3623,7 @@ int wmain(int argc, wchar_t** argv) {
             app.clock_recording.emplace(std::move(*clock_path), app.smoke);
         }
         app.menu.on_action = [&app](const char* action) { app.act(action); };
-        app.menu.open(fonts);
+        app.menu.open(fonts, app.profiler ? &*app.profiler : nullptr);
         if (reload_smoke) app.prepare_hot_reload_smoke(*reload_smoke);
         if (ui_reload_smoke) app.prepare_ui_reload_smoke(*ui_reload_smoke);
         if (watch_sources) {
@@ -3435,7 +3660,11 @@ int wmain(int argc, wchar_t** argv) {
             throw std::runtime_error("CreateWindowExW failed");
         const UINT dpi = GetDpiForWindow(app.window);
         app.scale = dpi / base_dpi;
-        RECT r{0, 0, LONG(480 * app.scale), LONG(360 * app.scale)};
+        kumihimo::Size client{480, 360};
+#ifdef KUMIHIMO_MENU_PERFORMANCE
+        if (app.performance) client = {480 + PerformanceView::width, 720};
+#endif
+        RECT r{0, 0, LONG(client.width * app.scale), LONG(client.height * app.scale)};
         AdjustWindowRectExForDpi(&r, style, FALSE, 0, dpi);
         SetWindowPos(app.window, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
         app.initialize_vulkan();
@@ -3449,7 +3678,7 @@ int wmain(int argc, wchar_t** argv) {
         app.poll_visibility(true); // Host time 0 is the first shown frame.
         if (app.smoke) {
             app.check_gamepad_mapping();
-            app.capture_next = true;
+            app.capture_next = !app.performance_smoke;
             SetTimer(app.window, 1, 30'000, nullptr);
         } else if (app.shaders[0].registered)
             std::cout << "Aurora backdrop follows the host clock; hiding the window pauses it and its frames.\n";
@@ -3495,6 +3724,9 @@ int wmain(int argc, wchar_t** argv) {
             app.fail("UI reload smoke ended early at step " + std::to_string(app.step));
         if (app.view_reloads != 4 || app.view_rejections != 2) app.fail("Unexpected UI reload counts");
         if (app.actions != std::vector<std::string>{"start-game"}) app.fail("Unexpected host action sequence");
+    } else if (app.performance_smoke) {
+        if (app.failure.empty() && app.step != 7)
+            app.fail("Performance smoke ended early at step " + std::to_string(app.step));
     } else if (app.smoke) {
         if (app.failure.empty() && app.step != 30)
             app.fail("Smoke sequence ended early at step " + std::to_string(app.step));
@@ -3522,6 +3754,8 @@ int wmain(int argc, wchar_t** argv) {
     else if (app.ui_reload_smoke)
         std::cout << "; UI reload smoke passed with " << app.view_reloads << " reloaded views, " << app.view_rejections
                   << " refused views and " << app.captures << " verified captures";
+    else if (app.performance_smoke)
+        std::cout << "; performance smoke passed";
     else if (app.smoke)
         std::cout << "; native mouse/cancel/clip/keyboard/gamepad/scroll smoke passed at scales 1, 1.5 and 1.25 with "
                   << app.captures << " verified captures";

@@ -6,6 +6,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 - The Vulkan renderer measures the [GPU interval](docs/architecture/rendering.md#implemented-vulkan-gpu-timing) of each submission that a frame profiler records, once the host names its queue family in `VulkanContext::timestamp_queue_family`. The result fills the frame's new `gpu` sample when the host retires it, so nothing waits for the GPU, and a missing result shows its reason instead of zero. A host that records commands it then never executes calls the new `VulkanRenderer::abandon`.
 - The [PerformancePanel](docs/guides/performance-panel.md) plots each frame's GPU interval beside its CPU time and stacks the CPU stages that make up each update. Late GPU results fill their own frames, and a history without a GPU shows nothing about one. The stages use the new [`StackedBarPlot`](docs/guides/line-plot.md#stacked-bars). **Behavior change:** the panel's first plot is named Frame time instead of CPU update, and the panel is taller; `stage_height = 0` leaves the stages out.
+- The Win32 Vulkan menu shows its own CPU and GPU time with [`--performance`](docs/architecture/rendering.md#implemented-win32-vulkan-example-host), in a PerformancePanel beside it whose own cost is not in the figures.
 
 ## v0.11.0 — 2026-12-26
 

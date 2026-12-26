@@ -312,7 +312,7 @@ Done when, for every performance row: a concrete consumer, a baseline, reference
 | Candidate | Remaining scope |
 | --- | --- |
 | Benchmark workloads | Focus moves, mixed Japanese text, real fonts, DPI changes and resource churn in the [benchmark suite](../guides/development.md#performance-benchmark-suite), with cache statistics |
-| Performance Inspector | The [PerformancePanel](../guides/performance-panel.md) in the Vulkan menu, then the later [proposal slices](../proposals/performance-inspector.md#remaining-slices); timing stays outside replay equality |
+| Performance Inspector | The remaining [proposal slices](../proposals/performance-inspector.md#remaining-slices); timing stays outside replay equality |
 | Regression comparisons | Stored work-count and timing baselines that a run is [compared](../guides/development.md#performance-benchmark-suite) with outside a developer's machine, outside required PR checks unless evidence justifies promotion |
 
 #### Startup and footprint
