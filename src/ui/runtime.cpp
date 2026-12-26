@@ -950,7 +950,9 @@ Result<CommandRegistry> Runtime::registry(const std::vector<Command>& commands, 
 }
 
 Result<RuntimeUpdate> Runtime::mount(Element element) {
-    return mount([element = std::move(element)] { return element; });
+    auto mounted = mount([element = std::move(element)] { return element; });
+    if (mounted) reads_only_state_ = true;
+    return mounted;
 }
 
 Result<RuntimeUpdate> Runtime::mount(std::function<Element(const Scope&)> compose) {
@@ -988,6 +990,8 @@ Result<RuntimeUpdate> Runtime::mount(const LoadedView& view) {
             view_sheet_.reset();
             merged_sheet_.reset();
             sheet_ = host_sheet_;
+        } else {
+            reads_only_state_ = true;
         }
         return mounted;
     });
@@ -1033,6 +1037,7 @@ Result<RuntimeUpdate> Runtime::reload(const LoadedView& view) {
         Change change;
         auto staged = stage(change, viewport_, {}, offsets.value->empty());
         composing.kept = styling.kept = static_cast<bool>(staged);
+        if (staged) reads_only_state_ = true;
         return recorded(settle(std::move(staged), CommandSource::agent));
     });
 }
@@ -1050,6 +1055,7 @@ Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {
         }
         registry_ = std::move(*registry.value);
         compose_ = std::move(compose);
+        reads_only_state_ = options_.composes_from_state;
         auto view = prepare(viewport_, offsets_, false, {}, {}, nullptr, {});
         if (!view) {
             registry_.reset();
@@ -1058,6 +1064,7 @@ Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {
             return fail<RuntimeUpdate>(view);
         }
         session_.publish();
+        presented_writes_ = session_.runtime_.writes();
         accept(std::move(*view.value));
         locals_.collect();
         return load({RuntimeUpdate{{}, true}, {}}, CommandSource::agent);
@@ -1809,6 +1816,7 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
         return fail<RuntimeUpdate>(view);
     }
     session_.publish();
+    presented_writes_ = session_.runtime_.writes();
     styling.kept = true;
     if (sheet) {
         host_sheet_ = sheet.get();
@@ -1819,13 +1827,17 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     if (shaders) owned_shaders_ = std::move(shaders);
     accept(std::move(*view.value));
     viewport_ = viewport;
+    run_accepted(change);
+    locals_.collect();
+    update.replaced = true;
+    return {std::move(update), {}};
+}
+
+void Runtime::run_accepted(const Change& change) {
     for (const auto& work : change.accepted_) work();
     for (const auto& path : change.staged_)
         if (const auto rules = rules_.find(path); rules != rules_.end())
             for (const auto& work : rules->second.accepted) work();
-    locals_.collect();
-    update.replaced = true;
-    return {std::move(update), {}};
 }
 
 Result<RuntimeUpdate> Runtime::execute(Result<CommandInvocation> invocation, RuntimeUpdate update, Change change,
@@ -3548,6 +3560,16 @@ Result<RuntimeUpdate> Runtime::update(const std::function<void(Change&)>& work) 
         change.rules_ = &rules_;
         work(change);
         if (change.failure_) return fail<RuntimeUpdate>(*change.failure_);
+        if (reads_only_state_ && !options_.marks && change.only_writes()) {
+            // stage() writes them again, which changes nothing, or writes the earlier values back.
+            session_.update([&] {
+                for (const auto& write : change.writes_) write.apply();
+            });
+            if (session_.runtime_.writes() == presented_writes_) {
+                run_accepted(change);
+                return {RuntimeUpdate{}, {}};
+            }
+        }
         const bool focuses = change.focus_.has_value();
         return recorded(settle(stage(change, viewport_, {}, focuses), CommandSource::agent));
     });

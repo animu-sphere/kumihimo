@@ -130,7 +130,8 @@ public:
                              .sheet = &look.sheet,
                              .theme = &look.theme,
                              .transitions = true,
-                             .profiler = profiler}),
+                             .profiler = profiler,
+                             .composes_from_state = true}),
           objective_(app_.state("objective", std::string("Reach the north gate"))), health_(app_.state("health", 0.f)),
           skills_(app_.state("skills", std::vector<ui::ViewRecord>{})),
           notices_(app_.state("notices", std::vector<ui::ViewRecord>{})) {
@@ -1344,14 +1345,16 @@ Counters active_hud(Sample& sample, Source source) {
             "The active HUD must follow the world to its seventh second");
     return counts(game);
 }
-Counters idle_hud(Sample& sample) {
-    Game game(Source::view, sample.profiler);
+Counters idle_hud(Sample& sample, Source source) {
+    Game game(source, sample.profiler);
     start(game);
     game.advance(30); // Health is at its lowest and every notice is gone.
     game.advance(1);
     const auto before = game.shown();
+    const auto presented = game.hud().app().presentation().tree.root();
     for (int frame = 0; frame < hud_frames; ++frame) sample.time([&] { game.advance(frame_seconds); });
     require(game.shown() == before && !game.hud().app().transitioning(), "The idle HUD must stay as it is");
+    require(game.hud().app().presentation().tree.root() == presented, "The idle HUD must not be presented again");
     return counts(game);
 }
 // Times the press that opens a screen, then the frames that fade it in over the HUD.
@@ -1395,7 +1398,10 @@ int run_benchmark(std::span<char*> args) {
                                         "The first frame must show the title");
                                 return counts(*game);
                             }},
-        benchmark::Workload{"hud-idle", "Frames of a HUD whose world changes nothing it shows", idle_hud},
+        benchmark::Workload{"hud-idle", "Frames of a HUD whose world changes nothing it shows",
+                            [](Sample& sample) { return idle_hud(sample, Source::view); }},
+        benchmark::Workload{"hud-idle-cpp", "The same frames of the HUD composed in C++",
+                            [](Sample& sample) { return idle_hud(sample, Source::cpp); }},
         benchmark::Workload{"hud-active", "Frames of a HUD whose values change in every one",
                             [](Sample& sample) { return active_hud(sample, Source::view); }},
         benchmark::Workload{"hud-active-cpp", "The same frames of the HUD composed in C++",

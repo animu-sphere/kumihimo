@@ -194,6 +194,11 @@ private:
     struct Write {
         std::function<void()> apply, restore;
     };
+    // Whether it sets states and asks for nothing else of the replacement.
+    bool only_writes() const {
+        return !writes_.empty() && scrolls_.empty() && !focus_ && reveal_.empty() && items_.empty() &&
+               columns_.empty() && !sheet_ && !theme_ && !shaders_ && !motion_;
+    }
     CommandArguments arguments_;
     CommandSource source_ = CommandSource::agent;
     std::vector<Write> writes_;
@@ -306,6 +311,11 @@ struct RuntimeOptions {
     // passes, semantic entries and paint commands. A host that opens a frame around runtime calls, such as to
     // declare its frame or time its own stages, records them in that frame. It must outlive the runtime.
     FrameProfiler* profiler = nullptr;
+    // Declares that a mounted composition function reads nothing that can change but this runtime: its states and
+    // computed values, and what it reports, such as scroll() and virtual_layout(). update() then leaves the presentation alone when every
+    // state it sets has that value already, as it always does for a mounted Element or LoadedView. A function that
+    // also reads the host's own data must leave this off, or such an update would not show that data's change.
+    bool composes_from_state = false;
 };
 
 // The accepted presentation's stages, for a host that routes some input with dispatchers of its own, which the
@@ -646,7 +656,11 @@ public:
         return invoke(command.id(), std::move(arguments), source);
     }
     // Stages a change the host makes outside any command, such as data arriving from elsewhere. A change that
-    // focuses a control reveals it unless it also requests an offset.
+    // focuses a control reveals it unless it also requests an offset. A change that only sets states, all to the
+    // values they have, replaces nothing (RuntimeUpdate::replaced is false) once its accepted work ran, when the
+    // runtime knows all that the composition reads: a mounted Element or LoadedView, or a function under
+    // RuntimeOptions::composes_from_state, without RuntimeOptions::marks. So a host can give the UI its data every
+    // frame and draws again only what is replaced. A change that sets nothing always composes again.
     Result<RuntimeUpdate> update(const std::function<void(Change&)>&);
     Result<RuntimeUpdate> resize(Size viewport);
     // Paints the accepted presentation, and every later one, at this finite host time in seconds, for the
@@ -1036,6 +1050,10 @@ private:
         std::optional<Shown> staged;
     };
     std::vector<std::unique_ptr<DragDropRoute>> drop_routes_;
+    std::uint64_t presented_writes_ = 0; // The graph's writes() when the accepted presentation was published.
+    bool reads_only_state_ = false;      // Whether compose_ reads nothing that can change but this runtime.
+    // Runs the work of a change whose states and presentation stand.
+    void run_accepted(const Change&);
     std::map<std::string, NodeDrag, std::less<>> node_drags_;
     std::map<std::string, RowDrag, std::less<>> row_drags_;
     std::map<std::string, TabDrag, std::less<>> tab_drags_;
