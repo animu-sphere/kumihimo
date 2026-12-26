@@ -5079,6 +5079,43 @@ void virtual_grids() {
     refused("item_label: owner for e in entries { Text { key: e.id text: e.title } }", "view_value", "owner");
 }
 
+// A Table with virtual rows in a view realizes the rows the C++ one does.
+void virtual_tables() {
+    PlaceholderTextShaper text;
+    const std::string source =
+        "view Log {\n    input entries: list<record>\n    Column {\n        id: root\n        Table {\n"
+        "            id: log\n            label: \"Log\"\n            rows: entries\n"
+        "            row_key: id\n            virtual_rows: true\n            estimate: 30\n"
+        "            overscan: 1\n            follow_end: true\n            height: 120\n"
+        "            TableColumn { key: id  label: \"ID\" }\n        }\n    }\n}\n";
+    const auto entries = [](int count) {
+        std::vector<ViewRecord> made;
+        for (int i = 0; i < count; ++i) made.push_back({{"id", "e" + std::to_string(i)}});
+        return made;
+    };
+    Runtime cpp({.viewport = {320, 240}, .text = &text}), view({.viewport = {320, 240}, .text = &text});
+    const auto list = view.state("entries", entries(3000)), records = cpp.state("entries", entries(3000));
+    take(view.mount(take(Runtime::load_view(source, "test.kumihimo"))));
+    take(cpp.mount([&] {
+        std::vector<TableRow> rows;
+        for (const auto& record : records.read()) {
+            const auto id = std::get<std::string>(record.at("id"));
+            rows.push_back({id, {id}});
+        }
+        return Column({Table("Log", {{"id", "ID"}}, std::move(rows),
+                             {.node = {.id = "log", .style = {.height = Dimension::points(120)}},
+                              .virtual_rows = VirtualRows{cpp.virtual_layout("log"), 30, 1, true}})})
+            .id("root");
+    }));
+    same(cpp, view, "A view's virtual Table must open as the C++ one does");
+    check(view.semantic("log-row-e2999") && !view.semantic("log-row-e0"), "It must follow its end");
+    for (auto* app : {&cpp, &view}) take(app->update([](Change& c) { c.scroll("log", {0, 5000}); }));
+    same(cpp, view, "A view's virtual Table must scroll as the C++ one does");
+    take(view.update([&](Change& c) { c.set(list, entries(3100)); }));
+    take(cpp.update([&](Change& c) { c.set(records, entries(3100)); }));
+    same(cpp, view, "A view's virtual Table must keep its place as the C++ one does");
+}
+
 // A DragPreview follows the drag a state holds, whichever kind of drag the runtime stages there, as the C++ one does at
 // its position, and composes nothing without one.
 void drag_previews() {
@@ -7516,6 +7553,7 @@ int main() {
         accessible_names();
         drag_previews();
         virtual_grids();
+        virtual_tables();
         resource_types();
         diagnostics();
         runtime_names();

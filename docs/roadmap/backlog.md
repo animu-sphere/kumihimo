@@ -199,8 +199,8 @@ Everyday controls and containers, chosen from [Settings](../integrations/setting
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| [Virtual collections](../guides/virtual-list.md) | Table, DataGrid and TreeTable rows on the measured foundation; horizontal virtualization, lazy loading, under the [virtualization proposal](../proposals/virtualization.md) | A table of thousands of rows needs no paging from its host; realization stays bounded and keeps its place |
-| [DataGrid](../guides/table.md) / [TreeTable](../guides/tree-table.md) | An application composing a DataGrid directly, interactive column resizing and sorting, pinned columns, richer cell editing; virtual TreeTable for large stages | A large Inspector table supports keyboard navigation and stable selection through edits and sorting; virtual and fully realized references agree |
+| [Virtual collections](../guides/virtual-list.md) | Horizontal virtualization, lazy loading, updates that do not visit every logical row, under the [virtualization proposal](../proposals/virtualization.md) | A wide table realizes only the columns in view, and rows that arrive while scrolling keep the place |
+| [DataGrid](../guides/table.md) / [TreeTable](../guides/tree-table.md) | An application composing a DataGrid directly, interactive column resizing and sorting, pinned columns, richer cell editing | A large Inspector table supports keyboard navigation and stable selection through edits and sorting; virtual and fully realized references agree |
 | Containers | Drawer, collapsible panel, stepper, Breadcrumb overflow, notification history | The selected container has defined layout, focus, visibility and lifetime behavior |
 | Display and navigation pieces | Badge, Avatar, Chip, Skeleton, Callout, EmptyState, Pagination and NavigationRail as compositions of Box and the UI Kit tokens | Each selected piece is a documented composition with parts, shown in the UI Kit, without a new node kind |
 

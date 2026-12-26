@@ -1094,6 +1094,7 @@ struct TableProps {
     StyleDeclarations cell;
     // Fills every second body row with the canvas token, for wide tables read across; off by default.
     bool striped = false;
+    std::optional<VirtualRows> virtual_rows; // Every row is realized without it.
 };
 // A labelled, scrollable table. Each row supplies one cell per column in column order.
 // Use point or fractional column widths so every row uses the same tracks.
@@ -1134,6 +1135,7 @@ struct TreeTableProps {
     bool disabled = false;
     // Fills every second shown row with the canvas token, counted over the rows expansion shows; off by default.
     bool striped = false;
+    std::optional<VirtualRows> virtual_rows; // Every row is realized without it.
 };
 // A TreeView whose rows are DataGrid rows: hierarchical data such as a scene's prims with a column per
 // property. Rows are tree items, so selection, Left/Right disclosure, Home/End, focus recovery,
@@ -1643,6 +1645,7 @@ struct VirtualControl {
     float offset = 0;                              // The scroll offset its lines are realized for.
     float lead = 0, tail = 0;                      // Its padding above the header and below the last line.
     std::string header;                            // The author ID of the element above its first line, if any.
+    std::string prefix;                            // What an item's key follows in its author ID.
     std::shared_ptr<const VirtualOutline> outline; // Set for a collection's rows.
 };
 // A Tooltip the runtime facade shows and hides.

@@ -1500,7 +1500,7 @@ std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts)
         const auto& items = *control.items;
         for (const auto line : control.lines)
             for (auto i = line * control.across; i < std::min(items.size(), (line + 1) * control.across); ++i) {
-                const auto item = *view.tree->find(id + "-item-" + items[i].key);
+                const auto item = *view.tree->find(control.prefix + items[i].key);
                 if (const auto* realized = box_of(item)) {
                     const float height = realized->border_box.size.height;
                     const auto known = [&] {

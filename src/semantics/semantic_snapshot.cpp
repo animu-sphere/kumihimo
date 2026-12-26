@@ -284,14 +284,18 @@ std::vector<Diagnostic> validate(const SemanticSnapshot& snapshot) {
             check.error("invalid_state", at,
                         "Selection belongs to collection items and toggles; expansion belongs to tree branches, "
                         "submenu items, comboboxes, color pickers and disclosure buttons.");
-        if (entry.item_count &&
-            ((entry.role != SemanticRole::list && entry.role != SemanticRole::tree) || *entry.item_count > max_safe))
+        const bool counted = entry.role == SemanticRole::list || entry.role == SemanticRole::tree ||
+                             entry.role == SemanticRole::tree_table || entry.role == SemanticRole::table ||
+                             entry.role == SemanticRole::data_grid;
+        const bool placed = entry.role == SemanticRole::list_item || entry.role == SemanticRole::tree_item ||
+                            entry.role == SemanticRole::table_row;
+        if (entry.item_count && (!counted || *entry.item_count > max_safe))
             check.error("invalid_state", at + "/item_count",
-                        "Only lists and trees report a logical item count, within 2^53 - 1.");
-        if (entry.item_position && ((entry.role != SemanticRole::list_item && entry.role != SemanticRole::tree_item) ||
-                                    *entry.item_position == 0 || *entry.item_position > max_safe))
-            check.error("invalid_state", at + "/item_position",
-                        "Only list and tree items report a 1-based logical position, within 2^53 - 1.");
+                        "Only lists, trees and tables report a logical item count, within 2^53 - 1.");
+        if (entry.item_position && (!placed || *entry.item_position == 0 || *entry.item_position > max_safe))
+            check.error(
+                "invalid_state", at + "/item_position",
+                "Only list items, tree items and table rows report a 1-based logical position, within 2^53 - 1.");
         if (entry.multiselectable && entry.role != SemanticRole::list && entry.role != SemanticRole::tree &&
             entry.role != SemanticRole::tree_table)
             check.error("invalid_state", at + "/multiselectable",
