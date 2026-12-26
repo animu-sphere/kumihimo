@@ -37,18 +37,24 @@ struct ReactiveRef {
     std::weak_ptr<ReactiveState> state;
     std::uint64_t id = 0;
 };
+// Reads like reactive_read and shares the stored value instead of copying it.
+std::shared_ptr<const std::any> reactive_share(const ReactiveRef&);
 // Tells whether two signals, or two computed values, are the same one, whatever it holds. No ID is used again.
 struct ReactiveIdentity {
     template<class Handle> static bool same(const Handle& a, const Handle& b) noexcept {
         return a.ref_.id == b.ref_.id && !a.ref_.state.owner_before(b.ref_.state) &&
                !b.ref_.state.owner_before(a.ref_.state);
     }
+    // Reads the value like read() and shares the stored one instead of copying it.
+    template<class T, class Handle> static std::shared_ptr<const T> share(const Handle& handle) {
+        auto held = reactive_share(handle.ref_);
+        const auto* value = &std::any_cast<const T&>(*held);
+        return {std::move(held), value};
+    }
 };
 using ReactiveEqual = std::function<bool(const std::any&, const std::any&)>;
 using ReactiveApply = std::function<std::function<void()>(const std::any&)>;
 std::any reactive_read(const ReactiveRef&);
-// Reads like reactive_read and shares the stored value instead of copying it.
-std::shared_ptr<const std::any> reactive_share(const ReactiveRef&);
 template<class T, class Visit> decltype(auto) reactive_visit(const ReactiveRef& ref, Visit&& visit) {
     const auto value = reactive_share(ref); // Keeps the value alive while visit runs.
     return std::invoke(std::forward<Visit>(visit), std::any_cast<const T&>(*value));

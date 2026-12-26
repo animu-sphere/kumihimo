@@ -5116,6 +5116,128 @@ void virtual_tables() {
     same(cpp, view, "A view's virtual Table must keep its place as the C++ one does");
 }
 
+// A Table and a VirtualGrid of a mounted view share the rows they made while what those were made from holds, and make
+// them again once any of it changes: the list, a name a key reads, or a prop of the component around them.
+void kept_rows() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(
+record Entry { id: string  title: string  note: optional<string> }
+component Pack {
+    prop name: string
+    prop field: string
+    VirtualGrid {
+        id: name
+        label: name
+        item_label: field
+        height: 60
+        estimate: 20
+        for entry in entries {
+            Text { key: name + entry.id  text: entry.title }
+        }
+    }
+}
+view Log {
+    input entries: list<Entry>
+    input names: list<string>
+    input prefix: string
+    Column {
+        id: root
+        Table {
+            id: table
+            label: "Table"
+            rows: entries
+            row_key: id
+            virtual_rows: true
+            height: 60
+            TableColumn { key: title  label: "Title" }
+        }
+        VirtualGrid {
+            id: grid
+            label: "Grid"
+            height: 60
+            estimate: 20
+            for entry in entries {
+                Text { key: prefix + entry.id  text: entry.title }
+            }
+        }
+        VirtualGrid {
+            id: plain
+            label: "Plain"
+            height: 60
+            estimate: 20
+            for name in names {
+                Text { text: name }
+            }
+        }
+        Pack { name: "a"  field: "title" }
+        Pack { name: "b"  field: "id" }
+    }
+}
+)view";
+    const auto entries = [](int first, int count) {
+        std::vector<ViewRecord> made;
+        for (int i = first; i < first + count; ++i)
+            made.push_back({{"id", "e" + std::to_string(i)}, {"title", "Entry " + std::to_string(i)}});
+        return made;
+    };
+    const auto names = [](int count) {
+        std::vector<std::string> made;
+        for (int i = 0; i < count; ++i) made.push_back("n" + std::to_string(i));
+        return made;
+    };
+    const std::vector<std::string> boxes{"table", "grid", "plain", "a", "b"};
+    // One runtime mounts the view and keeps its rows. The other composes the same view from nothing each time.
+    struct App {
+        Runtime runtime;
+        Signal<std::vector<ViewRecord>> entries;
+        Signal<std::vector<std::string>> names;
+        Signal<std::string> prefix;
+        App(TextShaper& text, std::vector<ViewRecord> records, std::vector<std::string> strings)
+            : runtime({.viewport = {320, 400}, .text = &text}), entries(runtime.state("entries", std::move(records))),
+              names(runtime.state("names", std::move(strings))), prefix(runtime.state("prefix", std::string("x-"))) {}
+    };
+    App keeps(text, entries(0, 200), names(150)), anew(text, entries(0, 200), names(150));
+    const auto view = take(Runtime::load_view(source, "test.kumihimo"));
+    ViewScope scope;
+    scope.list("entries", anew.entries).list("names", anew.names).state("prefix", anew.prefix);
+    scope.virtual_layouts([&](std::string_view id) { return anew.runtime.virtual_layout(id); });
+    take(keeps.runtime.mount(view));
+    take(anew.runtime.mount([&] { return take(view.compose(scope)); }));
+    const auto both = [&](const auto& change, const std::string& when) {
+        for (auto* each : {&keeps, &anew}) take(each->runtime.update([&](Change& c) { change(*each, c); }));
+        for (const float y : {-1.f, 700.f, 720.f, 0.f}) {
+            if (y >= 0)
+                for (auto* each : {&keeps, &anew})
+                    take(each->runtime.update([&](Change& c) {
+                        for (const auto& box : boxes) c.scroll(box, {0, y});
+                    }));
+            same(anew.runtime, keeps.runtime, ("Kept rows must present what new ones do " + when).c_str());
+        }
+    };
+    const auto shows = [&](std::string_view id) { return static_cast<bool>(keeps.runtime.semantic(id)); };
+    both([](App&, Change&) {}, "at first");
+    both([&](App& to, Change& c) { c.set(to.entries, entries(3, 180)); }, "after their records change");
+    check(shows("grid-item-x-e3") && !shows("grid-item-x-e0"), "The changed records must show");
+    both([&](App& to, Change& c) { c.set(to.prefix, std::string("y-")); }, "after a name their key reads changes");
+    check(shows("grid-item-y-e3") && !shows("grid-item-x-e3"), "The changed key must be in the IDs");
+    check(shows("a-item-ae3") && shows("b-item-be3") && !shows("b-item-ae3"),
+          "Instances whose keys read a prop must each have their own");
+    both([&](App& to, Change& c) { c.set(to.names, names(90)); }, "after their strings change");
+    // What is wrong out of view is refused, and leaves the rows as they were.
+    auto wrong = entries(3, 180);
+    wrong[150].erase("title");
+    const auto refused = keeps.runtime.update([&](Change& c) { c.set(keeps.entries, wrong); });
+    check(!refused &&
+              std::ranges::any_of(refused.diagnostics, [](const Diagnostic& d) { return d.code == "view_value"; }),
+          "A record out of view without a required field must be refused");
+    auto twice = names(90);
+    twice.back() = twice.front();
+    check(!keeps.runtime.update([&](Change& c) { c.set(keeps.names, twice); }),
+          "A string that repeats out of view must be refused");
+    both([](App&, Change&) {}, "after refused lists");
+    both([&](App& to, Change& c) { c.set(to.entries, entries(5, 170)); }, "after a list that follows a refused one");
+}
+
 // A DragPreview follows the drag a state holds, whichever kind of drag the runtime stages there, as the C++ one does at
 // its position, and composes nothing without one.
 void drag_previews() {
@@ -7554,6 +7676,7 @@ int main() {
         drag_previews();
         virtual_grids();
         virtual_tables();
+        kept_rows();
         resource_types();
         diagnostics();
         runtime_names();
