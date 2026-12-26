@@ -159,6 +159,36 @@ void directional_navigation() {
           "Equal boxes must tie-break by preorder; repeat must not change selection");
 }
 
+// A direction goes on inside a scroll box while something lies straight ahead there, even out of view, before it leaves
+// for a nearer control beside the box.
+void navigation_in_scroll_boxes() {
+    auto pane = item("pane", {item("first"), item("second"), item("aside")});
+    pane.properties.erase("focusable");
+    Fixture f(root({item("above"), std::move(pane), item("below")}));
+    for (const auto* id : {"above", "first", "second", "aside", "below"}) {
+        f.style(id).width = kumihimo::Dimension::points(40);
+        f.style(id).height = kumihimo::Dimension::points(20);
+        f.style(id).shrink = 0;
+    }
+    f.style("pane").height = kumihimo::Dimension::points(20);
+    f.style("pane").width = kumihimo::Dimension::points(100);
+    f.style("pane").shrink = 0;
+    f.style("pane").overflow = kumihimo::Overflow::scroll;
+    f.style("second").margin = {30, 0, 0, 0};
+    f.style("aside").margin = {0, 0, 0, 60};
+    f.compute();
+    using kumihimo::Direction;
+    const auto move = [&](std::string_view from, Direction direction) {
+        f.set(from);
+        return f.send(kumihimo::Navigate{direction}).focused;
+    };
+    check(move("first", Direction::down) == f.id("second"),
+          "Down must reach the next control of a scroll box before a nearer one below the box");
+    check(move("first", Direction::up) == f.id("above"), "Nothing further inside must leave the scroll box");
+    check(move("second", Direction::up) == f.id("first"), "Up must go back inside the scroll box");
+    check(move("above", Direction::down) == f.id("first"), "Entering a scroll box must take the nearest control");
+}
+
 void activation_and_cancel() {
     auto start = button("start", "start");
     start.events["cancel"] = "close";
@@ -344,6 +374,7 @@ int main() {
     try {
         sequential_traversal_and_eligibility();
         directional_navigation();
+        navigation_in_scroll_boxes();
         activation_and_cancel();
         recovery_and_replacement();
         replacement_recovers_removed_focus();

@@ -364,6 +364,24 @@ void rejection() {
     reject(ui::VirtualListView("Rows", {}, rows(2000), {.node = {.id = "list"}, .window = {.viewport = 30000}}),
            "collection_limit");
     reject(ui::VirtualListView("Rows", {}, rows(3)), "collection_id");
+    const auto grid = [](std::size_t count, ui::VirtualGridProps props = {}) {
+        std::vector<ui::VirtualItem> items;
+        for (std::size_t i = 0; i < count; ++i) items.push_back({key(i), "Item"});
+        if (!props.node.id) props.node.id = "grid";
+        return ui::VirtualGrid("Items", std::move(items), [](std::size_t) { return ui::Text("Item"); }, props);
+    };
+    check(session.lower(grid(3), actions).diagnostics.empty(), "A VirtualGrid must lower without the runtime facade");
+    reject(grid(3, {.columns = 0}), "virtual_window");
+    reject(grid(3, {.estimate = 0}), "virtual_window");
+    reject(grid(3, {.overscan = 65}), "virtual_window");
+    reject(grid(3, {.row_gap = -1}), "virtual_window");
+    reject(grid(20, {.estimate = 1000000}), "virtual_extent");
+    reject(grid(2000, {.layout = {.viewport = {100, 9000}}, .estimate = 20}), "collection_limit");
+    reject(grid(3, {.node = {.id = ""}}), "collection_id");
+    reject(ui::VirtualGrid("Items", {{"a", ""}, {"a", ""}}, [](std::size_t) { return ui::Text("Item"); },
+                           {.node = {.id = "grid"}}),
+           "collection_keys");
+    reject(ui::VirtualGrid("Items", {{"a", ""}}, {}, {.node = {.id = "grid"}}), "virtual_item");
     reject(ui::VirtualListView("", {}, rows(3), {.node = {.id = "list"}}), "collection_label");
     reject(ui::VirtualListView("Rows", "missing", rows(3), {.node = {.id = "list"}}), "collection_selection");
     auto duplicate = folders(2, 2, 1);

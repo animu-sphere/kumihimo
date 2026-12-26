@@ -13,6 +13,7 @@
 #include <kumihimo/ui/dock_layout.hpp>
 #include <kumihimo/ui/shape_fill.hpp>
 #include <kumihimo/style/vector_path.hpp>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -655,6 +656,38 @@ struct VirtualAnchor {
     float offset = 0;
     bool operator==(const VirtualAnchor&) const = default;
 };
+// One logical item of a VirtualGrid. The key is unique within it and forms <id>-item-<key>; the label names the item
+// for assistive technology and may be empty for an item whose own Text names it.
+struct VirtualItem {
+    std::string key;
+    std::string label;
+    bool operator==(const VirtualItem&) const = default;
+};
+// How a VirtualGrid was last laid out, which decides the items it realizes next. Runtime::virtual_layout keeps it for
+// the grid with an author ID; a host without the runtime facade starts from an empty one and keeps its own.
+struct VirtualLayout {
+    Size viewport;                       // The grid's padding box; empty before its first layout.
+    float offset = 0;                    // Its vertical scroll offset, used while no item anchors it.
+    std::optional<VirtualAnchor> anchor; // The item at the leading edge and the offset within its line.
+    bool following = true;               // Whether a grid that follows its end still does.
+    std::optional<std::string> reveal;   // The key of an item to bring into view with the least movement.
+    std::vector<std::string> pinned;     // Items kept realized with the lines beside them, such as the focused one.
+    // The height each measured item's line had, by key; lines without a measured item use the estimate.
+    std::shared_ptr<const std::unordered_map<std::string, float>> extents;
+    std::size_t slack = 0; // Lines realized beyond the overscan while the layout settles.
+    bool operator==(const VirtualLayout& other) const;
+};
+struct VirtualGridProps {
+    Props node; // Required stable ID. Padding is zero and the gaps are the ones below.
+    VirtualLayout layout;
+    std::size_t columns = 1;  // At least 1, at most 64.
+    float min_item_width = 0; // Positive: as many columns as fit items this wide, at most 64, in place of `columns`.
+    float estimate = 40;      // The height of a line none of whose items was measured; positive.
+    float column_gap = 0;
+    float row_gap = 0;
+    std::size_t overscan = 2; // Lines realized beyond each viewport edge, at most 64.
+    bool follow_end = false;  // Stays at the end while items are added, until the user scrolls away.
+};
 using ComboBoxOption = ListItem;
 struct ExternalTextureProps {
     Props node;
@@ -866,6 +899,8 @@ private:
                                   std::vector<CommandPaletteItem>, std::optional<std::string>, CommandPaletteProps);
     friend Element ListView(std::string, std::optional<std::string>, std::vector<ListItem>, CollectionProps);
     friend Element TreeView(std::string, std::optional<std::string>, std::vector<TreeItem>, CollectionProps);
+    friend Element VirtualGrid(std::string, std::vector<VirtualItem>, std::function<Element(std::size_t)>,
+                               VirtualGridProps);
     friend Element VirtualListView(std::string, std::optional<std::string>, std::vector<ListItem>,
                                    VirtualCollectionProps);
     friend Element VirtualTreeView(std::string, std::optional<std::string>, std::vector<TreeItem>,
@@ -1266,6 +1301,15 @@ Element VirtualTreeView(std::string label, std::optional<std::string> selected, 
                         VirtualCollectionProps = {});
 Element VirtualListView(std::string label, MultipleSelection, std::vector<ListItem>, VirtualCollectionProps = {});
 Element VirtualTreeView(std::string label, MultipleSelection, std::vector<TreeItem>, VirtualCollectionProps = {});
+// A scrolling grid of any number of items that composes only the ones near its viewport: `item` makes the content of the
+// item at an index, any elements of any height. Lines are as tall as their tallest item, measured once realized and
+// estimated until then. With props.layout from Runtime::virtual_layout, the runtime facade settles the realized lines,
+// the measured heights and the scroll offset in one update, and keeps the content at the leading edge in place while
+// items are added, removed, measured or arranged in other columns. One column makes a list of varying heights, such as
+// a log. Items are <id>-item-<key>, list items with their logical position. At most 256 lines and 1024 items are
+// realized at once.
+Element VirtualGrid(std::string label, std::vector<VirtualItem>, std::function<Element(std::size_t)> item,
+                    VirtualGridProps = {});
 // The visible logical rows in order: every list key, or each tree key whose ancestors are all expanded.
 std::vector<std::string> virtual_keys(const std::vector<ListItem>&);
 std::vector<std::string> virtual_keys(const std::vector<TreeItem>&);
@@ -1613,6 +1657,20 @@ struct BoundCommand {
     std::optional<Signal<float>> value;
 };
 
+// A VirtualGrid as lowering presented it, for the runtime facade to settle: what it was composed from and what that
+// realized.
+struct VirtualControl {
+    std::shared_ptr<const std::vector<VirtualItem>> items;
+    VirtualLayout layout;
+    std::size_t columns = 1; // VirtualGridProps, before the columns that fit are counted.
+    float min_item_width = 0, estimate = 40, column_gap = 0, row_gap = 0;
+    std::size_t overscan = 2;
+    bool follow_end = false;
+    std::size_t across = 1;         // The columns it is laid out in.
+    std::vector<double> starts;     // Where each line starts, then where another would.
+    std::vector<std::size_t> lines; // The realized lines, ascending.
+    float offset = 0;               // The scroll offset its lines are realized for.
+};
 // A Tooltip the runtime facade shows and hides.
 struct TooltipControl {
     std::uint32_t node = 0; // NodeHandle::index of the Tooltip.
@@ -1644,6 +1702,8 @@ struct Presentation {
     std::map<std::string, MenuActions, std::less<>> menus;
     // Each Tooltip without TooltipProps::open under its anchor's author ID; the first of those that share an anchor.
     std::map<std::string, TooltipControl, std::less<>> tooltips;
+    // Each VirtualGrid under its author ID, whose lines and scroll offset the runtime facade settles.
+    std::map<std::string, VirtualControl, std::less<>> virtuals;
     // The bar author ID of each MenuBar, whose triggers and menus the runtime facade routes.
     std::set<std::string, std::less<>> menu_bars;
     // The commands of each CommandPalette with actions, whose Modal and rows the runtime facade routes.
@@ -1664,6 +1724,10 @@ struct Presentation {
 };
 
 namespace detail {
+// Arranges a VirtualGrid's items for `layout`: its columns, line positions, offset and realized lines.
+void arrange_virtual(VirtualControl&, VirtualLayout layout);
+// The item at `offset` with the offset within its line.
+std::optional<VirtualAnchor> virtual_anchor_at(const VirtualControl&, float offset);
 // What an accepted lowering made, in preorder, for the next one to reuse. Its caller adds the document and what
 // eligibility changed in it.
 struct Lowered {

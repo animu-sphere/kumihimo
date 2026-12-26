@@ -199,7 +199,7 @@ Everyday controls and containers, chosen from [Settings](../integrations/setting
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| [Virtual collections](../guides/virtual-list.md) | Measured, estimated or variable row extents, follow-end, VirtualGrid and horizontal/table virtualization, lazy loading, under the [virtualization proposal](../proposals/virtualization.md) | A large variable-height log or asset collection keeps scroll anchors across insertion, measurement and resize; realization stays bounded |
+| [Virtual collections](../guides/virtual-list.md) | VirtualGrid in a `.kumihimo` view; VirtualListView and VirtualTreeView on the same measured, runtime-driven foundation; horizontal and table virtualization, lazy loading, under the [virtualization proposal](../proposals/virtualization.md) | An application browses a large collection without driving a window itself; realization stays bounded |
 | [DataGrid](../guides/table.md) / [TreeTable](../guides/tree-table.md) | An application composing a DataGrid directly, interactive column resizing and sorting, pinned columns, richer cell editing; virtual TreeTable for large stages | A large Inspector table supports keyboard navigation and stable selection through edits and sorting; virtual and fully realized references agree |
 | Containers | Drawer, collapsible panel, stepper, Breadcrumb overflow, notification history | The selected container has defined layout, focus, visibility and lifetime behavior |
 | Display and navigation pieces | Badge, Avatar, Chip, Skeleton, Callout, EmptyState, Pagination and NavigationRail as compositions of Box and the UI Kit tokens | Each selected piece is a documented composition with parts, shown in the UI Kit, without a new node kind |

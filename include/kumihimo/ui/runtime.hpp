@@ -161,6 +161,13 @@ public:
     // active row of a list whose search box keeps focus; it is revealed after focus is. The change fails with
     // runtime_reveal_target when the replacement has no element with that ID.
     void reveal(std::string author_id) { reveal_.push_back(std::move(author_id)); }
+    // Brings an item of the VirtualGrid with this author ID into view in the replacement, whether or not it is realized
+    // now, so the same change can focus a control in it. The change fails with runtime_virtual_target when the
+    // replacement has no such grid or item.
+    void reveal_item(std::string grid, std::string key) { items_[std::move(grid)] = std::move(key); }
+    // Resumes following the end of the VirtualGrid with this author ID, which VirtualGridProps::follow_end does until
+    // the user scrolls away.
+    void follow_end(std::string grid) { items_[std::move(grid)] = std::nullopt; }
     // Resolves the replacement and every later presentation with this sheet or theme, for example when an
     // Appearance command switches the application's look. The runtime keeps its own copy once the replacement
     // is accepted; if a stage rejects it, the runtime keeps the sheet and theme it had.
@@ -190,6 +197,7 @@ private:
     std::set<std::string> direct_; // Scroll boxes a wheel or a dragged thumb moves, which do not ease.
     std::optional<std::string> focus_;
     std::vector<std::string> reveal_;
+    std::map<std::string, std::optional<std::string>> items_; // By VirtualGrid: the item to reveal, or its end.
     std::string control_;
     std::optional<StyleSheet> sheet_;
     std::optional<Theme> theme_;
@@ -706,6 +714,10 @@ public:
     // replacement again because a scrollbar did not match its target, this is the box the replacement laid
     // out, so compose scrollbars from it.
     std::optional<ScrollBox> scroll(std::string_view author_id) const;
+    // How the VirtualGrid with this author ID was laid out, for VirtualGridProps::layout; empty for one not laid out
+    // yet. While the runtime composes a replacement again because the grid realized other lines than it shows, this is
+    // what the replacement measured, so pass it in a composition function.
+    VirtualLayout virtual_layout(std::string_view author_id) const;
     // The accepted first-pane size of the SplitPane with this author ID, after layout clamps it to the pane
     // minima; absent when there is none.
     std::optional<float> split(std::string_view author_id) const;
@@ -723,6 +735,8 @@ private:
     struct Eased;
     struct Shown;
     using Offsets = std::map<std::string, Point, std::less<>>;
+    using VirtualLayouts = std::map<std::string, VirtualLayout, std::less<>>;
+    using VirtualTargets = std::map<std::string, std::optional<std::string>>; // Change::items_.
     template<class T, class U> static Result<T> located(const View&, Result<U>&);
     Result<NodeHandle> resolve(std::string_view author_id) const;
     // Runs one public call as a profiled frame when RuntimeOptions::profiler is set.
@@ -752,7 +766,9 @@ private:
     Result<std::unique_ptr<View>> prepare(Size viewport, const Offsets&, bool reveal,
                                           const std::optional<std::string>& focus = {},
                                           std::span<const std::string> reveals = {},
-                                          const std::set<std::string>* direct = nullptr);
+                                          const std::set<std::string>* direct = nullptr,
+                                          const VirtualTargets& items = {});
+    std::optional<std::string> arrange(View&, VirtualLayouts&) const;
     Result<std::unique_ptr<View>> lay_out(Size viewport, const Offsets&, bool reveal,
                                           const std::optional<std::string>& focus,
                                           std::span<const std::string> reveals);
@@ -921,6 +937,9 @@ private:
     // The scroll boxes of the candidate laid out last, which scroll() returns while a replacement is composed
     // again so its scrollbars match it.
     std::optional<std::map<std::string, ScrollBox, std::less<>>> laid_out_;
+    // How each VirtualGrid was laid out, and what the candidate being composed uses in its place.
+    VirtualLayouts virtuals_;
+    std::optional<VirtualLayouts> arranging_;
     // The Slider holding a pointer, by author ID and pointer identity, never by tree handle.
     struct SliderDrag {
         std::string id;

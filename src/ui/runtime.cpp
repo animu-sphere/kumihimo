@@ -19,6 +19,8 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace kumihimo::authoring {
@@ -186,6 +188,9 @@ bool presents(const ScrollbarControl& control, const ScrollBox& box) {
 const StyleSheet no_sheet;
 // A replacement whose scrollbars still differ from their targets after this many compositions is rejected.
 constexpr int composition_limit = 4;
+// A replacement whose VirtualGrids still realize other lines than they show after this many compositions is rejected.
+// Each composition realizes twice as many more lines, so the limit is reached only past the lines a grid may realize.
+constexpr int virtual_composition_limit = 12;
 // Stage diagnostics address preorder nodes as /nodes/<index>, and the source map addresses document pointers;
 // translating one into the other lets a rejected stage name the expression its node was composed from.
 std::vector<Diagnostic> locate(const UiDocument& document, const DocumentSourceMap& sources,
@@ -400,6 +405,7 @@ struct Runtime::View {
     // What is shown in place of `styles` and `layout`, the targets, while a transition eases them. Input, semantics,
     // inspection and paint read what is shown; restyling, offsets and scrollbars read the targets.
     std::unique_ptr<Eased> eased;
+    std::map<std::string, VirtualLayout, std::less<>> arranged; // How each VirtualGrid is laid out, to start from next.
     // The generated commands of bound controls this candidate shows first, and the registry and actions that
     // include them; the runtime takes them when it accepts the candidate. `rebound` are the generated commands
     // of controls an earlier presentation showed, composed again from this one, such as a Slider whose range
@@ -430,6 +436,7 @@ struct Runtime::View {
     std::map<std::string, TextEditState, std::less<>> edits; // Text fields' presented states by author ID.
     std::map<std::string, SliderControl, std::less<>> sliders;
     std::map<std::string, ScrollbarControl, std::less<>> scrollbar_controls;
+    std::map<std::string, VirtualControl, std::less<>> virtuals;
     // What each Button given a CommandHandle with arguments requests its command with, by author ID.
     std::map<std::string, CommandArguments, std::less<>> arguments;
     // The arguments an action of this view requests its command with: those its control's element gave for
@@ -1075,6 +1082,7 @@ void Runtime::accept(std::unique_ptr<View> view) {
         for (auto& registered : commands_)
             if (registered.descriptor_.id == command.descriptor_.id) registered.run_ = std::move(command.run_);
     accepted_->rebound.clear();
+    virtuals_ = std::move(accepted_->arranged);
     // Offsets of scroll boxes absent from this presentation stay, so a branch that returns keeps its own. A box
     // keeps the offset requested of it rather than the one layout clamped, so content that shrinks and grows back
     // returns to where it was.
@@ -1208,6 +1216,13 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
             requested[node->index] = offset;
             view->requested[id] = offset;
         }
+    // A VirtualGrid realized its lines for one offset, which stands over the one requested before.
+    view->virtuals = std::move(authored.value->virtuals);
+    for (const auto& [id, control] : view->virtuals) {
+        auto& offset = requested[view->tree->find(id)->index];
+        offset.y = control.offset;
+        view->requested[id] = offset;
+    }
     auto layout =
         lay_out_profiled(options_.profiler, {view->tree.get(), view->styles, viewport, options_.text, requested},
                          view->pass, prior, same_shape);
@@ -1448,12 +1463,126 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     return {std::move(view), {}};
 }
 
+// Takes what each VirtualGrid's realized items measure into `layouts`, with the lines its focus and drags need and the
+// anchor where its offset went. Returns a grid that realizes other lines than that shows, to compose again.
+std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts) const {
+    std::optional<std::string> unsettled;
+    if (view.virtuals.empty()) return unsettled;
+    std::vector<const LayoutBox*> boxes(view.tree->size());
+    for (const auto& box : view.layout.boxes) boxes[box.node.index] = &box;
+    const auto box_of = [&](NodeHandle node) { return boxes[node.index]; };
+    for (auto& [id, control] : view.virtuals) {
+        const auto grid = *view.tree->find(id);
+        const auto* box = box_of(grid);
+        auto next = control.layout;
+        next.pinned.clear();
+        if (!box || !box->scroll) { // Not displayed: it keeps the layout it had.
+            layouts[id] = std::move(next);
+            continue;
+        }
+        next.viewport = box->padding_box().size;
+        std::vector<NodeHandle> held;
+        if (view.focused) held.push_back(*view.focused);
+        for (const auto& [command, drag] : node_drags_)
+            if (drag.staged)
+                if (const auto source = view.tree->find(drag.staged->source.id)) held.push_back(*source);
+        std::erase_if(held,
+                      [&](NodeHandle node) { return !kumihimo::detail::tree_descendant(*view.tree, node, grid); });
+        std::map<std::string, float> measured;
+        const auto& items = *control.items;
+        for (const auto line : control.lines)
+            for (auto i = line * control.across; i < std::min(items.size(), (line + 1) * control.across); ++i) {
+                const auto item = *view.tree->find(id + "-item-" + items[i].key);
+                if (const auto* realized = box_of(item)) {
+                    const float height = realized->border_box.size.height;
+                    const auto known = [&] {
+                        if (!next.extents) return false;
+                        const auto found = next.extents->find(items[i].key);
+                        return found != next.extents->end() && found->second == height;
+                    };
+                    if (!known()) measured.emplace(items[i].key, height);
+                }
+                if (std::ranges::any_of(held, [&](NodeHandle node) {
+                        return kumihimo::detail::tree_descendant(*view.tree, node, item);
+                    }))
+                    next.pinned.push_back(items[i].key);
+            }
+        if (!measured.empty()) {
+            auto extents = next.extents ? *next.extents : std::unordered_map<std::string, float>{};
+            for (auto& [key, extent] : measured) extents[key] = extent;
+            // Heights of items that are gone leave once they outnumber the ones that are there.
+            if (extents.size() > 2 * items.size()) {
+                std::unordered_set<std::string_view> keys;
+                for (const auto& item : items) keys.insert(item.key);
+                std::erase_if(extents, [&](const auto& entry) { return !keys.contains(entry.first); });
+            }
+            next.extents = std::make_shared<const std::unordered_map<std::string, float>>(std::move(extents));
+        }
+        const float shown = box->scroll->offset.y;
+        auto arranged = control;
+        // Revealing focus moved the grid from the offset it was realized for.
+        if (const auto wanted = view.requested.find(id);
+            wanted != view.requested.end() && wanted->second.y != control.offset) {
+            next.reveal.reset();
+            next.following = false;
+            next.anchor.reset();
+            next.offset = shown;
+            detail::arrange_virtual(arranged, next);
+            next.anchor = detail::virtual_anchor_at(arranged, shown);
+        }
+        next.slack = 0;
+        detail::arrange_virtual(arranged, next);
+        // Floats this far from zero are this far apart.
+        const float tolerance = std::max(.05f, shown * 1e-6f);
+        if (arranged.across != control.across || std::abs(arranged.offset - shown) > tolerance ||
+            !std::ranges::includes(control.lines, arranged.lines)) {
+            next.slack = control.layout.slack ? 2 * control.layout.slack : 1;
+            next.offset = arranged.offset;
+            if (!unsettled) unsettled = id;
+        } else {
+            next.reveal.reset();
+            next.offset = shown;
+            // An anchor still in force stays, so columns that change and change back lose nothing.
+            if (const auto kept = next.anchor; !kept || std::abs(arranged.offset - shown) > 0 ||
+                                               control.layout.reveal || (control.follow_end && next.following))
+                next.anchor = detail::virtual_anchor_at(arranged, shown);
+            view.requested[id].y = shown;
+            arranged.lines = control.lines;
+            control = std::move(arranged);
+        }
+        layouts[id] = std::move(next);
+    }
+    return unsettled;
+}
+
 Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Offsets& offsets, bool reveal,
                                                         const std::optional<std::string>& focus,
                                                         std::span<const std::string> reveals,
-                                                        const std::set<std::string>* direct) {
+                                                        const std::set<std::string>* direct,
+                                                        const VirtualTargets& items) {
     using R = std::unique_ptr<View>;
     auto requested = offsets;
+    // Each VirtualGrid is composed for how it was last laid out, moved to an offset requested since.
+    struct Arranging {
+        std::optional<VirtualLayouts>& layouts;
+        ~Arranging() { layouts.reset(); }
+    } arranging{arranging_};
+    auto& layouts = arranging_.emplace(virtuals_);
+    if (accepted_)
+        for (const auto& [id, control] : accepted_->virtuals) {
+            const auto offset = requested.find(id);
+            auto& layout = layouts[id];
+            if (offset == requested.end() || offset->second.y == layout.offset) continue;
+            const float end = static_cast<float>(control.starts.back() - control.row_gap) - layout.viewport.height;
+            const float clamped = std::clamp(offset->second.y, 0.f, std::max(0.f, end));
+            layout.following = layout.following && clamped >= layout.offset;
+            layout.anchor = detail::virtual_anchor_at(control, clamped);
+            layout.offset = clamped;
+        }
+    for (const auto& [id, key] : items) {
+        layouts[id].reveal = key;
+        layouts[id].following = !key;
+    }
     // A scrollbar is composed from a scroll box that the same candidate lays out, so a replacement whose
     // scrollbars differ from their targets is composed again from the boxes it laid out.
     struct Composing {
@@ -1461,10 +1590,21 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
         ~Composing() { boxes.reset(); }
     } composing{laid_out_};
     std::unique_ptr<View> view;
+    int arrangements = 0; // Compositions that only settled VirtualGrids.
     for (int composition = 1;; ++composition) {
         auto candidate = lay_out(viewport, requested, reveal, focus, reveals);
         if (!candidate) return candidate;
         view = std::move(*candidate.value);
+        for (const auto& [id, key] : items) {
+            const auto grid = view->virtuals.find(id);
+            if (grid == view->virtuals.end() ||
+                (key && std::ranges::find(*grid->second.items, *key, &VirtualItem::key) == grid->second.items->end()))
+                return fail<R>(
+                    error("runtime_virtual_target",
+                          key ? "'" + id + "' is no VirtualGrid with an item '" + *key + "' in the replacement."
+                              : "'" + id + "' names no VirtualGrid in the replacement."));
+        }
+        const auto unsettled = arrange(*view, layouts);
         std::map<std::string, ScrollBox, std::less<>> boxes;
         for (const auto& box : view->layout.boxes)
             if (const auto& id = view->tree->get(box.node)->id; id && box.scroll) {
@@ -1476,8 +1616,15 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
                 const auto box = boxes.find(entry.second.target);
                 return box != boxes.end() && !presents(entry.second, box->second);
             });
-        if (stale == view->scrollbar_controls.end()) break;
-        if (composition == composition_limit)
+        if (stale == view->scrollbar_controls.end() && !unsettled) break;
+        if (unsettled) {
+            if (++arrangements == virtual_composition_limit)
+                return fail<R>(error("runtime_virtual_layout",
+                                     "VirtualGrid '" + *unsettled +
+                                         "' does not settle; compose it from Runtime::virtual_layout in a composition "
+                                         "function, with items whose heights do not depend on what is realized."));
+            --composition;
+        } else if (composition == composition_limit)
             return fail<R>(error("runtime_scrollbar", "Scrollbar '" + stale->first +
                                                           "' does not match its scroll box; compose it from "
                                                           "Runtime::scroll in a composition function."));
@@ -1518,6 +1665,9 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
         return located<R>(*view, observed);
     if (accepted_) view->moving = accepted_->moving;
     std::vector<NodeHandle> direct_boxes;
+    // A VirtualGrid realizes the lines at its offset, so it goes there without showing the ones on the way.
+    for (const auto& [id, control] : view->virtuals) direct_boxes.push_back(*view->tree->find(id));
+    view->arranged = std::move(layouts);
     if (direct)
         for (const auto& id : *direct)
             if (const auto node = view->tree->find(id)) direct_boxes.push_back(*node);
@@ -1575,8 +1725,8 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     if (change.motion_) motion_ = *change.motion_;
     auto requested = offsets_;
     for (const auto& [id, offset] : change.scrolls_) requested[id] = offset;
-    auto view =
-        prepare(viewport, requested, reveal && change.scrolls_.empty(), change.focus_, change.reveal_, &change.direct_);
+    auto view = prepare(viewport, requested, reveal && change.scrolls_.empty(), change.focus_, change.reveal_,
+                        &change.direct_, change.items_);
     for (const auto& [id, offset] : change.scrolls_)
         if (view && !(*view.value)->scroll_box(id))
             view = fail<std::unique_ptr<View>>(
@@ -3664,6 +3814,12 @@ std::optional<ScrollBox> Runtime::scroll(std::string_view author_id) const {
     const auto* box = accepted_ ? accepted_->scroll_box(author_id) : nullptr;
     if (!box) return std::nullopt;
     return ScrollBox{box->padding_box().size, *box->scroll};
+}
+
+VirtualLayout Runtime::virtual_layout(std::string_view author_id) const {
+    const auto& layouts = arranging_ ? *arranging_ : virtuals_;
+    const auto found = layouts.find(author_id);
+    return found == layouts.end() ? VirtualLayout{} : found->second;
 }
 
 std::optional<float> Runtime::split(std::string_view author_id) const {
