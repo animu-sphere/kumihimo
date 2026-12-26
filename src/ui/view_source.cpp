@@ -10,8 +10,12 @@
 #include <cmath>
 #include <deque>
 #include <functional>
+#include <limits>
+#include <map>
+#include <memory>
 #include <set>
 #include <span>
+#include <unordered_set>
 #include <utility>
 
 namespace kumihimo::authoring {
@@ -2800,6 +2804,19 @@ struct detail::ViewLoader {
         return rules;
     }
 
+    // Does `work` with the item of this `for` that a record is, whose fields it reaches by the loop's variable.
+    template<class Work>
+    void with_record(const Node& loop, const ViewRecord& record, const RecordDeclaration* declared, const Work& work) {
+        const auto outer = locals.size();
+        locals.push_back({.name = loop.variable, .value = std::nullopt, .record = declared});
+        for (const auto& [field, value] : record)
+            if (!declared || std::any_of(declared->fields.begin(), declared->fields.end(),
+                                         [&](const auto& f) { return f.name == field; }))
+                locals.push_back({loop.variable + "." + field, value});
+        work();
+        locals.resize(outer);
+    }
+
     // Composes these nodes in order: elements, the chosen arm of each `if`, each item of each `for`, and the
     // invocation's content where a Slot stands.
     void children(const std::vector<Node>& nodes, std::vector<Element>& out) {
@@ -2846,16 +2863,8 @@ struct detail::ViewLoader {
                 if (declared && !conforms(*records, *declared, node)) continue;
                 repetitions.push_back({&node, depth, records != nullptr, {}});
                 if (records)
-                    for (const auto& record : *records) {
-                        const auto outer = locals.size();
-                        locals.push_back({.name = node.variable, .value = std::nullopt, .record = declared});
-                        for (const auto& [field, value] : record)
-                            if (!declared || std::any_of(declared->fields.begin(), declared->fields.end(),
-                                                         [&](const auto& f) { return f.name == field; }))
-                                locals.push_back({node.variable + "." + field, value});
-                        children(node.children, out);
-                        locals.resize(outer);
-                    }
+                    for (const auto& record : *records)
+                        with_record(node, record, declared, [&] { children(node.children, out); });
                 else
                     for (const auto& item : std::get<std::vector<std::string>>(*items)) {
                         locals.push_back({node.variable, Scalar(item)});
@@ -4130,6 +4139,112 @@ struct detail::ViewLoader {
                    ? VerticalScrollbar(title, box.viewport.height, box.geometry, requested, std::move(bar))
                    : HorizontalScrollbar(title, box.viewport.width, box.geometry, requested, std::move(bar));
     }
+    // One `for` over one element, which is composed only for the items the grid realizes; every item's key is read.
+    std::optional<Element> lower_virtual_grid(const Node& node, Props&& props, Arguments& arguments, bool) {
+        const auto* loop = node.children.size() == 1 ? &node.children.front() : nullptr;
+        if (!loop || loop->shape != Node::Shape::loop || loop->children.size() != 1 ||
+            loop->children.front().shape != Node::Shape::element || loop->children.front().kind == "Slot") {
+            report("view_property", loop ? loop->span : node.span,
+                   "Give a VirtualGrid one `for` that repeats one element, such as a Column of what an item shows.");
+            return std::nullopt;
+        }
+        if (checking) {
+            std::vector<Element> composed;
+            children(node.children, composed);
+            return std::nullopt;
+        }
+        const auto list_items = list(*loop);
+        if (!arguments.valid || !list_items) return std::nullopt;
+        const auto* records = std::get_if<std::vector<ViewRecord>>(&*list_items);
+        const auto* strings = std::get_if<std::vector<std::string>>(&*list_items);
+        const auto* declared = records ? typed_records(loop->collection) : nullptr;
+        if (declared && !conforms(*records, *declared, *loop)) return std::nullopt;
+        const auto& body = loop->children.front();
+        const auto key = std::ranges::find_if(
+            body.properties, [](const Property& property) { return !property.event && property.name == "key"; });
+        if (records && key == body.properties.end()) {
+            report("view_property", body.span,
+                   body.kind + " needs `key`: `for " + loop->variable + " in " + loop->collection +
+                       "` repeats over records, which keys tell apart.");
+            return std::nullopt;
+        }
+        const auto with_item = [&](std::size_t i, const auto& work) {
+            if (records) return with_record(*loop, (*records)[i], declared, work);
+            locals.push_back({loop->variable, Scalar((*strings)[i])});
+            work();
+            locals.pop_back();
+        };
+        const auto* label_field = arguments.get<std::string>("item_label");
+        const auto count = records ? records->size() : strings->size();
+        std::vector<VirtualItem> items;
+        items.reserve(count);
+        std::unordered_set<std::string> keys;
+        for (std::size_t i = 0; i < count; ++i) {
+            VirtualItem item{.key = strings ? (*strings)[i] : std::string(), .label = {}};
+            bool valid = true;
+            if (key != body.properties.end())
+                with_item(i, [&] {
+                    const auto value = scalar(*key);
+                    if (value && std::holds_alternative<bool>(*value))
+                        report("view_value", key->value.span, "Give `key` a string or a number, not a bool.");
+                    valid = value && !std::holds_alternative<bool>(*value);
+                    if (valid) item.key = shown(*value);
+                });
+            if (valid && !keys.insert(item.key).second) {
+                report("view_value", key == body.properties.end() ? loop->span : key->value.span,
+                       "Give each element `for " + loop->variable + " in " + loop->collection +
+                           "` repeats its own key; '" + item.key + "' repeats.");
+                valid = false;
+            }
+            if (valid && label_field && records) {
+                const auto found = (*records)[i].find(*label_field);
+                if (found == (*records)[i].end())
+                    report("view_value", arguments["item_label"].property->value.span,
+                           "A record of `" + loop->collection + "` has no `" + *label_field + "` field.");
+                valid = found != (*records)[i].end();
+                if (valid) item.label = shown(found->second);
+            }
+            if (!valid) return std::nullopt;
+            items.push_back(std::move(item));
+        }
+        VirtualGridProps grid{.node = std::move(props)};
+        ask_host();
+        const auto& find = bound.virtual_layouts_ ? bound.virtual_layouts_ : fallback.virtual_layouts_;
+        if (find && grid.node.id) grid.layout = find(*grid.node.id);
+        if (const auto* columns = arguments.get<int>("columns"))
+            grid.columns = static_cast<std::size_t>(std::max(*columns, 0));
+        if (const auto* width = arguments.get<float>("min_item_width")) grid.min_item_width = *width;
+        if (const auto* estimate = arguments.get<float>("estimate")) grid.estimate = *estimate;
+        if (const auto* overscan = arguments.get<int>("overscan"))
+            grid.overscan =
+                *overscan < 0 ? std::numeric_limits<std::size_t>::max() : static_cast<std::size_t>(*overscan);
+        if (const auto* follow = arguments.get<bool>("follow_end")) grid.follow_end = *follow;
+        grid.column_gap = grid.node.style.column_gap.value_or(0.f);
+        grid.row_gap = grid.node.style.row_gap.value_or(0.f);
+        // What the grid composes now stands when a modifier composes the grid again, after this composition ended.
+        struct Realized {
+            bool composing = true;
+            std::map<std::size_t, Element> elements;
+        };
+        const auto realized = std::make_shared<Realized>();
+        repetitions.push_back({loop, depth, records != nullptr, {}});
+        auto made = VirtualGrid(
+            *arguments.get<std::string>("label"), std::move(items),
+            [&, realized](std::size_t i) {
+                if (const auto found = realized->elements.find(i); found != realized->elements.end())
+                    return found->second;
+                if (!realized->composing) return Box({});
+                std::vector<Element> composed;
+                with_item(i, [&] { children(loop->children, composed); });
+                auto element = composed.empty() ? Box({}) : std::move(composed.front());
+                realized->elements.emplace(i, element);
+                return element;
+            },
+            std::move(grid));
+        repetitions.pop_back();
+        realized->composing = false;
+        return made;
+    }
     std::optional<Element> lower_table(const Node& node, Props&& props, Arguments& arguments, bool) {
         auto columns = entries(node, "TableColumn", widget_table::column_properties);
         const auto* rows = arguments.get<std::vector<ViewRecord>>("rows");
@@ -4242,6 +4357,7 @@ constexpr Lowering lowerings[] = {
     {"VerticalScrollbar", &Loader::lower_scrollbar},
     {"HorizontalScrollbar", &Loader::lower_scrollbar},
     {"Table", &Loader::lower_table},
+    {"VirtualGrid", &Loader::lower_virtual_grid},
     {"ExternalTextureView", &Loader::lower_external_texture},
     {"ProgressBar", &Loader::lower_progress_bar},
     {"Notice", &Loader::lower_notice},

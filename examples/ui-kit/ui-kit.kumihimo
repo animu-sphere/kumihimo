@@ -84,6 +84,7 @@ style Primary {
 
 view UiKit {
     input table_rows: list<record>
+    input virtual_assets: list<string>
     input frames: data
     input dialog_open: bool
     input tooltip_open: bool
@@ -305,6 +306,21 @@ view UiKit {
                         striped: true
                         TableColumn { key: name  label: "Name"  width: 2fr }
                         TableColumn { key: kind  label: "Kind"  width: 1fr }
+                    }
+                }
+                Column {
+                    id: "card-virtual-grid"
+                    style: Card
+                    Text { text: "Virtual grid"  style: Heading }
+                    VirtualGrid {
+                        id: "virtual-grid"
+                        label: "Assets"
+                        height: 104
+                        min_item_width: 80
+                        estimate: 32
+                        column_gap: 8
+                        row_gap: 8
+                        for asset in virtual_assets { Button { key: asset  label: asset  on activate: ui_kit.activate } }
                     }
                 }
                 Column {

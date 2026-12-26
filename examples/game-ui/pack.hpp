@@ -29,13 +29,16 @@ struct Pack {
         return at == slots.end() ? nullptr : &*at;
     }
     // Moving onto an item exchanges the two, so each must fit where the other was.
-    bool allows(std::string_view from, std::string_view to) const {
-        const auto *source = find(from), *target = find(to);
+    static bool allows(const Slot& source, const Slot& target) {
         const auto fits = [](const Item& item, const Slot& slot) {
             return slot.takes.empty() || slot.takes == item.kind;
         };
-        return source && target && source != target && source->item && fits(*source->item, *target) &&
-               (!target->item || fits(*target->item, *source));
+        return &source != &target && source.item && fits(*source.item, target) &&
+               (!target.item || fits(*target.item, source));
+    }
+    bool allows(std::string_view from, std::string_view to) const {
+        const auto *source = find(from), *target = find(to);
+        return source && target && allows(*source, *target);
     }
     Pack moved(std::string_view from, std::string_view to) const {
         auto next = *this;
@@ -47,7 +50,7 @@ struct Pack {
 };
 
 inline const std::vector<std::string> item_kinds{"weapon", "light", "charm", "supply"};
-inline constexpr int pack_slots = 40;
+inline constexpr int pack_slots = 2000;
 
 inline Pack starting_pack() {
     Pack pack;
@@ -61,6 +64,13 @@ inline Pack starting_pack() {
     put("pack-3", {"torch", "Torch", "light", "Burns for one night."});
     put("pack-10", {"bread", "Bread", "supply", "Two days old and still good."});
     put("pack-40", {"bell", "Bell", "charm", "Rings when the wind turns."});
+    // What was picked up along the road, one in every third slot past the first screens.
+    const std::vector<std::string> finds{"Shell", "Feather", "Coin", "Pebble", "Pine cone"};
+    for (int i = 60; i <= pack_slots; i += 3) {
+        const auto number = std::to_string(i);
+        put("pack-" + number, {"find-" + number, finds[static_cast<std::size_t>(i / 3) % finds.size()], "supply",
+                               "Found on day " + number + "."});
+    }
     put("light", {"lantern", "Lantern", "light", "It has never gone out."});
     return pack;
 }

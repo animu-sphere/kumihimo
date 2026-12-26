@@ -199,7 +199,7 @@ Everyday controls and containers, chosen from [Settings](../integrations/setting
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| [Virtual collections](../guides/virtual-list.md) | VirtualGrid in a `.kumihimo` view; VirtualListView and VirtualTreeView on the same measured, runtime-driven foundation; horizontal and table virtualization, lazy loading, under the [virtualization proposal](../proposals/virtualization.md) | An application browses a large collection without driving a window itself; realization stays bounded |
+| [Virtual collections](../guides/virtual-list.md) | VirtualListView and VirtualTreeView on the same measured, runtime-driven foundation; horizontal and table virtualization, lazy loading, under the [virtualization proposal](../proposals/virtualization.md) | A list, tree or table of thousands of rows needs no window from its host; realization stays bounded and keeps its place |
 | [DataGrid](../guides/table.md) / [TreeTable](../guides/tree-table.md) | An application composing a DataGrid directly, interactive column resizing and sorting, pinned columns, richer cell editing; virtual TreeTable for large stages | A large Inspector table supports keyboard navigation and stable selection through edits and sorting; virtual and fully realized references agree |
 | Containers | Drawer, collapsible panel, stepper, Breadcrumb overflow, notification history | The selected container has defined layout, focus, visibility and lifetime behavior |
 | Display and navigation pieces | Badge, Avatar, Chip, Skeleton, Callout, EmptyState, Pagination and NavigationRail as compositions of Box and the UI Kit tokens | Each selected piece is a documented composition with parts, shown in the UI Kit, without a new node kind |
@@ -241,7 +241,6 @@ Further scenarios of the [game UI reference application](../integrations/game-ui
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Inventory and equipment | Beyond the [pack](../integrations/game-ui.md#pack): thousands of items on [virtual collections](#collections-and-containers) | A large inventory is browsed and rearranged by pointer and by gamepad alone, with the pack's rules for refused and cancelled moves |
 | Character preview and minimap | [External textures](../guides/external-texture.md) with markers and controls over them | Markers stay on their targets and presses map back to the producer through resize, scale and fit changes |
 | Skill tree and radial menu | Free placement, [pan and zoom](#p0--composition-and-layout), [shape-aware hit testing](#shape-and-vector-graphics) and selection by direction | Every node and sector is reached by direction and by pointer, and paint agrees with hit testing |
 | Dialogue and results | Text revealed by grapheme cluster without shaping or laying it out again, with pause, skip and show all; choices, and subtitles with adjustable size and background | Mixed Latin and Japanese dialogue reveals the same way in Replay, never splits a cluster, and exposes its full text in semantics |

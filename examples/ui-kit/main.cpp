@@ -77,7 +77,6 @@ constexpr CppWidget cpp_widgets[] = {
     {"TreeView", {}},
     {"VirtualListView", {}},
     {"VirtualTreeView", {}},
-    {"VirtualGrid", {}},
     {"DataGrid", {}},
     {"TreeTable", {}},
     {"PropertyGrid", {}},
@@ -131,6 +130,10 @@ public:
                                                                   {{"name", "theme.kumihimo"s}, {"kind", "View"s}},
                                                                   {{"name", "aurora.slang"s}, {"kind", "Shader"s}}}));
         names_.data("drag_at", ui::Value<std::optional<Point>>(drag_));
+        std::vector<std::string> assets;
+        for (int i = 1; i <= 60; ++i) assets.push_back("Asset " + std::to_string(i));
+        names_.list("virtual_assets", ui::Value<std::vector<std::string>>(std::move(assets)));
+        names_.virtual_layouts([this](std::string_view id) { return app_.virtual_layout(id); });
         names_.data("frames", ui::Value<std::vector<ui::PlotSeries>>(std::vector<ui::PlotSeries>{
                                   {"update", "Update", {4, 5, 4.5, 6, 5, 7, 5.5, 6}},
                                   {"render", "Render", {9, 10, 8, 11, 12, 10, 9, 11}, Color{.85f, .45f, .2f, 1}}}));
@@ -244,8 +247,6 @@ private:
         std::vector<ui::ListItem> many;
         for (int i = 1; i <= 40; ++i) many.push_back({"item" + std::to_string(i), "Item " + std::to_string(i), act});
         const ui::VirtualWindow window{.item_extent = 22, .viewport = 88};
-        std::vector<ui::VirtualItem> assets;
-        for (int i = 1; i <= 60; ++i) assets.push_back({std::to_string(i), "Asset " + std::to_string(i)});
         const std::vector<ui::TableColumn> columns{{"name", "Name"}, {"value", "Value"}};
         const DockLayout dock{dock_split("root", DockAxis::horizontal, 110, dock_stack("left", {"scene"}, "scene"),
                                          dock_stack("right", {"properties", "log"}, "properties"))};
@@ -272,33 +273,21 @@ private:
                                ui::FilePathInput("Output", take(app_.text_edit_state("C:/kumihimo/out.png")),
                                                  {act, act}, {.node = {.id = "file-path-input"}}),
                                std::move(searchable.field)})}),
-                    lane(
-                        "lane-collections",
-                        {card("card-lists", "Lists and trees",
-                              {ui::ListView("Layers", std::string("normal"),
-                                            {{"normal", "Normal", act}, {"overlay", "Overlay", act}},
-                                            {.node = {.id = "list-view"}}),
-                               ui::TreeView("Scene", std::string("cube"), tree, {.node = {.id = "tree-view"}})}),
-                         card("card-virtual", "Virtual collections",
-                              {ui::VirtualListView(
-                                   "Items", std::string("item2"), many,
-                                   {.node = {.id = "virtual-list-view", .style = {.height = Dimension::points(88)}},
-                                    .window = window}),
-                               ui::VirtualTreeView(
-                                   "Scene", std::string("light"), tree,
-                                   {.node = {.id = "virtual-tree-view", .style = {.height = Dimension::points(88)}},
-                                    .window = window}),
-                               ui::VirtualGrid("Assets", assets,
-                                               [&](std::size_t i) {
-                                                   return ui::Button(assets[i].label, act).id("asset-" + assets[i].key);
-                                               },
-                                               {.node = {.id = "virtual-grid",
-                                                         .style = {.height = Dimension::points(88)}},
-                                                .layout = app_.virtual_layout("virtual-grid"),
-                                                .min_item_width = 80,
-                                                .estimate = 28,
-                                                .column_gap = 8,
-                                                .row_gap = 8})})}),
+                    lane("lane-collections",
+                         {card("card-lists", "Lists and trees",
+                               {ui::ListView("Layers", std::string("normal"),
+                                             {{"normal", "Normal", act}, {"overlay", "Overlay", act}},
+                                             {.node = {.id = "list-view"}}),
+                                ui::TreeView("Scene", std::string("cube"), tree, {.node = {.id = "tree-view"}})}),
+                          card("card-virtual", "Virtual collections",
+                               {ui::VirtualListView(
+                                    "Items", std::string("item2"), many,
+                                    {.node = {.id = "virtual-list-view", .style = {.height = Dimension::points(88)}},
+                                     .window = window}),
+                                ui::VirtualTreeView(
+                                    "Scene", std::string("light"), tree,
+                                    {.node = {.id = "virtual-tree-view", .style = {.height = Dimension::points(88)}},
+                                     .window = window})})}),
                     lane("lane-data",
                          {card("card-grids", "Grids",
                                {ui::DataGrid("Materials", columns,
