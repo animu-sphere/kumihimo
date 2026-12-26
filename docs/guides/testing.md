@@ -112,7 +112,7 @@ Add tests for new failure modes, state/command paths and actual regressions. One
 
 ### Performance view smoke
 
-`vulkan_menu_performance` runs `--performance-smoke`, which presents the menu beside its [performance view](../architecture/rendering.md#implemented-win32-vulkan-example-host) with validation enabled. Every presented menu frame must be recorded once with one submission and never the view's; only the frames in flight may have pending GPU intervals, and every earlier one must have arrived. Each frame must also count its render passes and held surfaces. Posted clicks then pause the display, stop capture, activate Start beside the view without recording a frame, and resume both, while a Tab after a press in the view leaves the menu's focus alone. No duration is compared with a threshold.
+`vulkan_menu_performance` runs `--performance-smoke`, which presents the menu beside its [performance view](../architecture/rendering.md#implemented-win32-vulkan-example-host) with validation enabled. Every presented menu frame must be recorded once with one submission and never the view's; only the frames in flight may have pending GPU intervals, and every earlier one must have arrived. Each frame must also count its render passes and held surfaces. Posted clicks then pause the display, stop capture, activate Start beside the view without recording a frame, and resume both, while a Tab after a press in the view leaves the menu's focus alone. A view the renderer rejects then drops the whole frame, with the accepted menu submission, and the next frame is captured. No duration is compared with a threshold.
 
 ## Validation tiers
 
@@ -158,7 +158,7 @@ Choose boundary and rejection cases from the affected [subsystem contract](../RE
 
 ## Replay fixtures
 
-Use the [replay contract](../architecture/replay.md) for controlled time/readiness and observable outputs. The placeholder `vulkan_menu_smoke` reloads the [live clock recording](../architecture/replay.md#implemented-live-animation-clock-recording) and compares tick time, logical viewport, device scale and the three animated draw requests against each presented frame. Its scripted hidden intervals (minimized, covered, cloaked, locked with the display off) also check that hidden time produces no presentations and does not advance the clock. Start with geometry, semantics, actions and paint commands; use GPU images only for behavior those cannot prove.
+Use the [replay contract](../architecture/replay.md) for controlled time/readiness and observable outputs. The placeholder `vulkan_menu_smoke` reloads the [live clock recording](../architecture/replay.md#implemented-live-animation-clock-recording) and compares tick time, logical viewport, device scale and the three animated draw requests against each presented frame. Its scripted hidden intervals (minimized, covered, cloaked, locked with the display off) also check that hidden time produces no presentations and does not advance the clock. Lists with too many layers check that rejected frames are not presented, and that the next frame draws correctly in the image they held and in a swapchain recreated meanwhile. Start with geometry, semantics, actions and paint commands; use GPU images only for behavior those cannot prove.
 
 ## Evidence by capability kind
 
