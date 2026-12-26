@@ -90,14 +90,13 @@ constexpr CppWidget cpp_widgets[] = {
     {"Popup", "overlays"},
     {"Menu", "overlays"},
     {"ContextMenu", "overlays"},
-    {"DragPreview", "overlays"},
     {"Portal", "overlays"},
     {"Modal", "modal"},
     {"CommandPalette", "palette"},
 };
 
 // The view widget kinds that lie over the screen, shown on the screen of the scenario that opens them.
-constexpr CppWidget view_overlays[] = {{"Dialog", "dialog"}, {"Tooltip", "overlays"}};
+constexpr CppWidget view_overlays[] = {{"Dialog", "dialog"}, {"Tooltip", "overlays"}, {"DragPreview", "overlays"}};
 
 constexpr Size viewport{1360, 1500};
 
@@ -122,7 +121,7 @@ public:
           notes_(app_.state("notes",
                             take(app_.text_edit_state("A declarative,\nGPU-native UI runtime.", TextLines::multiple)))),
           search_(app_.state("search", take(app_.text_edit_state("")))), overlay_(app_.state("overlay", std::string())),
-          context_(app_.state("context_at", Point{})), drag_(app_.state("drag_at", Point{})) {
+          context_(app_.state("context_at", Point{})), drag_(app_.state("drag_at", std::optional<Point>{})) {
         names_.command(activate_).command(scroll_);
         names_.scroll_boxes([this](std::string_view id) { return app_.scroll(id); });
         bind_view_states();
@@ -130,6 +129,7 @@ public:
                                       std::vector<ui::ViewRecord>{{{"name", "hero.png"s}, {"kind", "Image"s}},
                                                                   {{"name", "theme.kumihimo"s}, {"kind", "View"s}},
                                                                   {{"name", "aurora.slang"s}, {"kind", "Shader"s}}}));
+        names_.data("drag_at", ui::Value<std::optional<Point>>(drag_));
         names_.data("frames", ui::Value<std::vector<ui::PlotSeries>>(std::vector<ui::PlotSeries>{
                                   {"update", "Update", {4, 5, 4.5, 6, 5, 7, 5.5, 6}},
                                   {"render", "Render", {9, 10, 8, 11, 12, 10, 9, 11}, Color{.85f, .45f, .2f, 1}}}));
@@ -142,7 +142,7 @@ public:
     // a position, "choices" for the choice lists and a submenu, or "modal", "dialog" or "palette" for one
     // Modal. A Popup's anchor and a pointer are positions on the accepted screen, so the overlays open
     // after it is laid out.
-    void open(std::string overlays, Point context = {}, Point drag = {}) {
+    void open(std::string overlays, Point context = {}, std::optional<Point> drag = {}) {
         take(app_.update([&](ui::Change& change) {
             const bool choices = overlays == "choices";
             change.set(theme_open_, choices);
@@ -358,8 +358,6 @@ private:
                 ui::ContextMenu("Prim", "tree-table", context_.read(),
                                 {{"focus", "Focus", act}, {"hide", "Hide", act}, {"isolate", "Isolate", act}},
                                 {.node = {.id = "context-menu"}, .open = true}));
-            layers.push_back(ui::DragPreview(drag_.read(), {ui::Text("Cube")},
-                                             {.node = {.id = "drag-preview", .classes = {style("Card")}}}));
             layers.push_back(
                 ui::Portal({ui::Text("Portal: content in the overlay layer")},
                            {.id = "portal",
@@ -395,7 +393,8 @@ private:
     Signal<TextEditState> notes_, search_;
     Signal<std::string> overlay_;
     Signal<bool> theme_open_, density_open_, dialog_open_, tooltip_open_;
-    Signal<Point> context_, drag_;
+    Signal<Point> context_;
+    Signal<std::optional<Point>> drag_;
 };
 
 // The application screen in one window size, from app-screen.kumihimo or from compose_cpp(), which writes the same

@@ -3796,6 +3796,37 @@ struct detail::ViewLoader {
         return text ? Tooltip(std::move(anchor), *text, std::move(tooltip))
                     : Tooltip(std::move(anchor), std::move(composed), std::move(tooltip));
     }
+    // The pointer of the drag `name` reads: outer empty for a name that reads none, inner empty while nothing is dragged.
+    std::optional<std::optional<Point>> dragged(Arguments& arguments, std::string_view name) {
+        const auto* found = std::get_if<const ViewScope::Data*>(&arguments[name].value);
+        const auto type = found ? (*found)->type : std::type_index(typeid(void));
+        const auto pointer = [&]<class Drag>(const Drag*) -> std::optional<std::optional<Point>> {
+            const auto drag = data<std::optional<Drag>>(arguments, name);
+            if (!drag) return std::nullopt;
+            return *drag ? std::optional((*drag)->position) : std::optional<Point>();
+        };
+        if (type == std::type_index(typeid(std::optional<TypedDrag>))) return pointer(static_cast<TypedDrag*>(nullptr));
+        if (type == std::type_index(typeid(std::optional<CollectionDrag>)))
+            return pointer(static_cast<CollectionDrag*>(nullptr));
+        if (type == std::type_index(typeid(std::optional<DockDrag>))) return pointer(static_cast<DockDrag*>(nullptr));
+        return data<std::optional<Point>>(arguments, name);
+    }
+    // Nothing while nothing is dragged.
+    std::optional<Element> lower_drag_preview(const Node& node, Props&& props, Arguments& arguments, bool root) {
+        if (root) {
+            report("view_property", node.span,
+                   "A DragPreview is a layer above other content: make the view's root a container, such as a Stack.");
+            return std::nullopt;
+        }
+        const auto pointer = arguments.valid ? dragged(arguments, "drag") : std::nullopt;
+        if (!checking && (!pointer || !*pointer)) return std::nullopt;
+        std::vector<Element> composed;
+        children(node.children, composed);
+        if (!pointer || !*pointer) return std::nullopt;
+        DragPreviewProps preview{.node = std::move(props)};
+        if (const auto* offset = arguments.get<float>("offset")) preview.offset = *offset;
+        return DragPreview(**pointer, std::move(composed), std::move(preview));
+    }
     // Whether the element has the ID its generated parts need, reporting its absence.
     bool identified(const Node& node, const Props& props) {
         if (props.id) return true;
@@ -4191,6 +4222,7 @@ constexpr Lowering lowerings[] = {
     {"Card", &Loader::lower_card},
     {"Dialog", &Loader::lower_dialog},
     {"Tooltip", &Loader::lower_tooltip},
+    {"DragPreview", &Loader::lower_drag_preview},
     {"Text", &Loader::lower_text},
     {"Button", &Loader::lower_button},
     {"Checkbox", &Loader::lower_checkbox},

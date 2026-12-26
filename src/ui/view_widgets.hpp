@@ -201,6 +201,14 @@ inline constexpr P tooltip_properties[] = {
      .fallback = "0",
      .accepts = "seconds the anchor is hovered or focused before the tooltip shows, at least 0"},
 };
+inline constexpr P drag_preview_properties[] = {
+    {.name = "drag",
+     .type = data,
+     .required = true,
+     .accepts = "state of a drag the runtime routes, a std::optional of TypedDrag, CollectionDrag or DockDrag, or a "
+                "std::optional<Point>"},
+    {.name = "offset", .type = number, .fallback = "14", .accepts = "points between the pointer and the preview"},
+};
 inline constexpr P button_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "activate", .type = command, .required = true, .event = true, .accepts = "a registered command"},
@@ -448,6 +456,7 @@ inline constexpr W widgets[] = {
     {"Card", card_properties, elements, card_parts},
     {"Dialog", dialog_properties, elements, dialog_parts},
     {"Tooltip", tooltip_properties, elements},
+    {"DragPreview", drag_preview_properties, elements},
     {"Text", text_properties, none},
     {"Button", button_properties, none, button_parts},
     {"Checkbox", checkbox_properties, none, checkbox_parts},

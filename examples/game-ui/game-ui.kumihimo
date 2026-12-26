@@ -15,6 +15,8 @@ view GameMenus {
     input worn: list<record>
     input items: list<record>
     input pack_status: string
+    input drag: data
+    input lifted: string
     binding volume: int
     binding reduce_motion: bool
     binding difficulty: string
@@ -123,6 +125,7 @@ view GameMenus {
                 }
                 Text { id: "pack-status"  text: pack_status  style: Muted }
                 Row { Button { id: "pack-back"  label: "Back"  on activate: pack.close } }
+                DragPreview { id: "drag-preview"  drag: drag  style: ItemDrag  Text { text: lifted } }
                 for item in items {
                     Tooltip {
                         key: item.slot
