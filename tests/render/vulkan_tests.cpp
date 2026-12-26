@@ -2770,6 +2770,100 @@ void layer_fixtures(Host& host) {
     }
 }
 
+// VulkanContext::max_surface_bytes bounds the surfaces of layers and blurs.
+void surface_budget_fixtures(Host& host) {
+    using namespace kumihimo;
+    const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
+               image = shader("primitive.image.spv"), backdrop = shader("primitive.backdrop.spv");
+    const DrawRect ground{{{0, 0}, {64, 64}}, {.9f, .8f, .7f, 1}};
+    const DrawRect small{{{2, 3}, {20, 11}}, {.1f, .4f, .8f, 1}, 4, {}, FillShape::rectangle, true};
+    const DrawRect large{{{1, 1}, {62, 62}}, {.7f, .2f, .3f, 1}, 9, {}, FillShape::rectangle, true};
+    const auto layers = [&](std::initializer_list<DrawRect> rects) {
+        UiDrawList list{{ground}};
+        for (const auto& rect : rects) list.commands.insert(list.commands.end(), {PushLayer{.5f}, rect, PopLayer{}});
+        return list;
+    };
+    const auto none = layers({}), one = layers({small}), two = layers({small, small}),
+               three = layers({small, small, small}), big = layers({large});
+    host.resize({128, 128});
+    std::uint64_t frame = 1;
+    const auto renderer = [&](std::uint64_t budget) {
+        frame = 1;
+        VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
+                              vertex,        fragment,    image,     1};
+        context.backdrop_spirv = backdrop;
+        context.max_surface_bytes = budget;
+        return std::make_unique<VulkanRenderer>(context);
+    };
+    const auto draw = [&](VulkanRenderer& gpu, const UiDrawList& list, const char* name) {
+        host.begin(gpu);
+        check(gpu.submit({frame, {64, 64}, 2}, list).empty(), (std::string("Budget scene rejected: ") + name).c_str());
+        auto pixels = host.finish((std::string("budget-") + name + ".ppm").c_str());
+        gpu.retire(frame++);
+        return pixels;
+    };
+    const auto says = [](const std::vector<Diagnostic>& errors, const char* text) {
+        return errors.size() == 1 && errors[0].code == "layer_limit" && errors[0].path == "/commands" &&
+               errors[0].message.find(text) != std::string::npos;
+    };
+    auto free = renderer(default_vulkan_surface_bytes);
+    const auto two_pixels = draw(*free, two, "two-expected");
+    check(free->submission_stats().used_surface_bytes == free->submission_stats().surface_bytes,
+          "A first submission uses every surface it created");
+    const auto small_bytes = free->submission_stats().surface_bytes / 2;
+    const auto big_pixels = draw(*free, big, "big-expected");
+    const auto big_bytes = free->submission_stats().used_surface_bytes;
+    check(big_bytes >= 2 * small_bytes && free->submission_stats().surfaces == 3 &&
+              free->submission_stats().surface_bytes == 2 * small_bytes + big_bytes,
+          "Used surfaces are told from those kept for reuse");
+    free.reset();
+
+    // Exactly the budget fits. One surface more rejects without recording or changing anything.
+    auto gpu = renderer(2 * small_bytes);
+    host.begin(*gpu);
+    check(gpu->submit({frame, {64, 64}, 2}, two).empty(), "Surfaces that equal the budget fit");
+    const auto accepted = gpu->submission_stats();
+    const auto unchanged = [&] {
+        const auto stats = gpu->submission_stats();
+        return stats.layers == 2 && stats.surfaces == 2 && stats.surface_bytes == accepted.surface_bytes &&
+               gpu->pending_uploads() == 0;
+    };
+    check(says(gpu->submit({frame + 1, {64, 64}, 2}, three), "more than VulkanContext::max_surface_bytes") &&
+              unchanged(),
+          "More surfaces than the budget reject atomically");
+    check(says(gpu->submit({frame + 1, {64, 64}, 2}, one), "retire completed frames first") && unchanged(),
+          "Surfaces of unretired frames count against the budget");
+    check(host.finish("budget-rejected.ppm") == two_pixels, "Rejected submissions keep the accepted drawing");
+    gpu->retire(frame++);
+    check(draw(*gpu, two, "two-after") == two_pixels && gpu->submission_stats().surface_bytes == 2 * small_bytes,
+          "Retiring the frame frees its surfaces for the next one");
+    host.begin(*gpu);
+    UiDrawList blurred{{ground, PushLayer{1, LayerBackdropBlur{small.rect, 4}}, small, PopLayer{}}};
+    check(says(gpu->submit({frame, {64, 64}, 2}, blurred), "more than VulkanContext::max_surface_bytes"),
+          "A blur's two surfaces count beside its layer's");
+    host.finish("budget-blur.ppm");
+    gpu.reset();
+
+    // A kept surface gives way to what a submission needs, also when reusing it would be what exceeds the budget.
+    gpu = renderer(big_bytes);
+    check(draw(*gpu, big, "big") == big_pixels, "A large surface fits its budget");
+    check(draw(*gpu, two, "two-small") == two_pixels && gpu->submission_stats().surfaces == 2 &&
+              gpu->submission_stats().surface_bytes == 2 * small_bytes,
+          "Smaller surfaces replace a larger one that leaves them no room");
+    check(draw(*gpu, big, "big-again") == big_pixels && gpu->submission_stats().surfaces == 1 &&
+              gpu->submission_stats().surface_bytes == big_bytes,
+          "A larger surface replaces the smaller ones");
+    gpu.reset();
+
+    gpu = renderer(0);
+    host.begin(*gpu);
+    check(says(gpu->submit({frame, {64, 64}, 2}, one), "more than VulkanContext::max_surface_bytes") &&
+              gpu->submit({frame, {64, 64}, 2}, none).empty(),
+          "A zero budget draws only lists without layers");
+    host.finish("budget-zero.ppm");
+    gpu->retire(frame++);
+}
+
 void path_fixtures(Host& host) {
     using namespace kumihimo;
     CpuFrameCapture cpu;
@@ -4406,6 +4500,7 @@ int main(int argc, char** argv) {
                 custom_shape_fixtures(host);
                 shaped_fill_fixtures(host);
                 layer_fixtures(host);
+                surface_budget_fixtures(host);
                 backdrop_fixtures(host);
                 path_fixtures(host);
                 external_texture_fixtures(host);
