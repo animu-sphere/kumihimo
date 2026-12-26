@@ -46,24 +46,41 @@ public:
         const Stop stop{*this, allocations(), Clock::now()};
         return std::forward<Work>(work)();
     }
+    // Also runs `settle` untimed before it takes the operation's profile, for a result that arrives after the work,
+    // such as waiting for the GPU.
+    template<class Work, class Settle> void time(Work&& work, Settle&& settle) {
+        operations.emplace_back();
+        if (profiler) profiler->enable(true);
+        {
+            const Stop stop{*this, allocations(), Clock::now(), false};
+            std::forward<Work>(work)();
+        }
+        if (profiler) profiler->enable(false);
+        std::forward<Settle>(settle)();
+        take_profile();
+    }
 
 private:
     struct Stop {
         Sample& sample;
         Allocations before;
         Clock::time_point start;
+        bool complete = true; // The operation's profile holds every result already.
         ~Stop() {
             const auto elapsed = Clock::now() - start;
             const auto after = allocations();
             auto& operation = sample.operations.back();
             operation.elapsed = elapsed;
             operation.allocated = {after.count - before.count, after.bytes - before.bytes};
-            if (!sample.profiler) return;
-            sample.profiler->enable(false);
-            operation.profile = sample.profiler->snapshot();
-            sample.profiler->clear();
+            if (complete) sample.take_profile();
         }
     };
+    void take_profile() {
+        if (!profiler) return;
+        profiler->enable(false);
+        operations.back().profile = profiler->snapshot();
+        profiler->clear();
+    }
 };
 
 struct Workload {
@@ -79,6 +96,7 @@ struct Suite {
     std::string_view program;
     std::string_view text_service;
     std::span<const Workload> workloads;
+    std::function<std::string()> device; // The GPU that drew, asked for after the workloads ran.
 };
 
 inline constexpr int report_version = 2;

@@ -24,7 +24,9 @@
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
-#ifdef _WIN32
+#ifdef KUMIHIMO_EXAMPLE_LIBRARY
+#include "screen.hpp"
+#elif defined(_WIN32)
 #include "../settings-starter/native_win32.hpp"
 #endif
 
@@ -110,9 +112,9 @@ std::string read_file(const char* path) {
 class Kit {
 public:
     // The view's styles resolve after the runtime's sheet, so the C++ cards can use its classes too.
-    Kit()
+    explicit Kit(FrameProfiler* profiler = nullptr)
         : view_(take(ui::Runtime::load_view(read_file(UI_KIT_VIEW), "ui-kit.kumihimo"))), sheet_(take(view_.sheet())),
-          app_({.viewport = viewport, .text = &text_, .sheet = &sheet_}),
+          app_({.viewport = viewport, .text = &text_, .sheet = &sheet_, .profiler = profiler}),
           // Every control's action: the screen shows the look, so its commands change nothing.
           activate_(take(app_.command(ui::Command("ui_kit.activate", "Activate").run([](ui::Change&) {})))),
           scroll_(take(app_.command(ui::Command("ui_kit.scroll", "Scroll").run([](ui::Change&) {})))),
@@ -399,6 +401,30 @@ private:
     Signal<Point> context_;
     Signal<std::optional<Point>> drag_;
 };
+
+// The center of the element with this author ID, where a pointer reaches it.
+Point center(ui::Runtime& app, std::string_view id) {
+    for (const auto& element : app.inspection().elements)
+        if (element.id == id && element.geometry) {
+            const auto& box = element.geometry->border_box;
+            return {box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
+        }
+    throw std::runtime_error("The UI Kit shows no " + std::string(id));
+}
+
+#ifdef KUMIHIMO_EXAMPLE_LIBRARY
+} // namespace
+
+namespace kumihimo::examples {
+struct UiKitScreen::Impl {
+    Kit kit;
+};
+UiKitScreen::UiKitScreen(FrameProfiler* profiler) : impl_(new Impl{Kit(profiler)}) {}
+UiKitScreen::~UiKitScreen() = default;
+authoring::Runtime& UiKitScreen::app() { return impl_->kit.app(); }
+Point UiKitScreen::center(std::string_view id) { return ::center(app(), id); }
+} // namespace kumihimo::examples
+#else
 
 // The application screen in one window size, from app-screen.kumihimo or from compose_cpp(), which writes the same
 // screen in C++: the same containers with the same layout fields, and the style module both load for paint only.
@@ -733,15 +759,6 @@ struct Scenario {
     std::string_view summary;
     void (*run)(Kit&);
 };
-// The center of the element with this author ID, where a pointer reaches it.
-Point center(ui::Runtime& app, std::string_view id) {
-    for (const auto& element : app.inspection().elements)
-        if (element.id == id && element.geometry) {
-            const auto& box = element.geometry->border_box;
-            return {box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
-        }
-    throw std::runtime_error("The UI Kit shows no " + std::string(id));
-}
 void theme(ui::Runtime& app, Theme theme) {
     take(app.update([&](ui::Change& change) { change.theme(std::move(theme)); }));
 }
@@ -1090,3 +1107,4 @@ int main(int argc, char** argv) {
         return 1;
     }
 }
+#endif

@@ -155,7 +155,24 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
         target_link_libraries(kumihimo_vulkan_menu PRIVATE kumihimo::fonts_builtin kumihimo::default_fonts)
         target_compile_definitions(kumihimo_vulkan_menu PRIVATE KUMIHIMO_MENU_PERFORMANCE=1)
     endif()
+    # Times the UI Kit's screen and the menu offscreen, with the reference applications' benchmark report.
+    get_filename_component(ui_kit_dir ../../examples/ui-kit ABSOLUTE)
+    add_executable(kumihimo_vulkan_benchmark benchmark/main.cpp ../../examples/ui-kit/main.cpp)
+    target_link_libraries(kumihimo_vulkan_benchmark PRIVATE kumihimo::vulkan kumihimo_benchmark kumihimo::snapshot)
+    target_compile_definitions(kumihimo_vulkan_benchmark PRIVATE KUMIHIMO_EXAMPLE_LIBRARY=1
+        UI_KIT_VIEW="${ui_kit_dir}/ui-kit.kumihimo"
+        UI_KIT_APP_VIEW="${ui_kit_dir}/app-screen.kumihimo"
+        UI_KIT_APP_STYLES="${ui_kit_dir}/app-screen.style.kumihimo"
+        UI_KIT_THEMES="${ui_kit_dir}/themes.kumihimo"
+        KUMIHIMO_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
+        KUMIHIMO_MENU_SOURCE_DIR="${menu_source_dir}")
+    add_dependencies(kumihimo_vulkan_benchmark kumihimo_vulkan_menu_shaders)
+    if(MSVC)
+        target_compile_options(kumihimo_vulkan_benchmark PRIVATE /W4 /permissive-)
+    endif()
     if(BUILD_TESTING AND KUMIHIMO_BUILD_TESTING)
+        kumihimo_add_check(vulkan_benchmark kumihimo_vulkan_benchmark fixture vulkan
+            --validate --benchmark all --warmup 0 --samples 2 --profile)
         if(KUMIHIMO_BUILD_FONTS_BUILTIN AND KUMIHIMO_BUILD_DEFAULT_FONTS)
             kumihimo_add_check(vulkan_menu_performance kumihimo_vulkan_menu native vulkan --performance-smoke)
             set_tests_properties(vulkan_menu_performance PROPERTIES RESOURCE_LOCK native_menu)

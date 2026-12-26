@@ -52,7 +52,7 @@ The panel still lacks the frame interval against the budget and resource plots. 
 
 ## Benchmarks and export
 
-Live profiling and repeatable benchmarks stay separate. Benchmark workloads extend the [Inspector benchmark](../guides/development.md#performance-benchmark-suite): idle UI, focus and hover transitions, local edits in large collections, scrolling, resize and scale, mixed Japanese text, Slang animation and hot reload, layers and backdrop blur, and the scalar CPU backend against Vulkan as work counts and per-backend time rather than an equal-performance claim. A run records its commit, scenario, build, compiler, operating system, device and driver, backend, viewport, scale, locale and fonts, warmup and sample counts, method, profiling level and missing-sample counts, and measures profiling off and on.
+Live profiling and repeatable benchmarks stay separate. Benchmark workloads extend the [benchmark suite](../guides/development.md#performance-benchmark-suite): focus transitions, local edits in large collections, scale, mixed Japanese text, shader hot reload, and the scalar CPU backend against Vulkan as work counts and per-backend time rather than an equal-performance claim. A run records its commit, scenario, build, compiler, operating system, device and driver, backend, viewport, scale, locale and fonts, warmup and sample counts, method, profiling level and missing-sample counts, and measures profiling off and on.
 
 JSON export comes first, with its own format and version; CSV and Chrome Trace Event or Perfetto export follow consumer demand. Tools and hosts own file output, so core gains no filesystem dependency, and exports contain no user input, application secrets or addresses by default.
 

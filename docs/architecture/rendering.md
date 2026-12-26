@@ -509,6 +509,30 @@ A host that sets `VulkanContext::timestamp_queue_family` to the family it submit
 
 `Canvas` / custom paint uses this command vocabulary and observes balanced clip/transform state. It must not bypass draw-list resource lifetime or depend on a concrete backend.
 
+#### Recorded frame cost
+
+The [Vulkan benchmark](../guides/development.md#performance-benchmark-suite) records what drawing the UI Kit and the Slang menu costs. The baseline is from Release builds of 264a173 with this benchmark on an AMD Ryzen 9 7950X and an NVIDIA RTX A5000 (driver 2504261632) under Windows, with MSVC, placeholder text and 20 samples of 60 frames. CPU time is from two runs without profiling and GPU time from two with it, taken in turn; no GPU sample was missing. Each cell gives both runs.
+
+| Frames of | CPU median | CPU p95 | GPU median | GPU p95 |
+| --- | --- | --- | --- | --- |
+| `ui-kit-idle` | 0.45 / 0.47 ms | 0.71 / 0.93 ms | 0.24 / 0.24 ms | 0.25 / 0.25 ms |
+| `ui-kit-hover` | 3.3 / 5.2 ms | 4.6 / 11.5 ms | 0.80 / 0.75 ms | 0.93 / 1.10 ms |
+| `ui-kit-theme` | 5.3 / 5.4 ms | 7.0 / 7.2 ms | 1.26 / 1.05 ms | 2.7 / 1.6 ms |
+| `slang-menu` | 0.10 / 0.10 ms | 0.13 / 0.12 ms | 0.20 / 0.17 ms | 0.33 / 0.35 ms |
+
+The work of a frame is the same in every run. Passes are the renderer's own, and surfaces are what it holds:
+
+| Frames of | Draw calls | Primitives | Render passes | Upload | Surfaces | Allocations |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ui-kit-idle` | 104 | 1,937 | 2 | 224 KB | 2, 3.75 MiB | 2,819 |
+| `ui-kit-hover` | 104 | 1,937 | 2 | 224 KB | 2, 3.75 MiB | 28,847 |
+| `ui-kit-theme` | 104 | 1,904 | 2 | 220 KB | 2, 3.75 MiB | 26,038 |
+| `slang-menu` | 10 | 48 | 4 | 6 KB | 4, 54.1 MiB | 172 |
+
+- Compare the work first. The GPU times of the UI Kit's three workloads differ about five times for nearly the same draws. The GPU idles between frames while the CPU updates, so its clock is the likely cause; the benchmark neither fixes nor records it. The same workload's CPU medians differ between runs by up to 56%.
+- An unchanged screen drawn again uploads all its primitives again. A host that draws only when an update replaced something avoids that frame.
+- The menu's full-window layers and blur hold most of the surface memory measured here, for few primitives.
+
 ### Proposed retained render updates
 
 Retained rendering consumes resolved backend-neutral data and preserves paint ordering and completion-safe retirement. Backends cannot read component state or reactive owners.
