@@ -12,6 +12,7 @@ view GameMenus {
     input played: string
     binding volume: int
     binding reduce_motion: bool
+    binding difficulty: string
     command game.continue
     command game.start
     command game.resume
@@ -75,6 +76,14 @@ view GameMenus {
                 on close: settings.close
                 Slider { id: volume  label: "Music volume"  value: bind(volume)  min: 0  max: 100  step: 5 }
                 Switch { id: "reduce-motion"  label: "Reduce motion"  on: bind(reduce_motion) }
+                RadioGroup {
+                    id: difficulty
+                    label: "Difficulty"
+                    selected: bind(difficulty)
+                    Option { key: story  label: "Story" }
+                    Option { key: normal  label: "Normal" }
+                    Option { key: hard  label: "Hard" }
+                }
                 Row {
                     gap: 8
                     Button { id: "settings-back"  label: "Back"  on activate: settings.close }

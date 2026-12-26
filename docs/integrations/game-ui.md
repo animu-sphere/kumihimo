@@ -65,7 +65,7 @@ Without arguments it plays the scenario by gamepad presses at 4:3, 16:9 and 21:9
 The game owns which screen is open; the UI presents it from state and requests changes by command. Core gains no screen router. What the menus showed:
 
 - Geometric movement reaches every control of these screens, so they need neither wrapping nor [explicit neighbors](../architecture/input.md#proposed-directional-navigation).
-- A [RadioGroup](../guides/radio-group.md) takes Up and Down for its own options and wraps, so a gamepad without a Tab-like button cannot leave it by direction. Until that changes, offer a choice in a gamepad menu through another control, such as a Slider.
+- A gamepad has no Tab, so its directions [leave a RadioGroup, a list, tabs or a toolbar](../architecture/input.md#leaving-a-group-by-direction) where the group has nothing further. The settings choose the difficulty in a vertical RadioGroup between other controls. A RadioGroup checks the option focus moves to, so a screen where passing through must change nothing lays its options out in one row, which Up and Down cross without choosing.
 
 ### HUD composition
 

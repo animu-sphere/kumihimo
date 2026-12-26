@@ -2521,7 +2521,7 @@ void decimal_and_tab_bindings() {
     (void)send(PointerDown{{2}, about}, CommandSource::pointer);
     (void)send(PointerUp{{2}, about}, CommandSource::pointer);
     check(section.read() == "about" && app.focused() == "tabs-tab-about", "A click on a bound tab must select it");
-    update = send(Navigate{Direction::right, false}, CommandSource::gamepad);
+    update = send(Navigate{Direction::right, false}, CommandSource::keyboard);
     check(update.executions.size() == 1 && section.read() == "general" && app.focused() == "tabs-tab-general",
           "A focus move along the tab list must select the focused tab");
 
@@ -4233,6 +4233,82 @@ void stacked_modal_routing(bool kept) {
     check(output.generations.back().paint == app.frame(), "Playback must end at the same stacked frame");
 }
 
+// Directions alone reach every control of a gamepad screen both ways: a group is left where nothing of it lies in
+// the direction, while keyboard arrows keep wrapping and stopping.
+void gamepad_leaves_groups() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {360, 480}, .text = &text});
+    std::int64_t tick = 0;
+    const auto quality = app.state("quality", std::string("low"));
+    const auto size = app.state("size", std::string("small"));
+    const auto section = app.state("section", std::string("one"));
+    (void)app.command(Command("app.pick", "Pick").action("pick").run([](Change&) {}));
+    take(app.mount([&] {
+        return Column({Button("First", "pick").id("first"),
+                       RadioGroup("Quality", bind(quality), {{"low", "Low"}, {"high", "High"}}).id("quality"),
+                       RadioGroup("Size", bind(size), {{"small", "Small"}, {"large", "Large"}},
+                                  {.node = {.style = {.direction = FlexDirection::row}}})
+                           .id("size"),
+                       ListView("Saves", std::nullopt, {{"a", "Slot A", "pick"}, {"b", "Slot B", "pick"}},
+                                {.node = {.id = "saves"}}),
+                       TreeView("Quests", std::nullopt, {{.key = "main", .label = "Main", .action = "pick"}},
+                                {.node = {.id = "quests"}}),
+                       Toolbar("Tools", {Button("Sort", "pick").id("sort"), Button("Drop", "pick").id("drop")},
+                               {.id = "tools"}),
+                       Tabs("Sections", bind(section), {{"one", "One"}, {"two", "Two"}},
+                            {Button("Inside", "pick").id("inside")})
+                           .id("sections"),
+                       Button("Last", "pick").id("last")})
+            .id("screen");
+    }));
+    const auto move = [&](Direction direction, CommandSource source = CommandSource::gamepad) {
+        (void)take(app.dispatch({std::chrono::microseconds{++tick}, Navigate{direction}}, source));
+        return app.focused().value_or("");
+    };
+    const auto walk = [&](Direction direction) {
+        std::vector<std::string> path;
+        for (auto at = move(direction); path.empty() || path.back() != at; at = move(direction)) {
+            check(path.size() < 20, "A direction must not cycle");
+            path.push_back(at);
+        }
+        return path;
+    };
+    (void)take(app.update([&](Change& change) { change.focus("first"); }));
+    check(app.record().empty(), "Recording must start");
+    const auto down = walk(Direction::down);
+    check(down == std::vector<std::string>{"quality-option-low", "quality-option-high", "size-option-small",
+                                           "saves-item-a", "saves-item-b", "quests-item-main", "sort",
+                                           "sections-tab-one", "inside", "last"},
+          "Down must reach every row of the screen");
+    check(quality.read() == "high" && size.read() == "small" && section.read() == "one",
+          "A choice must stay on the option focus last stood on, and passing one across its axis must keep it");
+    const auto up = walk(Direction::up);
+    check(up == std::vector<std::string>{"inside", "sections-tab-one", "sort", "quests-item-main", "saves-item-b",
+                                         "saves-item-a", "size-option-small", "quality-option-high",
+                                         "quality-option-low", "first"},
+          "Up must go back the same way");
+
+    // Along a horizontal group a direction chooses, and at its end stays when nothing lies beyond.
+    (void)move(Direction::down);
+    (void)move(Direction::down);
+    (void)move(Direction::down);
+    check(move(Direction::right) == "size-option-large" && size.read() == "large" &&
+              move(Direction::right) == "size-option-large" && size.read() == "large",
+          "Right must choose the next option and not wrap");
+    const auto output = take(play_replay(take(app.stop_recording()), text));
+    check(output.generations.back().paint == app.frame(), "Playback must leave the same groups");
+
+    // A keyboard has Tab to leave a group with.
+    const auto arrow = [&](Direction direction) { return move(direction, CommandSource::keyboard); };
+    check(arrow(Direction::right) == "size-option-small" && size.read() == "small" &&
+              arrow(Direction::down) == "size-option-large",
+          "Keyboard arrows must keep wrapping in a RadioGroup");
+    (void)take(app.update([&](Change& change) { change.focus("saves-item-b"); }));
+    check(arrow(Direction::down) == "saves-item-b", "Keyboard arrows must keep stopping at a list's end");
+    (void)take(app.update([&](Change& change) { change.focus("drop"); }));
+    check(arrow(Direction::right) == "sort", "Keyboard arrows must keep wrapping in a Toolbar");
+}
+
 void modal_routing() {
     modal_routing(true);
     modal_routing(false);
@@ -5457,6 +5533,7 @@ int main() {
         menu_bar_routing();
         command_palette_routing();
         modal_routing();
+        gamepad_leaves_groups();
         number_scrub();
         number_adjust();
         number_binding();

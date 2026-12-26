@@ -245,7 +245,7 @@ Further scenarios of the [game UI reference application](../integrations/game-ui
 | Character preview and minimap | [External textures](../guides/external-texture.md) with markers and controls over them | Markers stay on their targets and presses map back to the producer through resize, scale and fit changes |
 | Skill tree and radial menu | Free placement, [pan and zoom](#p0--composition-and-layout), [shape-aware hit testing](#shape-and-vector-graphics) and selection by direction | Every node and sector is reached by direction and by pointer, and paint agrees with hit testing |
 | Dialogue and results | Text revealed by grapheme cluster without shaping or laying it out again, with pause, skip and show all; choices, and subtitles with adjustable size and background | Mixed Latin and Japanese dialogue reveals the same way in Replay, never splits a cluster, and exposes its full text in semantics |
-| Directional navigation | [Wrapping and explicit neighbors](../architecture/input.md#proposed-directional-navigation), and leaving a RadioGroup by direction, for a screen that geometric movement serves badly | A menu whose layout defeats geometric movement is operated by gamepad alone, and every required control is reached |
+| Directional navigation | [Wrapping and explicit neighbors](../architecture/input.md#proposed-directional-navigation), for a screen that geometric movement serves badly | A menu whose layout defeats geometric movement is operated by gamepad alone, and every required control is reached |
 | Game UI Kit | An optional module of compositions the scenarios proved, such as gauges, item slots and dialogue boxes | A second screen uses the kit through public APIs, and core has no game-specific kind |
 
 ### Content and developer views

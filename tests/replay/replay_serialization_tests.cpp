@@ -91,6 +91,7 @@ kumihimo::ReplayRecording every_step() {
     steps.push_back(kumihimo::InputEvent{4us, kumihimo::PointerCancel{{4294967295u}}});
     steps.push_back(kumihimo::InputEvent{5us, kumihimo::Scroll{{1, 2}, {0, -30}, keys}});
     steps.push_back(kumihimo::InputEvent{6us, kumihimo::Navigate{kumihimo::Direction::left, true}});
+    steps.push_back(kumihimo::InputEvent{7us, kumihimo::Navigate{kumihimo::Direction::up, false, true}});
     steps.push_back(kumihimo::InputEvent{7us, kumihimo::FocusNext{}});
     steps.push_back(kumihimo::InputEvent{8us, kumihimo::FocusPrevious{}});
     steps.push_back(kumihimo::InputEvent{9us, kumihimo::Activate{}});
