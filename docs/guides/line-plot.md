@@ -32,6 +32,26 @@ Each `PlotSeries` holds a key, a label, one value per sample position, oldest fi
 
 The host owns the samples, their bound and the selection. It composes the plot again when they change, ideally at a display rate of its own, such as 10 Hz, rather than every measured frame. The plot has no focus, actions, input or clock: select a sample through the host's own controls, such as a frame table beside it.
 
+## Stacked bars
+
+`authoring::StackedBarPlot(label, series, props)` draws one bar per sample position that stacks the series' values, first series at the bottom. Give it the parts of a whole that overlap nowhere, such as the exclusive times of a frame's stages:
+
+```cpp
+auto stages = ui::StackedBarPlot("CPU stages",
+                                 {{.key = "layout", .label = "Layout", .values = {1.2, 0.8}},
+                                  {.key = "paint", .label = "Paint", .values = {0.6, 0.7}, .color = {0.9f, 0.6f, 0.1f, 1}}},
+                                 {.node = {.id = "stages"}, .unit = "ms", .keys = {104, 105}, .selected = 105});
+```
+
+It takes `LinePlotProps` and has the LinePlot's parts, looks and semantics, with these differences:
+
+- The automatic range covers the highest total rather than the highest value. The references and the selection marker paint over the bars.
+- A missing value adds no segment, so its bar is shorter than the whole; the summary counts it. A negative value is rejected with `stacked_bar_plot_value`.
+- Up to `max_stacked_bar_plot_series` (16) series. The other diagnostics are the LinePlot's under the prefix `stacked_bar_plot`.
+- The summary reports the latest and highest total and the selected key's parts, for example `2 samples, latest total 1.5 ms, highest total 1.8 ms, 0 missing values. Selected 105: Layout 0.8 ms, Paint 0.7 ms, total 1.5 ms`.
+
+`stacked_bar_plot_geometry(series, props)` computes the segments as rectangles, four points each. A bar takes its share of the width across `capacity` positions. Where that is under one logical unit, each unit column shows the bar with the highest total, so a one-frame spike survives.
+
 ## Write it in a view
 
 A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes the same plot. The series, keys and references are host data the view names, and `width` and `height` are `area_width` and `area_height`, because every element's `width` and `height` size its whole box:
@@ -81,8 +101,8 @@ The plot projects the `group` role named by its label through `labelled_by`. Its
 
 ## Limits
 
-One line style per series: no area, bar, scatter or stacked forms, dashes, markers, logarithmic axes, grid lines, ticks between the range ends or time-based x positions. No hover, pointer or keyboard selection of its own, tooltip or zoom. Changed samples make new vector image markup, which paint parses again; unchanged markup is reused from the shared icon cache.
+No area, scatter or side-by-side bar forms, and a view cannot write a StackedBarPlot yet. One line style per series: no dashes, markers, logarithmic axes, grid lines, ticks between the range ends or time-based x positions. No hover, pointer or keyboard selection of its own, tooltip or zoom. Changed samples make new vector image markup, which paint parses again; unchanged markup is reused from the shared icon cache.
 
 ## Check it
 
-`kumihimo_line_plot_tests` checks the automatic and declared ranges, positions across a filling capacity, gaps and dots, spike-preserving collapse, references, selection by key, diagnostics, the parts and summary, the `group` role and a CPU frame; `kumihimo_view_source_tests` compares a LinePlot written in a view with the same C++ LinePlot.
+`kumihimo_line_plot_tests` checks the automatic and declared ranges, positions across a filling capacity, gaps and dots, spike-preserving collapse, references, selection by key, diagnostics, stacked bars with their totals, missing values and collapse, the parts and summary, the `group` role and a CPU frame; `kumihimo_view_source_tests` compares a LinePlot written in a view with the same C++ LinePlot.

@@ -1,6 +1,6 @@
 # PerformancePanel
 
-`authoring::PerformancePanel` shows a [frame profiler](../architecture/inspection.md#implemented-frame-profiling) history: the CPU update time of each frame against a budget, its summary, capture and display controls, the newest frames and the selected frame's stages and work counters. It is the first panel of the [Performance Inspector](../proposals/performance-inspector.md) and draws its history with a [LinePlot](line-plot.md). The [Hierarchy / Inspector](inspector-hierarchy.md#performance-panel) hosts it.
+`authoring::PerformancePanel` shows a [frame profiler](../architecture/inspection.md#implemented-frame-profiling) history: the CPU update and GPU time of each frame against a budget, the CPU stages each update spent its time in, summaries, capture and display controls, the newest frames and the selected frame's stages and work counters. It is the first panel of the [Performance Inspector](../proposals/performance-inspector.md) and draws its history with a [LinePlot](line-plot.md) and a [StackedBarPlot](line-plot.md#stacked-bars). The [Hierarchy / Inspector](inspector-hierarchy.md#performance-panel) hosts it.
 
 ## Compose the panel
 
@@ -27,7 +27,8 @@ auto panel = ui::PerformancePanel(shown.snapshot, {.node = {.id = "performance"}
 - `capacity`: frame positions across the plot, the newest at its right edge, so a filling history keeps its scale. Take the snapshot with the same window, such as `profiler.snapshot(120)`.
 - `rows`: the newest frames the frame table lists, 8 by default.
 - `budget`: the reference line in milliseconds, `default_frame_budget` (16.67, 60 Hz) by default; absent draws none. It is a reference to compare against, not a guarantee.
-- `width` and `height`: the plot area.
+- `width` and `height`: the area of the frame time plot.
+- `stage_height`: the height of the CPU stages plot, 96 by default; 0 leaves it out.
 - `capturing` and `paused`: the states the Capture and Pause display switches show. Capture says whether the profiler records; Pause display says whether the host holds the shown snapshot while the profiler keeps recording.
 - `inclusive`: whether the figures include the panel's own updates, as when the panel is composed by the runtime it profiles. The status then says so; nothing is subtracted by estimate.
 - `selected`: a frame sequence to mark in the plot and the table and to detail.
@@ -57,21 +58,25 @@ Reserve the generated IDs:
 - `<id>-controls`: a Row with the `<id>-capture` Switch (Capture), the `<id>-pause` Switch (Pause display) and the `<id>-clear` Button (Clear).
 - `<id>-status`: a Text such as `Capturing, display paused. 120 frames shown of 4031 recorded. Figures include this panel's own updates.`
 - `<id>-summary`: a Text such as `CPU update over 120 frames: median 3.2 ms, p95 5.1 ms, p99 6 ms, highest 9.2 ms, 2 missing.` from the snapshot's total summary, or `no measured frames`.
-- `<id>-plot`: the LinePlot, CPU update, of each frame's total in milliseconds keyed by its sequence, with the budget as `<id>-plot-reference-0` and the selection marked. A frame without a measured total is a gap.
+- `<id>-gpu-summary`: a Text such as `GPU over 120 frames: median 0.4 ms, p95 0.6 ms, p99 0.7 ms, highest 0.9 ms, 2 missing.`, whose missing count includes results that have not arrived.
+- `<id>-plot`: the LinePlot, Frame time, of each frame's total (`cpu`) and GPU interval (`gpu`) in milliseconds keyed by its sequence, with the budget as `<id>-plot-reference-0` and the selection marked. A frame without a measured value is a gap. CPU and GPU work overlap in time, so the panel never adds them.
+- `<id>-stage-plot`: the StackedBarPlot, CPU stages, with one series per stage that a shown frame ran, by its stage token, then `other`. A stage counts its exclusive time, so a nested stage is not counted twice, and Other is the rest of the frame's total; together they reach it. A stage that did not run in a frame adds nothing. A dropped stage is missing, and Other with it. The plot has a scale of its own and leaves the budget out, so stages far below it stay visible.
 - `<id>-navigation`: a Row with the `<id>-older`, `<id>-newer` and `<id>-latest` Buttons and the `<id>-selected` Text, such as `Frame 104 selected` or `No frame selected`.
-- `<id>-frames`: a [Table](table.md), Frames, of the newest frames, newest first, keyed by sequence, with the `frame`, `outcome`, `cpu` and `generation` columns. The selected frame's cell reads `104 (selected)`.
-- `<id>-detail`: a Column. For a selected frame the snapshot holds, it holds the `<id>-detail-title` Text (outcome, generation, submission and any dropped scopes), the `<id>-stages` Table of the stages the frame measured, keyed by stage token with the `stage`, `calls`, `inclusive` and `exclusive` columns, and the `<id>-counters` Table of the work counters it observed, keyed by counter token with the `counter` and `value` columns. Otherwise it holds one `<id>-detail-empty` Text saying why nothing is detailed.
+- `<id>-frames`: a [Table](table.md), Frames, of the newest frames, newest first, keyed by sequence, with the `frame`, `outcome`, `cpu`, `gpu` and `generation` columns. The selected frame's cell reads `104 (selected)`.
+- `<id>-detail`: a Column. For a selected frame the snapshot holds, it holds the `<id>-detail-title` Text (outcome, generation, submission and any dropped scopes), the `<id>-detail-gpu` Text, such as `GPU: 0.4 ms`, the `<id>-stages` Table of the stages the frame measured, keyed by stage token with the `stage`, `calls`, `inclusive` and `exclusive` columns, and the `<id>-counters` Table of the work counters it observed, keyed by counter token with the `counter` and `value` columns. Otherwise it holds one `<id>-detail-empty` Text saying why nothing is detailed.
+
+The GPU summary, series, column and detail are present once a shown frame has a [GPU sample](../architecture/inspection.md#implemented-frame-profiling), even one that says why it is missing, so a history from the CPU renderer shows nothing about a GPU. A result can arrive some frames after its frame ended: take a new snapshot and it fills its own frame.
 
 A duration that is not available shows its status, such as `dropped` or `pending`, never `0 ms`; a duration with nothing to report shows `none`. Stages that did not run are left out.
 
 ## Semantics
 
-Capture and Pause display are `switch` entries with their on state, and Clear and the navigation Buttons are `button` entries, disabled where they change nothing. The plot is a `group` named CPU update whose summary reports the selected frame. The frame and stage tables are ordinary table entries, so each frame and stage is readable on its own.
+Capture and Pause display are `switch` entries with their on state, and Clear and the navigation Buttons are `button` entries, disabled where they change nothing. The plots are `group` entries named Frame time and CPU stages, whose summaries report the selected frame. The frame and stage tables are ordinary table entries, so each frame and stage is readable on its own.
 
 ## Limits
 
-CPU update totals only: no GPU intervals, stacked stage bars, frame interval or rate, hover or pointer selection in the plot, frame table row activation, time-based x positions or export. The host chooses what the profiler records; the panel cannot tell its own updates apart from the rest of a shared runtime.
+No frame interval or rate, resource plots, hover or pointer selection in the plots, frame table row activation, time-based x positions or export. The host chooses what the profiler records; the panel cannot tell its own updates apart from the rest of a shared runtime.
 
 ## Check it
 
-`kumihimo_performance_panel_tests` checks the actions, selection steps, the parts and texts of a recorded history, missing totals, a selection the snapshot no longer holds, an empty history, diagnostics and semantics. The Inspector's `performance` smoke case and snapshot scenario check it inside an application.
+`kumihimo_performance_panel_tests` checks the actions, selection steps, the parts and texts of a recorded history, stage bars that reach the frame's total, GPU results that arrive late and out of order, missing totals, a selection the snapshot no longer holds, an empty history, diagnostics and semantics. The Inspector's `performance` smoke case and snapshot scenario check it inside an application.

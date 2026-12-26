@@ -1,5 +1,6 @@
 #include <kumihimo/ui/performance_panel.hpp>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <iterator>
 
@@ -34,9 +35,8 @@ std::string status_text(const ProfilingSnapshot& snapshot, const PerformancePane
     return text;
 }
 
-std::string summary_text(const ProfilingSnapshot& snapshot) {
-    const auto& total = snapshot.total;
-    std::string text = "CPU update over " + frames_text(snapshot.frames.size());
+std::string summary_text(const ProfilingSnapshot& snapshot, const std::string& name, const DurationSummary& total) {
+    std::string text = name + " over " + frames_text(snapshot.frames.size());
     if (total.available == 0)
         text += ": no measured frames";
     else
@@ -55,6 +55,52 @@ const FrameProfile* find_frame(const ProfilingSnapshot& snapshot, std::optional<
 
 std::string optional_text(const std::optional<std::uint64_t>& value) {
     return value ? std::to_string(*value) : std::string("none");
+}
+
+std::optional<double> plotted(const DurationSample& sample) {
+    if (sample.status == SampleStatus::available && sample.nanoseconds) return double(*sample.nanoseconds) / 1e6;
+    return std::nullopt;
+}
+
+// A stage keeps its color whichever stages a history ran; neighbors in stage order differ in hue and lightness.
+constexpr std::array<Color, cpu_stage_count> stage_colors{{
+    {0.00f, 0.45f, 0.70f, 1}, // document_update
+    {0.60f, 0.80f, 0.95f, 1}, // reactive
+    {0.45f, 0.20f, 0.55f, 1}, // commands
+    {0.95f, 0.65f, 0.10f, 1}, // style
+    {0.00f, 0.55f, 0.40f, 1}, // layout
+    {0.65f, 0.85f, 0.35f, 1}, // text
+    {0.80f, 0.35f, 0.10f, 1}, // semantics
+    {0.95f, 0.60f, 0.75f, 1}, // paint
+    {0.55f, 0.35f, 0.20f, 1}, // render_prepare
+    {0.35f, 0.75f, 0.90f, 1}, // command_record
+    {0.70f, 0.10f, 0.30f, 1}, // scalar_raster
+}};
+
+// What each shown frame spent in the stages any of them ran, by exclusive time, and Other, the rest of its total.
+std::vector<PlotSeries> stage_series(const std::vector<FrameProfile>& frames) {
+    std::vector<PlotSeries> series;
+    PlotSeries other{.key = "other", .label = "Other", .color = {0.6f, 0.6f, 0.6f, 1}};
+    for (const auto& frame : frames) other.values.push_back(plotted(frame.total));
+    for (std::size_t s = 0; s < cpu_stage_count; ++s) {
+        const auto ran = [&](const FrameProfile& frame) {
+            const auto status = frame.stages[s].exclusive.status;
+            return status != SampleStatus::skipped && status != SampleStatus::not_applicable;
+        };
+        if (std::none_of(frames.begin(), frames.end(), ran)) continue;
+        const auto name = to_string(CpuStage(s));
+        PlotSeries stage{.key = std::string(name), .label = phrase(name), .color = stage_colors[s]};
+        for (std::size_t i = 0; i < frames.size(); ++i) {
+            // A stage that did not run took none of the frame's time; one without a measurement is missing.
+            const auto value = ran(frames[i]) ? plotted(frames[i].stages[s].exclusive) : std::optional<double>(0);
+            stage.values.push_back(value);
+            auto& rest = other.values[i];
+            if (rest) rest = value ? std::optional<double>(std::max(*rest - *value, 0.0)) : std::nullopt;
+        }
+        series.push_back(std::move(stage));
+    }
+    series.push_back(std::move(other));
+    return series;
 }
 
 } // namespace
@@ -104,6 +150,10 @@ Result<Element> PerformancePanel(const ProfilingSnapshot& snapshot, PerformanceP
     };
     const auto& frames = snapshot.frames;
     const auto* selected = find_frame(snapshot, props.selected);
+    // A history without a GPU, such as the CPU renderer's, shows nothing about one.
+    const bool gpu = std::any_of(frames.begin(), frames.end(), [](const FrameProfile& frame) {
+        return frame.gpu.status != SampleStatus::not_applicable;
+    });
     std::vector<Element> content;
 
     content.push_back(Row({Switch("Capture", props.capturing, action("capture"), {.node = part("-capture")}),
@@ -111,26 +161,33 @@ Result<Element> PerformancePanel(const ProfilingSnapshot& snapshot, PerformanceP
                            Button("Clear", action("clear"), {.node = button("-clear")})},
                           part("-controls", {.align = Align::center, .gap = 12.f})));
     content.push_back(Text(status_text(snapshot, props), part("-status")));
-    content.push_back(Text(summary_text(snapshot), part("-summary")));
+    content.push_back(Text(summary_text(snapshot, "CPU update", snapshot.total), part("-summary")));
+    if (gpu) content.push_back(Text(summary_text(snapshot, "GPU", snapshot.gpu), part("-gpu-summary")));
 
     {
-        PlotSeries series{.key = "cpu", .label = "CPU update"};
+        std::vector<PlotSeries> series{{.key = "cpu", .label = "CPU update"}};
+        if (gpu) series.push_back({.key = "gpu", .label = "GPU", .color = {0.9f, 0.55f, 0.1f, 1}});
         LinePlotProps plot{.node = part("-plot"),
                            .unit = "ms",
                            .width = props.width,
                            .height = props.height,
                            .capacity = props.capacity,
                            .selected = props.selected};
-        series.values.reserve(frames.size());
         plot.keys.reserve(frames.size());
         for (const auto& frame : frames) {
-            series.values.push_back(frame.total.status == SampleStatus::available && frame.total.nanoseconds
-                                        ? std::optional{double(*frame.total.nanoseconds) / 1e6}
-                                        : std::nullopt);
+            series[0].values.push_back(plotted(frame.total));
+            if (gpu) series[1].values.push_back(plotted(frame.gpu));
             plot.keys.push_back(frame.sequence);
         }
         if (props.budget) plot.references.push_back({"Budget", *props.budget});
-        content.push_back(LinePlot("CPU update", {std::move(series)}, std::move(plot)));
+        auto stages = plot;
+        content.push_back(LinePlot("Frame time", std::move(series), std::move(plot)));
+        if (props.stage_height != 0) {
+            stages.node = part("-stage-plot");
+            stages.height = props.stage_height;
+            stages.references.clear(); // Its own scale, so stages far below the budget stay visible.
+            content.push_back(StackedBarPlot("CPU stages", stage_series(frames), std::move(stages)));
+        }
     }
 
     {
@@ -155,16 +212,18 @@ Result<Element> PerformancePanel(const ProfilingSnapshot& snapshot, PerformanceP
         for (auto frame = frames.rbegin(); frame != frames.rbegin() + std::ptrdiff_t(listed); ++frame) {
             auto sequence = std::to_string(frame->sequence);
             if (&*frame == selected) sequence += " (selected)";
-            rows.push_back({std::to_string(frame->sequence),
-                            {std::move(sequence), std::string(to_string(frame->outcome)), duration_text(frame->total),
-                             optional_text(frame->generation)}});
+            std::vector<std::string> cells{std::move(sequence), std::string(to_string(frame->outcome)),
+                                           duration_text(frame->total)};
+            if (gpu) cells.push_back(duration_text(frame->gpu));
+            cells.push_back(optional_text(frame->generation));
+            rows.push_back({std::to_string(frame->sequence), std::move(cells)});
         }
-        content.push_back(Table("Frames",
-                                {{"frame", "Frame", GridTrack::points(128)},
-                                 {"outcome", "Outcome", GridTrack::points(88)},
-                                 {"cpu", "CPU update", GridTrack::fraction()},
-                                 {"generation", "Generation", GridTrack::fraction()}},
-                                std::move(rows), {.node = part("-frames")}));
+        std::vector<TableColumn> columns{{"frame", "Frame", GridTrack::points(128)},
+                                         {"outcome", "Outcome", GridTrack::points(88)},
+                                         {"cpu", "CPU update", GridTrack::fraction()}};
+        if (gpu) columns.push_back({"gpu", "GPU", GridTrack::fraction()});
+        columns.push_back({"generation", "Generation", GridTrack::fraction()});
+        content.push_back(Table("Frames", std::move(columns), std::move(rows), {.node = part("-frames")}));
     }
 
     {
@@ -177,6 +236,8 @@ Result<Element> PerformancePanel(const ProfilingSnapshot& snapshot, PerformanceP
                     (selected->dropped_scopes > 0 ? ", " + std::to_string(selected->dropped_scopes) + " dropped scopes"
                                                   : std::string()),
                 part("-detail-title")));
+            if (selected->gpu.status != SampleStatus::not_applicable)
+                detail.push_back(Text("GPU: " + duration_text(selected->gpu), part("-detail-gpu")));
             std::vector<TableRow> stages;
             for (std::size_t i = 0; i < cpu_stage_count; ++i) {
                 const auto& stage = selected->stages[i];

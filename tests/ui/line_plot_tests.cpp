@@ -325,12 +325,109 @@ void cpu_frame() {
     check(drawn[2] > drawn[0] && drawn != blank, "The line paints its color over the area");
     check(gap == blank, "A gap leaves the area's background");
 }
+
+// The rectangles of one series, as left, top, right and bottom.
+std::vector<std::array<float, 4>> bars(const VectorPath& path) {
+    std::vector<std::array<float, 4>> rects;
+    check(path.points.size() % 4 == 0, "A bar segment has four corners");
+    for (std::size_t i = 0; i < path.points.size(); i += 4)
+        rects.push_back({path.points[i].x, path.points[i + 1].y, path.points[i + 2].x, path.points[i].y});
+    return rects;
+}
+bool near(const std::array<float, 4>& a, const std::array<float, 4>& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), [](float x, float y) { return near(x, y); });
+}
+
+void stacked_geometry() {
+    const auto stack = [](std::vector<ui::PlotSeries> series, ui::LinePlotProps props) {
+        return take(ui::stacked_bar_plot_geometry(series, props));
+    };
+    // Five positions of 20 units, the first two still empty; bars keep half a unit clear on each side.
+    const auto g = stack(
+        {line({2, 4, 1}, "a"), line({3, std::nullopt, 0}, "b"), line({5, 1, 1}, "c")},
+        {.width = 100, .height = 100, .capacity = 5, .keys = {7, 8, 9}, .selected = 8, .references = {{"Budget", 5}}});
+    check(g.range == ui::PlotRange{0, 10}, "The range covers the highest total, not the highest value");
+    const auto a = bars(g.series[0]), b = bars(g.series[1]), c = bars(g.series[2]);
+    check(a.size() == 3 && near(a[0], {40.5f, 80, 59.5f, 100}) && near(a[2], {80.5f, 90, 99.5f, 100}),
+          "The first series stands on the bottom, in its share of the width");
+    check(b.size() == 1 && near(b[0], {40.5f, 50, 59.5f, 80}), "Missing and zero values add no segment");
+    check(c.size() == 3 && near(c[0], {40.5f, 0, 59.5f, 50}) && near(c[1], {60.5f, 50, 79.5f, 60}),
+          "Each series stands on the ones before it");
+    check(near(*g.references[0], 50) && near(*g.selected, 70), "References and the marker share the bars' scale");
+
+    const auto cut =
+        stack({line({6}, "a"), line({9}, "b")}, {.width = 10, .height = 100, .range = ui::PlotRange{0, 10}});
+    check(near(bars(cut.series[1]).at(0), {0.5f, 0, 9.5f, 40}), "A bar past the range is cut at its edge");
+
+    // 1000 samples in 100 columns: a spike hidden inside a column survives, with all of its parts.
+    std::vector<std::optional<double>> low(1000, 1.0), more(1000, 1.0);
+    low[555] = 3;
+    more[555] = 5;
+    const auto dense = stack({line(low, "a"), line(more, "b")}, {.width = 100, .height = 80});
+    check(dense.range.maximum == 10 && bars(dense.series[0]).size() == 100 &&
+              near(bars(dense.series[0])[55], {55, 56, 56, 80}) && near(bars(dense.series[1])[55], {55, 16, 56, 56}) &&
+              near(bars(dense.series[0])[54], {54, 72, 55, 80}),
+          "Each unit column shows its highest bar");
+    check(stack({}, {}).series.empty() && stack({line({})}, {}).series[0].verbs.empty() &&
+              stack({line({std::nullopt})}, {}).series[0].verbs.empty(),
+          "Nothing to stack draws nothing");
+
+    const auto fails = [](std::vector<ui::PlotSeries> series, ui::LinePlotProps props, const char* code) {
+        return has(ui::stacked_bar_plot_geometry(series, props).diagnostics, code, "");
+    };
+    check(fails({line({1, -1})}, {}, "stacked_bar_plot_value"), "A stack takes no negative value");
+    check(fails({line({1, 2})}, {.capacity = 1}, "stacked_bar_plot_capacity") &&
+              fails({line({1}, "a"), line({1}, "a")}, {}, "stacked_bar_plot_series"),
+          "The LinePlot's checks apply under the plot's own codes");
+    std::vector<ui::PlotSeries> many;
+    for (std::size_t i = 0; i < ui::max_stacked_bar_plot_series; ++i)
+        many.push_back(line({1}, "s" + std::to_string(i)));
+    check(bool(ui::stacked_bar_plot_geometry(many, {})), "The series bound is inclusive");
+    many.push_back(line({1}, "last"));
+    check(fails(many, {}, "stacked_bar_plot_series"), "The series are bounded");
+}
+
+void stacked_composition() {
+    ui::Session session;
+    const auto lower = [&](std::string label, ui::LinePlotProps props) {
+        return session.lower(ui::Column(
+            {ui::StackedBarPlot(std::move(label),
+                                {line({1, 2, std::nullopt}, "layout", "Layout"),
+                                 {.key = "paint", .label = "Paint", .values = {0.5, 1.5, 1}, .color = {1, 0, 0, 1}}},
+                                std::move(props))},
+            {.id = "root", .style = {.align = Align::start}}));
+    };
+    const auto authored = take(lower("Stages", {.node = {.id = "stages", .classes = {"Chart"}},
+                                                .unit = "ms",
+                                                .keys = {4, 5, 6},
+                                                .selected = 5,
+                                                .references = {{"Goal", 1}}}));
+    const auto tree = take(UiTree::create(authored.document));
+    const auto node = [&](std::string_view id) -> const UiNode& { return *tree->get(*tree->find(id)); };
+    check(
+        std::get<std::string>(node("stages-summary").properties.at("text")) ==
+            "3 samples, latest total 1 ms, highest total 3.5 ms, 1 missing values. Selected 5: Layout 2 ms, Paint 1.5 "
+            "ms, total 3.5 ms",
+        "The summary reports totals and the selected key's parts");
+    check(std::get<std::string>(node("stages-series-paint-label").properties.at("text")) == "Paint" &&
+              node("stages-area").classes == std::vector<std::string>{"Chart::area"},
+          "The plot has the LinePlot's parts");
+    const auto svg = std::get<std::string>(node("stages-area").properties.at("vector_image"));
+    const auto fill = svg.rfind("fill=\"#"), goal = svg.find("stroke=\"#");
+    check(fill != std::string::npos && goal != std::string::npos && fill < goal && svg.find("currentColor") > goal,
+          "References and the marker paint over the bars");
+    check(has(lower("", {.node = {.id = "s"}}).diagnostics, "stacked_bar_plot_label", "/root/children/0") &&
+              has(lower("Stages", {}).diagnostics, "stacked_bar_plot_id", "/root/children/0"),
+          "The plot requires an ID and a label");
+}
 } // namespace
 
 int main() {
     try {
         automatic_range();
         positions_and_gaps();
+        stacked_geometry();
+        stacked_composition();
         downsampling();
         references_and_selection();
         diagnostics();
