@@ -3777,6 +3777,181 @@ void virtual_tables() {
           "A change must reach any row of a large table");
 }
 
+// A collection given shared rows, from a computed value that outlives compositions, presents what one given the same
+// rows as a vector does, before and after they change.
+void shared_rows() {
+    PlaceholderTextShaper text;
+    enum class Kind { list, tree, table, selectable, grid, tree_table, virtual_grid };
+    struct Page {
+        Runtime app;
+        Signal<std::string> chosen;
+        Signal<int> version;
+        Page(TextShaper& text, Kind kind, bool shared)
+            : app({.viewport = {300, 300}, .text = &text}), chosen(app.state("chosen", std::string())),
+              version(app.state("version", 0)) {
+            take(app.command(Command("app.pick", "Pick").run([](Change&) {})));
+            const auto mount = [&](auto make, auto compose) {
+                const auto rows =
+                    app.computed("rows", [make, version = version] { return share_rows(make(version.read())); });
+                take(app.mount([this, shared, rows, compose] {
+                    const VirtualRows near{app.virtual_layout("rows"), 31};
+                    const Props node{.id = "rows", .style = {.height = Dimension::points(200)}};
+                    const auto items = rows.read();
+                    return Column({shared ? compose(items, node, near) : compose(*items, node, near)}).id("root");
+                }));
+            };
+            // Version 1 drops rows above, version 2 also collapses every other branch.
+            const auto keys = [](int version) {
+                std::vector<std::string> made;
+                for (int i = 0; i < 600; ++i)
+                    if (!version || i < 3 || i > 6) made.push_back("r" + std::to_string(i));
+                return made;
+            };
+            const auto note = [](const std::string& key) {
+                return key.ends_with('1') ? std::string("a note that takes some lines") : std::string("note");
+            };
+            const std::vector<TableColumn> columns{{"name", "Name"}, {"note", "Note", GridTrack::points(90)}};
+            const auto branches = [keys](int version, auto leaf) {
+                std::vector<decltype(leaf(""))> made;
+                for (const auto& key : keys(version)) {
+                    auto row = leaf(key);
+                    if (key.ends_with('0')) {
+                        row.toggle_action = "app.pick";
+                        row.expanded = version != 2 || key.ends_with("00");
+                        row.children = {leaf(key + "-a"), leaf(key + "-b")};
+                    }
+                    made.push_back(std::move(row));
+                }
+                return made;
+            };
+            if (kind == Kind::list)
+                mount(
+                    [keys](int version) {
+                        std::vector<ListItem> made;
+                        for (const auto& key : keys(version))
+                            made.push_back({key, key, "app.pick", key.ends_with('3')});
+                        return made;
+                    },
+                    [](const auto& rows, Props node, VirtualRows near) {
+                        return ListView("Rows", "r9", rows, {.node = node, .virtual_rows = near});
+                    });
+            else if (kind == Kind::tree)
+                mount(
+                    [branches](int version) {
+                        return branches(version, [](const std::string& key) {
+                            return TreeItem{.key = key, .label = key, .action = "app.pick"};
+                        });
+                    },
+                    [](const auto& rows, Props node, VirtualRows near) {
+                        return TreeView("Rows", MultipleSelection({"r9", "r10-a"}), rows,
+                                        {.node = node, .virtual_rows = near});
+                    });
+            else if (kind == Kind::table || kind == Kind::selectable)
+                mount(
+                    [keys, note](int version) {
+                        std::vector<TableRow> made;
+                        for (const auto& key : keys(version)) made.push_back({key, {key, note(key)}});
+                        return made;
+                    },
+                    [columns, kind, chosen = chosen](const auto& rows, Props node, VirtualRows near) {
+                        const TableProps props{.node = node, .striped = true, .virtual_rows = near};
+                        return kind == Kind::table ? Table("Rows", columns, rows, props)
+                                                   : Table("Rows", bind(chosen), columns, rows, props);
+                    });
+            else if (kind == Kind::grid)
+                mount(
+                    [keys, note](int version) {
+                        std::vector<DataGridRow> made;
+                        for (const auto& key : keys(version)) made.push_back({key, {{key, "app.pick"}, {note(key)}}});
+                        return made;
+                    },
+                    [columns](const auto& rows, Props node, VirtualRows near) {
+                        return DataGrid("Rows", columns, rows, {.node = node, .virtual_rows = near});
+                    });
+            else if (kind == Kind::tree_table)
+                mount(
+                    [branches, note](int version) {
+                        return branches(version, [note](const std::string& key) {
+                            return TreeTableRow{.key = key, .cells = {{key}, {note(key)}}, .action = "app.pick"};
+                        });
+                    },
+                    [columns](const auto& rows, Props node, VirtualRows near) {
+                        return TreeTable("Rows", "r9", columns, rows,
+                                         {.node = node, .striped = true, .virtual_rows = near});
+                    });
+            else
+                mount(
+                    [keys](int version) {
+                        std::vector<VirtualItem> made;
+                        for (const auto& key : keys(version)) made.push_back({key, key});
+                        return made;
+                    },
+                    [](const auto& rows, Props node, VirtualRows near) {
+                        return VirtualGrid(
+                            "Rows", rows,
+                            [](std::size_t i) {
+                                return Box({},
+                                           {.style = {.height = Dimension::points(20 + static_cast<float>(i % 7))}});
+                            },
+                            {.node = node, .layout = near.layout, .columns = 3, .estimate = 25});
+                    });
+        }
+        std::vector<std::pair<std::string, Rect>> shown() const {
+            std::vector<std::pair<std::string, Rect>> result;
+            for (const auto& element : app.inspection().elements)
+                if (element.id && element.geometry) result.emplace_back(*element.id, element.geometry->border_box);
+            return result;
+        }
+    };
+    for (const auto kind :
+         {Kind::list, Kind::tree, Kind::table, Kind::selectable, Kind::grid, Kind::tree_table, Kind::virtual_grid}) {
+        Page shared(text, kind, true), plain(text, kind, false);
+        const auto both = [&](auto change, const std::string& when) {
+            for (auto* page : {&shared, &plain}) take(page->app.update([&](Change& c) { change(*page, c); }));
+            check(shared.shown() == plain.shown() && shared.app.focused() == plain.app.focused(),
+                  "Shared rows must present what a vector of them does " + when + ", for collection " +
+                      std::to_string(static_cast<int>(kind)));
+        };
+        check(shared.shown() == plain.shown() && !shared.shown().empty(), "Shared rows must present at first");
+        for (const float y : {150.f, 4000.f, 1e6f, 2000.f})
+            both([&](Page&, Change& c) { c.scroll("rows", {0, y}); }, "scrolled to " + std::to_string(y));
+        both([](Page&, Change& c) { c.reveal_item("rows", "r500"); }, "with a row revealed");
+        const auto top = [&] {
+            const auto prefix = kind == Kind::table || kind == Kind::grid ? "rows-row-" : "rows-item-";
+            for (const auto& [id, box] : shared.shown())
+                if (id == std::string(prefix) + "r500") return box.origin.y;
+            return -1.f;
+        };
+        const auto before = top();
+        both([](Page& page, Change& c) { c.set(page.version, 1); }, "after rows leave");
+        // Four items fewer above put a grid's items in other columns.
+        check(kind == Kind::virtual_grid || std::abs(top() - before) < .1f,
+              "Rows in view must stay when shared rows are replaced, for collection " +
+                  std::to_string(static_cast<int>(kind)) + ": " + std::to_string(before) + " to " +
+                  std::to_string(top()));
+        both([](Page& page, Change& c) { c.set(page.version, 2); }, "after branches collapse");
+        both([](Page& page, Change& c) { c.set(page.version, 0); }, "after everything returns");
+        both([](Page&, Change& c) { c.scroll("rows", {0, 0}); }, "scrolled back");
+    }
+    // Rows equal their copies only, and a list of braces still means a vector.
+    const auto rows = share_rows<ListItem>({{"a", "A", "app.pick"}});
+    const auto copy = rows;
+    check(rows == copy && rows != share_rows(*rows) && rows->size() == 1, "Shared rows must equal their copies");
+    Session session;
+    const ValidationContext commands{{"x"}};
+    const auto braced = session.lower(
+        Column({ListView("Rows", std::nullopt, {{"a", "A", "x"}, {"b", "B", "x"}}, {.node = {.id = "rows"}})}),
+        commands);
+    check(static_cast<bool>(braced),
+          "Braced rows must still make a list: " + (braced ? "" : braced.diagnostics.front().message));
+    // What is wrong with any row is found once for all of them, realized or not.
+    std::vector<ListItem> repeated(500, {"same", "Same", "app.pick"});
+    const auto refused = session.lower(ListView("Rows", std::nullopt, share_rows(std::move(repeated)),
+                                                {.node = {.id = "rows"}, .virtual_rows = VirtualRows{}}));
+    check(!refused && std::ranges::count(refused.diagnostics, "collection_keys", &Diagnostic::code) == 1,
+          "Repeated keys must be reported once");
+}
+
 void replay_recording() {
     PlaceholderTextShaper text;
     constexpr Color idle{0.5f, 0.5f, 0.5f, 1}, hover{0, 0, 1, 1}, focus{1, 0.5f, 0, 1};
@@ -6361,6 +6536,7 @@ int main() {
         virtual_grid();
         virtual_rows();
         virtual_tables();
+        shared_rows();
         number_scrub();
         number_adjust();
         number_binding();

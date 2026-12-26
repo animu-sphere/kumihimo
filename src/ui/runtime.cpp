@@ -14,6 +14,7 @@
 #include "../detail/style_resolution.hpp"
 #include "../detail/trusted_document.hpp"
 #include "../detail/paint_pass.hpp"
+#include "row_index.hpp"
 #include "slider_stops.hpp"
 #include <algorithm>
 #include <array>
@@ -1496,40 +1497,25 @@ std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts)
         const auto dragged = row_drags_.find(id);
         const auto* source =
             dragged != row_drags_.end() && dragged->second.staged ? &dragged->second.staged->source : nullptr;
-        std::map<std::string, float> measured;
-        const auto& items = *control.items;
+        std::vector<std::pair<std::size_t, float>> measured;
+        const auto& rows = *control.rows;
         for (const auto line : control.lines)
-            for (auto i = line * control.across; i < std::min(items.size(), (line + 1) * control.across); ++i) {
-                const auto item = *view.tree->find(control.prefix + items[i].key);
+            for (auto i = line * control.across; i < std::min(rows.shown.size(), (line + 1) * control.across); ++i) {
+                const auto item = *view.tree->find(control.prefix + rows.key(i));
                 if (const auto* realized = box_of(item)) {
                     const float height = realized->border_box.size.height;
-                    const auto known = [&] {
-                        if (!next.extents) return false;
-                        const auto found = next.extents->find(items[i].key);
-                        return found != next.extents->end() && found->second == height;
-                    };
-                    if (!known()) measured.emplace(items[i].key, height);
+                    if (next.heights->height(i) != height) measured.emplace_back(i, height);
                 }
-                if ((source && *source == items[i].key) || std::ranges::any_of(held, [&](NodeHandle node) {
+                if ((source && *source == rows.key(i)) || std::ranges::any_of(held, [&](NodeHandle node) {
                         return kumihimo::detail::tree_descendant(*view.tree, node, item);
                     })) {
-                    next.pinned.push_back(items[i].key);
+                    next.pinned.push_back(rows.key(i));
                     // Its neighbors take the focus of an item that is gone next time.
                     for (const auto neighbor : detail::virtual_neighbors(control, i))
-                        next.pinned.push_back(items[neighbor].key);
+                        next.pinned.push_back(rows.key(neighbor));
                 }
             }
-        if (!measured.empty()) {
-            auto extents = next.extents ? *next.extents : std::unordered_map<std::string, float>{};
-            for (auto& [key, extent] : measured) extents[key] = extent;
-            // Heights of items that are gone leave once they outnumber the ones that are there.
-            if (extents.size() > 2 * items.size()) {
-                std::unordered_set<std::string_view> keys;
-                for (const auto& item : items) keys.insert(item.key);
-                std::erase_if(extents, [&](const auto& entry) { return !keys.contains(entry.first); });
-            }
-            next.extents = std::make_shared<const std::unordered_map<std::string, float>>(std::move(extents));
-        }
+        if (!measured.empty()) next.heights = next.heights->with(measured);
         const float shown = box->scroll->offset.y;
         auto arranged = control;
         // Revealing focus moved the grid from the offset it was realized for.
@@ -1611,8 +1597,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
         view = std::move(*candidate.value);
         for (const auto& [id, key] : items) {
             const auto grid = view->virtuals.find(id);
-            if (grid == view->virtuals.end() ||
-                (key && std::ranges::find(*grid->second.items, *key, &VirtualItem::key) == grid->second.items->end()))
+            if (grid == view->virtuals.end() || (key && !grid->second.rows->find(*key)))
                 return fail<R>(
                     error("runtime_virtual_target",
                           key ? "'" + id + "' is no virtual collection with an item '" + *key + "' in the replacement."
