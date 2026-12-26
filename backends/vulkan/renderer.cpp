@@ -1,5 +1,6 @@
 #include <kumihimo/vulkan/renderer.hpp>
 #include "placeholder_glyph.hpp"
+#include "timestamp_interval.hpp"
 #include "../../src/detail/checks.hpp"
 #include "../../src/detail/path_geometry.hpp"
 #include "../../src/detail/pixel_snap.hpp"
@@ -268,6 +269,70 @@ struct VulkanRenderer::Impl {
     std::map<std::uint64_t, std::unique_ptr<Upload>> uploads;
     std::unique_ptr<Upload> empty_gradients;
     VulkanSubmissionStats stats;
+    // GPU timing. Each slot owns four queries: begin and end of the main commands, then of the layer passes. A slot
+    // with a frame belongs to that unretired frame; retire reads and frees it, so its queries are reset only after
+    // their last use completed.
+    static constexpr std::uint32_t slot_queries = 4;
+    struct Timing {
+        std::uint64_t frame = 0;  // 0 for a free slot.
+        std::uint64_t ticket = 0; // The profiler's, or 0 once its result is no longer wanted.
+        bool layers = false;
+    };
+    std::array<Timing, max_vulkan_timed_submissions> timings{};
+    VkQueryPool queries = VK_NULL_HANDLE; // Created by the first measured submission.
+    bool queries_failed = false;
+    std::uint32_t timestamp_bits = 0; // 0 without a queue family that has timestamps.
+
+    // A free slot for the next recorded submission; without one, `missing` says why.
+    std::optional<std::uint32_t> free_timing(SampleStatus& missing) {
+        missing = SampleStatus::unsupported;
+        if (!timestamp_bits || !target.layers) return std::nullopt;
+        if (!queries && !queries_failed) {
+            VkQueryPoolCreateInfo info{};
+            info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+            info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            info.queryCount = std::uint32_t(timings.size()) * slot_queries;
+            if (vkCreateQueryPool(device, &info, nullptr, &queries) != VK_SUCCESS) {
+                queries = VK_NULL_HANDLE;
+                queries_failed = true; // Measuring must not retry or stop drawing.
+            }
+        }
+        missing = SampleStatus::failed;
+        if (queries_failed) return std::nullopt;
+        for (std::size_t i = 0; i < timings.size(); ++i)
+            if (!timings[i].frame) return std::uint32_t(i);
+        missing = SampleStatus::dropped;
+        return std::nullopt;
+    }
+    DurationSample read_timing(std::uint32_t slot) const {
+        struct Value {
+            std::uint64_t ticks, available;
+        };
+        std::array<Value, slot_queries> values{};
+        const std::uint32_t count = timings[slot].layers ? 4 : 2;
+        // Never waits: the host confirmed completion, so a result that is still missing is a failure.
+        const auto status =
+            vkGetQueryPoolResults(device, queries, slot * slot_queries, count, count * sizeof(Value), values.data(),
+                                  sizeof(Value), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+        if (status != VK_SUCCESS) return DurationSample::missing(SampleStatus::failed);
+        std::uint64_t nanoseconds = 0;
+        for (std::uint32_t i = 0; i < count; i += 2) {
+            if (!values[i].available || !values[i + 1].available) return DurationSample::missing(SampleStatus::failed);
+            const auto interval = detail::timestamp_interval(values[i].ticks, values[i + 1].ticks, timestamp_bits,
+                                                             limits.timestampPeriod);
+            if (!interval) return DurationSample::missing(SampleStatus::failed);
+            nanoseconds += *interval;
+        }
+        return DurationSample::measured(nanoseconds);
+    }
+    void collect_timings() {
+        for (std::size_t i = 0; i < timings.size(); ++i) {
+            auto& timing = timings[i];
+            if (!timing.frame || timing.frame > completed) continue;
+            if (profiler && timing.ticket) profiler->gpu_result(timing.ticket, read_timing(std::uint32_t(i)));
+            timing = {};
+        }
+    }
     // Layer surfaces: linear half-float premultiplied color, quantized only when the main pass composes them.
     static constexpr VkFormat layer_format = VK_FORMAT_R16G16B16A16_SFLOAT;
     bool layer_support = false; // The format can be sampled and blended as an optimal-tiling attachment.
@@ -380,6 +445,7 @@ struct VulkanRenderer::Impl {
         }
     }
     ~Impl() {
+        if (queries) vkDestroyQueryPool(device, queries, nullptr);
         for (auto& surface : surfaces) destroy(surface);
         if (layer_pool) vkDestroyDescriptorPool(device, layer_pool, nullptr);
         if (layer_sampler) vkDestroySampler(device, layer_sampler, nullptr);
@@ -711,6 +777,16 @@ VulkanRenderer::VulkanRenderer(const VulkanContext& context) : impl_(std::make_u
     vkGetPhysicalDeviceProperties(context.physical_device, &properties);
     vkGetPhysicalDeviceMemoryProperties(context.physical_device, &p.memory);
     p.limits = properties.limits;
+    if (context.timestamp_queue_family) {
+        std::uint32_t count = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(context.physical_device, &count, nullptr);
+        std::vector<VkQueueFamilyProperties> families(count);
+        vkGetPhysicalDeviceQueueFamilyProperties(context.physical_device, &count, families.data());
+        if (*context.timestamp_queue_family >= count)
+            throw std::invalid_argument("Provide a timestamp queue family of the host's physical device.");
+        if (p.limits.timestampPeriod > 0)
+            p.timestamp_bits = families[*context.timestamp_queue_family].timestampValidBits;
+    }
     VkDescriptorSetLayoutBinding bindings[2]{};
     bindings[0] = {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
     bindings[1] = {1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
@@ -954,11 +1030,30 @@ void VulkanRenderer::retire(std::uint64_t frame) {
     impl_->completed = std::max(impl_->completed, std::min(frame, impl_->last_frame));
     impl_->uploads.erase(impl_->uploads.begin(), impl_->uploads.upper_bound(impl_->completed));
     impl_->release_retired();
+    impl_->collect_timings();
+}
+void VulkanRenderer::abandon(std::uint64_t frame) {
+    for (auto& timing : impl_->timings) {
+        if (!timing.frame || timing.frame != frame) continue;
+        if (impl_->profiler && timing.ticket)
+            impl_->profiler->gpu_result(timing.ticket, DurationSample::missing(SampleStatus::dropped));
+        timing = {};
+    }
 }
 std::size_t VulkanRenderer::retiring_shaders() const { return impl_->retiring.size(); }
 VulkanSubmissionStats VulkanRenderer::submission_stats() const { return impl_->stats; }
 std::size_t VulkanRenderer::pending_uploads() const { return impl_->uploads.size(); }
-void VulkanRenderer::set_profiler(FrameProfiler* profiler) { impl_->profiler = profiler; }
+void VulkanRenderer::set_profiler(FrameProfiler* profiler) {
+    auto& p = *impl_;
+    if (profiler == p.profiler) return;
+    // A slot stays taken until its frame retires, but its ticket means nothing to another profiler.
+    for (auto& timing : p.timings)
+        if (timing.ticket && p.profiler) {
+            p.profiler->gpu_result(timing.ticket, DurationSample::missing(SampleStatus::dropped));
+            timing.ticket = 0;
+        }
+    p.profiler = profiler;
+}
 
 std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiDrawList& list) {
     auto& p = *impl_;
@@ -2227,6 +2322,18 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
             first = end;
         }
     };
+    // Every timestamp waits for all earlier work of the queue, so the two intervals neither overlap nor include the
+    // host's work between them, and their sum is one duration.
+    const bool profiled = p.profiler && p.profiler->recording();
+    auto untimed = SampleStatus::not_applicable;
+    const auto timing = profiled ? p.free_timing(untimed) : std::nullopt;
+    const auto timestamp = [&](VkCommandBuffer commands, std::uint32_t query) {
+        if (timing)
+            vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, p.queries,
+                                *timing * Impl::slot_queries + query);
+    };
+    if (timing) vkCmdResetQueryPool(p.target.layers, p.queries, *timing * Impl::slot_queries, Impl::slot_queries);
+    if (!passes.empty()) timestamp(p.target.layers, 2);
     for (std::size_t index = 0; index < passes.size(); ++index) {
         const auto& pass = passes[index];
         auto& surface = p.surfaces[pass.surface];
@@ -2243,13 +2350,20 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         vkCmdEndRenderPass(p.target.layers);
         surface.last_use = frame.frame;
     }
+    if (!passes.empty()) timestamp(p.target.layers, 3);
+    timestamp(p.target.commands, 0);
     record(p.target.commands, main_first, packets.size(), {{0, 0}, extent}, std::nullopt);
+    timestamp(p.target.commands, 1);
     for (auto image : referenced_images) p.images.at(image).last_use = frame.frame;
     for (auto* fill : referenced_fills) fill->last_use = frame.frame;
     p.last_frame = frame.frame;
     p.stats = stats;
     if (auto* profiler = p.profiler) {
         profiler->submitted(frame.frame);
+        if (timing)
+            p.timings[*timing] = {frame.frame, profiler->gpu_pending(), !passes.empty()};
+        else
+            profiler->gpu_missing(untimed);
         profiler->count(WorkCounter::draw_calls, stats.draw_calls);
         profiler->count(WorkCounter::primitives, stats.primitives);
         profiler->count(WorkCounter::upload_bytes, stats.upload_bytes);

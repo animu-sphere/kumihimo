@@ -1,4 +1,5 @@
 #include <kumihimo/inspection/profiling.hpp>
+#include "../../backends/vulkan/timestamp_interval.hpp"
 #include "../check.hpp"
 #include <iostream>
 #include <memory>
@@ -317,6 +318,86 @@ void clear_starts_a_new_session() {
           "A new session numbers and times frames from its first");
 }
 
+void gpu_results_join_their_own_frame() {
+    ManualClock clock;
+    auto p = profiler(clock, 3);
+    check(p.gpu_pending() == 0 && !p.recording(), "No ticket is issued outside a frame");
+    const auto submit = [&](std::uint64_t frame) {
+        p.begin();
+        p.submitted(frame);
+        const auto ticket = p.gpu_pending();
+        p.end(FrameOutcome::unchanged);
+        return ticket;
+    };
+    const auto first = submit(1), second = submit(2);
+    p.begin();
+    p.submitted(3);
+    p.gpu_missing(SampleStatus::dropped);
+    p.end(FrameOutcome::unchanged);
+    auto shot = p.snapshot();
+    check(status(shot.frames[0].gpu, SampleStatus::pending) && status(shot.frames[1].gpu, SampleStatus::pending) &&
+              status(shot.frames[2].gpu, SampleStatus::dropped) && shot.gpu.available == 0 && shot.gpu.missing == 3,
+          "Pending and dropped intervals are missing, never zero");
+
+    // Out of order, a measured zero, and after profiling was turned off.
+    p.enable(false);
+    check(p.gpu_result(second, DurationSample::measured(0)) && p.gpu_result(first, DurationSample::measured(70)),
+          "Results join in any order");
+    check(!p.gpu_result(first, DurationSample::measured(5)), "A frame takes one result");
+    shot = p.snapshot();
+    check(available(shot.frames[0].gpu, 70) && available(shot.frames[1].gpu, 0) && shot.gpu.available == 2 &&
+              shot.gpu.min == 0u && shot.gpu.max == 70u && shot.gpu.missing == 1 && shot.discarded_gpu == 1,
+          "Late results fill their own frames and the summary");
+    check(available(shot.frames[0].total, 0), "A GPU result changes no CPU time");
+    p.enable(true);
+
+    // The open frame accepts a result; a second submission of the frame replaces the awaited one.
+    p.begin();
+    p.submitted(4);
+    const auto replaced = p.gpu_pending();
+    p.submitted(5);
+    const auto kept = p.gpu_pending();
+    check(!p.gpu_result(replaced, DurationSample::measured(1)) && p.gpu_result(kept, DurationSample::measured(9)),
+          "Only the frame's last submission joins");
+    p.end(FrameOutcome::unchanged);
+    shot = p.snapshot(1);
+    check(shot.frames[0].submission == 5u && available(shot.frames[0].gpu, 9) && shot.discarded_gpu == 2,
+          "A replaced submission's result is counted, not joined");
+
+    const auto evicted = submit(6);
+    for (std::uint64_t frame = 7; frame < 10; ++frame) submit(frame);
+    check(!p.gpu_result(evicted, DurationSample::measured(1)) && p.snapshot().discarded_gpu == 3,
+          "A result for an evicted frame is discarded and counted");
+    const auto old = submit(10);
+    p.clear();
+    const auto fresh = submit(1);
+    check(!p.gpu_result(old, DurationSample::measured(1)) && p.snapshot().discarded_gpu == 0 &&
+              p.gpu_result(fresh, DurationSample::measured(3)) && available(p.snapshot().frames[0].gpu, 3),
+          "A result from before clear() never joins the new session");
+    check(!p.gpu_result(0, DurationSample::measured(1)) && !p.gpu_result(fresh + 1, DurationSample::measured(1)),
+          "Unissued tickets join nothing");
+
+    p.begin();
+    p.submitted(2);
+    p.end(FrameOutcome::unchanged);
+    check(status(p.snapshot(1).frames[0].gpu, SampleStatus::not_applicable) && p.snapshot(1).gpu.missing == 0,
+          "A renderer without GPU work leaves the interval not applicable");
+}
+
+void timestamp_intervals_wrap_and_scale() {
+    using detail::timestamp_interval;
+    check(timestamp_interval(100, 350, 64, 1.0) == 250u, "Ticks of one nanosecond");
+    check(timestamp_interval(100, 350, 64, 52.08) == 13020u, "The period scales ticks");
+    check(timestamp_interval(7, 7, 36, 10.0) == 0u, "An empty interval is a measured zero");
+    check(timestamp_interval((1ull << 36) - 10, 20, 36, 1.0) == 30u, "A counter wraps at its valid bits");
+    check(timestamp_interval(0xabc0000000000010ull, 0x1230000000000030ull, 36, 1.0) == 32u,
+          "Bits above the valid ones are ignored");
+    check(timestamp_interval(~0ull - 1, 3, 64, 1.0) == 5u, "A 64-bit counter wraps");
+    check(!timestamp_interval(1, 2, 0, 1.0) && !timestamp_interval(1, 2, 64, 0.0) &&
+              !timestamp_interval(1, 2, 65, 1.0) && !timestamp_interval(0, ~0ull, 64, 1000.0),
+          "Unsupported queues, unusable periods and overflow give no interval");
+}
+
 } // namespace
 
 int main() {
@@ -331,6 +412,8 @@ int main() {
         summaries_use_nearest_rank();
         options_are_validated();
         clear_starts_a_new_session();
+        gpu_results_join_their_own_frame();
+        timestamp_intervals_wrap_and_scale();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

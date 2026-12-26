@@ -1,6 +1,6 @@
 # Performance Inspector
 
-> Proposed design, partly implemented. The [frame profiler](../architecture/inspection.md#implemented-frame-profiling), its [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) frames, renderer submission records, the [LinePlot](../guides/line-plot.md) and the live [PerformancePanel](../guides/performance-panel.md) of CPU update history are the implemented part; active scope is in [current work](../roadmap/current.md).
+> Proposed design, partly implemented. The [frame profiler](../architecture/inspection.md#implemented-frame-profiling), its [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) frames, renderer submission records, [Vulkan GPU intervals](../architecture/rendering.md#implemented-vulkan-gpu-timing), the [LinePlot](../guides/line-plot.md) and the live [PerformancePanel](../guides/performance-panel.md) of CPU update history are the implemented part; active scope is in [current work](../roadmap/current.md).
 
 ## Goal
 
@@ -22,15 +22,14 @@ One generation can be drawn by several submissions, and one host frame can hold 
 
 ## Remaining slices
 
-Each slice is an independent pull request. Slices 1 and 2 complete the first usable version; the rest follow measured demand.
+Each slice is an independent pull request. Slice 1 completes the first usable version; the rest follow measured demand.
 
 | Slice | Content | Done when |
 | --- | --- | --- |
-| 1 | Asynchronous Vulkan timestamps | Feature detection, non-blocking reads, several frames in flight, retirement after host-confirmed completion and failure paths are tested |
-| 2 | Combined CPU/GPU view and stacked CPU-stage bars in the PerformancePanel, hosted in the [Vulkan menu](../../examples/vulkan-menu/main.cpp) | Late GPU results update the right frame; no CPU stage is counted twice |
-| 3 | Benchmark scenarios and regression tooling | The remaining [workloads](#benchmarks-and-export) have recorded conditions, and profiling off/on overhead is measured |
-| 4 | Timeline, trace export and histogram | Only what a concrete consumer needs |
-| 5 | Invalidation explanation | Follows stage-based invalidation, showing causes and reduced work |
+| 1 | Combined CPU/GPU view and stacked CPU-stage bars in the PerformancePanel, hosted in the [Vulkan menu](../../examples/vulkan-menu/main.cpp) | Late GPU results update the right frame; no CPU stage is counted twice |
+| 2 | Benchmark scenarios and regression tooling | The remaining [workloads](#benchmarks-and-export) have recorded conditions, and profiling off/on overhead is measured |
+| 3 | Timeline, trace export and histogram | Only what a concrete consumer needs |
+| 4 | Invalidation explanation | Follows stage-based invalidation, showing causes and reduced work |
 
 ## CPU measurement
 
@@ -40,14 +39,11 @@ Update reasons the runtime can already tell apart, such as a document replacemen
 
 ## GPU measurement
 
-Timestamp queries measure a coarse GPU execution interval of the UI commands, which differs from the CPU time of `submit()` and from a fence wait.
+[GPU timing](../architecture/rendering.md#implemented-vulkan-gpu-timing) measures one coarse interval per submission. What remains keeps its rules: opt-in, a bounded number of queries, no wait added for measurement, and no reuse of a query before the host confirmed its last use.
 
-- Check the queue family's `timestampValidBits` and the device's `timestampPeriod`; without support the UI still runs and the sample is unsupported.
-- Allocate a fixed number of query slots, two per submission at first. A slot moves from free to reserved, recorded, submitted, completed and collected, and back to free. Without a free slot the frame's sample is dropped and drawing continues.
-- Reset slots outside a render pass and only after their previous use completed; use host query reset only when the feature is enabled. Use `vkCmdWriteTimestamp2` only with synchronization2, else `vkCmdWriteTimestamp`.
-- Read results with availability only after the host confirmed completion through its fence or timeline semaphore, never with `VK_QUERY_RESULT_WAIT_BIT`, and handle wraparound under `timestampValidBits`. No wait or `vkDeviceWaitIdle` is added for measurement.
-- Link a slot to a submission only once the queue submission succeeded; abandoned command buffers, submit failure, device loss, resize, session reset and renderer destruction each release their slots safely. Clearing the history never shortens an in-flight query's lifetime.
-- Do not compare CPU and GPU clocks directly or add intervals of different queues. Layer, blur, transfer and procedural-fill intervals come later at boundaries that are actually separable; per-draw timestamps are not the default.
+- Do not compare CPU and GPU clocks directly or add intervals of different queues.
+- Layer, blur, transfer and procedural-fill intervals come later at boundaries that are actually separable; per-draw timestamps are not the default.
+- Resetting queries from the host, which would measure a target without a `layers` buffer, is used only when the host enabled that feature.
 
 ## Aggregation and display
 
