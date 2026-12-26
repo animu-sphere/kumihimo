@@ -2,6 +2,10 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
+## Unreleased
+
+- The Vulkan renderer measures the [GPU interval](docs/architecture/rendering.md#implemented-vulkan-gpu-timing) of each submission that a frame profiler records, once the host names its queue family in `VulkanContext::timestamp_queue_family`. The result fills the frame's new `gpu` sample when the host retires it, so nothing waits for the GPU, and a missing result shows its reason instead of zero. A host that records commands it then never executes calls the new `VulkanRenderer::abandon`.
+
 ## v0.11.0 — 2026-12-26
 
 - Game UI: the menus, HUD and pack of a game run on the same runtime as desktop UI, shown by the new reference application [`examples/game-ui`](docs/integrations/game-ui.md#reference-application), and what they needed improves every host. Dialogs [stack](docs/guides/modal-dialog.md#stack-a-confirmation) and, like Tooltips, need no dispatcher in the host; a gamepad's directions [leave a group](docs/architecture/input.md#leaving-a-group-by-direction); and a host that shares its window with a world learns [which input the UI keeps](docs/architecture/input.md#sharing-input-with-a-world). `.kumihimo` views can write Dialog, Tooltip, DragPreview, ProgressBar, Notice and VirtualGrid. Lists, trees, tables and the new VirtualGrid hold thousands of rows by [composing only those near the viewport](docs/guides/virtual-list.md), with virtual columns and loading as they are needed. Updates that change little cost less: elements that say the same as before are not lowered again, and an update that changes no state replaces nothing; the game UI has a [benchmark and baseline](docs/integrations/game-ui.md#frame-cost). The entries marked **Breaking**, **Changed** and **Behavior change** list what a host may need to adjust.

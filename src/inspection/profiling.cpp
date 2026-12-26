@@ -256,7 +256,39 @@ void FrameProfiler::set(WorkCounter counter, std::uint64_t value) noexcept {
 void FrameProfiler::submitted(std::uint64_t frame) noexcept {
     if (depth_ == 0 || !active_) return;
     frame_.submission = frame;
+    frame_.gpu = {};
+    frame_.gpu_ticket = 0;
     count(WorkCounter::submissions);
+}
+
+std::uint64_t FrameProfiler::gpu_pending() noexcept {
+    if (!recording()) return 0;
+    frame_.gpu = DurationSample::missing(SampleStatus::pending);
+    return frame_.gpu_ticket = ++tickets_;
+}
+
+void FrameProfiler::gpu_missing(SampleStatus status) noexcept {
+    if (recording()) frame_.gpu = DurationSample::missing(status);
+}
+
+bool FrameProfiler::gpu_result(std::uint64_t ticket, DurationSample sample) noexcept {
+    if (ticket <= session_tickets_ || ticket > tickets_) return false;
+    const auto join = [&](FrameProfile& frame) {
+        if (frame.gpu_ticket != ticket || frame.gpu.status != SampleStatus::pending) return false;
+        frame.gpu = sample;
+        return true;
+    };
+    if (recording() && join(frame_)) return true;
+    // Newest first: results arrive within a few frames, and tickets grow with the history.
+    const auto n = history_.size();
+    const auto oldest = n < capacity_ ? 0 : next_;
+    for (std::size_t i = n; i-- > 0;) {
+        auto& frame = history_[(oldest + i) % n];
+        if (join(frame)) return true;
+        if (frame.gpu_ticket != 0 && frame.gpu_ticket <= ticket) break;
+    }
+    ++discarded_gpu_;
+    return false;
 }
 
 std::optional<std::uint64_t> FrameProfiler::end(FrameOutcome outcome, std::optional<std::uint64_t> generation) {
@@ -303,12 +335,14 @@ ProfilingSnapshot FrameProfiler::snapshot(std::size_t window) const {
     snapshot.capacity = capacity_;
     snapshot.recorded = recorded_;
     snapshot.evicted = evicted_;
+    snapshot.discarded_gpu = discarded_gpu_;
     const auto n = std::min(window, history_.size());
     snapshot.frames.reserve(n);
     const auto oldest = history_.size() < capacity_ ? 0 : next_;
     for (std::size_t i = history_.size() - n; i < history_.size(); ++i)
         snapshot.frames.push_back(history_[(oldest + i) % history_.size()]);
     snapshot.total = summarize(snapshot.frames, [](const FrameProfile& f) -> const DurationSample& { return f.total; });
+    snapshot.gpu = summarize(snapshot.frames, [](const FrameProfile& f) -> const DurationSample& { return f.gpu; });
     for (std::size_t s = 0; s < cpu_stage_count; ++s) {
         snapshot.inclusive[s] = summarize(
             snapshot.frames, [s](const FrameProfile& f) -> const DurationSample& { return f.stages[s].inclusive; });
@@ -323,6 +357,8 @@ void FrameProfiler::clear() noexcept {
     next_ = 0;
     recorded_ = 0;
     evicted_ = 0;
+    session_tickets_ = tickets_;
+    discarded_gpu_ = 0;
     origin_.reset();
     ++session_;
     depth_ = 0;

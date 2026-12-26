@@ -116,8 +116,12 @@ struct FrameProfile {
     std::optional<std::uint64_t> generation; // The accepted presentation's generation, when it declared one.
     FrameOutcome outcome = FrameOutcome::unchanged;
     std::optional<std::uint64_t> submission; // The renderer's frame number of the last successful submission.
-    std::uint64_t started = 0;               // Nanoseconds from the session's first frame to this one's begin().
-    DurationSample total;                    // begin() to end().
+    // The GPU interval of that submission's UI commands: pending until the renderer reads it after the host retired
+    // the frame, and not applicable for a renderer without a GPU.
+    DurationSample gpu;
+    std::uint64_t gpu_ticket = 0; // Identifies the GPU result this frame waited for; 0 when none was requested.
+    std::uint64_t started = 0;    // Nanoseconds from the session's first frame to this one's begin().
+    DurationSample total;         // begin() to end().
     std::array<StageProfile, cpu_stage_count> stages{};
     std::array<std::optional<std::uint64_t>, work_counter_count> counters{};
     std::uint32_t dropped_scopes = 0; // Scopes past max_profile_depth, left open at end() or closed out of order.
@@ -142,7 +146,10 @@ struct ProfilingSnapshot {
     std::uint64_t recorded = 0; // Frames ended this session.
     std::uint64_t evicted = 0;  // Frames the history overwrote.
     std::vector<FrameProfile> frames;
+    // GPU results whose frame was evicted, or whose submission another one of the same frame replaced.
+    std::uint64_t discarded_gpu = 0;
     DurationSummary total;
+    DurationSummary gpu;
     std::array<DurationSummary, cpu_stage_count> inclusive{};
     std::array<DurationSummary, cpu_stage_count> exclusive{};
     bool operator==(const ProfilingSnapshot&) const = default;
@@ -192,9 +199,18 @@ public:
     void set(WorkCounter, std::uint64_t value) noexcept;        // Replaces the open frame's counter.
     // Records a renderer's successful submission of this frame number in the open frame and counts it.
     void submitted(std::uint64_t frame) noexcept;
+    // For a renderer that measures its GPU work, after submitted(). gpu_pending marks that submission's interval as
+    // pending and returns the ticket its result needs, or 0 when no frame is recorded; gpu_missing records why there
+    // will be none.
+    std::uint64_t gpu_pending() noexcept;
+    void gpu_missing(SampleStatus) noexcept;
+    // Joins a result with the frame that waits for its ticket, open or in the history, in any order and whether or
+    // not the profiler is still enabled. Returns false when no frame of this session waits for it.
+    bool gpu_result(std::uint64_t ticket, DurationSample) noexcept;
     // Ends the outermost frame and records it; the sequence it recorded, or nothing for an inner or inactive end.
     std::optional<std::uint64_t> end(FrameOutcome, std::optional<std::uint64_t> generation = std::nullopt);
     bool open() const noexcept { return depth_ > 0; }
+    bool recording() const noexcept { return depth_ > 0 && active_; } // An open frame of an enabled profiler.
 
     // The last `window` frames, at most the history's.
     ProfilingSnapshot snapshot(std::size_t window = std::numeric_limits<std::size_t>::max()) const;
@@ -234,6 +250,9 @@ private:
     std::size_t next_ = 0; // Where the next frame goes once the history is full.
     std::uint64_t recorded_ = 0;
     std::uint64_t evicted_ = 0;
+    std::uint64_t tickets_ = 0;         // Issued GPU tickets; clear() keeps counting, so none repeats.
+    std::uint64_t session_tickets_ = 0; // Those issued before this session.
+    std::uint64_t discarded_gpu_ = 0;
 };
 
 // The stage scope of a profiler that may be absent.

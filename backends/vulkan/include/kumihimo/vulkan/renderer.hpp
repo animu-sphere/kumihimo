@@ -29,6 +29,9 @@ struct VulkanContext {
     // Optional fragment shader exposing backdropMain (primitive.backdrop.spv). An empty span leaves backdrop
     // blur unsupported.
     std::span<const std::uint32_t> backdrop_spirv;
+    // The queue family the host submits VulkanTarget's buffers to, one with graphics support. Given one, submissions
+    // that a profiler records also measure their GPU interval; see set_profiler.
+    std::optional<std::uint32_t> timestamp_queue_family;
 };
 struct VulkanSubmissionStats {
     std::uint64_t primitives = 0;
@@ -49,6 +52,8 @@ struct VulkanSubmissionStats {
 // A surface spans the target's pixel grid from its origin to the far edges of the layer's visible content.
 // Each backdrop blur also uses two surfaces for that frame: the copied backdrop and its horizontal pass.
 inline constexpr std::size_t max_vulkan_layers = 16;
+// Unretired submissions whose GPU interval is measured at once; a further one draws without a measurement.
+inline constexpr std::size_t max_vulkan_timed_submissions = 8;
 inline constexpr std::size_t max_vulkan_procedural_fills = 64;
 inline constexpr std::size_t max_vulkan_custom_shapes = 64;
 inline constexpr std::size_t max_vulkan_shaped_fills = 64;
@@ -122,6 +127,14 @@ public:
     // Optional and host-owned. Each submit's CPU work is timed as command_record in the profiler's open frame; a
     // successful one also records its frame number, draw calls, primitives, upload bytes and layers, and sets the
     // pending uploads and retiring shaders. A rejected one records only time.
+    // With VulkanContext::timestamp_queue_family and VulkanTarget::layers, a successful one also writes timestamps
+    // around its commands, and its GPU interval arrives in the frame's `gpu` at the retire that covers it; nothing
+    // waits for it. The host then executes `layers` before `commands` in the same queue even for a list without
+    // layers, because `layers` resets the queries. The interval is what the UI's layer passes and its commands add
+    // after earlier work of the queue completed. Without either, or without timestamps in that queue family, it is
+    // unsupported; with max_vulkan_timed_submissions unretired it is dropped.
+    // Setting a different profiler drops the results the previous one waits for, so set it while the previous one
+    // still exists, and before assigning another profiler over it. The renderer's destructor uses no profiler.
     void set_profiler(FrameProfiler*);
     // Host keeps view/sampler/image alive and shader-readable through retirement. DrawImage commands
     // and procedural texture parameters both reference bound handles; a handle cannot be rebound or
@@ -150,6 +163,10 @@ public:
                                                                      std::string_view fill) const;
     std::vector<Diagnostic> submit(const FrameInfo&, const UiDrawList&) override;
     void retire(std::uint64_t completed_frame) override;
+    // The host will never execute the commands recorded for `frame`, such as after resetting them or a failed queue
+    // submission. Drops its GPU measurement, whose queries would otherwise be read without a result. Its other
+    // resources still wait for retire.
+    void abandon(std::uint64_t frame);
     // Last successful submission; rejection leaves these counters unchanged.
     VulkanSubmissionStats submission_stats() const;
     std::size_t pending_uploads() const;  // Retained until host completion/retire.

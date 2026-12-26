@@ -21,6 +21,7 @@
 #include "../check.hpp"
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
@@ -122,6 +123,7 @@ struct Host {
     VkPhysicalDevice physical = VK_NULL_HANDLE;
     VkDevice device = VK_NULL_HANDLE;
     VkQueue queue = VK_NULL_HANDLE;
+    std::uint32_t queue_family = 0;
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer commands = VK_NULL_HANDLE;
     // Recorded outside any render pass for layer passes, and submitted before `commands`.
@@ -356,6 +358,7 @@ struct Host {
                 break;
             }
         }
+        queue_family = family;
         check(bool(physical), "No Vulkan 1.1 graphics device with required sRGB capabilities");
         const float priority = 1;
         VkDeviceQueueCreateInfo queue_info{};
@@ -4202,6 +4205,165 @@ void latest_ui_fixtures(Host& host) {
         << "Latest UI GPU regression passed: 31 states, 124 scale cases, reference/batch/repeat, scalar CPU comparisons.\n";
 }
 #endif
+// GPU intervals arrive at the retire that covers their frame, join that frame and never wait, and measuring changes no
+// pixel. Durations are compared only with the wall time around their execution.
+void timing_fixtures(Host& host) {
+    using kumihimo::FrameOutcome;
+    using kumihimo::SampleStatus;
+    const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
+               image = shader("primitive.image.spv"), batch = shader("primitive.batch.spv"),
+               backdrop = shader("primitive.backdrop.spv");
+    std::uint32_t count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(host.physical, &count, nullptr);
+    std::vector<VkQueueFamilyProperties> families(count);
+    vkGetPhysicalDeviceQueueFamilyProperties(host.physical, &count, families.data());
+    const bool supported = families.at(host.queue_family).timestampValidBits > 0;
+
+    auto profiler = std::move(*kumihimo::FrameProfiler::create({.enabled = true}).value);
+    auto other = std::move(*kumihimo::FrameProfiler::create({.enabled = true}).value);
+    kumihimo::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
+                                    vertex,        fragment,    image,     1};
+    context.batch_vertex_spirv = batch;
+    context.backdrop_spirv = backdrop;
+    kumihimo::VulkanRenderer untimed(context);
+    context.timestamp_queue_family = count;
+    bool rejected = false;
+    try {
+        kumihimo::VulkanRenderer invalid(context);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    check(rejected, "A queue family the device does not have was accepted");
+    context.timestamp_queue_family = host.queue_family;
+    kumihimo::VulkanRenderer timed(context);
+
+    constexpr unsigned side = 512;
+    host.resize({side, side});
+    const kumihimo::Rect all{{0, 0}, {float(side), float(side)}};
+    kumihimo::UiDrawList plain, layered;
+    for (int i = 0; i < 64; ++i) plain.commands.push_back(kumihimo::DrawRect{all, {0.2f, 0.4f, 0.8f, 0.1f}, 20});
+    layered.commands.push_back(kumihimo::DrawRect{{{0, 0}, {256, 512}}, {1, 0.5f, 0, 1}});
+    kumihimo::PushLayer blurred{0.5f};
+    blurred.backdrop_blur = kumihimo::LayerBackdropBlur{{{64, 64}, {384, 384}}, 8};
+    layered.commands.push_back(blurred);
+    layered.commands.insert(layered.commands.end(), plain.commands.begin(), plain.commands.end());
+    layered.commands.push_back(kumihimo::PopLayer{});
+    const auto submit = [&](kumihimo::VulkanRenderer& renderer, kumihimo::FrameProfiler& into, std::uint64_t frame,
+                            const kumihimo::UiDrawList& list) {
+        into.begin(frame);
+        const auto errors = renderer.submit({frame, {float(side), float(side)}, 1}, list);
+        into.end(FrameOutcome::unchanged);
+        for (const auto& error : errors) std::cerr << error.code << ' ' << error.path << ' ' << error.message << '\n';
+        check(errors.empty(), "Timed submission failed");
+    };
+    const auto gpu = [](const kumihimo::FrameProfiler& from, std::uint64_t frame) {
+        for (const auto& profile : from.snapshot().frames)
+            if (profile.submission == frame) return profile.gpu;
+        throw std::runtime_error("No profile for a submitted frame");
+    };
+
+    untimed.set_profiler(&profiler);
+    host.begin(untimed);
+    submit(untimed, profiler, 1, layered);
+    const auto expected = host.finish("timing-off.ppm");
+    untimed.retire(1);
+    check(gpu(profiler, 1).status == SampleStatus::unsupported, "A renderer without a queue family measured");
+    untimed.set_profiler(nullptr);
+    profiler.clear();
+
+    // Without a profiler, or with one that is off, nothing is measured.
+    host.begin(timed);
+    check(timed.submit({1, {float(side), float(side)}, 1}, layered).empty(), "Unprofiled submission failed");
+    timed.set_profiler(&profiler);
+    profiler.enable(false);
+    submit(timed, profiler, 2, plain);
+    profiler.enable(true);
+    (void)host.finish("timing-none.ppm");
+    timed.retire(2);
+    check(profiler.snapshot().recorded == 0 && profiler.snapshot().discarded_gpu == 0, "Disabled profiling measured");
+    if (!supported) {
+        host.begin(timed);
+        submit(timed, profiler, 3, plain);
+        (void)host.finish("timing-unsupported.ppm");
+        timed.retire(3);
+        check(gpu(profiler, 3).status == SampleStatus::unsupported, "A queue without timestamps measured");
+        std::cout << "GPU timing: the queue family has no timestamps.\n";
+        return;
+    }
+
+    const auto started = std::chrono::steady_clock::now();
+    host.begin(timed);
+    submit(timed, profiler, 3, layered);
+    check(host.finish("timing-on.ppm") == expected, "Measuring changed pixels");
+    const auto wall = std::uint64_t(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
+    check(gpu(profiler, 3).status == SampleStatus::pending, "A result arrived before its frame retired");
+    timed.retire(2);
+    check(gpu(profiler, 3).status == SampleStatus::pending, "Retiring an earlier frame read a later one");
+    timed.retire(3);
+    const auto measured = gpu(profiler, 3);
+    check(measured.status == SampleStatus::available && *measured.nanoseconds > 0 && *measured.nanoseconds <= wall,
+          "A layered GPU interval must be positive and within the wall time around it");
+    std::cout << "GPU timing: " << *measured.nanoseconds << " ns of " << wall << " ns wall time.\n";
+
+    // Every slot in flight, one frame more, then partial retirement and reuse of the freed slots.
+    constexpr auto slots = std::uint64_t(kumihimo::max_vulkan_timed_submissions);
+    host.begin(timed);
+    for (std::uint64_t i = 0; i <= slots; ++i) submit(timed, profiler, 4 + i, plain);
+    check(gpu(profiler, 4 + slots - 1).status == SampleStatus::pending &&
+              gpu(profiler, 4 + slots).status == SampleStatus::dropped,
+          "A submission without a free slot must drop its measurement and draw");
+    (void)host.finish("timing-slots.ppm");
+    timed.retire(5);
+    check(gpu(profiler, 4).status == SampleStatus::available && gpu(profiler, 5).status == SampleStatus::available &&
+              gpu(profiler, 6).status == SampleStatus::pending,
+          "Partial retirement reads only the frames it covers");
+    host.begin(timed);
+    submit(timed, profiler, 20, plain);
+    submit(timed, profiler, 21, layered);
+    submit(timed, profiler, 22, plain);
+    check(gpu(profiler, 21).status == SampleStatus::pending && gpu(profiler, 22).status == SampleStatus::dropped,
+          "Only retired frames free their slots");
+    (void)host.finish("timing-reuse.ppm");
+    timed.retire(UINT64_MAX);
+    for (const std::uint64_t frame : {6, 11, 20, 21})
+        check(gpu(profiler, frame).status == SampleStatus::available, "A completed frame has no GPU interval");
+    check(profiler.snapshot().discarded_gpu == 0, "A joined result was discarded");
+
+    // Abandoned commands never write their queries, in slots used before and not, and free the slots at once.
+    kumihimo::VulkanRenderer unused(context);
+    unused.set_profiler(&other);
+    host.begin(unused);
+    submit(unused, other, 1, layered);
+    timed.set_target({host.commands, host.extent, host.layer_commands, host.readable()});
+    submit(timed, profiler, 30, layered);
+    // The host resets both buffers without executing them.
+    host.begin(unused);
+    unused.abandon(1);
+    timed.abandon(30);
+    check(gpu(other, 1).status == SampleStatus::dropped && gpu(profiler, 30).status == SampleStatus::dropped,
+          "An abandoned frame keeps waiting for its interval");
+    for (std::uint64_t i = 0; i < slots; ++i) submit(unused, other, 2 + i, plain);
+    check(gpu(other, 1 + slots).status == SampleStatus::pending, "An abandoned frame kept its slot");
+    // Results the previous profiler waited for are dropped, and never reach the next one.
+    unused.set_profiler(&profiler);
+    check(gpu(other, 2).status == SampleStatus::dropped, "A replaced profiler keeps waiting");
+    submit(unused, profiler, 40, plain);
+    check(gpu(profiler, 40).status == SampleStatus::dropped, "A replaced profiler's slots were reused in flight");
+    (void)host.finish("timing-abandoned.ppm");
+    unused.retire(UINT64_MAX);
+    timed.retire(UINT64_MAX);
+    check(profiler.snapshot().discarded_gpu == 0 && other.snapshot().discarded_gpu == 0,
+          "A result reached the wrong profiler");
+
+    // The queries are reset outside a render pass, so a target without that buffer cannot be measured.
+    host.begin(timed);
+    timed.set_target({host.commands, host.extent});
+    submit(timed, profiler, 50, plain);
+    (void)host.finish("timing-no-layers.ppm");
+    timed.retire(50);
+    check(gpu(profiler, 50).status == SampleStatus::unsupported, "A target without a layers buffer measured");
+}
 int main(int argc, char** argv) {
     try {
         const bool latest_ui = argc == 2 && std::string_view(argv[1]) == "--latest-ui";
@@ -4222,6 +4384,7 @@ int main(int argc, char** argv) {
                 fixtures(host, true);
                 glyph_fixtures(host, true);
                 batch_fixtures(host);
+                timing_fixtures(host);
                 runner_fixtures(host);
                 cpu_reference_fixtures(host);
                 procedural_fixtures(host);
