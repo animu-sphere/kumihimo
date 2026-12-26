@@ -72,6 +72,9 @@ Edges title_safe(Size size) {
     return {margin, margin, margin, margin};
 }
 
+// How dialogs and notices come and go, as both views write it.
+constexpr ChildPresence fades{{.2f, Easing::ease_out}, {.2f, Easing::ease_out}};
+
 // What the player perceives of a presentation, without the runtime's own handles.
 struct Shown {
     UiDrawList frame;
@@ -84,14 +87,7 @@ enum class Source { view, cpp };
 // The look both presentations share, and what a view needs of its files.
 struct Look {
     ui::LoadedStyles styles = take(ui::LoadedStyles::parse(read_file(GAME_UI_STYLES), "game-ui.style.kumihimo"));
-    // The styles the C++ screens name, and the fades of the dialogs and notices, which a view cannot write.
-    StyleSheet sheet = [this] {
-        const FadeTiming fade{.2f, Easing::ease_out};
-        auto rules = take(styles.sheet());
-        for (const auto* parent : {"game", "notices"})
-            rules.rules.push_back({StyleSelector::of_id(parent), {.child_presence = ChildPresence{fade, fade}}, {}});
-        return rules;
-    }();
+    StyleSheet sheet = take(styles.sheet()); // The styles the C++ screens name.
     Theme theme = take(styles.theme("Night"));
 
     std::string style(std::string_view name) const { return take(styles.style_class(name)); }
@@ -212,6 +208,7 @@ private:
                              {.classes = {style("Gauge")}, .style = {.height = Dimension::points(10)}});
         auto side_gap = side;
         side_gap.gap = 8.f;
+        side_gap.child_presence = fades;
         auto play = ui::Column(
             {ui::Row({panel("vitals", {ui::Text(health_text_).id("health"), std::move(gauge)}, side),
                       panel("goal", {ui::Text(objective_).id("objective")}, {.min_width = 0.f, .shrink = 1.f}),
@@ -343,10 +340,11 @@ private:
         if (paused_.read()) screen.push_back(pause_menu());
         if (editing_.read()) screen.push_back(settings_screen());
         if (leaving_.read()) screen.push_back(quit_question());
-        return ui::Stack(std::move(screen),
-                         {.id = "game",
-                          .classes = {style("Screen")},
-                          .style = {.width = Dimension::percent(100), .height = Dimension::percent(100)}});
+        return ui::Stack(
+            std::move(screen),
+            {.id = "game",
+             .classes = {style("Screen")},
+             .style = {.width = Dimension::percent(100), .height = Dimension::percent(100), .child_presence = fades}});
     }
     ui::Element title() const {
         auto title = ui::Column({ui::Text("Lantern Road").classes({style("Title")}),

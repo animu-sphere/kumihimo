@@ -64,9 +64,11 @@ inline constexpr std::array<std::pair<std::string_view, Align>, 4> cell_words{
 // The bare keywords a Grid's `auto_flow` takes.
 inline constexpr std::array<std::pair<std::string_view, GridAutoFlow>, 2> flow_words{
     {{"sparse", GridAutoFlow::sparse}, {"dense", GridAutoFlow::dense}}};
-// The bare keywords `overflow` and `position` take.
+// The bare keywords `overflow`, `clip_shape` and `position` take.
 inline constexpr std::array<std::pair<std::string_view, Overflow>, 3> overflow_words{
     {{"visible", Overflow::visible}, {"clip", Overflow::clip}, {"scroll", Overflow::scroll}}};
+inline constexpr std::array<std::pair<std::string_view, ClipShape>, 2> clip_shape_words{
+    {{"box", ClipShape::box}, {"background", ClipShape::background}}};
 inline constexpr std::array<std::pair<std::string_view, Position>, 3> position_words{
     {{"flow", Position::flow}, {"absolute", Position::absolute}, {"sticky", Position::sticky}}};
 // The bare keywords `font_role` takes.
@@ -141,6 +143,7 @@ struct Written {
     // `shadow` is `shadow(<x> <y>, <softness>, <color>)`, held in `shadow`.
     // `call` is a command requested with named arguments, `<command>(<parameter>: <value>, ...)`, whose command is
     // `text` and whose arguments are its members, each a property named by its parameter.
+    // `timings` is the block of a `transition` or a `child_presence`, whose members are its fields.
     enum class Form {
         string,
         numbers,
@@ -155,7 +158,7 @@ struct Written {
         gradient,
         shadow,
         call,
-        transition
+        timings
     } form = Form::string;
     std::vector<WrittenTrack> tracks;
     std::string text;                 // The first string, the name or the bound state's name.
@@ -166,9 +169,9 @@ struct Written {
     std::shared_ptr<const Expr> expression;
     std::shared_ptr<const Gradient> gradient;
     BoxShadow shadow;
-    // A shader instance's, an animation's, a call's or a transition's members.
+    // A shader instance's, an animation's, a call's or a timing block's members.
     std::shared_ptr<const std::vector<Property>> members;
-    std::size_t open = 0; // A shader instance's, an animation's or a transition's `{`.
+    std::size_t open = 0; // A shader instance's, an animation's or a timing block's `{`.
     SourceSpan span;
 };
 struct Property {
@@ -176,10 +179,10 @@ struct Property {
     bool event = false; // `on <name>: ...`
     Written value;
     SourceSpan span;
-    // An animation's keyframe, `<time>: <value>`, whose name is the time as written, or a transition's field, whose
+    // An animation's keyframe, `<time>: <value>`, whose name is the time as written, or a timing block's field, whose
     // value's text is its easing, empty where none is written, with a cubic_bezier's four numbers in its numbers.
     std::optional<float> seconds;
-    std::optional<float> delay = std::nullopt; // A transition's field's `delay <time>`, in seconds.
+    std::optional<float> delay = std::nullopt; // A timing block's field's `delay <time>`, in seconds.
 };
 // An element, an `if` with its arms, a `for` with its body or a `slot <name>` with what fills that named slot.
 struct Node {
@@ -914,7 +917,10 @@ private:
                 fail(current_.span, "Write a property, an event, an element, `if`, `for` or `slot`.");
             auto name = take(Token::name, "");
             if (current_.token == Token::open) {
-                node.children.push_back(element(name, depth + 1));
+                if (timed(name.text))
+                    node.properties.push_back(timings(name));
+                else
+                    node.children.push_back(element(name, depth + 1));
                 continue;
             }
             if (auto control = statement(name, depth + 1)) {
@@ -975,8 +981,8 @@ private:
                 node.properties.push_back(property(member, false));
                 continue;
             }
-            if (member.text == "transition") {
-                node.properties.push_back(transition(member));
+            if (timed(member.text)) {
+                node.properties.push_back(timings(member));
                 continue;
             }
             Node state;
@@ -985,8 +991,8 @@ private:
             state.open = take(Token::open, "").span.begin;
             while (current_.token != Token::close) {
                 const auto inner = take(Token::name, "Write a property in a state block.");
-                if (current_.token == Token::open && inner.text == "transition") {
-                    state.properties.push_back(transition(inner));
+                if (current_.token == Token::open && timed(inner.text)) {
+                    state.properties.push_back(timings(inner));
                     continue;
                 }
                 if (current_.token == Token::open)
@@ -1434,21 +1440,27 @@ private:
         return made;
     }
 
-    // A style's transition, whose `transition` has been read: `{`, each field with its time, an optional easing and an
-    // optional delay, `<field>: <time> [<easing>] [delay <time>]` such as `background: 150ms ease_out delay 50ms`, then
-    // `}`. An easing is a name or `cubic_bezier(<x1>, <y1>, <x2>, <y2>)`. A name after a time belongs to it unless `:`
-    // follows it, which makes it the next field.
-    Property transition(const Lexeme& keyword) {
+    // Whether a property's value is a block of timings: a style's or an element's `transition` or `child_presence`.
+    static bool timed(std::string_view name) { return name == "transition" || name == "child_presence"; }
+    // Such a property, whose name has been read: `{`, each field with its time, an optional easing and an optional
+    // delay, `<field>: <time> [<easing>] [delay <time>]` such as `background: 150ms ease_out delay 50ms`, then `}`. An
+    // easing is a name or `cubic_bezier(<x1>, <y1>, <x2>, <y2>)`. A name after a time belongs to it unless `:` follows
+    // it, which makes it the next field.
+    Property timings(const Lexeme& keyword) {
         Property made{keyword.text, false, {}, keyword.span};
-        made.value.form = Written::Form::transition;
+        made.value.form = Written::Form::timings;
         made.value.text = keyword.text;
         made.value.span = keyword.span;
         made.value.open = take(Token::open, "").span.begin;
         std::vector<Property> members;
         while (current_.token != Token::close) {
-            const auto field =
-                take(Token::name, "Give the transition a field and its time, such as `background: 150ms ease_out`.");
-            take(Token::colon, "Write `:` after a transition's field, such as `background: 150ms`.");
+            const auto field = take(
+                Token::name, keyword.text == "transition"
+                                 ? "Give the transition a field and its time, such as `background: 150ms ease_out`."
+                                 : "Give `child_presence` an `enter` and an `exit` time, such as `enter: 150ms`.");
+            take(Token::colon, keyword.text == "transition"
+                                   ? "Write `:` after a transition's field, such as `background: 150ms`."
+                                   : "Write `:` after `enter` or `exit`, such as `enter: 150ms`.");
             if (current_.token != Token::number || !current_.seconds)
                 fail(current_.span, "Give `" + field.text + "` a time with `s` or `ms`, such as `150ms`.");
             Property entry{field.text, false, {}, {field.span.begin, current_.span.end}, current_.number};

@@ -66,15 +66,14 @@ The game owns which screen is open; the UI presents it from state and requests c
 
 - Geometric movement reaches every control of these screens, so they need neither wrapping nor [explicit neighbors](../architecture/input.md#proposed-directional-navigation).
 - A [RadioGroup](../guides/radio-group.md) takes Up and Down for its own options and wraps, so a gamepad without a Tab-like button cannot leave it by direction. Until that changes, offer a choice in a gamepad menu through another control, such as a Slider.
-- A view cannot declare [enter and exit fades](../architecture/styling.md#implemented-enter-and-exit-animation), so the host's sheet gives both forms the fade of their dialogs.
 
 ### HUD composition
 
 What the first HUD showed:
 
 - Ordinary flex layout keeps the parts apart at every aspect ratio without anchors: a row of vitals, objective and notices, and a row of skills. The objective needs `shrink: 1` to wrap between its neighbors.
-- A gauge is two Boxes that `grow` by the value and by what is missing. It has no gauge role, so a Text beside it states the value.
-- A view cannot write a [ProgressBar](../guides/progress-bar.md) or a [Toast](../guides/toast.md), whose roles say what a gauge and a notice are, clip children to a [rounded background](../architecture/rendering.md#implemented-shape-clipping), or give a gradient's angle or stops a value, which a round cooldown needs. This HUD does without; the [backlog](../roadmap/backlog.md#kumihimo-language-candidates) has the candidate.
+- A gauge is two Boxes that `grow` by the value and by what is missing, clipped to the [rounded background](../architecture/rendering.md#implemented-shape-clipping) of the track around them. It has no gauge role, so a Text beside it states the value.
+- A view cannot write a [ProgressBar](../guides/progress-bar.md) or a [Toast](../guides/toast.md), whose roles say what a gauge and a notice are, or give a gradient's angle or stops a value, which a round cooldown needs. This HUD does without; the [backlog](../roadmap/backlog.md#kumihimo-language-candidates) has the candidate.
 
 ### Input shared with the world
 
