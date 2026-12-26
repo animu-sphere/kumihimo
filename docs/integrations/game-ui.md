@@ -86,7 +86,9 @@ The pack, opened from the pause menu, has forty slots and three that are worn, e
 - A [Tooltip](../guides/popup-tooltip.md#explain-a-control) beside each item describes it, on gamepad focus and under a pointer alike, without a state for focus in the host. While an item is lifted the Tooltip shows what is in the slot it would go to.
 - Many slots show the same label, so each has an [accessible name](../architecture/ui-model.md#implemented-c-form-authoring) of its own that says where it is, such as "Empty slot 12" and "Staff, slot 1", for assistive technology and for programs that find controls by name.
 
-The drag shows its source and target but no [preview](../guides/drag-preview.md) under the pointer, which a `.kumihimo` view cannot write. Every slot is composed; a pack too large for that waits for a [virtual grid](../roadmap/backlog.md#collections-and-containers).
+- A [DragPreview](../guides/drag-preview.md#in-a-kumihimo-view) beside the pointer names the item it drags. It follows the state the runtime stages the drag on and goes with it, after a drop, a refused drop or a cancellation.
+
+Every slot is composed; a pack too large for that waits for a [virtual grid](../roadmap/backlog.md#collections-and-containers).
 
 ### Input shared with the world
 

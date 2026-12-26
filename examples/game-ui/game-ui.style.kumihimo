@@ -76,6 +76,16 @@ style ItemSlot {
     }
 }
 
+// The item a pointer carries.
+style ItemDrag {
+    padding: 8 12
+    corner_radius: 6
+    border: 1
+    border_color: token(accent)
+    background: #262B3AF0
+    font_size: 14
+}
+
 // What an item is, beside the slot that holds it.
 style ItemTip {
     max_width: 260

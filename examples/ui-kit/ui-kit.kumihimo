@@ -87,6 +87,7 @@ view UiKit {
     input frames: data
     input dialog_open: bool
     input tooltip_open: bool
+    input drag_at: data
     binding notify: bool
     binding beta: bool
     binding wifi: bool
@@ -455,6 +456,8 @@ view UiKit {
         if tooltip_open {
             Tooltip { id: tooltip  anchor: "button-primary"  text: "Tooltip: a short hint"  open: true  side: right }
         }
+        // Shown by the overlays scenario, which stands in for a drag.
+        DragPreview { id: "drag-preview"  drag: drag_at  style: Card  Text { text: "Cube" } }
         // Covers the screen, so only the dialog scenario opens it.
         if dialog_open {
             Dialog {

@@ -410,6 +410,9 @@ private:
                 .gap(20),
             ui::Text(pack_status_).id("pack-status").classes({style("Muted")}),
             ui::Row({ui::Button("Back", stow_).id("pack-back")})};
+        if (const auto drag = drag_.read())
+            content.push_back(ui::DragPreview(drag->position, {ui::Text(lifted_)},
+                                              {.node = {.id = "drag-preview", .classes = {style("ItemDrag")}}}));
         for (const auto& item : items_.read()) {
             const auto text = [&](const char* field) { return std::get<std::string>(item.find(field)->second); };
             content.push_back(ui::Tooltip("slot-" + text("slot"),
@@ -499,12 +502,16 @@ private:
     Computed<std::vector<ui::ViewRecord>> carried_ = app_.computed("carried", [this] { return slots(false); });
     Computed<std::vector<ui::ViewRecord>> worn_ = app_.computed("worn", [this] { return slots(true); });
     Computed<std::vector<ui::ViewRecord>> items_ = app_.computed("items", [this] { return items(); });
-    Computed<std::string> pack_status_ = app_.computed("pack_status", [this] {
-        if (!refused_.read().empty()) return refused_.read();
+    Computed<std::string> lifted_ = app_.computed("lifted", [this] {
         const auto from = moving();
         const auto pack = pack_.read();
         const auto* slot = pack.find(from);
-        return slot && slot->item ? "Moving: " + slot->item->name : std::string("Choose an item to move it.");
+        return slot && slot->item ? slot->item->name : std::string();
+    });
+    Computed<std::string> pack_status_ = app_.computed("pack_status", [this] {
+        if (!refused_.read().empty()) return refused_.read();
+        const auto name = lifted_.read();
+        return name.empty() ? std::string("Choose an item to move it.") : "Moving: " + name;
     });
 
     // Each item is a payload of its kind and each slot a target for the kinds it takes. The game's own rule then
@@ -1078,22 +1085,30 @@ std::vector<std::array<Shown, 2>> play_pack(Size size, Source source) {
     point(PointerMove{mouse, middle(app, "slot-pack-3")});
     require(described() == "pack-3", "The pack must describe the item under the pointer");
     grab("slot-pack-2", "slot-weapon");
-    require(described().empty(), "A drag must hide what describes an item");
+    const auto carried = [&] {
+        return std::ranges::any_of(app.inspection().elements, [](const auto& element) {
+            return element.id == "drag-preview" && element.geometry;
+        });
+    };
+    require(described().empty() && carried(), "A drag must show the item it carries and hide what describes it");
     point(PointerUp{mouse, middle(app, "slot-weapon")});
     require(item("weapon") == "axe" && item("pack-2") == "staff" && app.focused() == "slot-pack-2",
             "A drag must exchange items through the same rule");
+    require(!carried(), "A drop must take the preview away");
     const auto settled = pack();
     drag("slot-pack-9", "slot-weapon");
     require(pack() == settled, "A drop on a slot of another kind must change nothing");
     drag("slot-weapon", "slot-pack-9");
     require(pack() == settled, "A drop that would wear the other item wrongly must change nothing");
+    require(!carried(), "A refused drop must take the preview away");
     grab("slot-pack-2", "slot-pack-20");
     point(PointerCancel{mouse});
-    require(pack() == settled && app.semantic("pack"), "A cancelled drag must change nothing");
+    require(!carried() && pack() == settled && app.semantic("pack"), "A cancelled drag must change nothing");
     grab("slot-pack-2", "slot-pack-20");
     player.press(b, "slot-pack-2");
     point(PointerUp{mouse, middle(app, "slot-pack-20")});
-    require(pack() == settled && app.semantic("pack"), "Cancel must end the drag and leave the pack open");
+    require(!carried() && pack() == settled && app.semantic("pack"),
+            "Cancel must end the drag and leave the pack open");
 
     // A move that is refused when a program asks for it leaves the same pack, and one that fits runs the same command.
     const auto refused = take(app.invoke("pack.move", {{"from", std::string("pack-9")}, {"to", std::string("light")}}));

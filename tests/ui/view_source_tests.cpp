@@ -2433,6 +2433,7 @@ struct SchemaRun {
         (void)app.state("scale", 120.0f);
         (void)app.state("draft", take(make_text_edit_state(1, "Ada")));
         (void)app.state("tint", HsvColor{120, 0.5, 0.5});
+        (void)app.state("dragged", std::optional<Point>{});
         (void)app.state("frames", std::vector<PlotSeries>{{.key = "cpu", .label = "CPU", .values = {4, 6, 5}}});
         (void)app.state("uploads", std::vector<ViewRecord>{{{"kind", std::string("mesh")}, {"count", 2.0}}});
         (void)take(app.command(Command("app.press", "Press")));
@@ -2448,6 +2449,7 @@ std::string smallest(std::string_view kind) {
         {"Grid", "id: w grid_columns: auto grid_rows: auto"},
         {"Dialog", "id: w title: \"D\" open: on on close: app.press"},
         {"Tooltip", "id: w anchor: root text: \"T\""},
+        {"DragPreview", "id: w drag: dragged"},
         {"Button", "id: w label: \"B\" on activate: app.press"},
         {"Checkbox", "id: w label: \"C\" checked: bind(on)"},
         {"Switch", "id: w label: \"S\" on: bind(on)"},
@@ -2491,7 +2493,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 34 && find_view_widget("Box") == &view_widgets().front() &&
+    check(view_widgets().size() == 35 && find_view_widget("Box") == &view_widgets().front() &&
               find_view_widget("LinePlot") == &view_widgets().back() && !find_view_widget("TreeTable") &&
               !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
@@ -5015,6 +5017,51 @@ view Slots {
     expect("Button { id: a label: \"A\" accessible_name: \"\" on activate: app.press }", "\"\"");
 }
 
+// A DragPreview follows the drag a state holds, whichever kind of drag the runtime stages there, as the C++ one does at
+// its position, and composes nothing without one.
+void drag_previews() {
+    PlaceholderTextShaper text;
+    const auto source = [](std::string_view drag) {
+        return "view Dragging {\n    input " + std::string(drag) + ": data\n    input name: string\n    Column {\n" +
+               "        id: root\n        Text { text: \"Below\" }\n        DragPreview { id: preview  drag: " +
+               std::string(drag) + "  offset: 6  Text { text: name } }\n    }\n}\n";
+    };
+    const auto follows = [&]<class Drag>(std::string_view name, std::optional<Drag> first, Point at) {
+        Runtime cpp({.viewport = {320, 240}, .text = &text}), view({.viewport = {320, 240}, .text = &text});
+        const auto drag = view.state(std::string(name), std::optional<Drag>{});
+        const auto pointer = cpp.state("at", std::optional<Point>{});
+        (void)view.state("name", std::string("Bread"));
+        take(view.mount(take(Runtime::load_view(source(name), "test.kumihimo"))));
+        take(cpp.mount([&] {
+            std::vector<Element> children{Text("Below")};
+            if (const auto dragged = pointer.read())
+                children.push_back(DragPreview(*dragged, {Text("Bread")}, {.node = {.id = "preview"}, .offset = 6}));
+            return Column(std::move(children)).id("root");
+        }));
+        same(cpp, view, "A view must show no preview without a drag");
+        for (const auto dragging : {true, false}) {
+            take(view.update([&](Change& c) { c.set(drag, dragging ? first : std::optional<Drag>{}); }));
+            take(cpp.update([&](Change& c) { c.set(pointer, dragging ? std::optional(at) : std::optional<Point>{}); }));
+            same(cpp, view, "A view's preview must follow its drag as the C++ one does");
+        }
+    };
+    const Point at{40, 50};
+    follows("typed", std::optional(TypedDrag{.source = {"a", "text/plain", {.move = true}}, .position = at}), at);
+    follows("row", std::optional(CollectionDrag{.source = "a", .position = at}), at);
+    follows("tab", std::optional(DockDrag{.panel = "a", .position = at}), at);
+    follows("point", std::optional(at), at);
+
+    const auto wrong = source("name_only");
+    Runtime app({.viewport = {320, 240}, .text = &text});
+    (void)app.state("name_only", std::vector<int>{1});
+    (void)app.state("name", std::string("Bread"));
+    check(reports(app.mount(take(Runtime::load_view(wrong, "test.kumihimo"))), "view_name", wrong, "name_only"),
+          "A state of another type must be reported at its name");
+    const std::string missing = "view V { Column { id: root DragPreview { id: p } } }";
+    check(reports(load(missing), "view_property", missing, "DragPreview { id: p }"),
+          "A DragPreview must need its drag");
+}
+
 // ProgressBar and Notice present what their C++ forms present as the values they read change, with their roles, parts
 // and the arguments their buttons request commands with, and report values they cannot show where they are read.
 void progress_and_notices() {
@@ -7405,6 +7452,7 @@ int main() {
         progress_and_notices();
         tooltips();
         accessible_names();
+        drag_previews();
         resource_types();
         diagnostics();
         runtime_names();
