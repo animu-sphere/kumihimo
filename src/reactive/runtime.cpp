@@ -79,6 +79,7 @@ struct ReactiveState {
     std::map<std::uint64_t, Effect> effects; // Keyed by calculation node; creation order.
     std::uint64_t next_owner = 2, next_node = 1;
     std::size_t batches = 0, feedback_rounds = 0;
+    std::uint64_t writes = 0; // Source writes that changed their value.
     bool flushing = false, comparing = false, delivering_cleanups = false;
     const std::string* delivering_effect = nullptr;
     std::string induced;                       // Last effect whose accepted source write awaits publication.
@@ -325,6 +326,7 @@ bool reactive_write(const ReactiveRef& ref, std::any value) {
         fail("reactive_revision_exhausted", n.path, "Create a new runtime before revisions exhaust.");
     n.value = std::make_shared<const std::any>(std::move(value));
     ++n.revision;
+    ++state->writes;
     state->invalidate(ref.id);
     if (state->delivering_effect) state->induced = *state->delivering_effect;
     return true;
@@ -607,6 +609,7 @@ void ReactiveRuntime::check_settled() const {
                 "Flush successfully before publishing; failed or stale calculations outside faulted boundaries keep the last published values.");
     }
 }
+std::uint64_t ReactiveRuntime::writes() const { return state_->writes; }
 std::size_t ReactiveRuntime::publish() {
     check_settled();
     auto& state = *state_;

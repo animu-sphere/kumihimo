@@ -6023,6 +6023,103 @@ void typed_drag_drop() {
     }
 }
 
+// An update that sets every state to the value it has replaces nothing where the runtime knows all that the
+// composition reads, and everything else still composes again.
+void equal_updates() {
+    PlaceholderTextShaper text;
+    enum class Mount { function, declared, element, view };
+    for (const auto mount : {Mount::function, Mount::declared, Mount::element, Mount::view}) {
+        const bool skips = mount != Mount::function;
+        const auto at = " (mount " + std::to_string(static_cast<int>(mount)) + ")";
+        Runtime app({.viewport = {320, 240}, .text = &text, .composes_from_state = mount == Mount::declared});
+        const auto label = app.state("label", std::string("one"));
+        const auto count = app.state("count", 0);
+        const auto text_of = app.computed("text_of", [=] { return label.read() + std::to_string(count.read()); });
+        int accepted = 0, composed = 0;
+        check(app.on_accept(count, [&](const int&) { ++accepted; }).empty(), "The accepted work differs");
+        const auto compose = [&] {
+            ++composed;
+            return Column({Text(text_of).id("text"), Button("Go", "app.go").id("go")});
+        };
+        const auto go =
+            take(app.command(Command("app.go", "Go").run([&](Change& change) { change.set(count, count.read()); })));
+        if (mount == Mount::element)
+            (void)take(app.mount(compose()));
+        else if (mount == Mount::view) {
+            (void)take(app.mount(take(Runtime::load_view(R"(view V {
+    input text_of: string
+    command app.go
+    Column {
+        Text { id: text  text: text_of }
+        Button { id: go  label: "Go"  on activate: app.go }
+    }
+}
+)",
+                                                         "v.kumihimo"))));
+        } else
+            (void)take(app.mount(compose));
+        const auto shown = [&] { return app.presentation().tree.root(); };
+        const auto update = [&](auto&& work) {
+            const auto before = shown();
+            const bool replaced = take(app.update(work)).replaced;
+            check(replaced == (shown() != before), "replaced must say whether a presentation was accepted" + at);
+            return replaced;
+        };
+        const auto same = [&](Change& change) {
+            change.set(label, label.read());
+            change.set(count, count.read());
+        };
+        int ran = 0;
+        const auto before = composed;
+        check(update([&](Change& change) {
+                  same(change);
+                  change.on_accept([&] { ++ran; });
+              }) != skips &&
+                  ran == 1 && accepted == 1 && (composed == before) == (skips || mount == Mount::view),
+              "An equal update must replace only what may read more, and run its accepted work" + at);
+        // What a change asks for besides, or nothing at all, composes again.
+        check(update([](Change&) {}), "An empty update must compose again" + at);
+        check(update([&](Change& change) {
+                  same(change);
+                  change.focus("go");
+              }) &&
+                  app.focused() == "go",
+              "An equal update that moves focus must replace" + at);
+        check(update([&](Change& change) {
+                  same(change);
+                  change.motion(Motion::reduced);
+              }) &&
+                  app.motion() == Motion::reduced,
+              "An equal update that changes the look must replace" + at);
+        check(take(app.invoke("app.go")).replaced, "A command must replace as before" + at);
+        // One changed value is enough, and a value the host wrote itself is shown by the next update.
+        check(update([&](Change& change) {
+                  same(change);
+                  change.set(count, 1);
+              }) &&
+                  take(app.semantic("text")).name == "one1",
+              "A changed value must be shown" + at);
+        (void)label.write("two");
+        check(update(same) && take(app.semantic("text")).name == "two1", "A written value must be shown" + at);
+        // A refused change leaves the values, and the next equal update stands on them.
+        check(!app.update([&](Change& change) {
+            change.set(count, 2);
+            change.focus("missing");
+        }) && count.read() == 1,
+              "A refused change must write its values back" + at);
+        (void)update(same);
+        check(update(same) != skips && take(app.semantic("text")).name == "two1",
+              "An equal update after a refused one must settle" + at);
+    }
+
+    // The host's marks are its own data, which the runtime cannot know to be the same.
+    Runtime marked({.viewport = {320, 240}, .text = &text, .marks = [](const UiTree&, InteractionState&) {}});
+    const auto label = marked.state("label", std::string("one"));
+    (void)take(marked.mount(Text(label)));
+    check(take(marked.update([&](Change& change) { change.set(label, std::string("one")); })).replaced,
+          "An update must read the host's marks again");
+}
+
 // Row drags in a ListView with CollectionProps::reorder stage the drag on its state, whose checks refuse a source or
 // clear a target, and a release over the target the state holds requests the typed move command once.
 std::vector<std::string> moved_order(std::vector<std::string> order, const std::string& item,
@@ -7072,6 +7169,7 @@ int main() {
         number_adjust();
         number_binding();
         typed_drag_drop();
+        equal_updates();
         row_reorder();
         tab_rearrange();
         ime_routing();

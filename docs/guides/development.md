@@ -645,14 +645,14 @@ The game UI's time a frame at 60 frames per second: the world's new values proje
 | Workload | Timed operations |
 | --- | --- |
 | `first-frame` | Construct the game with its styles and views, read from files, through the title screen. |
-| `hud-idle` | 360 frames in which the world changes nothing the HUD shows. |
+| `hud-idle`, `hud-idle-cpp` | 360 frames in which the world changes nothing the HUD shows, written as a view and composed in C++. |
 | `hud-active` | 360 frames from the start of a game, with two cooldowns that change in every one, falling health and notices that come and go. |
 | `hud-active-cpp` | The same frames of the HUD composed in C++. |
 | `pause-open` | The press that opens the pause menu, then each frame of its fade. |
 | `pack-open` | The press that opens the pack of 2,000 slots, then each frame of its fade. |
 | `pack-scroll` | 60 frames that each scroll the open pack by 48 logical units. |
 
-Each sample prepares its starting state outside the timed interval. The Inspector's benchmark checks the published name, focus, history and resized geometry. It compares layout and Replay results with the reference fixtures and checks repeated CPU pixels. The game UI's checks that every active frame differs, that the idle HUD stays as it is and that the screens open and scroll. The versioned JSON report writes deterministic workload counters separately from wall-clock times. `timing_ns` contains every operation in collection order, minimum, median, nearest-rank p95 and p99 and maximum. A percentile needs enough operations to mean something: p99 of 20 is their maximum. For a sequence, `slowest_operation` names the one with the highest median over the samples, which is slow every time, unlike a maximum that the machine caused once. The process publishes a report after all selected checks succeed and returns a nonzero status on invalid arguments or a failed workload.
+Each sample prepares its starting state outside the timed interval. The Inspector's benchmark checks the published name, focus, history and resized geometry. It compares layout and Replay results with the reference fixtures and checks repeated CPU pixels. The game UI's checks that every active frame differs, that the idle HUD stays as it is without being presented again and that the screens open and scroll. The versioned JSON report writes deterministic workload counters separately from wall-clock times. `timing_ns` contains every operation in collection order, minimum, median, nearest-rank p95 and p99 and maximum. A percentile needs enough operations to mean something: p99 of 20 is their maximum. For a sequence, `slowest_operation` names the one with the highest median over the samples, which is slow every time, unlike a maximum that the machine caused once. The process publishes a report after all selected checks succeed and returns a nonzero status on invalid arguments or a failed workload.
 
 Compare the reports of two builds:
 

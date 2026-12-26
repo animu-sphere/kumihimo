@@ -24,7 +24,7 @@ const auto summary = app.computed("summary", [enabled] {
 
 The state is the UI observation the Checkbox presents, and the pure calculation derives text from it. The runtime borrows the text service, which must outlive it. Named state belongs to the runtime's lifetime, and the returned handles are weak: keeping an Element or handle alive does not keep the runtime alive. Keep the runtime on its creating UI thread for the form's entire use.
 
-`app.mount(FirstApp(ui::bind(enabled), summary))` composes once. Pass a function instead when a C++ branch must change the structure: the runtime then composes again for every replacement. Literal C++ branches are not reactive conditionals.
+`app.mount(FirstApp(ui::bind(enabled), summary))` composes once. Pass a function instead when a C++ branch must change the structure: the runtime then composes again for every replacement. Literal C++ branches are not reactive conditionals. A function that reads only the runtime's states can say so with [`composes_from_state`](../architecture/ui-model.md#implemented-c-runtime-facade), and an update that changes none of them then costs next to nothing.
 
 ## Run commands after input dispatch
 

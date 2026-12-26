@@ -218,6 +218,9 @@ public:
     // built its presentation. Captures changed effect values and returns how
     // many deliveries were queued; failure queues nothing.
     std::size_t publish();
+    // How many writes to sources changed their value, so a host can tell that no value
+    // of the graph did since it last asked.
+    std::uint64_t writes() const;
     // Host boundary, outside batches/calculations. Effects may read and write
     // sources; writes wait for a later flush/publication.
     std::vector<Diagnostic> deliver_effects(EffectPhase);

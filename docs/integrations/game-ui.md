@@ -102,6 +102,7 @@ One physical press reaches either the UI or the world. The host offers each inpu
 
 The game supplies time, and pausing the game must not freeze the menu that paused it. The reference application gives each clock [a runtime](../proposals/animation.md#time-domains) and needs nothing new from core: it advances the HUD's only while the world runs, so health that is still easing and a notice that is still fading stop where they are, and appends the menus' draw list to the HUD's. What it showed:
 
+- The C++ HUD declares `composes_from_state`, since its composition reads nothing of the world itself. Without that the runtime must compose it again for every projection.
 - Advance the HUD, then give it the world's new values, so what they start begins at the current time.
 - A runtime's time does not go back, so the HUD counts its own time instead of reading a world clock that restarts with each game.
 - A recording starts from settled motion, so finish what a resize or a theme change started before `record()`.
@@ -128,7 +129,7 @@ The baseline, from Release builds of 58267a5 with this benchmark on an AMD Ryzen
 
 What it showed:
 
-- The HUD takes about 1% of a 60 Hz frame while every value changes. An idle one still composes and accepts a new presentation each frame, because the host projects its unchanged world again.
+- The HUD takes about 1% of a 60 Hz frame while every value changes. An idle one composed and accepted a new presentation each frame, because the host projects its unchanged world again. An update that changes no state now [replaces nothing](../architecture/ui-model.md#implemented-c-runtime-facade), so such a frame takes 2.5 µs / 4.0 µs / 4.7 µs with 62 allocations, in either form of the HUD, and the host need not draw it.
 - Opening the pause menu spent less than a tenth of its time in the profiled stages. The rest copied and checked the drop targets of all 2,000 slots, although no pack was open. Presentations now [share them until they change](../architecture/ui-model.md#implemented-c-runtime-facade). The last two columns are the same workloads with that change, over 10 samples.
 - Opening the pack still composes and styles its first rows for most of its time.
 

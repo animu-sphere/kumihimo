@@ -6,14 +6,7 @@ Make the menus and HUD of a game practical on the same runtime as desktop UI, an
 
 The reference application is [`examples/game-ui`](../integrations/game-ui.md#reference-application), with simulated game state, explicit time and scripted gamepad input.
 
-### Gameplay HUD
-
-- **Cost.** Present an idle HUD only when something it shows changes, which the [measured baseline](../integrations/game-ui.md#frame-cost) shows it does not. Optimize only what the baseline shows.
-
-### Exit criteria
-
-- The screens written in both authoring paths present alike.
-- An idle HUD presents nothing new. The UI's share of a frame stays the game's decision.
+The scenarios selected for this milestone, the title, settings and pause screens and the gameplay HUD, are in place. What remains is the release.
 
 The remaining scenarios are [game UI candidates](backlog.md#game-ui) in the [backlog](backlog.md).
 
