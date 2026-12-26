@@ -839,6 +839,7 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     view.validated.take(shown, view.tree.get(), view.styles, &view.layout);
     spare_ = std::exchange(view.paint, std::move(*paint));
     view.painted = std::move(painted);
+    unrecorded_ = true;
     return {true, {}};
 }
 
@@ -1074,6 +1075,7 @@ Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {
 void Runtime::accept(std::unique_ptr<View> view) {
     if (accepted_) spare_ = std::move(accepted_->paint);
     accepted_ = std::move(view);
+    unrecorded_ = true;
     locals_.accept();
     // The generated commands of states that left with their component instances.
     std::erase_if(commands_,
@@ -1764,6 +1766,10 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
 
 Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdate update, bool reveal) {
     locals_.reject(); // What a candidate that threw left.
+    // One call can restyle or replace the presentation before this replacement, as a click does for its release before
+    // its command runs. What eases or fades from that look does so in playback only when playback shows it too.
+    if (replay_ && unrecorded_ && replay_->recording().environment.animation == ReplayAnimation::clock)
+        (void)catch_up();
     session_.update([&] {
         for (const auto& write : change.writes_) write.apply();
     });
@@ -3927,13 +3933,21 @@ Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
         Runtime& runtime;
         ~Remember() { runtime.replayed_offsets_ = runtime.accepted_->easing_offsets(); }
     } remember{*this};
+    if (!catch_up() && replay_)
+        fail_recording(
+            error("runtime_replay", "Playback cannot reach the accepted presentation, so recording stopped."));
+    return result;
+}
+
+bool Runtime::catch_up() {
+    unrecorded_ = false;
     // Focus playback did not reach is requested where it can be resolved, then the accepted view is reloaded with
     // its offsets, which keeps that focus by author ID; a second round covers focus the reload could not keep.
     const auto focus = focused();
     for (int round = 0; round < 2 && !replayed(); ++round) {
         if (focus && replayed_focus() != focus) {
             mirror(ReplayFocus{AuthorIdTarget{*focus}});
-            if (replayed()) return result;
+            if (replayed()) return true;
         }
         if (replay_->recording().context != actions_) {
             // A bound control shown later added its action: play the recording again with every action declared.
@@ -3942,12 +3956,12 @@ Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
             auto session = ReplaySession::open(std::move(recording), *options_.text);
             if (!session) {
                 fail_recording(session.diagnostics.front());
-                return result;
+                return false;
             }
             replay_.emplace(std::move(*session.value));
         }
         mirror_clock();
-        if (!replay_) return result;
+        if (!replay_) return false;
         const StyleView targets(accepted_->styles);
         ReplayReload reload{accepted_->tree->document(), {targets.begin(), targets.end()}};
         reload.offsets.emplace(accepted_->requested.begin(), accepted_->requested.end());
@@ -3959,21 +3973,18 @@ Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
             jump.styles = std::move(still);
             if (auto jumped = replay_->apply(std::move(jump)); !jumped) {
                 fail_recording(jumped.diagnostics.front());
-                return result;
+                return false;
             }
         }
         if (auto reloaded = replay_->apply(std::move(reload)); !reloaded) {
             fail_recording(reloaded.diagnostics.front());
-            return result;
+            return false;
         }
         replayed_arguments_ = accepted_->arguments;
         replayed_styles_ = accepted_->styles;
         replayed_offsets_ = accepted_->easing_offsets();
     }
-    if (!replayed())
-        fail_recording(
-            error("runtime_replay", "Playback cannot reach the accepted presentation, so recording stopped."));
-    return result;
+    return replayed();
 }
 
 const UiDrawList& Runtime::frame() const { return accepted_->paint; }

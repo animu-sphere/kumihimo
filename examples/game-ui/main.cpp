@@ -1014,11 +1014,18 @@ void check_hud(Size size, Edges safe, const std::string& objective, std::span<co
 void check_world_input(Source source) {
     Game game(source);
     auto& hud = game.hud().app();
+    for (auto* runtime : {&game.app(), &hud}) record(*runtime);
     const PointerId mouse{1};
     const Point ground{640, 400}, aside{700, 420};
+    std::vector<UiDrawList> menu_frames, hud_frames;
+    const auto keep = [&] {
+        menu_frames.push_back(game.app().frame());
+        hud_frames.push_back(hud.frame());
+    };
     const auto expect = [&](int throws, float turn, bool aiming, const std::string& message) {
         const auto& world = game.world();
         require(world.throws == throws && world.turn == turn && world.aim.has_value() == aiming, message);
+        keep();
     };
     game.point(PointerDown{mouse, middle(game.app(), "new-game")});
     game.point(PointerUp{mouse, middle(game.app(), "new-game")});
@@ -1056,6 +1063,8 @@ void check_world_input(Source source) {
     expect(3, panel.x - ground.x, true, "The world must take the pointer again");
     game.point(PointerCancel{mouse});
     expect(3, panel.x - ground.x, false, "A lost pointer must end the world's press");
+    played_back(game.app(), game.text(), menu_frames);
+    played_back(hud, game.text(), hud_frames);
 }
 void check_huds() {
     constexpr float scales[] = {1, 1.5f, 2};
@@ -1071,7 +1080,7 @@ void check_huds() {
     require(check_clocks(Source::view) == check_clocks(Source::cpp), "The view and the C++ form differ after a pause");
     for (const auto source : {Source::view, Source::cpp}) check_world_input(source);
     std::cout << "Game UI: each press reaches either the UI or the world, also when it is dragged across or the game "
-                 "pauses.\n"
+                 "pauses, played back to the same frames.\n"
                  "Game UI: the HUD holds still while the pause menu moves, in .kumihimo and in C++, played back to the "
                  "same frames.\n"
                  "Game UI: the HUD stays in the safe area and paints where it is hit at three aspect ratios and "
