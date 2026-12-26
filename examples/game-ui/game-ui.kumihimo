@@ -1,4 +1,4 @@
-// The game's title, settings and pause screens, which lie above the HUD of hud.kumihimo. main.cpp owns the states and
+// The game's title, settings, pause and pack screens, which lie above the HUD of hud.kumihimo. main.cpp owns the states and
 // commands they name, composes the same screens in C++ and checks that both present the same after every press of the
 // scenario.
 
@@ -8,8 +8,13 @@ view GameMenus {
     input playing: bool
     input paused: bool
     input editing: bool
+    input packing: bool
     input leaving: bool
     input played: string
+    input carried: list<record>
+    input worn: list<record>
+    input item_name: string
+    input item_about: string
     binding volume: int
     binding reduce_motion: bool
     binding difficulty: string
@@ -19,6 +24,9 @@ view GameMenus {
     command game.ask_quit
     command game.stay
     command game.quit
+    command pack.open
+    command pack.close
+    command pack.use(slot: string)
     command settings.open
     command settings.close
     command settings.apply
@@ -63,8 +71,61 @@ view GameMenus {
                 on close: game.resume
                 Text { id: played  text: played  style: Muted }
                 Button { id: resume  label: "Resume"  on activate: game.resume }
+                Button { id: "pause-pack"  label: "Pack"  on activate: pack.open }
                 Button { id: "pause-settings"  label: "Settings"  on activate: settings.open }
                 Button { id: quit  label: "Quit to title"  on activate: game.ask_quit }
+            }
+        }
+        if packing {
+            Dialog {
+                id: pack
+                style: PackMenu
+                title: "Pack"
+                open: true
+                on close: pack.close
+                Row {
+                    gap: 20
+                    Grid {
+                        id: carried
+                        grid_columns: 84 84 84 84 84 84 84 84
+                        grid_auto_rows: 56
+                        column_gap: 6
+                        row_gap: 6
+                        for slot in carried {
+                            Button {
+                                key: slot.id
+                                id: "slot-" + slot.id
+                                style: ItemSlot
+                                variant: slot.look
+                                label: slot.label
+                                on activate: pack.use(slot: slot.id)
+                            }
+                        }
+                    }
+                    Column {
+                        id: worn
+                        width: 96
+                        gap: 6
+                        for slot in worn {
+                            Text { key: slot.id + "-caption"  text: slot.caption  style: Muted }
+                            Button {
+                                key: slot.id
+                                id: "slot-" + slot.id
+                                style: ItemSlot
+                                variant: slot.look
+                                label: slot.label
+                                on activate: pack.use(slot: slot.id)
+                            }
+                        }
+                    }
+                }
+                Column {
+                    id: item
+                    gap: 4
+                    Text { id: "item-name"  text: item_name }
+                    Text { id: "item-about"  text: item_about  style: Muted }
+                }
+                Row { Button { id: "pack-back"  label: "Back"  on activate: pack.close } }
             }
         }
         if editing {
