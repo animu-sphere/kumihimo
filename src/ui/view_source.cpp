@@ -2875,6 +2875,46 @@ struct detail::ViewLoader {
         locals.resize(outer);
     }
 
+    // Hands `compose` the nodes an `if` or `for` stands for, in order: those of the chosen arm, or the body once for each
+    // item. Returns whether the node is one of them.
+    template<class Compose> bool chosen(const Node& node, const Compose& compose) {
+        if (node.shape == Node::Shape::branch) {
+            for (std::size_t i = 0; i < node.arms.size(); ++i) {
+                if (node.conditions[i]) {
+                    const auto condition = evaluate(*node.conditions[i]);
+                    if (!condition && !checking) break;
+                    const auto* flag = condition ? std::get_if<bool>(&*condition) : nullptr;
+                    if (condition && !flag) {
+                        report("view_value", node.conditions[i]->span,
+                               "Give `if` a bool condition, not " + type_of(*condition) + ".");
+                        if (!checking) break;
+                    }
+                    if (!checking && !*flag) continue;
+                }
+                compose(node.arms[i]);
+                if (!checking) break; // Checking composes every arm.
+            }
+            return true;
+        }
+        if (node.shape != Node::Shape::loop) return false;
+        const auto items = list(node);
+        if (!items || !distinct(*items, node)) return true;
+        const auto* records = records_of(*items);
+        const auto* declared = records ? typed_records(node.collection) : nullptr;
+        if (declared && !conforms(*records, *declared, node)) return true;
+        repetitions.push_back({&node, depth, records != nullptr, {}});
+        if (records)
+            for (const auto& record : *records) with_record(node, record, declared, [&] { compose(node.children); });
+        else
+            for (const auto& item : *strings_of(*items)) {
+                locals.push_back({node.variable, Scalar(item)});
+                compose(node.children);
+                locals.pop_back();
+            }
+        repetitions.pop_back();
+        return true;
+    }
+
     // Composes these nodes in order: elements, the chosen arm of each `if`, each item of each `for`, and the
     // invocation's content where a Slot stands.
     void children(const std::vector<Node>& nodes, std::vector<Element>& out) {
@@ -2888,49 +2928,8 @@ struct detail::ViewLoader {
                            "Write `width_layout` directly in an element or a style, not under `if` or `for`.");
                 continue;
             }
-            if (node.shape == Node::Shape::branch && checking) {
-                // Every arm, each condition checked for a bool where its value is known.
-                for (std::size_t i = 0; i < node.arms.size(); ++i) {
-                    if (node.conditions[i])
-                        if (const auto chosen = evaluate(*node.conditions[i]); chosen && !std::get_if<bool>(&*chosen))
-                            report("view_value", node.conditions[i]->span,
-                                   "Give `if` a bool condition, not " + type_of(*chosen) + ".");
-                    children(node.arms[i], out);
-                }
-            } else if (node.shape == Node::Shape::branch) {
-                for (std::size_t i = 0; i < node.arms.size(); ++i) {
-                    if (node.conditions[i]) {
-                        const auto chosen = evaluate(*node.conditions[i]);
-                        if (!chosen) break;
-                        const auto* flag = std::get_if<bool>(&*chosen);
-                        if (!flag) {
-                            report("view_value", node.conditions[i]->span,
-                                   "Give `if` a bool condition, not " + type_of(*chosen) + ".");
-                            break;
-                        }
-                        if (!*flag) continue;
-                    }
-                    children(node.arms[i], out);
-                    break;
-                }
-            } else if (node.shape == Node::Shape::loop) {
-                const auto items = list(node);
-                if (!items || !distinct(*items, node)) continue;
-                const auto* records = records_of(*items);
-                const auto* declared = records ? typed_records(node.collection) : nullptr;
-                if (declared && !conforms(*records, *declared, node)) continue;
-                repetitions.push_back({&node, depth, records != nullptr, {}});
-                if (records)
-                    for (const auto& record : *records)
-                        with_record(node, record, declared, [&] { children(node.children, out); });
-                else
-                    for (const auto& item : *strings_of(*items)) {
-                        locals.push_back({node.variable, Scalar(item)});
-                        children(node.children, out);
-                        locals.pop_back();
-                    }
-                repetitions.pop_back();
-            } else if (node.shape == Node::Shape::fill) {
+            if (chosen(node, [&](const std::vector<Node>& nodes) { children(nodes, out); })) continue;
+            if (node.shape == Node::Shape::fill) {
                 fill(node);
             } else if (node.kind == "Slot") {
                 if (slots.empty()) {
@@ -3481,6 +3480,33 @@ struct detail::ViewLoader {
         return made;
     }
 
+    // Calls `work` with each entry of this kind among a widget's children, through `if` and `for`. Returns whether that
+    // found a problem in none of them itself.
+    template<class Work>
+    bool each_entry(const Node& widget, const std::vector<Node>& nodes, std::string_view kind, const Work& work) {
+        bool settled = true;
+        for (const auto& node : nodes) {
+            if (expanded > max_document_nodes) return false;
+            const auto before = errors.size();
+            if (chosen(node, [&](const std::vector<Node>& within) {
+                    settled = each_entry(widget, within, kind, work) && settled;
+                })) {
+                settled = settled && errors.size() == before;
+            } else if (node.shape != Node::Shape::element || node.kind != kind) {
+                report("view_kind", node.span,
+                       widget.kind + " holds only " + std::string(kind) + " elements, not '" + node.kind + "'.");
+                settled = false;
+            } else if (++expanded > max_document_nodes) {
+                report("view_size", node.span,
+                       "Keep the composed view within " + std::to_string(max_document_nodes) + " elements.");
+                settled = false;
+            } else {
+                work(node);
+            }
+        }
+        return settled;
+    }
+
     // An Option of a Dropdown, ComboBox or RadioGroup, a Tab of Tabs or a Section of an Accordion, whose children
     // are its panel, with the properties its descriptors list.
     struct Entry {
@@ -3587,7 +3613,9 @@ struct detail::ViewLoader {
                 hold(content);
             } else {
                 hiding.push_back(content);
+                ++depth; // A `for` around the entry repeats the entry, not what it holds.
                 children(node.children, made.panel);
+                --depth;
                 hiding.pop_back();
             }
         }
@@ -3596,7 +3624,8 @@ struct detail::ViewLoader {
         made.label = std::move(*label);
         return made;
     }
-    // The entries of a Dropdown, ComboBox, RadioGroup, Tabs or Accordion, which holds only elements of this kind.
+    // The entries of a Dropdown, ComboBox, RadioGroup, Tabs, Accordion or Table, which holds only elements of this kind,
+    // chosen and repeated by `if` and `for`.
     std::optional<std::vector<Entry>>
     entries(const Node& node, const char* kind,
             std::span<const ViewPropertyDescriptor> descriptors = widget_table::entry_properties,
@@ -3604,18 +3633,13 @@ struct detail::ViewLoader {
         std::vector<Entry> made;
         bool valid = true;
         const auto container = container_of(node);
-        for (const auto& child : node.children) {
-            if (child.shape != Node::Shape::element || child.kind != kind) {
-                report("view_kind", child.span,
-                       node.kind + " holds only " + kind + " elements, not '" + child.kind + "'.");
-                valid = false;
-            } else if (auto composed = entry(child, descriptors, selected, container, label_code(node.kind, true))) {
+        const bool settled = each_entry(node, node.children, kind, [&](const Node& child) {
+            if (auto composed = entry(child, descriptors, selected, container, label_code(node.kind, true)))
                 made.push_back(std::move(*composed));
-            } else {
+            else
                 valid = false;
-            }
-        }
-        if (!valid) return std::nullopt;
+        });
+        if (!valid || !settled) return std::nullopt;
         return made;
     }
 
@@ -4023,13 +4047,7 @@ struct detail::ViewLoader {
     std::optional<std::vector<BoundVectorComponent>> components(const Node& node) {
         std::vector<BoundVectorComponent> made;
         bool valid = true;
-        for (const auto& child : node.children) {
-            if (child.shape != Node::Shape::element || child.kind != "Component") {
-                report("view_kind", child.span,
-                       node.kind + " holds only Component elements, not '" + child.kind + "'.");
-                valid = false;
-                continue;
-            }
+        const bool settled = each_entry(node, node.children, "Component", [&](const Node& child) {
             if (!child.children.empty()) {
                 report("view_property", child.children.front().span, "Component holds no child elements.");
                 valid = false;
@@ -4063,12 +4081,12 @@ struct detail::ViewLoader {
                 }
             if (!key || !label || !draft || !value) {
                 valid = false;
-                continue;
+                return;
             }
             made.push_back({std::move(*key), std::move(*label), bind(std::get<Signal<TextEditState>>(*draft)),
                             bind(std::get<Signal<float>>(*value))});
-        }
-        if (!valid) return std::nullopt;
+        });
+        if (!valid || !settled) return std::nullopt;
         return made;
     }
     std::optional<Element> lower_vector_input(const Node& node, Props&& props, Arguments& arguments, bool) {
