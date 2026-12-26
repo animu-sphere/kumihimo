@@ -274,16 +274,31 @@ target_link_libraries(my_app PRIVATE kumihimo::vulkan kumihimo::fonts)
 
 Only a requested component searches for its dependencies. `vulkan` needs CMake 3.23 and `find_package(Vulkan 1.3)` to succeed; give it the SDK as the [Vulkan workflow](#optional-vulkan-workflow) does. `fonts` needs HarfBuzz 10.2.0 through `find_package(harfbuzz CONFIG)` and FreeType 2.13.3, the versions the library was built with, because the static library links both privately and the consumer's link supplies them; with the [vcpkg acquisition](#optional-fonts-workflow), configure the consumer through the same toolchain file, which also copies their DLLs beside its executables. A prefix that [bundles them](#bundled-font-dependencies) searches for neither. `KUMIHIMO_BUILD_FONTS_BUILTIN`, ON by default in every configure, installs the `fonts_builtin` component: `kumihimo::fonts_builtin`, the [builtin font shaper](../architecture/text.md#implemented-builtin-font-shaper) with its headers under `include/kumihimo/fonts_builtin` and stb_truetype compiled in, which needs nothing beyond core. `KUMIHIMO_BUILD_DEFAULT_FONTS`, also ON by default, installs the `default_fonts` component: `kumihimo::default_fonts`, the [default fonts](../architecture/text.md#implemented-default-fonts) compiled into the library with `register_default_fonts`, which needs nothing beyond core, with their manifest at `share/kumihimo/fonts/manifest.json` and their license texts under `share/kumihimo/licenses/fonts`, which an application that ships the fonts ships too. `KUMIHIMO_INSTALL_JAPANESE_FONTS`, OFF by default, also installs the [Japanese pack](../architecture/text.md#implemented-japanese-font-pack)'s files and license under `share/kumihimo/font-packs/japanese` for an application to ship as assets. `KUMIHIMO_BUILD_AGENT_RPC`, also ON by default, installs the `agent_rpc` component: `kumihimo::agent_rpc`, the [JSON-RPC adapter](../architecture/agent-api.md#implemented-json-rpc-adapter), which needs nothing beyond core. With `KUMIHIMO_BUILD_TOOLS`, the default standalone, the `tools` component holds the `kumihimo::snapshot` library and the `kumihimo_snapshot` and `kumihimo_view` executables in `bin` as the imported executables `kumihimo::snapshot_cli` and `kumihimo::view_cli`, which a host can run from `add_test`, `add_custom_command` or `$<TARGET_FILE:...>`; it needs nothing beyond core. A requested component that is unknown, was not installed, or whose dependency is missing fails with a message naming the reason. `OPTIONAL_COMPONENTS` never fails the package and sets `kumihimo_<component>_FOUND` instead.
 
-The `vulkan` component also carries the backend's shader assets. The primitive SPIR-V a host loads into `RendererConfig` is installed under `share/kumihimo/shaders` (`primitive.vertex.spv`, `primitive.batch.spv`, `primitive.fragment.spv`, `primitive.image.spv`, `primitive.backdrop.spv`), and the component sets `kumihimo_VULKAN_SHADER_DIR` to that directory in the moved prefix; the host reads or copies the files from there. Requesting the component also defines the host shader functions of [KumihimoShaders.cmake](../../backends/vulkan/cmake/KumihimoShaders.cmake), `kumihimo_add_procedural_fill`, `kumihimo_add_custom_shape` and `kumihimo_add_shaped_fill`, which compile the host's Slang modules against the shader ABI installed under `share/kumihimo/slang` and run the installed `kumihimo::shader_parameter_manifest` for editor metadata:
+The `vulkan` component also carries the backend's shader assets. The primitive SPIR-V a host loads into `RendererConfig` is installed under `share/kumihimo/shaders` (`primitive.vertex.spv`, `primitive.batch.spv`, `primitive.fragment.spv`, `primitive.image.spv`, `primitive.backdrop.spv`), and the component sets `kumihimo_VULKAN_SHADER_DIR` to that directory in the moved prefix; the host reads or copies the files from there. Requesting the component also defines the host shader functions of [KumihimoShaders.cmake](../../backends/vulkan/cmake/KumihimoShaders.cmake), `kumihimo_add_shader_set` for a host's [fills, shapes and their combinations](../architecture/rendering.md#implemented-shader-sets) and `kumihimo_add_procedural_fill`, `kumihimo_add_custom_shape` and `kumihimo_add_shaped_fill` for one artifact each, which compile the host's Slang modules against the shader ABI installed under `share/kumihimo/slang` and run the installed `kumihimo::shader_parameter_manifest` for editor metadata:
 
 ```cmake
 find_package(kumihimo 0.11.0 EXACT CONFIG REQUIRED COMPONENTS vulkan)
-kumihimo_add_procedural_fill(my_fill fill.slang "${CMAKE_CURRENT_BINARY_DIR}/shaders/fill.spv"
-    EDITOR_METADATA fill.editor.json)
-add_dependencies(my_app my_fill)
+kumihimo_add_shader_set(my_shaders OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shaders"
+    FILLS aurora.slang mosaic.slang SHAPES blob.slang IDENTITY_PREFIX my_app.)
+add_dependencies(my_app my_shaders)
 ```
 
-The shaders can [share modules](../architecture/rendering.md#implemented-shared-shader-modules), which the build tracks. Slang stays a build-time dependency of the host's shaders only: the first function call finds `slangc` 2026.8 through `KUMIHIMO_SLANGC`, `PATH` or `$ENV{VULKAN_SDK}/Bin` and fails configure on another version, and a host that compiles no shaders never needs it.
+The shaders can [share modules](../architecture/rendering.md#implemented-shared-shader-modules), which the build tracks.
+
+The host then loads `my_shaders.json` and registers what it lists:
+
+```cpp
+const auto set = kumihimo::load_shader_set(*read(shader_dir / "my_shaders.json"));
+kumihimo::ShaderCatalog catalog; // For RuntimeOptions::shaders.
+for (const auto& entry : set.value->shaders) {
+    const auto shader = kumihimo::load_compiled_shader(
+        entry, [&](std::string_view file) { return read(shader_dir / std::string(file)); });
+    kumihimo::declare_shader(catalog, *shader.value);
+    renderer.register_shader(*shader.value);
+}
+```
+
+Here `read` returns a file's bytes as `std::optional<std::string>`. A real host handles the diagnostics that `set`, `shader` and `register_shader` carry. Slang stays a build-time dependency of the host's shaders only: the first function call finds `slangc` 2026.8 through `KUMIHIMO_SLANGC`, `PATH` or `$ENV{VULKAN_SDK}/Bin` and fails configure on another version, and a host that compiles no shaders never needs it.
 
 The `tools` component, and a source build with `KUMIHIMO_BUILD_TOOLS`, also define `kumihimo_add_documents` from [KumihimoDocuments.cmake](../../cmake/KumihimoDocuments.cmake), which checks a host's `.kumihimo` views at build time:
 

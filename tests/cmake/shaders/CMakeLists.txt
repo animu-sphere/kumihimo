@@ -1,13 +1,14 @@
 cmake_minimum_required(VERSION 3.23)
 project(KumihimoShadersCheck LANGUAGES NONE)
 
-# The host check-shaders.cmake builds: a fill and a shape that share a module, the shaped fill of both and a
-# fill of its own, compiled by the backend's host shader functions.
+# The host check-shaders.cmake builds: a set of a fill and a shape that share a module, a fill of its own and the
+# shaped fills of the shape with both, compiled by the backend's host shader functions. SHAPED_FILLS limits those.
 include("${KUMIHIMO_VULKAN_CMAKE_DIR}/KumihimoShaders.cmake")
-set(shaders "${CMAKE_CURRENT_BINARY_DIR}/shaders")
-kumihimo_add_procedural_fill(ripple ripple.slang "${shaders}/ripple.spv")
-kumihimo_add_custom_shape(petal petal.slang "${shaders}/petal.spv")
-kumihimo_add_shaped_fill(petal_ripple petal.slang ripple.slang "${shaders}/petal-ripple.spv")
-kumihimo_add_procedural_fill(alone alone.slang "${shaders}/alone.spv")
+set(combinations "")
+if(SHAPED_FILLS)
+    set(combinations SHAPED_FILLS ${SHAPED_FILLS})
+endif()
+kumihimo_add_shader_set(host_shaders OUTPUT_DIRECTORY shaders FILLS ripple.slang alone.slang SHAPES petal.slang
+    IDENTITY_PREFIX check. ${combinations})
 add_custom_target(shaders_host ALL)
-add_dependencies(shaders_host ripple petal petal_ripple alone)
+add_dependencies(shaders_host host_shaders)

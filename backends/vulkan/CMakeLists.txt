@@ -119,26 +119,17 @@ endif()
 if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
     add_executable(kumihimo_vulkan_menu ../../examples/vulkan-menu/main.cpp)
     target_link_libraries(kumihimo_vulkan_menu PRIVATE kumihimo::vulkan xinput dinput8 dxguid dwmapi wtsapi32)
-    kumihimo_add_procedural_fill(kumihimo_vulkan_menu_aurora ../../examples/vulkan-menu/shaders/aurora.slang
-        "${CMAKE_CURRENT_BINARY_DIR}/shaders/procedural.aurora.spv"
-        EDITOR_METADATA ../../examples/vulkan-menu/shaders/aurora.editor.json)
-    kumihimo_add_custom_shape(kumihimo_vulkan_menu_blob ../../examples/vulkan-menu/shaders/blob.slang
-        "${CMAKE_CURRENT_BINARY_DIR}/shaders/shape.blob.spv"
-        EDITOR_METADATA ../../examples/vulkan-menu/shaders/blob.editor.json)
-    kumihimo_add_procedural_fill(kumihimo_vulkan_menu_mosaic ../../examples/vulkan-menu/shaders/mosaic.slang
-        "${CMAKE_CURRENT_BINARY_DIR}/shaders/procedural.mosaic.spv"
-        EDITOR_METADATA ../../examples/vulkan-menu/shaders/mosaic.editor.json)
-    kumihimo_add_shaped_fill(kumihimo_vulkan_menu_badge ../../examples/vulkan-menu/shaders/blob.slang
-        ../../examples/vulkan-menu/shaders/aurora.slang "${CMAKE_CURRENT_BINARY_DIR}/shaders/shaped.blob-aurora.spv"
-        SHAPE_METADATA ../../examples/vulkan-menu/shaders/blob.editor.json
-        FILL_METADATA ../../examples/vulkan-menu/shaders/aurora.editor.json)
     # The menu's artifacts alone, which --hot-reload rebuilds while the executable runs.
-    add_custom_target(kumihimo_vulkan_menu_shaders DEPENDS kumihimo_vulkan_menu_aurora kumihimo_vulkan_menu_blob
-        kumihimo_vulkan_menu_mosaic kumihimo_vulkan_menu_badge)
+    set(menu_shaders ../../examples/vulkan-menu/shaders)
+    kumihimo_add_shader_set(kumihimo_vulkan_menu_shaders OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shaders"
+        FILLS ${menu_shaders}/aurora.slang ${menu_shaders}/mosaic.slang
+        SHAPES ${menu_shaders}/blob.slang
+        IDENTITY_PREFIX kumihimo.example.)
     add_dependencies(kumihimo_vulkan_menu kumihimo_vulkan_menu_shaders)
     get_filename_component(menu_source_dir ../../examples/vulkan-menu ABSOLUTE)
     target_compile_definitions(kumihimo_vulkan_menu PRIVATE
         KUMIHIMO_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
+        KUMIHIMO_MENU_SHADER_SET="kumihimo_vulkan_menu_shaders.json"
         KUMIHIMO_GPU_ARTIFACT_DIR="${CMAKE_CURRENT_BINARY_DIR}/artifacts"
         KUMIHIMO_HOT_RELOAD_VARIANT_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders/hot-reload"
         KUMIHIMO_MENU_SOURCE_DIR="${menu_source_dir}"
@@ -165,6 +156,7 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
         UI_KIT_APP_STYLES="${ui_kit_dir}/app-screen.style.kumihimo"
         UI_KIT_THEMES="${ui_kit_dir}/themes.kumihimo"
         KUMIHIMO_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
+        KUMIHIMO_MENU_SHADER_SET="kumihimo_vulkan_menu_shaders.json"
         KUMIHIMO_MENU_SOURCE_DIR="${menu_source_dir}")
     add_dependencies(kumihimo_vulkan_benchmark kumihimo_vulkan_menu_shaders)
     if(MSVC)

@@ -149,15 +149,8 @@ Counters slang_menu(Sample& sample) {
     if (!menu.runtime->resize(logical)) throw std::runtime_error("The menu rejected its size");
     Screen screen(sample.profiler, logical, 1.5f);
     auto& renderer = *screen.renderer;
-    const auto manifest = [&](const char* name) { return menu.manifests.at(std::string(name) + ".parameters.json"); };
-    accepted(renderer.register_procedural_fill(
-        {Menu::aurora, spirv("procedural.aurora.spv"), manifest("procedural.aurora")}));
-    accepted(renderer.register_procedural_fill(
-        {Menu::mosaic, spirv("procedural.mosaic.spv"), manifest("procedural.mosaic")}));
-    accepted(renderer.register_custom_shape({Menu::blob, spirv("shape.blob.spv"), manifest("shape.blob")}));
-    accepted(
-        renderer.register_shaped_fill({Menu::blob, Menu::aurora, spirv("shaped.blob-aurora.spv"),
-                                       manifest("shaped.blob-aurora.shape"), manifest("shaped.blob-aurora.fill")}));
+    for (const auto& shader : vulkan_menu::read_shaders(KUMIHIMO_SHADER_DIR))
+        accepted(renderer.register_shader(shader));
     std::vector<std::uint8_t> tiles;
     for (const auto& tile : menu.tiles) tiles.insert(tiles.end(), {tile[0], tile[1], tile[2], 255});
     host().upload_texture({Menu::mosaic_cells, Menu::mosaic_cells}, tiles);

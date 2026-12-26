@@ -3572,6 +3572,19 @@ void shaped_fill_fixtures(Host& host) {
         check(!gpu.shaped_fill_parameters("test.ellipse", "test.solid") &&
                   has(gpu.unregister_shaped_fill("test.ellipse", "test.solid"), "unknown_shader", "/shape"),
               "Rejected registrations register nothing");
+        // A shader of a set registers as the kind its identities make it, under the same checks.
+        check(has(gpu.register_shader({}), "invalid_identifier", "/shader") &&
+                  has(gpu.register_shader({"set.ellipse", "set.solid", ellipse, ellipse_kinds, solid_kinds}),
+                      "shaped_fill_abi", "/fragment_spirv"),
+              "A set's shader is checked as its kind");
+        check(gpu.register_shader({"", "set.solid", solid, {}, solid_kinds}).empty() &&
+                  gpu.register_shader({"set.ellipse", "", ellipse, ellipse_kinds, {}}).empty() &&
+                  gpu.register_shader({"set.ellipse", "set.solid", solid_pair, ellipse_kinds, solid_kinds}).empty() &&
+                  gpu.procedural_fill_parameters("set.solid") == solid_kinds &&
+                  gpu.custom_shape_parameters("set.ellipse") == ellipse_kinds &&
+                  gpu.shaped_fill_parameters("set.ellipse", "set.solid") ==
+                      VulkanShapedFillParameters{ellipse_kinds, solid_kinds},
+              "A set's shaders register in their own identity spaces");
         // The pairs need neither part registered on its own; the built-in comparison needs the fills.
         check(gpu.register_shaped_fill(pair_of("test.ellipse", "test.solid", solid_pair, ellipse_kinds, solid_kinds))
                       .empty() &&

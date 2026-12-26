@@ -29,6 +29,7 @@ add_library(kumihimo_core
     src/style/font_roles.cpp
     src/style/resolved_style.cpp
     src/style/shader_parameters.cpp
+    src/style/shader_set.cpp
     src/style/style_sheet.cpp
     src/style/theme.cpp
     src/style/transition.cpp
