@@ -342,6 +342,32 @@ inline constexpr P external_texture_properties[] = {
     {.name = "texture", .type = string, .required = true, .accepts = "the name of the host's texture slot"},
     {.name = "fit", .type = keyword, .fallback = "fill", .accepts = "fill, contain or cover"},
 };
+inline constexpr P progress_bar_properties[] = {
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "value",
+     .type = number,
+     .required = true,
+     .accepts = "the completed share, from 0 to 1, or a name or expression that reads one"},
+    {.name = "unknown",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true while the amount is unknown, which leaves "
+                "`value` unshown"},
+    {.name = "show_value",
+     .type = boolean,
+     .fallback = "true",
+     .accepts = "a bool, or a name or expression that reads one; false leaves the percentage out"},
+};
+inline constexpr P notice_properties[] = {
+    {.name = "message", .type = string, .required = true, .accepts = "a nonempty string that says what happened"},
+    {.name = "severity",
+     .type = identifier,
+     .fallback = "info",
+     .accepts = "info, success, warning or error, bare or as a string a name or expression reads"},
+    {.name = "action_label", .type = string, .accepts = "the action button's text, given with `on action`"},
+    {.name = "action", .type = command, .event = true, .accepts = "a registered command the action button requests"},
+    {.name = "dismiss", .type = command, .event = true, .accepts = "a registered command the Dismiss button requests"},
+};
 inline constexpr P line_plot_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
     {.name = "series", .type = data, .required = true, .accepts = "std::vector<PlotSeries>"},
@@ -376,6 +402,8 @@ inline constexpr std::string_view split_pane_parts[] = {"first", "handle", "seco
 inline constexpr std::string_view scrollbar_parts[] = {"thumb"};
 inline constexpr std::string_view text_field_parts[] = {"label", "field", "value"};
 inline constexpr std::string_view tabs_parts[] = {"list", "tab", "label", "panel"};
+inline constexpr std::string_view progress_bar_parts[] = {"header", "label", "value", "track", "fill"};
+inline constexpr std::string_view notice_parts[] = {"mark", "body", "message", "action", "dismiss"};
 inline constexpr std::string_view vector_input_parts[] = {
     "label", "fields", "component", "component::label", "component::field", "component::value"};
 inline constexpr std::string_view line_plot_parts[] = {"label",  "body",  "axis", "maximum",     "minimum", "area",
@@ -414,6 +442,8 @@ inline constexpr W widgets[] = {
     {"HorizontalScrollbar", scrollbar_properties, none, scrollbar_parts},
     {"Table", table_properties, columns, table_parts},
     {"ExternalTextureView", external_texture_properties, elements},
+    {"ProgressBar", progress_bar_properties, none, progress_bar_parts},
+    {"Notice", notice_properties, none, notice_parts},
     {"LinePlot", line_plot_properties, none, line_plot_parts},
 };
 

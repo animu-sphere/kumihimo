@@ -90,6 +90,38 @@ bool near(float a, float b, float tolerance = 1e-3f) { return std::abs(a - b) < 
 float right(Rect rect) { return rect.origin.x + rect.size.width; }
 float bottom(Rect rect) { return rect.origin.y + rect.size.height; }
 
+// A Notice is a stack's card on its own: the same look, role, parts and buttons under its own ID, placed by its parent.
+void notice() {
+    const auto compose = [](ui::Element element) {
+        ui::Session session;
+        return take(session.lower(ui::Column({std::move(element)}, {.id = "root"}), actions));
+    };
+    ui::Toast toast{"saved",      "Reset Cube's properties.", ui::ToastSeverity::warning, "Undo", "edit.undo",
+                    "toast.saved"};
+    const auto stacked = compose(ui::ToastStack({toast}, {.node = {.id = "toasts"}}));
+    const auto single = compose(ui::Notice(toast.message, {.node = {.id = "toasts-saved"},
+                                                           .severity = toast.severity,
+                                                           .action_label = toast.action_label,
+                                                           .action = toast.action,
+                                                           .dismiss_action = toast.dismiss_action}));
+    check(find(single.document.root, "toasts-saved") == find(stacked.document.root, "toasts-saved"),
+          "A Notice must be the card a ToastStack makes");
+
+    const auto rejected = [](ui::Element element, const char* code) {
+        ui::Session session;
+        const auto result = session.lower(ui::Column({std::move(element)}, {.id = "root"}), actions);
+        return !result && std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                                      [&](const Diagnostic& error) { return error.code == code; });
+    };
+    check(rejected(ui::Notice("Saved"), "notice_id") &&
+              rejected(ui::Notice("", {.node = {.id = "n"}}), "toast_message") &&
+              rejected(ui::Notice("Saved", {.node = {.id = "n"}, .action_label = "Undo"}), "toast_action") &&
+              rejected(ui::Notice("Saved", {.node = {.id = "n"}, .severity = static_cast<ui::ToastSeverity>(9)}),
+                       "toast_severity") &&
+              rejected(ui::Notice("Saved", {.node = {.id = "n"}, .button = {.id = "b"}}), "toast_button_id"),
+          "A Notice must report what it cannot show");
+}
+
 void durations() {
     check(ui::toast_duration(ui::ToastSeverity::info) == ui::toast_seconds &&
               ui::toast_duration(ui::ToastSeverity::success) == ui::toast_seconds && ui::toast_seconds == 5,
@@ -399,6 +431,7 @@ void cpu_frame() {
 int main() {
     try {
         durations();
+        notice();
         composition();
         diagnostics();
         semantics();

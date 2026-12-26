@@ -848,6 +848,7 @@ struct detail::ViewLoader {
             {"Table", "table_label", "table_column_label"},
             {"ColorPicker", "color_picker_label", nullptr},
             {"ExternalTextureView", "external_texture_label", nullptr},
+            {"ProgressBar", "progress_bar_label", nullptr},
             {"LinePlot", "line_plot_label", nullptr},
         };
         for (const auto& found : codes)
@@ -3751,11 +3752,7 @@ struct detail::ViewLoader {
         std::vector<Element> composed;
         children(node.children, composed);
         // The runtime keeps what opened a Dialog, and finds its panel and title, by its ID.
-        if (!props.id && std::none_of(node.properties.begin(), node.properties.end(),
-                                      [](const Property& property) { return property.name == "id"; })) {
-            report("view_property", node.span, "Dialog needs `id`.");
-            return std::nullopt;
-        }
+        if (!identified(node, props)) return std::nullopt;
         if (root) {
             report("view_property", node.span,
                    "A Dialog is a layer above other content: make the view's root a container, such as a Stack.");
@@ -3770,6 +3767,72 @@ struct detail::ViewLoader {
         }
         return Dialog(*arguments.get<Value<std::string>>("title"), std::move(composed),
                       {.node = std::move(props), .open = *arguments.get<bool>("open"), .close = close.id()});
+    }
+    // Whether the element has the ID its generated parts need, reporting its absence.
+    bool identified(const Node& node, const Props& props) {
+        if (props.id) return true;
+        if (std::none_of(node.properties.begin(), node.properties.end(),
+                         [](const Property& property) { return property.name == "id"; }))
+            report("view_property", node.span, node.kind + " needs `id`.");
+        return false;
+    }
+    std::optional<Element> lower_progress_bar(const Node& node, Props&& props, Arguments& arguments, bool) {
+        if (!identified(node, props) || !arguments.valid) return std::nullopt;
+        // The property's own double, since a float state's 0.9 is a little below nine tenths and would show 89%.
+        const auto& property = *arguments["value"].property;
+        const auto share = typed<double>(property, "a number");
+        if (!share) return std::nullopt;
+        std::optional<double> progress =
+            *share == static_cast<double>(static_cast<float>(*share)) ? decimal(static_cast<float>(*share)) : *share;
+        const auto flag = [&](std::string_view name, bool absent) {
+            const auto* given = arguments.get<bool>(name);
+            return given ? *given : absent;
+        };
+        if (flag("unknown", false)) {
+            progress.reset();
+        } else if (!(*progress >= 0 && *progress <= 1)) {
+            report("view_value", property.value.span, "Give `value` a completed share from 0 to 1.");
+            return std::nullopt;
+        }
+        return ProgressBar(*arguments.get<std::string>("label"), progress,
+                           {.node = std::move(props), .show_value = flag("show_value", true)});
+    }
+    std::optional<Element> lower_notice(const Node& node, Props&& props, Arguments& arguments, bool) {
+        if (!identified(node, props) || !arguments.valid) return std::nullopt;
+        NoticeProps notice;
+        if (const auto* severity = arguments.get<std::string>("severity")) {
+            static constexpr std::array<std::string_view, 4> words{"info", "success", "warning", "error"};
+            const auto found = std::find(words.begin(), words.end(), *severity);
+            if (found == words.end()) {
+                report("view_value", arguments["severity"].property->value.span,
+                       "Give `severity` info, success, warning or error, not '" + *severity + "'.");
+                return std::nullopt;
+            }
+            notice.severity = static_cast<ToastSeverity>(found - words.begin());
+        }
+        const auto& message = *arguments.get<std::string>("message");
+        if (message.empty()) {
+            report("toast_message", arguments["message"].property->value.span, "Give `message` a nonempty string.");
+            return std::nullopt;
+        }
+        const auto* label = arguments.get<std::string>("action_label");
+        const auto* action = arguments.get<CommandHandle>("action");
+        if ((label && !label->empty()) != (action != nullptr)) {
+            report("view_property", (label ? arguments["action_label"] : arguments["action"]).property->span,
+                   "Give a Notice's action both `action_label`, a nonempty string, and `on action`, or neither.");
+            return std::nullopt;
+        }
+        if (action) {
+            notice.action_label = *label;
+            notice.action = action->id();
+            notice.action_arguments = action->arguments();
+        }
+        if (const auto* dismiss = arguments.get<CommandHandle>("dismiss")) {
+            notice.dismiss_action = dismiss->id();
+            notice.dismiss_arguments = dismiss->arguments();
+        }
+        notice.node = std::move(props);
+        return Notice(message, std::move(notice));
     }
     std::optional<Element> lower_text(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
@@ -4109,6 +4172,8 @@ constexpr Lowering lowerings[] = {
     {"HorizontalScrollbar", &Loader::lower_scrollbar},
     {"Table", &Loader::lower_table},
     {"ExternalTextureView", &Loader::lower_external_texture},
+    {"ProgressBar", &Loader::lower_progress_bar},
+    {"Notice", &Loader::lower_notice},
     {"LinePlot", &Loader::lower_line_plot},
 };
 constexpr bool lowerings_match() {

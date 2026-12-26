@@ -39,11 +39,53 @@ The stack fails with `toast_stack_id` without a stable nonempty ID, `toast_keys`
 - `<id>-<key>-action`: the action Button, in the accent color.
 - `<id>-<key>-dismiss`: the Dismiss Button, in the secondary text color. It shows a multiplication sign (U+00D7) and is named by `<id>-<key>-dismiss-label`, a hidden `Dismiss` Text.
 
+## Place a notice yourself
+
+`Notice` is one toast without the stack, for a screen whose notices belong elsewhere, such as the top corner of a game's HUD. Its container places it and gives it its width:
+
+```cpp
+auto news = ui::Column({ui::Notice("The north gate is open", {.node = {.id = "gate"}}),
+                        ui::Notice("Cold drains your health",
+                                   {.node = {.id = "cold"}, .severity = ui::ToastSeverity::warning})},
+                       {.id = "news", .style = {.width = kumihimo::Dimension::points(240), .gap = 8.f}});
+```
+
+`NoticeProps` holds the node props, `severity`, `action_label` and `action`, `dismiss_action` and `button`, as a `Toast` and its stack do. The notice's ID takes the place of `<id>-<key>` in the generated IDs, and a missing one is `notice_id`. `action_arguments` and `dismiss_arguments`, which a `Toast` has too, are what the buttons request their commands with, so one Dismiss command can take the notice's key.
+
+### In a `.kumihimo` view
+
+A view writes `Notice`, usually one for each record of a list the host owns:
+
+```text
+view Hud {
+    input notices: list<record>
+    command notice.dismiss(id: string)
+
+    Column {
+        id: notices
+        width: 240
+        gap: 8
+        child_presence { enter: 200ms ease_out  exit: 200ms ease_out }
+        for notice in notices {
+            Notice {
+                key: notice.id
+                id: "notice-" + notice.id
+                message: notice.message
+                severity: notice.severity
+                on dismiss: notice.dismiss(id: notice.id)
+            }
+        }
+    }
+}
+```
+
+A ToastStack's corner is the same Column with `position: absolute`, `right` and `bottom`. `action_label` and `on action` go together (`view_property`). An unknown severity is `view_value` and an empty message `toast_message`, where they are read; both reject the change. A style's `part` blocks restyle `mark`, `body`, `message`, `action` and `dismiss`.
+
 ## Restyle its parts
 
 The toasts have [widget looks](../architecture/styling.md#implemented-widget-looks) that read the theme's tokens, so `dark_theme()` darkens them without moving anything. A card is `surface` with a `border` border, `surface_radius` corners and `text` text. The action and Dismiss buttons have no fill until the pointer is over them, `control_hover`, or presses them, `control_pressed`; focus draws a 2-unit `focus` outline around them, which takes no space, inside 2 by 8 units of padding, so no state moves a label. The action reads `accent` and Dismiss `text_secondary`. The stack and each body read `gap` between their items. The mark's severity color is a widget default too. Theme and sheet rules replace the looks, and the `button` props' styles replace either.
 
-The stack names its generated nodes as [parts](../architecture/styling.md#implemented-widget-parts), which take the class `<class>::<part>` for each of the stack's classes: `toast` (each card), and in it `mark`, `body`, `message`, `action` and `dismiss`, after the classes `button` gives the buttons. A sheet rule on `Notices::toast` gives the cards of a stack with the class `Notices` their own fill, and `Notices::action` their action's color. The stack's placement and width, the card's row and clipping, and the message's wrapping stay the stack's own.
+A Notice has the card's look and the parts inside it, under its own classes. The stack names its generated nodes as [parts](../architecture/styling.md#implemented-widget-parts), which take the class `<class>::<part>` for each of the stack's classes: `toast` (each card), and in it `mark`, `body`, `message`, `action` and `dismiss`, after the classes `button` gives the buttons. A sheet rule on `Notices::toast` gives the cards of a stack with the class `Notices` their own fill, and `Notices::action` their action's color. The stack's placement and width, the card's row and clipping, and the message's wrapping stay the stack's own.
 
 ## Own the list in the host
 
@@ -66,7 +108,7 @@ For [enter and exit fades](../architecture/styling.md#implemented-enter-and-exit
 
 ## Limits
 
-The host owns expiry, animation time, and the number of toasts. The stack has one placement, the bottom-right corner, and a fixed width: in a parent narrower than the width plus the inset, it overflows the parent's leading edge. Kumihimo exposes the roles to its semantic tree, inspection and agents. Swipe, pointer-hover pause, progress, icon and title parts, and native accessibility announcements remain open.
+The host owns expiry, animation time, and the number of toasts. The stack has one placement, the bottom-right corner (place [notices](#place-a-notice-yourself) for another), and a fixed width: in a parent narrower than the width plus the inset, it overflows the parent's leading edge. Kumihimo exposes the roles to its semantic tree, inspection and agents. Swipe, pointer-hover pause, progress, icon and title parts, and native accessibility announcements remain open.
 
 ## Check it
 
