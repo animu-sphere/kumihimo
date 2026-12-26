@@ -7,7 +7,7 @@
 #                          [SHADERS <file>=<manifest>...]
 #                          [SHAPED_FILLS <shape>+<fill>=<shape manifest>,<fill manifest>...])
 #
-# Each view is checked with every file it imports, which resolve within ROOT
+# Each view is checked with every file it imports, .svg icons included, which resolve within ROOT
 # (default: the current source directory). When none has problems, the views
 # and their imports are written under OUTPUT_DIRECTORY (default:
 # <current binary dir>/kumihimo/<target>) at their paths within ROOT, and the

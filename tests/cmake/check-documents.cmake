@@ -101,7 +101,7 @@ expect_copy(part.kumihimo)
 
 edit_part("padding: 4" "pading: 4")
 build_host("Mistaken import" fail ran)
-if(NOT build_output MATCHES "views/part[.]kumihimo:4:25: view_property: Text has no `pading`")
+if(NOT build_output MATCHES "views/part[.]kumihimo:6:25: view_property: Text has no `pading`")
     message(FATAL_ERROR "The failed build did not locate the mistake in part.kumihimo.\n${build_output}")
 endif()
 
@@ -111,6 +111,24 @@ if(NOT ran)
     message(FATAL_ERROR "Correcting the import did not check the documents again.\n${build_output}")
 endif()
 expect_copy(part.kumihimo)
+
+# An imported icon is copied, and editing it checks the documents again and is located in the .svg file.
+expect_copy(mark.svg)
+set(icon "${project}/views/mark.svg")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
+file(READ "${icon}" drawn)
+string(REPLACE "<path" "<text" mistaken "${drawn}")
+file(WRITE "${icon}" "${mistaken}")
+build_host("Mistaken icon" fail ran)
+if(NOT build_output MATCHES "views/mark[.]svg:2:3: unsupported_svg: ")
+    message(FATAL_ERROR "The failed build did not locate the mistake in mark.svg.\n${build_output}")
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
+file(WRITE "${icon}" "${drawn}")
+build_host("Corrected icon" pass ran)
+if(NOT ran)
+    message(FATAL_ERROR "Correcting the icon did not check the documents again.\n${build_output}")
+endif()
 
 # A manifest the view's shader no longer satisfies checks the documents again and fails at the instance's value.
 set(manifest "${project}/manifests/glow.parameters.json")

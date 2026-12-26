@@ -35,7 +35,7 @@ format writes each source in the canonical .kumihimo form: four spaces per level
   --write rewrites each file that is not formatted.
   A source that does not parse is reported as <file>:<line>:<column>: <code>: <message> on stderr.
 
-check loads each view with the files it imports, which resolve within the root folder (by default the view's
+check loads each view with the files it imports, .svg icons included, which resolve within the root folder (by default the view's
   own folder), and checks it without a host. A view that declares its interface is composed against values of
   each declared type: every if arm and for body once, so unknown kinds and properties, wrong values and
   undeclared, misspelled or mistyped names are found wherever they stand. A view without an interface is checked
