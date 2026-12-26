@@ -4750,6 +4750,73 @@ struct ImportLoader {
             if (style->exported) made.push_back(style);
         return made.empty() ? own_styles[found] : made;
     }
+    // Takes a shader, image, font or icon a file imports. Apart from load(), whose frame each import nests.
+    void resource(const Import& import, const std::string& file, std::size_t module) {
+        if (import.kind == Import::Kind::image) {
+            const auto path = resource_path(import.path, file, "");
+            const auto name = path ? std::string_view(*path).substr(path->rfind('/') + 1) : std::string_view();
+            if (!path || name.find('.') == std::string_view::npos || name.ends_with(".kumihimo") ||
+                name.ends_with(".slang"))
+                fail(file, import.span,
+                     "Import an image file, such as \"images/logo.png\", by a path relative to this file, with "
+                     "`/` between folders, that stays within the root.");
+            tree.images[module].emplace(import.alias, detail::ViewTree::ShaderImport{*path, import.span});
+            if (std::find(tree.image_files.begin(), tree.image_files.end(), *path) == tree.image_files.end())
+                tree.image_files.push_back(*path);
+            return;
+        }
+        if (import.kind == Import::Kind::font) {
+            std::optional<std::string> path;
+            for (const auto extension : {".ttf", ".otf", ".ttc", ".otc"})
+                if (!path) path = resource_path(import.path, file, extension);
+            if (!path)
+                fail(file, import.span,
+                     "Import a font file, .ttf, .otf, .ttc or .otc, by a path relative to this file, with `/` "
+                     "between folders, that stays within the root.");
+            tree.fonts[module].emplace(import.alias, detail::ViewTree::ShaderImport{*path, import.span});
+            if (std::find(tree.font_files.begin(), tree.font_files.end(), *path) == tree.font_files.end())
+                tree.font_files.push_back(*path);
+            return;
+        }
+        if (import.kind == Import::Kind::shader) {
+            const auto path = resource_path(import.path, file, ".slang");
+            if (!path)
+                fail(file, import.span,
+                     "Import a .slang shader by a path relative to this file, with `/` between folders, that "
+                     "stays within the root.");
+            tree.shaders[module].emplace(import.alias, detail::ViewTree::ShaderImport{*path, import.span});
+            if (std::find(tree.shader_files.begin(), tree.shader_files.end(), *path) == tree.shader_files.end())
+                tree.shader_files.push_back(*path);
+            return;
+        }
+        if (import.kind == Import::Kind::icon) {
+            const auto path = resource_path(import.path, file, ".svg");
+            if (!path)
+                fail(file, import.span,
+                     "Import an .svg icon by a path relative to this file, with `/` between folders, that stays "
+                     "within the root.");
+            auto& svg = tree.icon_sources[*path];
+            if (!svg) {
+                auto text = sources ? sources(*path) : std::nullopt;
+                if (!text)
+                    fail(file, import.span,
+                         sources ? "No source is named '" + *path + "'."
+                                 : "Supply the view's sources to import '" + *path + "'.");
+                if (text->size() > max_view_bytes)
+                    fail(*path, {0, 0}, "Keep an icon's source within 1 MiB.", "view_size");
+                const auto parsed = kumihimo::detail::cached_svg_image(*text);
+                if (!*parsed) {
+                    const auto& problem = parsed->diagnostics.front();
+                    const auto at = std::min(problem.byte_offset.value_or(0), text->size());
+                    fail(*path, {at, std::min(at + 1, text->size())}, problem.message, problem.code.c_str());
+                }
+                svg = std::make_shared<const std::string>(std::move(*text));
+                tree.icon_files.push_back(*path);
+            }
+            tree.icons[module].emplace(import.alias, svg);
+            return;
+        }
+    }
     // Parses a file, loads what it imports and returns its index among the view's files.
     std::size_t load(std::string_view source, const std::string& file, bool imported) {
         if (source.size() > max_view_bytes) fail(file, {0, 0}, "Keep a view source within 1 MiB.", "view_size");
@@ -4792,68 +4859,8 @@ struct ImportLoader {
         // first, then the listed ones; a name two files share is reported where an element uses it.
         std::map<std::string, const Style*, std::less<>> listed_styles, shared;
         for (const auto& import : parsed.imports) {
-            if (import.kind == Import::Kind::image) {
-                const auto path = resource_path(import.path, file, "");
-                const auto name = path ? std::string_view(*path).substr(path->rfind('/') + 1) : std::string_view();
-                if (!path || name.find('.') == std::string_view::npos || name.ends_with(".kumihimo") ||
-                    name.ends_with(".slang"))
-                    fail(file, import.span,
-                         "Import an image file, such as \"images/logo.png\", by a path relative to this file, with "
-                         "`/` between folders, that stays within the root.");
-                tree.images[module].emplace(import.alias, detail::ViewTree::ShaderImport{*path, import.span});
-                if (std::find(tree.image_files.begin(), tree.image_files.end(), *path) == tree.image_files.end())
-                    tree.image_files.push_back(*path);
-                continue;
-            }
-            if (import.kind == Import::Kind::font) {
-                std::optional<std::string> path;
-                for (const auto extension : {".ttf", ".otf", ".ttc", ".otc"})
-                    if (!path) path = resource_path(import.path, file, extension);
-                if (!path)
-                    fail(file, import.span,
-                         "Import a font file, .ttf, .otf, .ttc or .otc, by a path relative to this file, with `/` "
-                         "between folders, that stays within the root.");
-                tree.fonts[module].emplace(import.alias, detail::ViewTree::ShaderImport{*path, import.span});
-                if (std::find(tree.font_files.begin(), tree.font_files.end(), *path) == tree.font_files.end())
-                    tree.font_files.push_back(*path);
-                continue;
-            }
-            if (import.kind == Import::Kind::shader) {
-                const auto path = resource_path(import.path, file, ".slang");
-                if (!path)
-                    fail(file, import.span,
-                         "Import a .slang shader by a path relative to this file, with `/` between folders, that "
-                         "stays within the root.");
-                tree.shaders[module].emplace(import.alias, detail::ViewTree::ShaderImport{*path, import.span});
-                if (std::find(tree.shader_files.begin(), tree.shader_files.end(), *path) == tree.shader_files.end())
-                    tree.shader_files.push_back(*path);
-                continue;
-            }
-            if (import.kind == Import::Kind::icon) {
-                const auto path = resource_path(import.path, file, ".svg");
-                if (!path)
-                    fail(file, import.span,
-                         "Import an .svg icon by a path relative to this file, with `/` between folders, that stays "
-                         "within the root.");
-                auto& svg = tree.icon_sources[*path];
-                if (!svg) {
-                    auto text = sources ? sources(*path) : std::nullopt;
-                    if (!text)
-                        fail(file, import.span,
-                             sources ? "No source is named '" + *path + "'."
-                                     : "Supply the view's sources to import '" + *path + "'.");
-                    if (text->size() > max_view_bytes)
-                        fail(*path, {0, 0}, "Keep an icon's source within 1 MiB.", "view_size");
-                    const auto parsed = kumihimo::detail::cached_svg_image(*text);
-                    if (!*parsed) {
-                        const auto& problem = parsed->diagnostics.front();
-                        const auto at = std::min(problem.byte_offset.value_or(0), text->size());
-                        fail(*path, {at, std::min(at + 1, text->size())}, problem.message, problem.code.c_str());
-                    }
-                    svg = std::make_shared<const std::string>(std::move(*text));
-                    tree.icon_files.push_back(*path);
-                }
-                tree.icons[module].emplace(import.alias, svg);
+            if (import.kind != Import::Kind::view) {
+                resource(import, file, module);
                 continue;
             }
             const auto path = import_path(import.path, file);
