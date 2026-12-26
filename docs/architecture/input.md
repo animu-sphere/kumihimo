@@ -88,6 +88,27 @@ The host's explicit `--joycons` mode instead combines the first original Joy-Con
 
 `WM_MOUSEWHEEL` and `WM_MOUSEHWHEEL` become one `Scroll` each at the message's screen position converted to client pixels and then to logical coordinates. One `WHEEL_DELTA` is 40 logical units and partial deltas scale proportionally; a forward vertical wheel reveals content above (negative Y), and a rightward tilt content to the right. The host passes the event to [scroll routing](#implemented-scroll-routing), stores the returned offsets, recomputes layout, and refreshes both dispatchers at that update point. Host reveal policy: when a logical command moves focus to another node, the host calls `scroll_into_view` for it and applies the result the same way. At a resize or DPI update point, focus whose `scroll_into_view` requested no change before the new layout is revealed the same way if the new layout hides it; focus the user scrolled away from stays out of view. Pointer press-to-focus does not reveal, so a click never moves the pressed button out from under the cursor.
 
+### Sharing input with a world
+
+A host whose window also shows a game world or a 3D viewport offers each event to the UI first and gives the world what is left. `RuntimeUpdate::claimed`, which `Runtime::dispatch` returns, says whether the UI keeps it:
+
+| Input | Claimed |
+| --- | --- |
+| Any | Whenever a control consumed it, and while a Modal is open, except a `KeyUp` and the rest of a press the world has |
+| Press, wheel, pointer move without a press | Over anything that takes pointer hits, a disabled control included |
+| Pointer move, release and `PointerCancel` during a press | As the press was, wherever the pointer is and whatever opens or closes meanwhile. Each button follows its own press; while the UI holds one the moves are its own, and a `PointerCancel` is unclaimed when the world holds one |
+| `Navigate`, `FocusNext`, `FocusPrevious`, `Activate` | While a control has focus, or when one takes it |
+| `Cancel` | When it requested a command |
+| `KeyDown`, `TextInput` | While a text field has focus; Home and End also in a focused collection |
+| `KeyUp` | Never: it goes where the host gave the press |
+
+- Give a box that only places others `pointer_through`, the root included, or it claims every press on the screen.
+- `consumed` still decides whether to translate a key: a key can be claimed without being consumed, such as Enter in a text field, and one that is neither, such as Enter on a Button, can be claimed as the `Activate` it becomes.
+- With several runtimes on one screen, offer the event to each from the top down until one claims it. Read whether the world runs after that, so the press that closes a pause menu does nothing in the world.
+- A dispatch that fails has no result; give its input to nobody. The press it reports still counts for the release.
+
+The [game UI](../integrations/game-ui.md#input-shared-with-the-world) is the consumer.
+
 ## Implemented event contract
 
 [event.hpp](../../include/kumihimo/input/event.hpp) defines `InputEvent`: a host monotonic timestamp in microseconds (non-negative, non-decreasing within one stream) and one of these values:
@@ -120,7 +141,7 @@ For gamepad shortcut routing, the host sends a normalized pressed button and exa
 
 - Scan boxes in the reverse of the [paint order](rendering.md#implemented-paint-generation): tree preorder with siblings in the [`z_index` stacking order](layout.md#implemented-stacking-order). Every eligible Box/Text can be a hit target, including a label without a binding and a transparent or zero-opacity box.
 - Use border-box rectangles, including their border area. Left/top edges are inclusive; right/bottom edges are exclusive. Zero-area boxes never hit. Corner radius does not cut away the rectangular hit region.
-- Display-none subtrees are absent. Visibility is local: a hidden box is excluded, but a visible descendant remains eligible. A node's boolean `disabled` property defaults to false and excludes its entire subtree when true; disabled subtrees are skipped, so an eligible box behind them can receive the hit. A `pointer_events: false` subtree and a [drag preview](../guides/drag-preview.md) subtree, whatever its `pointer_events`, are skipped the same way without being disabled.
+- Display-none subtrees are absent. Visibility is local: a hidden box is excluded, but a visible descendant remains eligible. A node's boolean `disabled` property defaults to false and excludes its entire subtree when true; disabled subtrees are skipped, so an eligible box behind them can receive the hit. A `pointer_events: false` subtree and a [drag preview](../guides/drag-preview.md) subtree, whatever its `pointer_events`, are skipped the same way without being disabled. `pointer_through: true` skips the node alone: its descendants keep their hits, so a box that only places controls over something else lets the space between them through.
 - A box with a recorded [layout clip](layout.md#implemented-prototype-algorithm) hits only inside that half-open rectangle, the one paint pushes; its clipped-out part falls through to eligible boxes below. Unclipped overflow can hit outside the parent or viewport. Hit testing uses the presented border box from [layout](layout.md#implemented-box-transforms), including its composed translation, scale, rotation and skew: a turned box takes input inside its own edges, not in the corners of its bounds. Layout also applies scroll offsets before hit testing. These tests depend on the layout snapshot, with no implicit viewport clip or renderer state.
 
 `validate(HitTestInput)` uses the same tree/style/layout snapshot checks as [paint input](rendering.md#implemented-paint-generation), without a shaper requirement. Missing inputs, style count/values, displayed topology, foreign handles, parent indices, recorded edges/visibility, and numeric geometry are rejected with the same located codes. `hit_test` also validates the point under `/position`. Callers must recompute layout after geometry/text changes; validation does not detect every stale dimension or text metric.

@@ -47,7 +47,7 @@ cmake --build build --config Release --target kumihimo_game_ui
 & .\build\Release\kumihimo_game_ui.exe --snapshot confirm build\game-ui\confirm
 ```
 
-Without arguments it plays the scenario by gamepad presses at 4:3, 16:9 and 21:9, and fails unless focus is on the expected control after every press, the world holds still while the menus move, no press meant for a menu reaches the world, and the recording plays back to the same frames. It plays both forms and fails unless they give equal frames and semantics after every step, fades included. It then pauses in the middle of the HUD's motion: the HUD keeps one frame while the pause menu fades in above it, goes on from there on resuming, and both recordings play back to the same frames. It checks the HUD at the same aspect ratios, with title-safe margins and with a notch and a home bar, and with a long and a Japanese objective: every element stands inside the safe area, no part covers another, and at device scales 1, 1.5 and 2 the panels paint exactly where the pointer hits them. It moves and wears items in the pack by gamepad alone and by drags, at each aspect ratio and in both forms, and requires the pack unchanged after every refused or cancelled move. `--snapshot` writes the `title`, `settings`, `hud`, `pause`, `confirm` or `pack` screen as a [snapshot bundle](../guides/inspector-hierarchy.md#snapshot-bundles), of the HUD's runtime for `hud` and of the menus' for the others.
+Without arguments it plays the scenario by gamepad presses at 4:3, 16:9 and 21:9, and fails unless focus is on the expected control after every press, the world holds still while the menus move, no press meant for a menu reaches the world, and the recording plays back to the same frames. It plays both forms and fails unless they give equal frames and semantics after every step, fades included. It then pauses in the middle of the HUD's motion: the HUD keeps one frame while the pause menu fades in above it, goes on from there on resuming, and both recordings play back to the same frames. It checks the HUD at the same aspect ratios, with title-safe margins and with a notch and a home bar, and with a long and a Japanese objective: every element stands inside the safe area, no part covers another, and at device scales 1, 1.5 and 2 the panels paint exactly where they keep a press from the world. Clicks and drags across the HUD, the pause menu and the world each act on one of them, also when the game pauses in the middle of a drag. It moves and wears items in the pack by gamepad alone and by drags, at each aspect ratio and in both forms, and requires the pack unchanged after every refused or cancelled move. `--snapshot` writes the `title`, `settings`, `hud`, `pause`, `confirm` or `pack` screen as a [snapshot bundle](../guides/inspector-hierarchy.md#snapshot-bundles), of the HUD's runtime for `hud` and of the menus' for the others.
 
 ## Proposed scenarios
 
@@ -91,7 +91,12 @@ The host still makes a record for every slot and lists every slot as a drop targ
 
 ### Input shared with the world
 
-One physical press reaches either the UI or the world. The host offers input to the UI first and gives the world what is left. `RuntimeUpdate::consumed` covers controls that hold input, such as a text field or a drag, and an open Modal's background takes none; whether a press landed on a HUD panel is a hit test on the accepted presentation today. The HUD scenario decides whether the runtime should report that itself.
+One physical press reaches either the UI or the world. The host offers each input to the menus, then to the HUD, and gives the world what [neither claims](../architecture/input.md#sharing-input-with-a-world). What it showed:
+
+- The boxes that place the HUD's panels cover the whole screen, so each lets the pointer through with `pointer_through`. A press between the panels reaches the world and one on a panel does not.
+- A press decides for its whole drag. A camera drag goes on over a panel, and one that a pause interrupts still ends in the world, so nothing there stays held.
+- The gamepad needs no rule of its own: nothing in the HUD takes focus, so its buttons are the world's until a menu opens.
+- The press that closes the pause menu is the menu's, although the world runs again by the time the host looks.
 
 ### Time
 

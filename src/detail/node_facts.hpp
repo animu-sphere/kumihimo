@@ -18,6 +18,7 @@ struct NodeFacts {
     bool disabled = false;
     bool focusable = false;
     bool pointer_events = true;
+    bool pointer_through = false;
     bool modal = false;
     bool layer = false; // root_layer.
     bool drag_preview = false;

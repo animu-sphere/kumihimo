@@ -341,6 +341,20 @@ void compatible_replacements_retarget_owned_identities() {
           "Another owner's release after replacement must not activate");
 }
 
+void pointer_through_leaves_children() {
+    auto root = stable_buttons();
+    root.properties["pointer_through"] = true;
+    Fixture f(root);
+    const auto hit = [&](kumihimo::Point point) { return kumihimo::hit_test(f.input(), point).value->target; };
+    const auto child = hit({1, 1});
+    check(child && *child != f.node(0), "A child of a pointer_through box must keep its hits");
+    check(!hit({1, 1000}) && !hit({f.layout.boxes[0].border_box.size.width - 1, 60}),
+          "A pointer_through box must take no hit itself");
+    root.children[0].properties["pointer_through"] = true;
+    f.replace(root);
+    check(hit({1, 1}) != child, "A hit must pass through a pointer_through child too");
+}
+
 void incompatible_replacements_cancel_permanently() {
     for (const std::string_view failure :
          {"removed", "missing_id", "changed_action", "missing_binding", "kind", "hidden", "display_none", "disabled",
@@ -499,6 +513,7 @@ int main() {
         cancellation_buttons_and_multiple_pointers();
         refresh_replacement_and_invalid_input();
         compatible_replacements_retarget_owned_identities();
+        pointer_through_leaves_children();
         incompatible_replacements_cancel_permanently();
         compatible_cancellation_and_rejection_are_safe();
         label_targets();

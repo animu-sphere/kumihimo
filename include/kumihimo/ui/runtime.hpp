@@ -330,6 +330,19 @@ struct RuntimeUpdate {
     // a captured drag. Route a key nothing took, such as Tab, Enter in a single-line field or a shortcut, as
     // logical or command input.
     bool consumed = false;
+    // From dispatch(): whether the input belongs to this UI, so a host that shares its input with a game world or a 3D
+    // viewport offers it here first and gives them only what is unclaimed. Everything consumed is claimed, and:
+    // - everything while a Modal is open;
+    // - a press or wheel over anything that takes pointer hits, disabled controls included, and a pointer moving over
+    //   it. Props::pointer_through leaves a box that only places others out;
+    // - the moves and the release of a claimed press, wherever they are. Those of an unclaimed press stay unclaimed,
+    //   whatever they cross or opens meanwhile, so a drag that began in the world ends there;
+    // - focus movement and Activate while a control has focus or takes it, Cancel that requested a command, and keys
+    //   and text while a text field has focus.
+    // `consumed` still decides whether to translate a key to logical input: a key may be claimed without being
+    // consumed, and one that is neither may be claimed as the logical input it translates to. A KeyUp is never
+    // claimed; it goes where the host gave the press.
+    bool claimed = false;
     // Problems a host service reported while the input was handled, such as a clipboard that could not be read.
     // They fail nothing: the presentation is what the input left.
     std::vector<Diagnostic> diagnostics;
@@ -861,6 +874,21 @@ private:
     // Home or End without modifiers while focus is outside a text field, which moves focus to the first or last
     // item of a collection or control of a toolbar as FocusDispatcher does.
     bool collection_key(const InputEvent&) const;
+    // RuntimeUpdate::claimed of one dispatch, from what the accepted presentation says before and after routing it.
+    struct Claim {
+        bool valid = false;
+        bool modal = false;   // A Modal is open.
+        bool covered = false; // Something that takes pointer hits stands at the event's position.
+        bool focused = false;
+        bool text = false; // A text field has focus.
+    };
+    Claim claim_before(const InputEvent&) const;
+    bool claim_after(const InputEvent&, const Claim&, const RuntimeUpdate*);
+    // The buttons each pointer holds, one bit each: those whose press the UI claimed and those it left to the host.
+    struct Held {
+        std::uint8_t claimed = 0;
+        std::uint8_t left = 0;
+    };
     Result<RuntimeUpdate> route_ime(ImeStep, CommandSource);
     // Brings the recording's session to the accepted presentation, adding focus and reload steps; returns the
     // result it is given.
@@ -965,6 +993,7 @@ private:
     std::optional<SliderDrag> slider_;
     // The number field a pointer scrubs, and its draft text when the scrub started.
     NumberDragDispatcher scrub_;
+    std::map<std::uint32_t, Held> held_; // By pointer.
     std::string scrub_origin_;
     // The x where Up or Down began in a multiple-line field, valid while the field keeps the owner and revision that
     // movement produced, so a short row does not lose the column.

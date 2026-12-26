@@ -99,6 +99,7 @@ void capture_joins_one_generation() {
         {"modal", kumihimo::Property{false}, false},
         {"multiselectable", std::nullopt, false},
         {"pointer_events", kumihimo::Property{true}, false},
+        {"pointer_through", kumihimo::Property{false}, false},
         {"popup_anchor", std::nullopt, false},
         {"popup_gap", kumihimo::Property{4.0}, false},
         {"popup_match_width", kumihimo::Property{false}, false},
@@ -115,8 +116,8 @@ void capture_joins_one_generation() {
         {"tree_parent", std::nullopt, false},
         {"vector_image", std::nullopt, false}};
     check(start.properties == box_properties, "Box properties follow descriptors with absence values");
-    check(elements[1].properties.size() == 6 && elements[1].properties[5].name == "text" &&
-              elements[1].properties[5].authored,
+    check(elements[1].properties.size() == 7 && elements[1].properties[6].name == "text" &&
+              elements[1].properties[6].authored,
           "Text elements also observe the text descriptor");
 
     const auto& box = fixture.layout.boxes[2];

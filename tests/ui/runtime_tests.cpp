@@ -5610,6 +5610,107 @@ void stacked_modal_routing(bool kept) {
 
 // Directions alone reach every control of a gamepad screen both ways: a group is left where nothing of it lies in
 // the direction, while keyboard arrows keep wrapping and stopping.
+// What a host that shares its input with a world keeps from it: a toolbar over a world, with a Dialog above both.
+void claimed_input() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {400, 400}, .text = &text});
+    std::int64_t tick = 0;
+    const auto open = app.state("open", false);
+    const auto tools = app.state("tools", true);
+    const auto name = app.state("name", take(app.text_edit_state("")));
+    int ran = 0;
+    const auto use = take(app.command(Command("tool.use", "Use").run([&](Change& c) {
+        ++ran;
+        c.set(open, true);
+    })));
+    const auto fails = take(app.command(Command("tool.fail", "Fail").run([](Change& c) { c.fail("no", "No"); })));
+    const auto close = take(app.command(Command("tool.close", "Close").run([&](Change& c) { c.set(open, false); })));
+    take(app.mount([&] {
+        std::vector<Element> bar;
+        if (tools.read()) {
+            bar.push_back(Button("Use", use).id("use"));
+            bar.push_back(Button("Fail", fails).id("fail"));
+            bar.push_back(Button("Off", use, {.disabled = true}).id("off"));
+            bar.push_back(kumihimo::authoring::TextInput("Name", bind(name)).id("name"));
+        }
+        std::vector<Element> root{Column(std::move(bar), {.id = "bar", .pointer_through = true})};
+        if (open.read())
+            root.push_back(Dialog("Sure?", {Button("Close", close).id("close")},
+                                  {.node = {.id = "ask"}, .open = true, .close = close.id()}));
+        return Column(std::move(root), {.id = "root",
+                                        .style = {.width = Dimension::percent(100), .height = Dimension::percent(100)},
+                                        .pointer_through = true});
+    }));
+    const auto send = [&](auto data) {
+        return take(app.dispatch({std::chrono::microseconds{++tick}, data}, CommandSource::keyboard));
+    };
+    const auto claims = [&](auto data) {
+        const auto update = send(data);
+        check(update.claimed || !update.consumed, "What a control consumed must be claimed");
+        return update.claimed;
+    };
+    const PointerId mouse{1}, finger{2};
+    const Point world{390, 390};
+    const auto button = center(app, "use"), off = center(app, "off");
+
+    // Without focus the UI leaves logical input and keys alone.
+    check(!claims(Activate{}) && !claims(Cancel{}) && !claims(KeyDown{Key::d}) && !claims(KeyUp{Key::d}) &&
+              !claims(kumihimo::TextInput{"d"}),
+          "Nothing in the UI wants this input");
+    check(!claims(PointerMove{mouse, world}) && claims(PointerMove{mouse, button}) && claims(PointerMove{mouse, off}),
+          "A pointer must be claimed over what takes hits, disabled or not");
+    check(!claims(Scroll{world, {0, 10}}) && claims(Scroll{button, {0, 10}}), "A wheel must be claimed over the UI");
+
+    // A press decides for its moves and release, for each button and pointer.
+    check(claims(PointerDown{mouse, off}) && claims(PointerMove{mouse, world}) && claims(PointerUp{mouse, world}),
+          "A press on a disabled control must keep its drag from the world");
+    check(!claims(PointerDown{mouse, world}) && !claims(PointerMove{mouse, button}),
+          "A world's drag must stay its own");
+    check(claims(PointerDown{finger, off}) && !claims(PointerMove{mouse, off}) && claims(PointerMove{finger, world}) &&
+              claims(PointerCancel{finger}),
+          "Each pointer must follow its own press");
+    check(claims(PointerDown{mouse, off, PointerButton::secondary}) &&
+              claims(PointerUp{mouse, world, PointerButton::secondary}) && !claims(PointerUp{mouse, button}) &&
+              ran == 0,
+          "Each button must follow its own press, and the world's must activate nothing");
+    check(claims(PointerMove{mouse, button}), "A released pointer must be claimed by where it is");
+    check(!claims(PointerDown{mouse, world}) && !claims(PointerCancel{mouse}) && !claims(PointerMove{mouse, world}),
+          "A lost press must go where the press went");
+    const auto failing = center(app, "fail");
+    check(claims(PointerDown{mouse, failing}) && claims(PointerUp{mouse, failing}) &&
+              !claims(PointerMove{mouse, world}),
+          "A failed command's press is the UI's and is let go of");
+
+    // A press on a control that a change takes away is the UI's to its end.
+    check(claims(PointerDown{mouse, off}), "A press must be claimed");
+    (void)take(app.update([&](Change& c) { c.set(tools, false); }));
+    check(claims(PointerMove{mouse, button}) && claims(PointerUp{mouse, button}) && !claims(PointerMove{mouse, button}),
+          "A replacement must not hand a press over to the world");
+    (void)take(app.update([&](Change& c) { c.set(tools, true); }));
+
+    // Focus takes directions and Activate, and a text field keys as well, consumed or not.
+    (void)take(app.update([](Change& c) { c.focus("use"); }));
+    check(claims(Navigate{Direction::up}) && !claims(KeyDown{Key::d}) && !claims(Cancel{}),
+          "A focused control must keep directions, and leave what it does not use");
+    (void)take(app.update([](Change& c) { c.focus("name"); }));
+    const auto enter = send(KeyDown{Key::enter});
+    check(enter.claimed && !enter.consumed && claims(KeyDown{Key::d}) && claims(kumihimo::TextInput{"d"}) &&
+              !claims(KeyUp{Key::d}),
+          "Typing must not reach the world, though the host still translates Enter");
+
+    // An open Modal claims everything but the end of a press the world has.
+    (void)take(app.update([](Change& c) { c.focus("use"); }));
+    check(!claims(PointerDown{mouse, world}) && claims(Activate{}) && open.read(), "Activate must open the Dialog");
+    check(!claims(PointerMove{mouse, button}) && !claims(PointerUp{mouse, world}),
+          "The world must hear the end of its press");
+    check(claims(PointerMove{mouse, world}) && claims(PointerDown{mouse, world}) && claims(PointerUp{mouse, world}) &&
+              claims(Scroll{world, {0, 10}}) && claims(KeyDown{Key::d}) && claims(kumihimo::TextInput{"d"}),
+          "An open Modal must keep everything else from the world");
+    check(claims(Cancel{}) && !open.read(), "The Cancel that closes a Dialog must be claimed");
+    check(!claims(PointerMove{mouse, world}), "The world must have the pointer back");
+    check(!take(app.update([](Change&) {})).claimed, "Only input is claimed");
+}
+
 void gamepad_leaves_groups() {
     PlaceholderTextShaper text;
     Runtime app({.viewport = {360, 480}, .text = &text});
@@ -6914,6 +7015,7 @@ int main() {
         menu_bar_routing();
         command_palette_routing();
         modal_routing();
+        claimed_input();
         gamepad_leaves_groups();
         tooltips();
         dialog_popups();

@@ -3769,7 +3769,8 @@ struct detail::ViewLoader {
     std::optional<Element> compose(const Node& node, bool root);
 
     using Lower = std::optional<Element> (ViewLoader::*)(const Node&, Props&&, Arguments&, bool root);
-    std::optional<Element> lower_container(const Node& node, Props&& props, Arguments&, bool) {
+    std::optional<Element> lower_container(const Node& node, Props&& props, Arguments& arguments, bool) {
+        if (const auto* through = arguments.get<bool>("pointer_through")) props.pointer_through = *through;
         // A shorthand is a Box whose layout it chooses itself, so an element of it does not choose that layout.
         const auto chosen = [&](std::string_view name) {
             return std::find_if(node.properties.begin(), node.properties.end(),

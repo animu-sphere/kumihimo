@@ -183,6 +183,9 @@ struct Props {
     // The theme font role of this element's text, lowered as its font_role_class after `classes`. Instance style
     // values, such as a font size, still replace what the role's theme rule sets.
     std::optional<FontRole> font_role;
+    // Leaves the element itself out of pointer hits while its children keep theirs, for a box that only places others
+    // over something else, such as the full-screen layout of a HUD or of tools over a viewport.
+    bool pointer_through = false;
 };
 struct ButtonProps {
     Props node;

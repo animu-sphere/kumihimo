@@ -8,12 +8,10 @@ The reference application is [`examples/game-ui`](../integrations/game-ui.md#ref
 
 ### Gameplay HUD
 
-- **Input for the world.** The host learns which presses the UI took.
 - **Cost.** An idle HUD and one whose values change every frame join the [benchmark suite](../guides/development.md#performance-benchmark-suite). Optimize only what they show.
 
 ### Exit criteria
 
-- No scripted press acts on both the UI and the world.
 - The screens written in both authoring paths present alike.
 - The HUD workloads have a recorded baseline with median, p95 and p99 per stage. The UI's share of a frame stays the game's decision.
 

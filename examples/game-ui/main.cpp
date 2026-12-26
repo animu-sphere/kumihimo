@@ -49,10 +49,13 @@ std::string read_file(const char* path) {
     return source.str();
 }
 
-// What the game keeps besides its screens. Only play moves its clock, and only play lets the player jump.
+// What the game keeps besides its screens. Only play moves its clock, and only play lets the player act.
 struct World {
     double seconds = 0;
     int jumps = 0;
+    int throws = 0;                         // A press throws a stone, and dragging on from there turns the camera.
+    float turn = 0;                         // How far the camera turned, in the points the pointer moved.
+    std::optional<Point> aim;               // Where the pressed pointer is.
     double dash_ready = 0, flare_ready = 0; // When each skill can be used again.
     game::Pack pack = game::starting_pack();
     // The cold takes health while the player is outside.
@@ -116,7 +119,7 @@ Shown shown_by(const ui::Runtime& app) {
 }
 
 // The HUD, on a runtime of its own whose time is the world's: while the world holds still, so do its values and
-// whatever moves on the way to them. It takes no input.
+// whatever moves on the way to them. No part of it can be operated, but its panels keep presses from the world.
 class Hud {
 public:
     Hud(Source source, const Look& look, TextShaper& text)
@@ -221,18 +224,23 @@ private:
         auto play = ui::Column(
             {ui::Row({panel("vitals", {std::move(health)}, side),
                       panel("goal", {ui::Text(objective_).id("objective")}, {.min_width = 0.f, .shrink = 1.f}),
-                      ui::Column(std::move(notices), {.id = "notices", .style = std::move(side_gap)})},
-                     {.style = {.justify = Justify::space_between, .align = Align::start, .gap = 16.f}}),
-             ui::Row(std::move(skills), {.id = "skills", .style = {.justify = Justify::end, .gap = 8.f}})},
+                      ui::Column(std::move(notices),
+                                 {.id = "notices", .style = std::move(side_gap), .pointer_through = true})},
+                     {.style = {.justify = Justify::space_between, .align = Align::start, .gap = 16.f},
+                      .pointer_through = true}),
+             ui::Row(std::move(skills),
+                     {.id = "skills", .style = {.justify = Justify::end, .gap = 8.f}, .pointer_through = true})},
             {.id = "play",
              .classes = {style("Hud")},
              .style = {.justify = Justify::space_between,
                        .width = Dimension::percent(100),
-                       .height = Dimension::percent(100)}});
+                       .height = Dimension::percent(100)},
+             .pointer_through = true});
         return ui::Stack({std::move(play)},
                          {.id = "world",
                           .classes = {style("Screen")},
-                          .style = {.width = Dimension::percent(100), .height = Dimension::percent(100)}});
+                          .style = {.width = Dimension::percent(100), .height = Dimension::percent(100)},
+                          .pointer_through = true});
     }
 
     const Look& look_;
@@ -299,43 +307,61 @@ public:
         }
         take(app_.advance(ui_time_));
     }
-    // One press goes to the menu that is open, else to the world.
+    // One press reaches the menus, else the HUD, else the world.
     void press(Button button) {
-        if (running()) {
-            if (button == Button::menu) take(app_.invoke(pause_, {}, CommandSource::gamepad));
-            if (button == Button::a) ++world_.jumps;
-            if (button == Button::b && world_.dash_ready <= world_.seconds)
-                world_.dash_ready = world_.seconds + dash_cooldown;
-            if (button == Button::up && world_.flare_ready <= world_.seconds)
-                world_.flare_ready = world_.seconds + flare_cooldown;
-            hud_.show(world_);
-            return;
+        if (offer(logical(button), CommandSource::gamepad) || !running()) return;
+        if (button == Button::menu) take(app_.invoke(pause_, {}, CommandSource::gamepad));
+        if (button == Button::a) ++world_.jumps;
+        if (button == Button::b && world_.dash_ready <= world_.seconds)
+            world_.dash_ready = world_.seconds + dash_cooldown;
+        if (button == Button::up && world_.flare_ready <= world_.seconds)
+            world_.flare_ready = world_.seconds + flare_cooldown;
+        hud_.show(world_);
+    }
+    // The pointer does too, and the world gets the end of a press that began in it even when a menu opened since.
+    void point(decltype(InputEvent::data) data) {
+        if (offer(data, CommandSource::pointer)) return;
+        if (std::holds_alternative<PointerUp>(data) || std::holds_alternative<PointerCancel>(data)) world_.aim.reset();
+        if (!running()) return;
+        if (const auto* down = std::get_if<PointerDown>(&data)) {
+            ++world_.throws;
+            world_.aim = down->position;
         }
-        const auto send = [this](auto data) { dispatch(data, CommandSource::gamepad); };
-        switch (button) {
-            case Button::a:
-                return send(Activate{});
-            case Button::b:
-            case Button::menu:
-                return send(Cancel{});
-            case Button::up:
-                return send(Navigate{Direction::up});
-            case Button::down:
-                return send(Navigate{Direction::down});
-            case Button::left:
-                return send(Navigate{Direction::left});
-            case Button::right:
-                return send(Navigate{Direction::right});
+        if (const auto* move = std::get_if<PointerMove>(&data); move && world_.aim) {
+            world_.turn += move->position.x - world_.aim->x;
+            world_.aim = move->position;
         }
     }
-    // The pointer reaches the menus alone; the HUD takes no input.
-    void point(decltype(InputEvent::data) data) { dispatch(std::move(data), CommandSource::pointer); }
 
 private:
-    void dispatch(decltype(InputEvent::data) data, CommandSource source) {
-        const auto update = take(app_.dispatch({std::chrono::microseconds{++events_}, std::move(data)}, source));
-        for (const auto& run : update.executions)
-            require(run.outcome.status == CommandOutcomeStatus::success, "A menu command failed");
+    static decltype(InputEvent::data) logical(Button button) {
+        switch (button) {
+            case Button::a:
+                return Activate{};
+            case Button::up:
+                return Navigate{Direction::up};
+            case Button::down:
+                return Navigate{Direction::down};
+            case Button::left:
+                return Navigate{Direction::left};
+            case Button::right:
+                return Navigate{Direction::right};
+            case Button::b:
+            case Button::menu:
+                break;
+        }
+        return Cancel{};
+    }
+    // Offers input to the UI from the top down and says whether a part of it claimed it.
+    bool offer(const decltype(InputEvent::data)& data, CommandSource source) {
+        const InputEvent event{std::chrono::microseconds{++events_}, data};
+        for (auto* ui : {&app_, &hud_.app()}) {
+            const auto update = take(ui->dispatch(event, source));
+            for (const auto& run : update.executions)
+                require(run.outcome.status == CommandOutcomeStatus::success, "A menu command failed");
+            if (update.claimed) return true;
+        }
+        return false;
     }
 
     static std::string clock(double seconds) {
@@ -360,7 +386,8 @@ private:
             std::move(screen),
             {.id = "game",
              .classes = {style("Screen")},
-             .style = {.width = Dimension::percent(100), .height = Dimension::percent(100), .child_presence = fades}});
+             .style = {.width = Dimension::percent(100), .height = Dimension::percent(100), .child_presence = fades},
+             .pointer_through = true});
     }
     ui::Element title() const {
         auto title = ui::Column({ui::Text("Lantern Road").classes({style("Title")}),
@@ -952,15 +979,12 @@ void check_hud(Size size, Edges safe, const std::string& objective, std::span<co
                     if (point.x >= 0 && point.y >= 0 && point.x < size.width && point.y < size.height)
                         probes.emplace_back(point, out < 0);
         }
-        const auto hit = app.presentation().hit();
         for (const auto& [point, inside] : probes) {
-            const auto target = take(hit_test(hit, point)).target;
-            require(target.has_value(), "The game's screen must take every hit");
-            bool panel = false; // The target or a parent of it, since a panel's text and gauge have boxes of their own.
-            for (auto node = target->index; node != no_inspection_parent; node = elements[node].parent)
-                panel = panel || std::ranges::any_of(
-                                     panels, [&](const auto& shown) { return shown.first == elements[node].id; });
-            require(panel == inside, "A press beside a HUD panel must miss it and one on it must not" + at);
+            const int thrown = game.world().throws;
+            game.point(PointerDown{{1}, point});
+            game.point(PointerUp{{1}, point});
+            require((game.world().throws == thrown) == inside,
+                    "A press beside a HUD panel must reach the world and one on it must not" + at);
         }
         Glyphs glyphs;
         GlyphCache cache(glyphs);
@@ -977,6 +1001,53 @@ void check_hud(Size size, Edges safe, const std::string& objective, std::span<co
     }
     require(forms[0] == forms[1], "The view's HUD and the C++ one differ" + at);
 }
+// The pointer reaches either the UI or the world, and a press decides for its whole drag.
+void check_world_input(Source source) {
+    Game game(source);
+    auto& hud = game.hud().app();
+    const PointerId mouse{1};
+    const Point ground{640, 400}, aside{700, 420};
+    const auto expect = [&](int throws, float turn, bool aiming, const std::string& message) {
+        const auto& world = game.world();
+        require(world.throws == throws && world.turn == turn && world.aim.has_value() == aiming, message);
+    };
+    game.point(PointerDown{mouse, middle(game.app(), "new-game")});
+    game.point(PointerUp{mouse, middle(game.app(), "new-game")});
+    require(game.running(), "A click must start the game");
+    expect(0, 0, false, "The click that starts the game must do nothing in it");
+    game.advance(2);
+    const auto panel = middle(hud, "vitals");
+
+    game.point(PointerDown{mouse, ground});
+    game.point(PointerMove{mouse, panel});
+    game.point(PointerUp{mouse, panel});
+    expect(1, panel.x - ground.x, false, "A drag from the world must stay the world's over a HUD panel");
+    game.point(PointerDown{mouse, panel});
+    game.point(PointerMove{mouse, ground});
+    game.point(PointerUp{mouse, ground});
+    expect(1, panel.x - ground.x, false, "A press on a HUD panel must keep its drag from the world");
+
+    // Pausing in the middle of a drag: the world hears of its end, and of nothing that happens in the menu.
+    game.point(PointerDown{mouse, ground});
+    game.press(Button::menu);
+    game.advance(1);
+    game.point(PointerMove{mouse, aside});
+    expect(2, panel.x - ground.x, true, "The camera must hold still in a pause");
+    game.point(PointerUp{mouse, aside});
+    expect(2, panel.x - ground.x, false, "The world must hear that its press ended");
+    game.point(PointerDown{mouse, {4, 4}});
+    game.point(PointerUp{mouse, {4, 4}});
+    require(!game.running(), "A press beside the pause menu must not close it");
+    game.point(PointerDown{mouse, middle(game.app(), "resume")});
+    game.point(PointerUp{mouse, middle(game.app(), "resume")});
+    require(game.running(), "A click must resume the game");
+    expect(2, panel.x - ground.x, false, "Presses in the pause menu must not reach the world");
+    game.advance(1);
+    game.point(PointerDown{mouse, ground});
+    expect(3, panel.x - ground.x, true, "The world must take the pointer again");
+    game.point(PointerCancel{mouse});
+    expect(3, panel.x - ground.x, false, "A lost pointer must end the world's press");
+}
 void check_huds() {
     constexpr float scales[] = {1, 1.5f, 2};
     for (const auto size : {Size{960, 720}, viewport, Size{1680, 720}}) {
@@ -989,7 +1060,10 @@ void check_huds() {
             {});
     }
     require(check_clocks(Source::view) == check_clocks(Source::cpp), "The view and the C++ form differ after a pause");
-    std::cout << "Game UI: the HUD holds still while the pause menu moves, in .kumihimo and in C++, played back to the "
+    for (const auto source : {Source::view, Source::cpp}) check_world_input(source);
+    std::cout << "Game UI: each press reaches either the UI or the world, also when it is dragged across or the game "
+                 "pauses.\n"
+                 "Game UI: the HUD holds still while the pause menu moves, in .kumihimo and in C++, played back to the "
                  "same frames.\n"
                  "Game UI: the HUD stays in the safe area and paints where it is hit at three aspect ratios and "
               << std::size(scales) << " scales.\n";

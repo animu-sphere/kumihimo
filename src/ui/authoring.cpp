@@ -544,8 +544,9 @@ struct Lowerer {
         return a == b || (a && b && *a == *b);
     }
     static bool same(const Props& a, const Props& b) {
-        const auto& [id, classes, style, source, font_role] = a;
-        return id == b.id && classes == b.classes && source == b.source && font_role == b.font_role && style == b.style;
+        const auto& [id, classes, style, source, font_role, pointer_through] = a;
+        return id == b.id && classes == b.classes && source == b.source && font_role == b.font_role &&
+               style == b.style && pointer_through == b.pointer_through;
     }
     static bool same(const SliderControl& a, const SliderControl& b) {
         const auto& [range, value, length, between] = a;
@@ -950,6 +951,7 @@ struct Lowerer {
         if (!data.part.empty() && owner)
             for (const auto& name : *owner) node.classes.push_back(name + "::" + data.part);
         node.properties = data.properties;
+        if (data.props.pointer_through) node.properties[std::string(property_names::pointer_through)] = true;
         node.events = data.events;
         node.extensions = data.extensions;
         if (data.text) {
