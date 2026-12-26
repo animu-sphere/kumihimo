@@ -26,8 +26,9 @@ struct ScrollRouteResult {
 Result<ScrollRouteResult> route_scroll(const HitTestInput&, const Scroll&);
 
 // Offsets that reveal the target's border box in each scroll box on its ancestry, innermost first, moving
-// each as little as possible. A box larger than a viewport aligns its leading edge. Visibility, disabled
-// state, and focusability do not matter; display-none targets have no geometry and are rejected.
+// each as little as possible. An edge that a visible sticky box holds beside the target counts as covered, so
+// the target stops at that box. A target larger than the room there aligns its leading edge. Visibility,
+// disabled state, and focusability do not matter; display-none targets have no geometry and are rejected.
 Result<std::vector<ScrollUpdate>> scroll_into_view(const HitTestInput&, NodeHandle target);
 
 } // namespace kumihimo

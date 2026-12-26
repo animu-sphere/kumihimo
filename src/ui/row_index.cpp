@@ -279,9 +279,9 @@ template class SharedRows<VirtualItem>;
 template SharedRows<VirtualItem> share_rows(std::vector<VirtualItem>);
 
 bool VirtualLayout::operator==(const VirtualLayout& other) const {
-    return viewport == other.viewport && header == other.header && offset == other.offset && anchor == other.anchor &&
-           following == other.following && reveal == other.reveal && pinned == other.pinned && slack == other.slack &&
-           offset_x == other.offset_x && reveal_column == other.reveal_column &&
+    return viewport == other.viewport && header == other.header && covered == other.covered && offset == other.offset &&
+           anchor == other.anchor && following == other.following && reveal == other.reveal && pinned == other.pinned &&
+           slack == other.slack && offset_x == other.offset_x && reveal_column == other.reveal_column &&
            pinned_columns == other.pinned_columns &&
            (heights == other.heights || (heights && other.heights && *heights == *other.heights));
 }
@@ -388,8 +388,10 @@ void detail::arrange_virtual(VirtualControl& control, VirtualLayout layout) {
     if (from.reveal)
         if (const auto line = line_of(*from.reveal)) {
             const double top = virtual_top(control, *line), bottom = virtual_top(control, *line + 1) - control.row_gap;
-            if (top < offset || bottom - top > viewport)
-                offset = top;
+            // A header that leaves no room is no reason to hide the row's top.
+            const double covered = from.covered < viewport ? from.covered : 0;
+            if (top < offset + covered || bottom - top > viewport - covered)
+                offset = top - covered;
             else if (bottom > offset + viewport)
                 offset = bottom - viewport;
         }

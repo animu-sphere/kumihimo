@@ -9,6 +9,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 - The Win32 Vulkan menu shows its own CPU and GPU time with [`--performance`](docs/architecture/rendering.md#implemented-win32-vulkan-example-host), in a PerformancePanel beside it whose own cost is not in the figures.
 - `VulkanSubmissionStats` and the frame profiler count the [render passes](docs/architecture/rendering.md#implemented-vulkan-primitive-boundary) a submission begins and the intermediate surfaces the renderer holds, with their memory. The [PerformancePanel](docs/guides/performance-panel.md#parts) lists them with draw calls, primitives and uploads, as the latest, median and highest of the shown frames.
 - `kumihimo_vulkan_benchmark` times frames of the UI Kit and of the Vulkan menu's Slang shaders offscreen, with their GPU intervals, passes, uploads and surface memory in the [benchmark report](docs/guides/development.md#performance-benchmark-suite), and `--compare` compares the GPU times of two builds on the same GPU. The [recorded baseline](docs/architecture/rendering.md#recorded-frame-cost) is what later drawing changes are measured against.
+- Revealing a row no longer leaves it under a [sticky](docs/architecture/layout.md#implemented-sticky-positioning) table header: `scroll_into_view`, focus and `Change::reveal_item` stop a target at the sticky box that holds the edge beside it ([#618](https://github.com/animu-sphere/kumihimo/issues/618)).
 
 ## v0.11.0 — 2026-12-26
 

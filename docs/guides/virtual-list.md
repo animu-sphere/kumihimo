@@ -90,7 +90,7 @@ A row scrolled out of view may therefore still be in the document. `Change::reve
 
 For a [`MultipleSelection`](tree-list.md#select-several-items), pass `selectable_keys(items)` as the selection order, not the realized rows. `virtual_keys(items)` lists the visible logical keys in order.
 
-A table's header row scrolls with its rows. To keep it in view, give its `header_row` [part](table.md#restyle-its-parts) a [sticky position](../architecture/layout.md#implemented-sticky-positioning) with `top` 0, a `z_index` and a background; a row that arrows reach upward can then lie under it.
+A table's header row scrolls with its rows. To keep it in view, give its `header_row` [part](table.md#restyle-its-parts) a [sticky position](../architecture/layout.md#implemented-sticky-positioning) with `top` 0, a `z_index` and a background. Rows that arrows, focus or `Change::reveal_item` bring into view then stop below it.
 
 In a `.kumihimo` view, a [Table](table.md#write-a-table-in-a-view) takes `virtual_rows: true`, with `estimate`, `overscan` and `follow_end`:
 

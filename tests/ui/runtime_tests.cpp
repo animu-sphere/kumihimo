@@ -3962,6 +3962,50 @@ void virtual_tables() {
           "A change must reach any row of a large table");
 }
 
+// Rows that arrows, focus and changes bring into view stop below a header row that holds the top edge.
+void virtual_rows_under_a_sticky_header() {
+    PlaceholderTextShaper text;
+    for (const bool every : {true, false}) {
+        const std::string name = every ? "A table of every row" : "A table with virtual rows";
+        StyleSheet sheet;
+        sheet.rules = {{StyleSelector::of_class("Held::header_row"),
+                        {.background = Color{1, 1, 1, 1}, .position = Position::sticky, .top = 0.f, .z_index = 1}}};
+        Runtime app({.viewport = {300, 300}, .text = &text, .sheet = &sheet});
+        const auto chosen = app.state("chosen", std::string());
+        take(app.mount([&] {
+            std::vector<TableRow> rows;
+            for (int i = 0; i < 160; ++i) rows.push_back({"r" + std::to_string(i), {std::to_string(i)}});
+            TableProps props{.node = {.id = "rows", .classes = {"Held"}, .style = {.height = Dimension::points(200)}}};
+            if (!every) props.virtual_rows = VirtualRows{app.virtual_layout("rows"), 31};
+            return Column({Table("Rows", bind(chosen), {{"name", "Name"}}, rows, props)}).id("root");
+        }));
+        const auto box = [&](const std::string& id) {
+            for (const auto& element : app.inspection().elements)
+                if (element.id == id && element.geometry) return element.geometry->border_box;
+            throw std::runtime_error(id + " is not displayed");
+        };
+        const auto below = [&](const std::string& id, const std::string& when) {
+            const auto header = box("rows-header");
+            const float edge = header.origin.y + header.size.height;
+            check(header.origin.y == 0 && std::abs(box(id).origin.y - edge) < .1f,
+                  name + " must bring a row to the header's edge " + when + ": " + std::to_string(box(id).origin.y));
+        };
+        take(app.update([](Change& c) { c.focus("rows-item-r1"); }));
+        std::int64_t tick = 0;
+        const auto send = [&](decltype(InputEvent::data) data) {
+            take(app.dispatch({std::chrono::microseconds{++tick}, std::move(data)}, CommandSource::keyboard));
+        };
+        for (int i = 0; i < 39; ++i) send(Navigate{Direction::down, false});
+        for (int i = 0; i < 20; ++i) send(Navigate{Direction::up, false});
+        check(app.focused() == "rows-item-r20", "Arrows must move by rows");
+        below("rows-item-r20", "that arrows reach upward");
+        if (every) continue;
+        take(app.update([](Change& c) { c.scroll("rows", {0, 4000}); }));
+        take(app.update([](Change& c) { c.reveal_item("rows", "r60"); }));
+        below("rows-item-r60", "that a change reveals");
+    }
+}
+
 // A table with virtual columns shows and focuses what one that realizes every column does, however it is scrolled.
 void virtual_columns() {
     PlaceholderTextShaper text;
@@ -7218,6 +7262,7 @@ int main() {
         virtual_rows();
         virtual_tables();
         virtual_rows_far_apart();
+        virtual_rows_under_a_sticky_header();
         virtual_loading();
         virtual_columns();
         shared_rows();
