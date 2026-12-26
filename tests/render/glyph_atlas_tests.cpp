@@ -1,4 +1,6 @@
+#include <kumihimo/layout/layout_box.hpp>
 #include <kumihimo/render/glyph_atlas.hpp>
+#include <kumihimo/render/paint.hpp>
 #include "../check.hpp"
 #include <cmath>
 #include <iostream>
@@ -88,6 +90,82 @@ void pass_through() {
     lowered.draw_list.commands.push_back(kept);
     check(lowered == *prepared.value, "Pass-through changed the lowered runs or pages");
 }
+// The scroll box of 200 rows of issue #621 prepares what its 5 rows in view hold.
+void scrolled_text() {
+    UiDocument document;
+    document.root.children.resize(200);
+    for (auto& row : document.root.children) {
+        row.kind = NodeKind::text;
+        row.properties["text"] = std::string(30, 'a');
+    }
+    const auto tree = std::move(*UiTree::create(document).value);
+    std::vector<ResolvedStyle> styles(tree->size());
+    std::vector<Point> offsets(tree->size());
+    styles[0].width = Dimension::points(400);
+    styles[0].height = Dimension::points(50);
+    styles[0].overflow = Overflow::scroll;
+    for (std::size_t i = 1; i < styles.size(); ++i) styles[i].height = Dimension::points(10);
+    PlaceholderTextShaper text;
+    for (const float offset : {0.f, 755.f, 1950.f}) {
+        offsets[0] = {0, offset};
+        const auto layout = std::move(*compute_layout({tree.get(), styles, {400, 50}, &text, offsets}).value);
+        const auto list = std::move(*build_paint_list({tree.get(), styles, &layout, &text}).value);
+        Rasterizer rasterizer;
+        GlyphCache cache(rasterizer);
+        const auto prepared = prepare_glyph_atlas(list, cache, 1, {1});
+        check(prepared && prepared.diagnostics.empty(), "Text out of view must not count against the glyph limit");
+        const auto images = std::ranges::count_if(prepared.value->draw_list.commands, [](const DrawCommand& command) {
+            return std::holds_alternative<DrawImage>(command);
+        });
+        check(images >= 120 && images <= 180,
+              "Only rows whose ink meets the viewport must draw: " + std::to_string(images));
+        // What was left out changes no list whose clip shows everything.
+        auto open = list;
+        std::erase_if(open.commands, [](const DrawCommand& command) {
+            return std::holds_alternative<PushClip>(command) || std::holds_alternative<PopClip>(command);
+        });
+        check(has(prepare_glyph_atlas(open, cache, 1, {1}).diagnostics, "glyph_limit", "/commands/136/run/glyphs"),
+              "Text without a clip must count");
+    }
+}
+void clipped_glyphs() {
+    Rasterizer rasterizer;
+    GlyphCache cache(rasterizer);
+    // Images left of one glyph whose pen is at `pen` of a 10-unit font, under the commands before it.
+    const auto drawn = [&](std::vector<DrawCommand> before, Point pen, std::vector<DrawCommand> after) {
+        UiDrawList list{std::move(before)};
+        list.commands.push_back(DrawGlyphRun{{0, 0}, {{0}, 10, {{1, 0, pen, {0}}}, {}}, {1, 1, 1, 1}});
+        std::ranges::move(after, std::back_inserter(list.commands));
+        const auto prepared = prepare_glyph_atlas(list, cache, 1, {1}, {8, 2, 1});
+        check(prepared && prepared.diagnostics.empty(), "A clipped glyph must prepare");
+        return prepared.value->draw_list.commands.size() == list.commands.size();
+    };
+    const PushClip clip{{{0, 0}, {40, 40}}};
+    // The fixture's ink spans x-1 to x+1 and y-3 to y-1.
+    check(drawn({clip}, {20, 20}, {PopClip{}}) && drawn({clip}, {40, 20}, {PopClip{}}) &&
+              drawn({clip}, {20, 42}, {PopClip{}}) && drawn({clip}, {-.5f, 20}, {PopClip{}}),
+          "Ink that reaches into the clip must draw");
+    check(!drawn({clip}, {20, 50}, {PopClip{}}) && !drawn({clip}, {20, -3}, {PopClip{}}) &&
+              !drawn({clip}, {50, 20}, {PopClip{}}) && !drawn({clip}, {-900, 20}, {PopClip{}}),
+          "Ink outside the clip must not draw");
+    check(drawn({clip, PopClip{}}, {20, 900}, {}), "A clip must end where it is popped");
+    check(!drawn({clip, PushClip{{{60, 0}, {40, 40}}}}, {70, 20}, {PopClip{}, PopClip{}}),
+          "Nested clips must intersect");
+    const PushTransform down{{1, 0, 0, 1, 0, 500}}, turned{{0, 1, -1, 0, 30, 0}};
+    check(!drawn({clip, down}, {20, 20}, {PopTransform{}, PopClip{}}) &&
+              drawn({clip, down}, {20, -480}, {PopTransform{}, PopClip{}}) &&
+              drawn({clip, down, PopTransform{}}, {20, 20}, {PopClip{}}) &&
+              drawn({down, clip}, {20, 20}, {PopClip{}, PopTransform{}}),
+          "Clips and glyphs must each follow the transforms around them");
+    check(drawn({clip, turned}, {20, 10}, {PopTransform{}, PopClip{}}) &&
+              !drawn({clip, turned}, {20, 80}, {PopTransform{}, PopClip{}}),
+          "A rotated glyph must follow its transform");
+    // Beyond reach, a glyph is not rasterized and counts nothing; near it, the raster decides.
+    GlyphRun far{{0}, 10, {{99, 0, {20, 400}, {0}}, {99, 1, {20, 400}, {0}}, {1, 2, {20, 20}, {0}}}, {}};
+    const auto prepared =
+        prepare_glyph_atlas({{clip, DrawGlyphRun{{0, 0}, far, {1, 1, 1, 1}}, PopClip{}}}, cache, 1, {1}, {8, 1, 1});
+    check(prepared && prepared.value->draw_list.commands.size() == 3, "A glyph out of reach must request no raster");
+}
 void failures() {
     Rasterizer rasterizer;
     GlyphCache cache(rasterizer);
@@ -159,6 +237,8 @@ int main() {
     try {
         packing_and_lifetime();
         pass_through();
+        scrolled_text();
+        clipped_glyphs();
         failures();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

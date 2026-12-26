@@ -5,6 +5,7 @@
 #include <limits>
 #include <map>
 #include <tuple>
+#include <vector>
 
 namespace kumihimo {
 namespace {
@@ -19,6 +20,83 @@ struct Placement {
 bool representable(double value) {
     return std::isfinite(value) && std::abs(value) <= std::numeric_limits<float>::max();
 }
+
+struct Bounds {
+    double left = 0, top = 0, right = 0, bottom = 0;
+};
+
+// How far, in ems, a glyph's ink is taken to reach from its pen position before its raster says. Generous, since a
+// glyph beyond this reach of its clip is never rasterized: a ligature can be many ems wide.
+constexpr double reach_across = 16, reach_along = 4;
+
+// The clip and transform in force at each command of a list, to tell which glyphs cannot show.
+class Clips {
+public:
+    // `pixel` is the logical size of a physical one, by which a hidden glyph has to miss its clip.
+    explicit Clips(double pixel) : pixel_(pixel) {}
+
+    void apply(const DrawCommand& command) {
+        if (const auto* push = std::get_if<PushTransform>(&command)) {
+            const auto& at = transform();
+            const auto& t = push->transform;
+            transforms_.push_back({at.a * t.a + at.c * t.b, at.b * t.a + at.d * t.b, at.a * t.c + at.c * t.d,
+                                   at.b * t.c + at.d * t.d, at.a * t.tx + at.c * t.ty + at.tx,
+                                   at.b * t.tx + at.d * t.ty + at.ty});
+        } else if (const auto* clip = std::get_if<PushClip>(&command)) {
+            const auto& [origin, size] = clip->rect;
+            auto area = map({origin.x, origin.y, double(origin.x) + size.width, double(origin.y) + size.height});
+            if (!clips_.empty()) {
+                const auto& outer = clips_.back();
+                area = {std::max(area.left, outer.left), std::max(area.top, outer.top),
+                        std::min(area.right, outer.right), std::min(area.bottom, outer.bottom)};
+            }
+            clips_.push_back(area);
+        } else if (std::holds_alternative<PopTransform>(command)) {
+            if (!transforms_.empty()) transforms_.pop_back();
+        } else if (std::holds_alternative<PopClip>(command)) {
+            if (!clips_.empty()) clips_.pop_back();
+        }
+    }
+    // Whether what these bounds hold lies wholly outside the clip.
+    bool hides(const Bounds& bounds) const {
+        if (clips_.empty()) return false;
+        const auto& clip = clips_.back();
+        const auto at = map(bounds);
+        return clip.left >= clip.right || clip.top >= clip.bottom || at.right < clip.left - pixel_ ||
+               at.left > clip.right + pixel_ || at.bottom < clip.top - pixel_ || at.top > clip.bottom + pixel_;
+    }
+    // Whether a glyph is too far outside the clip for any of its ink to show. A position that overflows is left to
+    // be reported.
+    bool hides(const DrawGlyphRun& run, const Glyph& glyph) const {
+        if (clips_.empty()) return false;
+        const double x = double(run.origin.x) + glyph.position.x, y = double(run.origin.y) + glyph.position.y;
+        if (!representable(x) || !representable(y)) return false;
+        const double across = reach_across * run.run.size, along = reach_along * run.run.size;
+        return hides({x - across, y - along, x + across, y + along});
+    }
+
+private:
+    struct Transform {
+        double a = 1, b = 0, c = 0, d = 1, tx = 0, ty = 0;
+    };
+    const Transform& transform() const {
+        static constexpr Transform identity;
+        return transforms_.empty() ? identity : transforms_.back();
+    }
+    // The smallest upright rectangle around the mapped one.
+    Bounds map(const Bounds& r) const {
+        const auto& t = transform();
+        const auto [ax, bx] = std::minmax({t.a * r.left, t.a * r.right});
+        const auto [cx, dx] = std::minmax({t.c * r.top, t.c * r.bottom});
+        const auto [ay, by] = std::minmax({t.b * r.left, t.b * r.right});
+        const auto [cy, dy] = std::minmax({t.d * r.top, t.d * r.bottom});
+        return {ax + cx + t.tx, ay + cy + t.ty, bx + dx + t.tx, by + dy + t.ty};
+    }
+
+    double pixel_;
+    std::vector<Transform> transforms_;
+    std::vector<Bounds> clips_; // Each within the ones around it, in the list's own coordinates.
+};
 }
 
 Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& cache, float scale, ImageHandle first,
@@ -38,7 +116,9 @@ Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& 
         return std::ranges::find(limits.pass_through_fonts, run.run.font) != limits.pass_through_fonts.end();
     };
     std::size_t occurrences = 0;
+    Clips counted(1 / double(scale));
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
+        counted.apply(list.commands[i]);
         const auto path = "/commands/" + std::to_string(i);
         const auto reserved = [&](ImageHandle handle) {
             return handle.value >= first.value && handle.value - first.value < limits.pages;
@@ -64,10 +144,12 @@ Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& 
                         report_collision(detail::pointer_token(name));
         }
         if (const auto* run = std::get_if<DrawGlyphRun>(&list.commands[i]); run && !passed(*run)) {
-            if (run->run.glyphs.size() > limits.glyphs - std::min(occurrences, limits.glyphs))
+            const auto near = static_cast<std::size_t>(std::ranges::count_if(
+                run->run.glyphs, [&](const Glyph& glyph) { return !counted.hides(*run, glyph); }));
+            if (near > limits.glyphs - std::min(occurrences, limits.glyphs))
                 fail("glyph_limit", path + "/run/glyphs", "Reduce glyph occurrences or increase the declared limit.");
             else
-                occurrences += run->run.glyphs.size();
+                occurrences += near;
             const double size = double(run->run.size) * scale * 64;
             if (!std::isfinite(size) || size < 64 || size > 32768)
                 fail("out_of_range", path + "/run/size",
@@ -80,7 +162,9 @@ Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& 
     using Key = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t>;
     std::map<Key, Placement> placements;
     std::uint32_t x = 0, y = 0, row_height = 0;
+    Clips clips(1 / double(scale));
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
+        clips.apply(list.commands[i]);
         const auto* run = std::get_if<DrawGlyphRun>(&list.commands[i]);
         if (!run || passed(*run)) {
             output.draw_list.commands.push_back(list.commands[i]);
@@ -89,6 +173,7 @@ Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& 
         const auto pixel_size = std::uint32_t(std::round(double(run->run.size) * scale * 64));
         for (std::size_t g = 0; g < run->run.glyphs.size(); ++g) {
             const auto& glyph = run->run.glyphs[g];
+            if (clips.hides(*run, glyph)) continue;
             const auto path = "/commands/" + std::to_string(i) + "/run/glyphs/" + std::to_string(g);
             const Key key{glyph.font.value, glyph.id, pixel_size};
             auto found = placements.find(key);
@@ -149,7 +234,7 @@ Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& 
                      "Baseline plus raster bearings/extent exceeds representable coordinates.");
                 return result;
             }
-            if (!bitmap.width) continue;
+            if (!bitmap.width || clips.hides({left, top, left + width, top + height})) continue;
             const auto& page = output.pages[placement.page];
             const float edge = float(page.size);
             output.draw_list.commands.push_back(

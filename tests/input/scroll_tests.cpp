@@ -197,6 +197,114 @@ void reveal_is_stable_under_rounding() {
     }
 }
 
+// A scroll box of 100 by 50 at the root whose rows are 10 units high, revealing past what sticky boxes hold.
+struct Held {
+    std::unique_ptr<kumihimo::UiTree> tree;
+    std::vector<kumihimo::ResolvedStyle> styles;
+    std::vector<Point> offsets;
+    kumihimo::PlaceholderTextShaper shaper;
+    kumihimo::LayoutResult layout;
+
+    explicit Held(std::vector<kumihimo::UiNode> children) {
+        kumihimo::UiDocument document;
+        document.root = box(std::move(children));
+        tree = std::move(*kumihimo::UiTree::create(document).value);
+        styles.resize(tree->size());
+        offsets.resize(tree->size());
+        for (std::size_t i = 1; i < styles.size(); ++i)
+            if (tree->children(node(i)).empty()) styles[i].height = Dimension::points(10);
+        styles[0].width = Dimension::points(100);
+        styles[0].height = Dimension::points(50);
+        styles[0].overflow = kumihimo::Overflow::scroll;
+    }
+    kumihimo::NodeHandle node(std::size_t index) const {
+        return {tree->root().tree, static_cast<std::uint32_t>(index)};
+    }
+    kumihimo::ResolvedStyle& hold(std::size_t index) {
+        styles[index].position = kumihimo::Position::sticky;
+        return styles[index];
+    }
+    void at(Point offset) {
+        offsets[0] = offset;
+        auto result = kumihimo::compute_layout({tree.get(), styles, {100, 50}, &shaper, offsets});
+        check(static_cast<bool>(result), "Sticky fixture layout rejected");
+        layout = std::move(*result.value);
+    }
+    // The root's offset once the target is revealed from `from`. Revealing it again must request nothing.
+    Point reveal(std::size_t target, Point from) {
+        at(from);
+        for (const bool again : {false, true}) {
+            const auto updates = kumihimo::scroll_into_view({tree.get(), styles, &layout}, node(target));
+            check(updates && (!again || updates.value->empty()), "A target revealed past a sticky box must be stable");
+            for (const auto& update : *updates.value) offsets[update.container.index] = update.offset;
+            at(offsets[0]);
+        }
+        return layout.boxes[0].scroll->offset;
+    }
+};
+
+void reveal_clears_sticky_boxes() {
+    Held table(std::vector<kumihimo::UiNode>(21));
+    table.hold(1).top = 0.f;
+    check(table.reveal(5, {0, 100}) == Point{0, 30} && table.layout.boxes[5].border_box.origin.y == 10,
+          "A row above must stop under the sticky header");
+    check(table.reveal(5, {0, 35}) == Point{0, 30}, "A row partly under the header must come out of it");
+    check(table.reveal(5, {0, 20}) == Point{0, 20}, "A row in view beside the header must not move");
+    check(table.reveal(15, {0, 0}) == Point{0, 100}, "A row below must still stop at the bottom edge");
+    check(table.reveal(2, {0, 100}) == Point{0, 0}, "The first row must stop below the header in its own place");
+    check(table.reveal(1, {0, 100}) == Point{0, 100}, "A held header is in view");
+    table.styles[5].height = Dimension::points(45);
+    check(table.reveal(5, {0, 0}) == Point{0, 30}, "A row larger than the room must align its top below the header");
+    table.styles[1].height = Dimension::points(60);
+    check(table.reveal(8, {0, 200}) == Point{0, 155}, "A header larger than the viewport must cover nothing");
+    table.styles[1].height = Dimension::points(10);
+    table.styles[1].visibility = kumihimo::Visibility::hidden;
+    check(table.reveal(8, {0, 200}) == Point{0, 105}, "A hidden header must cover nothing");
+
+    // A footer covers the bottom edge, and a trailing row stops above it.
+    Held footer(std::vector<kumihimo::UiNode>(21));
+    footer.hold(21).bottom = 0.f;
+    check(footer.reveal(15, {0, 0}) == Point{0, 110}, "A row below must stop above a sticky footer");
+    check(footer.reveal(5, {0, 100}) == Point{0, 40}, "A footer must not cover the top edge");
+
+    // Headers of different heights that hand over: only the one that holds the edge at the target's place counts.
+    Held flat(std::vector<kumihimo::UiNode>(22));
+    flat.hold(1).top = 0.f;
+    flat.hold(11).top = 0.f;
+    flat.styles[11].height = Dimension::points(30);
+    check(flat.reveal(5, {0, 180}) == Point{0, 30}, "A later header must not cover a row before it");
+    check(flat.reveal(14, {0, 190}) == Point{0, 120}, "The tallest header held there must cover the edge");
+
+    // Two sections of a header and nine rows: 1 with 2 to 11, and 12 with 13 to 22.
+    const auto section = [] { return box(std::vector<kumihimo::UiNode>(10)); };
+    Held sections({section(), section()});
+    sections.hold(2).top = 0.f;
+    sections.styles[2].height = Dimension::points(30);
+    sections.hold(13).top = 0.f;
+    check(sections.reveal(17, {0, 170}) == Point{0, 150}, "Only the header of the row's own section must cover it");
+    check(sections.reveal(5, {0, 170}) == Point{0, 20}, "The header that comes back with its section must cover");
+
+    // A nested scroll box: its header covers its own edge only.
+    Held outer({box(std::vector<kumihimo::UiNode>(11)), box(), box(), box(), box(), box()});
+    outer.styles[1].height = Dimension::points(40);
+    outer.styles[1].overflow = kumihimo::Overflow::scroll;
+    outer.hold(2).top = 0.f;
+    outer.offsets[1] = {0, 70};
+    check(outer.reveal(5, {0, 40}) == Point{0, 10} && outer.layout.boxes[1].scroll->offset.y == 20,
+          "An inner header must cover the inner edge alone");
+
+    // One wide row whose first cell holds the left edge, beside a second row without one.
+    Held wide({box(std::vector<kumihimo::UiNode>(8)), box(std::vector<kumihimo::UiNode>(8))});
+    for (const std::size_t row : {1, 10}) {
+        wide.styles[row].width = Dimension::points(320);
+        wide.styles[row].direction = kumihimo::FlexDirection::row;
+        for (std::size_t cell = row + 1; cell < row + 9; ++cell) wide.styles[cell].width = Dimension::points(40);
+    }
+    wide.hold(2).left = 0.f;
+    check(wide.reveal(5, {200, 0}) == Point{80, 0}, "A sticky first cell must cover the left edge of its row");
+    check(wide.reveal(14, {200, 0}) == Point{120, 0}, "A sticky cell must not cover another row");
+}
+
 void invalid_input() {
     Fixture f;
     const auto nan = std::numeric_limits<float>::quiet_NaN();
@@ -229,6 +337,7 @@ int main() {
         routing_chains_per_axis();
         reveal_minimal_nested_and_oversized();
         reveal_is_stable_under_rounding();
+        reveal_clears_sticky_boxes();
         invalid_input();
         std::cout << "Scroll routing, chaining, reveal, paint/hit agreement, and rejection checks passed.\n";
     } catch (const std::exception& error) {
