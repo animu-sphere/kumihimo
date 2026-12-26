@@ -8,12 +8,12 @@ The reference application is [`examples/game-ui`](../integrations/game-ui.md#ref
 
 ### Gameplay HUD
 
-- **Cost.** An idle HUD and one whose values change every frame join the [benchmark suite](../guides/development.md#performance-benchmark-suite). Optimize only what they show.
+- **Cost.** Remove the work that the [measured baseline](../integrations/game-ui.md#frame-cost) shows and no player sees: checking every drop target of the pack for each presentation, and presenting an idle HUD again. Optimize only what it shows.
 
 ### Exit criteria
 
 - The screens written in both authoring paths present alike.
-- The HUD workloads have a recorded baseline with median, p95 and p99 per stage. The UI's share of a frame stays the game's decision.
+- An idle HUD presents nothing new, and opening a menu costs the same whatever the pack holds. The UI's share of a frame stays the game's decision.
 
 The remaining scenarios are [game UI candidates](backlog.md#game-ui) in the [backlog](backlog.md).
 

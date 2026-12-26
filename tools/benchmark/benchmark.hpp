@@ -1,0 +1,97 @@
+#pragma once
+
+// The benchmark mode of the reference applications: repeats their workloads and writes one JSON report.
+#include <kumihimo/inspection/profiling.hpp>
+#include <chrono>
+#include <cstddef>
+#include <functional>
+#include <map>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace kumihimo::benchmark {
+
+using Counters = std::map<std::string, std::size_t, std::less<>>;
+
+// What the calling thread requested from operator new, which the benchmark library replaces to count it.
+struct Allocations {
+    std::size_t count = 0;
+    std::size_t bytes = 0;
+};
+Allocations allocations() noexcept;
+
+// One timed operation, such as an input or a frame.
+struct Operation {
+    std::chrono::steady_clock::duration elapsed{};
+    Allocations allocated;
+    ProfilingSnapshot profile; // The runtime frames it recorded, with --profile.
+};
+
+// One run of a workload from a state of its own. Measures only the bracketed operations; setup and observations
+// belong outside them. A workload that times a sequence of frames calls time() once for each.
+class Sample {
+public:
+    using Clock = std::chrono::steady_clock;
+    // With --profile, records the runtime frames that start within the bracketed operations; a workload gives it
+    // to the runtime it times.
+    FrameProfiler* profiler = nullptr;
+    std::vector<Operation> operations;
+
+    template<class Work> decltype(auto) time(Work&& work) {
+        operations.emplace_back();
+        if (profiler) profiler->enable(true);
+        const Stop stop{*this, allocations(), Clock::now()};
+        return std::forward<Work>(work)();
+    }
+
+private:
+    struct Stop {
+        Sample& sample;
+        Allocations before;
+        Clock::time_point start;
+        ~Stop() {
+            const auto elapsed = Clock::now() - start;
+            const auto after = allocations();
+            auto& operation = sample.operations.back();
+            operation.elapsed = elapsed;
+            operation.allocated = {after.count - before.count, after.bytes - before.bytes};
+            if (!sample.profiler) return;
+            sample.profiler->enable(false);
+            operation.profile = sample.profiler->snapshot();
+            sample.profiler->clear();
+        }
+    };
+};
+
+struct Workload {
+    std::string_view name;
+    std::string_view description;
+    std::function<Counters(Sample&)> run;
+    std::string_view backend = "core-only";
+    std::string_view glyphs = "none";
+};
+
+// The application a report comes from.
+struct Suite {
+    std::string_view program;
+    std::string_view text_service;
+    std::span<const Workload> workloads;
+};
+
+inline constexpr int report_version = 2;
+// Runs the arguments after --benchmark. Writes a complete JSON report on stdout, or in the file --out names, or a
+// diagnostic on stderr.
+int run(std::span<char*> args, const Suite&);
+// Compares two reports of one program and prints what differs: work and allocations always decide the status, 0 when
+// they are the same and 1 when not, and times never do. 2 means that a report cannot be read.
+int compare(const std::string& before, const std::string& after);
+inline constexpr std::string_view usage =
+    "--benchmark [all|<workload>] [--warmup <n>] [--samples <n>] [--machine <label>] [--revision <label>]\n"
+    "           [--profile] [--out <report.json>]\n"
+    "       --benchmark --compare <before.json> <after.json>\n"
+    "       --benchmark --list\n";
+
+} // namespace kumihimo::benchmark

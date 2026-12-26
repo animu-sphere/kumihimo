@@ -317,9 +317,9 @@ Done when, for every performance row: a concrete consumer, a baseline, reference
 
 | Candidate | Remaining scope |
 | --- | --- |
-| Benchmark workloads | Idle UI, focus moves, local edits, scrolling, mixed Japanese text, Slang animation, large collections, resize and DPI changes, resource churn in the [Inspector benchmark](../guides/development.md#performance-benchmark-suite), with per-stage timings, work counters, cache statistics and allocation/upload counts |
+| Benchmark workloads | Focus moves, mixed Japanese text, Slang animation, DPI changes and resource churn in the [benchmark suite](../guides/development.md#performance-benchmark-suite), with cache statistics and upload counts |
 | Performance Inspector | Asynchronous Vulkan timestamps, then a combined CPU/GPU view in the [PerformancePanel](../guides/performance-panel.md), as [proposal slices](../proposals/performance-inspector.md#remaining-slices); timing stays outside replay equality |
-| Regression comparisons | Deterministic work-count checks and environment-aware timing baselines, outside required PR checks unless evidence justifies promotion |
+| Regression comparisons | Stored work-count and timing baselines that a run is [compared](../guides/development.md#performance-benchmark-suite) with outside a developer's machine, outside required PR checks unless evidence justifies promotion |
 
 #### Startup and footprint
 

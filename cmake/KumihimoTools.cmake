@@ -23,6 +23,21 @@ add_executable(kumihimo_snapshot_cli tools/snapshot/src/main.cpp)
 set_target_properties(kumihimo_snapshot_cli PROPERTIES OUTPUT_NAME kumihimo_snapshot EXPORT_NAME snapshot_cli)
 target_link_libraries(kumihimo_snapshot_cli PRIVATE kumihimo::snapshot)
 
+# The benchmark mode the reference applications share. It is not installed.
+add_library(kumihimo_benchmark STATIC
+    tools/benchmark/benchmark.cpp tools/benchmark/compare.cpp)
+target_link_libraries(kumihimo_benchmark PUBLIC kumihimo::core PRIVATE kumihimo::snapshot)
+target_compile_definitions(kumihimo_benchmark PRIVATE
+    KUMIHIMO_BENCHMARK_CONFIG="$<CONFIG>"
+    KUMIHIMO_BENCHMARK_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
+    KUMIHIMO_BENCHMARK_SYSTEM="${CMAKE_SYSTEM_NAME}")
+set_target_properties(kumihimo_benchmark PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(kumihimo_benchmark PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(kumihimo_benchmark PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 add_executable(kumihimo_view tools/view/main.cpp)
 # The name an installed tools component gives it, which kumihimo_add_documents runs.
 add_executable(kumihimo::view_cli ALIAS kumihimo_view)

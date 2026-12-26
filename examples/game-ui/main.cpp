@@ -3,7 +3,7 @@
 // enough for every screen, and a pointer can drag items in the pack. The screens are written twice, in game-ui.kumihimo and in C++. Without arguments a script plays the
 // whole title, settings and pause scenario in both, checks every step and compares what they present, then checks
 // that the HUD holds still under a moving pause menu, its safe area and its pixels, and moves items in the pack.
-// --snapshot writes a named screen as a snapshot bundle.
+// --snapshot writes a named screen as a snapshot bundle, and --benchmark times the frames of the HUD and the menus.
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/ui/view_source.hpp>
 #include <kumihimo/render/cpu_renderer.hpp>
@@ -15,12 +15,14 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <set>
 #include <span>
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
 #include "pack.hpp"
+#include "../../tools/benchmark/benchmark.hpp"
 #ifdef _WIN32
 #include "../settings-starter/native_win32.hpp"
 #endif
@@ -122,9 +124,13 @@ Shown shown_by(const ui::Runtime& app) {
 // whatever moves on the way to them. No part of it can be operated, but its panels keep presses from the world.
 class Hud {
 public:
-    Hud(Source source, const Look& look, TextShaper& text)
-        : look_(look),
-          app_({.viewport = viewport, .text = &text, .sheet = &look.sheet, .theme = &look.theme, .transitions = true}),
+    Hud(Source source, const Look& look, TextShaper& text, FrameProfiler* profiler = nullptr)
+        : look_(look), app_({.viewport = viewport,
+                             .text = &text,
+                             .sheet = &look.sheet,
+                             .theme = &look.theme,
+                             .transitions = true,
+                             .profiler = profiler}),
           objective_(app_.state("objective", std::string("Reach the north gate"))), health_(app_.state("health", 0.f)),
           skills_(app_.state("skills", std::vector<ui::ViewRecord>{})),
           notices_(app_.state("notices", std::vector<ui::ViewRecord>{})) {
@@ -253,16 +259,18 @@ private:
 // The game with its menus, whose runtime follows the player's time and lies above the HUD's.
 class Game {
 public:
-    explicit Game(Source source = Source::view)
+    explicit Game(Source source = Source::view, FrameProfiler* profiler = nullptr)
         : app_({.viewport = viewport,
                 .text = &text_,
                 .sheet = &look_.sheet,
                 .theme = &look_.theme,
-                .transitions = true}),
-          hud_(source, look_, text_), playing_(app_.state("playing", false)), saved_(app_.state("saved", false)),
-          paused_(app_.state("paused", false)), leaving_(app_.state("leaving", false)),
-          editing_(app_.state("editing", false)), packing_(app_.state("packing", false)),
-          played_(app_.state("played", std::string())), volume_(app_.state("volume", settings_.volume)),
+                .transitions = true,
+                .profiler = profiler}),
+          hud_(source, look_, text_, profiler), playing_(app_.state("playing", false)),
+          saved_(app_.state("saved", false)), paused_(app_.state("paused", false)),
+          leaving_(app_.state("leaving", false)), editing_(app_.state("editing", false)),
+          packing_(app_.state("packing", false)), played_(app_.state("played", std::string())),
+          volume_(app_.state("volume", settings_.volume)),
           reduce_motion_(app_.state("reduce_motion", settings_.reduce_motion)),
           difficulty_(app_.state("difficulty", settings_.difficulty)), applied_(app_.state("applied", settings_)),
           pack_(app_.state("pack", world_.pack)), held_(app_.state("held", std::string())),
@@ -1299,13 +1307,120 @@ int snapshot(std::string_view name, const std::string& directory) {
     return 0;
 }
 
+// What a game waits for in one frame: the world's new values projected into the HUD, both runtimes advanced to the
+// frame's time, and their draw lists ready. Drawing them is the renderer's cost.
+constexpr double frame_seconds = 1. / 60;
+constexpr int hud_frames = 360; // Six seconds, in which both notices come, one goes and both skills cool down.
+using benchmark::Counters;
+using benchmark::Sample;
+
+Counters counts(Game& game) {
+    Counters counters;
+    for (const auto& [name, app] : {std::pair{"hud_", &game.hud().app()}, std::pair{"menu_", &game.app()}}) {
+        const std::string prefix = name;
+        counters.emplace(prefix + "layout_boxes", app->presentation().layout.boxes.size());
+        counters.emplace(prefix + "semantic_entries", app->inspection().semantics.nodes.size());
+        counters.emplace(prefix + "draw_commands", app->frame().commands.size());
+    }
+    return counters;
+}
+// The game just started, with the title gone.
+void start(Game& game) {
+    game.press(Button::a);
+    game.advance(.25);
+}
+Counters active_hud(Sample& sample, Source source) {
+    Game game(source, sample.profiler);
+    start(game);
+    game.press(Button::b);
+    game.press(Button::up);
+    auto& hud = game.hud().app();
+    for (int frame = 0; frame < hud_frames; ++frame) {
+        const auto before = hud.frame();
+        sample.time([&] { game.advance(frame_seconds); });
+        require(hud.frame() != before, "Every frame of the active HUD must show new values");
+    }
+    require(take(hud.semantic("health")).value == "70%" && hud.semantic("notice-cold") && !hud.semantic("notice-gate"),
+            "The active HUD must follow the world to its seventh second");
+    return counts(game);
+}
+Counters idle_hud(Sample& sample) {
+    Game game(Source::view, sample.profiler);
+    start(game);
+    game.advance(30); // Health is at its lowest and every notice is gone.
+    game.advance(1);
+    const auto before = game.shown();
+    for (int frame = 0; frame < hud_frames; ++frame) sample.time([&] { game.advance(frame_seconds); });
+    require(game.shown() == before && !game.hud().app().transitioning(), "The idle HUD must stay as it is");
+    return counts(game);
+}
+// Times the press that opens a screen, then the frames that fade it in over the HUD.
+Counters opened(Sample& sample, std::initializer_list<Button> way, std::string_view id) {
+    Game game(Source::view, sample.profiler);
+    start(game);
+    for (const auto button : std::span(way).first(way.size() - 1)) {
+        game.press(button);
+        game.advance(1);
+    }
+    require(!game.app().semantic(id), "The screen must not be open yet");
+    sample.time([&] { game.press(*(way.end() - 1)); });
+    require(bool(game.app().semantic(id)), "The press must open the screen");
+    while (game.app().transitioning()) sample.time([&] { game.advance(frame_seconds); });
+    return counts(game);
+}
+Counters scrolled_pack(Sample& sample) {
+    Game game(Source::view, sample.profiler);
+    start(game);
+    for (const auto button : {Button::menu, Button::down, Button::a}) {
+        game.press(button);
+        game.advance(1);
+    }
+    auto& app = game.app();
+    const auto over = middle(app, "carried");
+    for (int frame = 0; frame < 60; ++frame)
+        sample.time([&] {
+            game.point(Scroll{over, {0, 48}});
+            game.advance(frame_seconds);
+        });
+    require(app.scroll("carried")->geometry.offset.y == 60 * 48, "Every frame must scroll the pack");
+    return counts(game);
+}
+int run_benchmark(std::span<char*> args) {
+    const std::array workloads{
+        benchmark::Workload{"first-frame", "Construct the game with its styles and views and show the title",
+                            [](Sample& sample) {
+                                auto game =
+                                    sample.time([&] { return std::make_unique<Game>(Source::view, sample.profiler); });
+                                require(game->app().focused() == "new-game" && !game->app().frame().commands.empty(),
+                                        "The first frame must show the title");
+                                return counts(*game);
+                            }},
+        benchmark::Workload{"hud-idle", "Frames of a HUD whose world changes nothing it shows", idle_hud},
+        benchmark::Workload{"hud-active", "Frames of a HUD whose values change in every one",
+                            [](Sample& sample) { return active_hud(sample, Source::view); }},
+        benchmark::Workload{"hud-active-cpp", "The same frames of the HUD composed in C++",
+                            [](Sample& sample) { return active_hud(sample, Source::cpp); }},
+        benchmark::Workload{"pause-open", "The press that opens the pause menu, then the frames of its fade",
+                            [](Sample& sample) { return opened(sample, {Button::menu}, "pause"); }},
+        benchmark::Workload{
+            "pack-open", "The press that opens the pack of 2,000 slots, then the frames of its fade",
+            [](Sample& sample) { return opened(sample, {Button::menu, Button::down, Button::a}, "pack"); }},
+        benchmark::Workload{"pack-scroll", "Frames that each scroll the open pack by a step of the wheel",
+                            scrolled_pack},
+    };
+    return benchmark::run(args, {"kumihimo_game_ui", "placeholder", workloads});
+}
+
 int usage() {
     std::cerr << "Usage: kumihimo_game_ui [--snapshot <scenario> <directory>]\n"
-                 "Without arguments, plays the title, settings and pause scenario by scripted gamepad presses at\n"
+                 "       kumihimo_game_ui "
+              << benchmark::usage
+              << "Without arguments, plays the title, settings and pause scenario by scripted gamepad presses at\n"
                  "three aspect ratios, from the .kumihimo view and from C++, and checks focus, the world's clock and\n"
                  "the recording, and that both present the same, moves items in the pack, then checks the HUD while\n"
                  "paused and its safe area, hits and pixels.\n"
                  "--snapshot writes the scenario's screen as a snapshot bundle in the directory.\n"
+                 "--benchmark times frames of the HUD and the menus and writes a JSON report; --list names them.\n"
                  "Scenarios:\n";
     list_scenarios();
     return 2;
@@ -1323,6 +1438,8 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (argc == 4 && std::string_view(argv[1]) == "--snapshot") return snapshot(argv[2], argv[3]);
+        if (std::string_view(argv[1]) == "--benchmark")
+            return run_benchmark({argv + 2, static_cast<std::size_t>(argc - 2)});
         return usage();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

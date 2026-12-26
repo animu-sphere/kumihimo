@@ -18,13 +18,8 @@ add_executable(kumihimo_renderer_diagnostics examples/renderer-diagnostics/main.
 target_link_libraries(kumihimo_renderer_diagnostics PRIVATE kumihimo::core)
 add_executable(kumihimo_external_texture examples/external-texture/main.cpp)
 target_link_libraries(kumihimo_external_texture PRIVATE kumihimo::core)
-add_executable(kumihimo_inspector_hierarchy
-    examples/inspector-hierarchy/main.cpp examples/inspector-hierarchy/benchmark.cpp)
-target_link_libraries(kumihimo_inspector_hierarchy PRIVATE kumihimo::core kumihimo::snapshot)
-target_compile_definitions(kumihimo_inspector_hierarchy PRIVATE
-    KUMIHIMO_BENCHMARK_CONFIG="$<CONFIG>"
-    KUMIHIMO_BENCHMARK_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
-    KUMIHIMO_BENCHMARK_SYSTEM="${CMAKE_SYSTEM_NAME}")
+add_executable(kumihimo_inspector_hierarchy examples/inspector-hierarchy/main.cpp)
+target_link_libraries(kumihimo_inspector_hierarchy PRIVATE kumihimo::core kumihimo::snapshot kumihimo_benchmark)
 # The single-file reference application exceeds the default COFF section count in MSVC Debug builds.
 if(MSVC)
     target_compile_options(kumihimo_inspector_hierarchy PRIVATE /bigobj)
@@ -51,7 +46,7 @@ if(WIN32)
     target_link_libraries(kumihimo_ui_kit PRIVATE user32 gdi32 imm32)
 endif()
 add_executable(kumihimo_game_ui examples/game-ui/main.cpp)
-target_link_libraries(kumihimo_game_ui PRIVATE kumihimo::core kumihimo::snapshot)
+target_link_libraries(kumihimo_game_ui PRIVATE kumihimo::core kumihimo::snapshot kumihimo_benchmark)
 target_compile_definitions(kumihimo_game_ui PRIVATE
     GAME_UI_VIEW="${CMAKE_CURRENT_SOURCE_DIR}/examples/game-ui/game-ui.kumihimo"
     GAME_UI_HUD="${CMAKE_CURRENT_SOURCE_DIR}/examples/game-ui/hud.kumihimo"

@@ -28,7 +28,7 @@ Each slice is an independent pull request. Slices 1 and 2 complete the first usa
 | --- | --- | --- |
 | 1 | Asynchronous Vulkan timestamps | Feature detection, non-blocking reads, several frames in flight, retirement after host-confirmed completion and failure paths are tested |
 | 2 | Combined CPU/GPU view and stacked CPU-stage bars in the PerformancePanel, hosted in the [Vulkan menu](../../examples/vulkan-menu/main.cpp) | Late GPU results update the right frame; no CPU stage is counted twice |
-| 3 | Benchmark scenarios and regression tooling | Repeatable workloads with recorded conditions, work-counter comparison and profiling off/on overhead |
+| 3 | Benchmark scenarios and regression tooling | The remaining [workloads](#benchmarks-and-export) have recorded conditions, and profiling off/on overhead is measured |
 | 4 | Timeline, trace export and histogram | Only what a concrete consumer needs |
 | 5 | Invalidation explanation | Follows stage-based invalidation, showing causes and reduced work |
 
