@@ -3629,6 +3629,154 @@ void virtual_rows() {
               outline.app.focused().value_or("none"));
 }
 
+// A Table, DataGrid or TreeTable with virtual rows shows, stripes and focuses what one that realizes every row does.
+void virtual_tables() {
+    PlaceholderTextShaper text;
+    enum class Kind { table, selectable, grid, tree };
+    struct Sheet {
+        Runtime app;
+        Signal<std::string> chosen;
+        Signal<std::set<int>> gone;
+        std::int64_t tick = 0;
+        Sheet(TextShaper& text, Kind kind, bool every)
+            : app({.viewport = {300, 300}, .text = &text}), chosen(app.state("chosen", std::string())),
+              gone(app.state("gone", std::set<int>{})) {
+            take(app.command(Command("app.pick", "Pick").run([](Change&) {})));
+            take(app.mount([this, kind, every] {
+                const std::vector<TableColumn> columns{{"name", "Name"}, {"note", "Note", GridTrack::points(90)}};
+                TableProps props{
+                    .node = {.id = "rows", .style = {.height = Dimension::points(200), .padding = Edges{6, 0, 8, 0}}},
+                    .striped = true};
+                if (!every) props.virtual_rows = VirtualRows{app.virtual_layout("rows"), 31};
+                std::vector<TableRow> plain;
+                std::vector<DataGridRow> cells;
+                std::vector<TreeTableRow> tree;
+                for (int i = 0; i < 160; ++i) {
+                    if (gone.read().contains(i)) continue;
+                    const auto key = "r" + std::to_string(i);
+                    // Some notes wrap, which makes their rows taller.
+                    const std::string note = i % 4 == 1 ? "a note that takes some lines" : "note";
+                    plain.push_back({key, {key, note}});
+                    cells.push_back({key, {{key, i % 3 ? "app.pick" : ""}, {note}}});
+                    TreeTableRow row{.key = key, .cells = {{key}, {note}}, .action = "app.pick"};
+                    if (i % 8 == 0) {
+                        row.toggle_action = "app.pick";
+                        row.expanded = i % 24 != 16;
+                        row.children.push_back({.key = key + "-in", .cells = {{"in"}, {note}}, .action = "app.pick"});
+                    }
+                    tree.push_back(std::move(row));
+                }
+                auto made = kind == Kind::table        ? Table("Rows", columns, plain, props)
+                            : kind == Kind::selectable ? Table("Rows", bind(chosen), columns, plain, props)
+                            : kind == Kind::grid
+                                ? DataGrid("Rows", columns, cells, props)
+                                : TreeTable("Rows", std::nullopt, columns, tree,
+                                            {.node = props.node, .striped = true, .virtual_rows = props.virtual_rows});
+                return Column({std::move(made)}).id("root");
+            }));
+        }
+        void scroll(float to) {
+            take(app.update([&](Change& c) { c.scroll("rows", {0, to}); }));
+        }
+        void send(decltype(InputEvent::data) data) {
+            take(app.dispatch({std::chrono::microseconds{++tick}, std::move(data)}, CommandSource::keyboard));
+        }
+        // The displayed elements in view and where each stands.
+        std::vector<std::pair<std::string, float>> shown() const {
+            std::vector<std::pair<std::string, float>> result;
+            for (const auto& element : app.inspection().elements)
+                if (element.id && element.geometry)
+                    if (const auto& box = element.geometry->border_box;
+                        box.origin.y + box.size.height > 1 && box.origin.y < 199)
+                        result.emplace_back(*element.id, std::round(box.origin.y * 10) / 10);
+            return result;
+        }
+    };
+    const auto pixels = [](const Runtime& app) {
+        auto list = app.frame(); // Placeholder glyphs have no atlas.
+        std::erase_if(list.commands,
+                      [](const DrawCommand& command) { return std::holds_alternative<DrawGlyphRun>(command); });
+        std::vector<std::uint8_t> target(300 * 300 * 4);
+        CpuRenderer renderer;
+        renderer.set_target({{300, 300}, target});
+        check(renderer.submit({1, {300, 300}, 1}, list).empty(), "The frame submits");
+        return target;
+    };
+    for (const auto kind : {Kind::table, Kind::selectable, Kind::grid, Kind::tree}) {
+        const auto name = std::array{"A Table", "A selectable Table", "A DataGrid", "A TreeTable"}.at(
+                              static_cast<std::size_t>(kind)) +
+                          std::string(" with virtual rows");
+        Sheet some(text, kind, false), every(text, kind, true);
+        check(some.app.inspection().elements.size() * 3 < every.app.inspection().elements.size(),
+              name + " must realize only some rows");
+        const auto alike = [&](const std::string& when) {
+            check(some.shown() == every.shown() && some.app.focused() == every.app.focused() &&
+                      pixels(some.app) == pixels(every.app),
+                  name + " must show, paint and focus what one of every row does " + when + ": " +
+                      some.app.focused().value_or("none") + " and " + every.app.focused().value_or("none"));
+        };
+        alike("at first");
+        const auto end = [](const Sheet& sheet) { return sheet.app.scroll("rows")->geometry.extent.height; };
+        for (float y = 0; y < end(every); y += 150) some.scroll(y);
+        check(end(some) == end(every), name + " must be as tall as every row stacked once they are measured");
+        for (const float y : {0.f, 20.f, 1234.f, 1e5f}) {
+            some.scroll(y);
+            every.scroll(y);
+            alike("at " + std::to_string(y));
+        }
+        const auto facts = take(some.app.semantic("rows"));
+        const auto rows = kind == Kind::tree ? 174u : 160u;
+        const std::string item = kind == Kind::table || kind == Kind::grid ? "rows-row-" : "rows-item-";
+        check(facts.item_count == rows && take(some.app.semantic(item + "r159")).item_position == rows,
+              name + " must say how many rows it has: " + std::to_string(facts.item_count.value_or(0)));
+        check(!take(every.app.semantic("rows")).item_count, "A table of every row must report no count");
+        if (kind == Kind::table) continue; // Nothing in it takes focus.
+        for (auto* sheet : {&some, &every}) {
+            const auto first = kind == Kind::grid ? table_cell_id("rows", "r1", "name") : item + "r1";
+            take(sheet->app.update([&](Change& c) {
+                c.scroll("rows", {0, 0});
+                c.focus(first);
+            }));
+        }
+        for (int i = 0; i < 25; ++i) {
+            for (auto* sheet : {&some, &every}) sheet->send(Navigate{Direction::down, false});
+            alike("after Down " + std::to_string(i));
+        }
+        for (auto* sheet : {&some, &every}) sheet->scroll(3000);
+        alike("scrolled from the focused row");
+        for (auto* sheet : {&some, &every}) sheet->send(FocusNext{});
+        alike("after Tab from out of view");
+        if (kind != Kind::grid) {
+            for (auto* sheet : {&some, &every}) sheet->send(KeyDown{Key::end});
+            alike("after End");
+            check(some.app.focused() == "rows-item-r159", "End must reach the last row");
+        }
+        if (kind == Kind::selectable) {
+            for (auto* sheet : {&some, &every}) sheet->send(Activate{});
+            alike("selected");
+            check(some.chosen.read() == "r159", "A virtual row must select");
+        }
+        // Rows that leave above the ones in view do not move them.
+        some.scroll(2000);
+        const auto before = some.shown();
+        take(some.app.update([&](Change& c) { c.set(some.gone, std::set<int>{1, 2, 3, 4}); }));
+        check(some.shown() == before, name + " must keep its rows in view in place");
+    }
+    // A table that no document could hold.
+    std::vector<TableRow> many;
+    for (int i = 0; i < 20000; ++i) many.push_back({std::to_string(i), {std::to_string(i)}});
+    Runtime app({.viewport = {300, 300}, .text = &text});
+    take(app.mount([&] {
+        return Column({Table("Many", {{"name", "Name"}}, many,
+                             {.node = {.id = "many", .style = {.height = Dimension::points(200)}},
+                              .virtual_rows = VirtualRows{app.virtual_layout("many"), 31}})})
+            .id("root");
+    }));
+    take(app.update([](Change& c) { c.reveal_item("many", "15000"); }));
+    check(take(app.semantic("many-row-15000")).item_position == 15001 && app.inspection().elements.size() < 120,
+          "A change must reach any row of a large table");
+}
+
 void replay_recording() {
     PlaceholderTextShaper text;
     constexpr Color idle{0.5f, 0.5f, 0.5f, 1}, hover{0, 0, 1, 1}, focus{1, 0.5f, 0, 1};
@@ -6212,6 +6360,7 @@ int main() {
         accessible_names();
         virtual_grid();
         virtual_rows();
+        virtual_tables();
         number_scrub();
         number_adjust();
         number_binding();

@@ -4139,6 +4139,18 @@ struct detail::ViewLoader {
                    ? VerticalScrollbar(title, box.viewport.height, box.geometry, requested, std::move(bar))
                    : HorizontalScrollbar(title, box.viewport.width, box.geometry, requested, std::move(bar));
     }
+    // What a VirtualGrid's and a Table's virtual rows share: how they were last laid out, and what they realize next.
+    template<class Virtual>
+    void realize_near(Virtual& made, const std::optional<std::string>& id, Arguments& arguments) {
+        ask_host();
+        const auto& find = bound.virtual_layouts_ ? bound.virtual_layouts_ : fallback.virtual_layouts_;
+        if (find && id) made.layout = find(*id);
+        if (const auto* estimate = arguments.get<float>("estimate")) made.estimate = *estimate;
+        if (const auto* overscan = arguments.get<int>("overscan"))
+            made.overscan =
+                *overscan < 0 ? std::numeric_limits<std::size_t>::max() : static_cast<std::size_t>(*overscan);
+        if (const auto* follow = arguments.get<bool>("follow_end")) made.follow_end = *follow;
+    }
     // One `for` over one element, which is composed only for the items the grid realizes; every item's key is read.
     std::optional<Element> lower_virtual_grid(const Node& node, Props&& props, Arguments& arguments, bool) {
         const auto* loop = node.children.size() == 1 ? &node.children.front() : nullptr;
@@ -4208,17 +4220,10 @@ struct detail::ViewLoader {
             items.push_back(std::move(item));
         }
         VirtualGridProps grid{.node = std::move(props)};
-        ask_host();
-        const auto& find = bound.virtual_layouts_ ? bound.virtual_layouts_ : fallback.virtual_layouts_;
-        if (find && grid.node.id) grid.layout = find(*grid.node.id);
         if (const auto* columns = arguments.get<int>("columns"))
             grid.columns = static_cast<std::size_t>(std::max(*columns, 0));
         if (const auto* width = arguments.get<float>("min_item_width")) grid.min_item_width = *width;
-        if (const auto* estimate = arguments.get<float>("estimate")) grid.estimate = *estimate;
-        if (const auto* overscan = arguments.get<int>("overscan"))
-            grid.overscan =
-                *overscan < 0 ? std::numeric_limits<std::size_t>::max() : static_cast<std::size_t>(*overscan);
-        if (const auto* follow = arguments.get<bool>("follow_end")) grid.follow_end = *follow;
+        realize_near(grid, grid.node.id, arguments);
         grid.column_gap = grid.node.style.column_gap.value_or(0.f);
         grid.row_gap = grid.node.style.row_gap.value_or(0.f);
         // What the grid composes now stands when a modifier composes the grid again, after this composition ended.
@@ -4276,6 +4281,8 @@ struct detail::ViewLoader {
         const auto* striped = arguments.get<bool>("striped");
         const auto& label = *arguments.get<std::string>("label");
         TableProps table{.node = std::move(props), .striped = striped && *striped};
+        if (const auto* near = arguments.get<bool>("virtual_rows"); near && *near)
+            realize_near(table.virtual_rows.emplace(), table.node.id, arguments);
         if (arguments["selected"].property)
             return Table(label, bind(arguments.signal<std::string>("selected")), std::move(made_columns),
                          std::move(made_rows), std::move(table));

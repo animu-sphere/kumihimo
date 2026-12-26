@@ -292,10 +292,11 @@ struct Lowerer {
     // One of the two lists of items is empty: `flat` items have no logical parents.
     static Element collection(std::string, ChosenKeys, const std::vector<TreeItem>&, const std::vector<ListItem>& flat,
                               CollectionProps, std::string_view);
-    static Element table(std::string, std::vector<TableColumn>, std::vector<DataGridRow>, TableProps, bool);
+    static Element table(std::string, const std::vector<TableColumn>&, const std::vector<DataGridRow>&, TableProps,
+                         bool);
     // `flat` rows have no branches, so their names start at the cell's edge instead of after a disclosure's space.
-    static Element tree_table(std::string, ChosenKeys, std::vector<TableColumn>, std::vector<TreeTableRow>,
-                              TreeTableProps, bool flat = false);
+    static Element tree_table(std::string, ChosenKeys, const std::vector<TableColumn>&,
+                              const std::vector<TreeTableRow>&, TreeTableProps, bool flat = false);
     static std::vector<GridTrack> table_tracks(ElementData& owner, const std::string& label,
                                                const std::vector<TableColumn>&);
     static std::shared_ptr<ElementData> table_cell(std::string id, StyleDeclarations,
@@ -305,7 +306,7 @@ struct Lowerer {
     static void table_frame(ElementData& owner, std::string label, std::string_view role,
                             const std::vector<TableColumn>&, const std::vector<GridTrack>&, StyleDeclarations header);
     static std::shared_ptr<ElementData> value_cell(const std::string& prefix, const std::string& row,
-                                                   const TableColumn&, DataGridCell&, StyleDeclarations,
+                                                   const TableColumn&, const DataGridCell&, StyleDeclarations,
                                                    std::string_view role, const std::optional<SourceLocation>&);
     static std::shared_ptr<ElementData> collection_row(const std::string& prefix,
                                                        const std::optional<SourceLocation>& source,
@@ -533,15 +534,16 @@ struct Lowerer {
     static bool same(const std::shared_ptr<const VirtualControl>& a, const std::shared_ptr<const VirtualControl>& b) {
         if (a == b || !a || !b) return a == b;
         const auto& [items, layout, columns, min_item_width, estimate, column_gap, row_gap, overscan, follow_end,
-                     across, starts, lines, offset, lead, tail, header, outline] = *a;
+                     across, starts, lines, offset, lead, tail, header, prefix, outline] = *a;
         const auto alike = [](const auto& x, const auto& y) {
             return x == y || (x && y && x->parents == y->parents && x->stops == y->stops && x->kept == y->kept);
         };
         return columns == b->columns && min_item_width == b->min_item_width && estimate == b->estimate &&
                column_gap == b->column_gap && row_gap == b->row_gap && overscan == b->overscan &&
                follow_end == b->follow_end && across == b->across && lines == b->lines && offset == b->offset &&
-               lead == b->lead && tail == b->tail && header == b->header && layout == b->layout &&
-               starts == b->starts && (items == b->items || *items == *b->items) && alike(outline, b->outline);
+               lead == b->lead && tail == b->tail && header == b->header && prefix == b->prefix &&
+               layout == b->layout && starts == b->starts && (items == b->items || *items == *b->items) &&
+               alike(outline, b->outline);
     }
     static bool same(const MenuActions& a, const MenuActions& b) {
         const auto& [close, open] = a;
@@ -2694,9 +2696,10 @@ struct RealizedRow {
     std::size_t position = 0;
 };
 // Chooses the rows of `owner`, whose props are set, that `props` realizes, and records how they are arranged.
-// `header` is the author ID of the element above the rows and `disabled` is the whole collection's.
+// `header` is the author ID of the element above the rows, `prefix` what a row's key follows in its author ID, and
+// `disabled` is the whole collection's.
 std::vector<RealizedRow> realize_rows(detail::ElementData& owner, VirtualRows props, std::span<const LogicalRow> rows,
-                                      std::string header, bool disabled) {
+                                      std::string header, std::string prefix, bool disabled) {
     const auto error = [&](const char* code, const char* message) {
         owner.diagnostics.push_back({code, Severity::error, {}, message});
         return std::vector<RealizedRow>{};
@@ -2746,6 +2749,7 @@ std::vector<RealizedRow> realize_rows(detail::ElementData& owner, VirtualRows pr
     control->lead = style.padding->top;
     control->tail = style.padding->bottom;
     control->header = std::move(header);
+    control->prefix = std::move(prefix);
     detail::arrange_virtual(*control, std::move(props.layout));
     if (control->starts.back() > max_virtual_extent)
         return error("virtual_extent", "Keep the rows and their gaps within 2^24 logical units.");
@@ -2889,8 +2893,8 @@ Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, const 
     if (!props.virtual_rows) {
         for (std::size_t at = 0; at < rows.size(); ++at) data->children.push_back(Element(lower(at)));
     } else if (data->diagnostics.empty()) {
-        for (const auto& place :
-             realize_rows(*data, std::move(*props.virtual_rows), rows, prefix + "-title", props.disabled)) {
+        for (const auto& place : realize_rows(*data, std::move(*props.virtual_rows), rows, prefix + "-title",
+                                              prefix + "-item-", props.disabled)) {
             auto entry = lower(place.row);
             place_row(*entry, place);
             data->children.push_back(Element(std::move(entry)));
@@ -3134,6 +3138,7 @@ Element VirtualGrid(std::string label, std::vector<VirtualItem> items, std::func
         error("collection_keys", "Supply unique nonempty item keys across the collection.");
     auto control = std::make_shared<VirtualControl>();
     control->items = shared;
+    control->prefix = prefix + "-item-";
     if (data->diagnostics.empty()) {
         control->columns = props.columns;
         control->min_item_width = props.min_item_width;
@@ -3826,7 +3831,7 @@ void detail::Lowerer::table_frame(ElementData& owner, std::string label, std::st
 // A body cell addressed by its row and column, named by its column header and carrying the host's value.
 // The caller adds its content.
 std::shared_ptr<detail::ElementData> detail::Lowerer::value_cell(const std::string& prefix, const std::string& row,
-                                                                 const TableColumn& column, DataGridCell& value,
+                                                                 const TableColumn& column, const DataGridCell& value,
                                                                  StyleDeclarations style, std::string_view role,
                                                                  const std::optional<SourceLocation>& source) {
     auto cell = table_cell(table_cell_id(prefix, row, column.key), std::move(style), source);
@@ -3834,58 +3839,72 @@ std::shared_ptr<detail::ElementData> detail::Lowerer::value_cell(const std::stri
     cell->properties["collection_role"] = std::string(role);
     cell->properties["labelled_by"] = NodeReference{prefix + "-column-" + column.key};
     cell->properties["edit_value"] = value.text;
-    if (!value.activate.empty()) cell->action = std::move(value.activate);
+    if (!value.activate.empty()) cell->action = value.activate;
     return cell;
 }
 
-Element detail::Lowerer::table(std::string label, std::vector<TableColumn> columns, std::vector<DataGridRow> rows,
-                               TableProps props, bool editable) {
+Element detail::Lowerer::table(std::string label, const std::vector<TableColumn>& columns,
+                               const std::vector<DataGridRow>& rows, TableProps props, bool editable) {
     auto owner = std::make_shared<ElementData>();
     owner->props = std::move(props.node);
     const auto prefix = owner->props.id.value_or("");
     const auto& source = owner->props.source;
+    // Large tables report each problem once rather than once per offending row.
     const auto error = [&](const char* code, const char* message) {
-        owner->diagnostics.push_back({code, Severity::error, {}, message});
+        if (std::ranges::find(owner->diagnostics, code, &Diagnostic::code) == owner->diagnostics.end())
+            owner->diagnostics.push_back({code, Severity::error, {}, message});
     };
     const auto widths = table_tracks(*owner, label, columns);
     if (!owner->diagnostics.empty()) return Element(std::move(owner));
     // Count the owner, title and every row with its cell Boxes and Text nodes. The document
     // limit also covers the surrounding tree and any extra descendants supplied as editors.
-    if (rows.size() >= (max_document_nodes - 2) / (1 + 2 * columns.size())) {
+    if (!props.virtual_rows && rows.size() >= (max_document_nodes - 2) / (1 + 2 * columns.size())) {
         error("table_limit", "Keep the table within document node limits.");
         return Element(std::move(owner));
     }
-    std::set<std::string> row_keys;
+    std::unordered_set<std::string_view> row_keys;
+    std::vector<LogicalRow> logical;
+    logical.reserve(rows.size());
     for (const auto& row : rows) {
         if (row.key.empty() || !row_keys.insert(row.key).second)
             error("table_row_key", "Give each table row a unique nonempty key.");
         if (row.cells.size() != columns.size())
             error("table_cell_count", "Supply one cell for every table column, in column order.");
-        for (const auto& cell : row.cells)
+        bool interactive = false;
+        for (const auto& cell : row.cells) {
+            interactive = interactive || cell.editor || !cell.activate.empty();
             if (cell.editor && !cell.activate.empty())
                 error("table_cell_action", "Put an edited cell's actions on its editor.");
+        }
+        logical.push_back({.key = &row.key, .disabled = !interactive});
     }
     if (!owner->diagnostics.empty()) return Element(std::move(owner));
 
     table_frame(*owner, std::move(label), editable ? "data_grid" : "table", columns, widths, std::move(props.header));
-    std::size_t index = 0;
-    for (auto& record : rows) {
+    const auto lower = [&](std::size_t at) {
+        const auto& record = rows[at];
         auto row = table_row(prefix + "-row-" + record.key, {}, widths, source);
         row->part = "row";
-        row->look = row_look(false, true, props.striped && index++ % 2 == 1);
+        row->look = row_look(false, true, props.striped && at % 2 == 1);
         row->properties["collection_role"] = std::string("table_row");
         for (std::size_t i = 0; i < columns.size(); ++i) {
-            auto& value = record.cells[i];
+            const auto& value = record.cells[i];
             auto cell =
                 value_cell(prefix, record.key, columns[i], value, props.cell, editable ? "grid_cell" : "cell", source);
-            if (value.editor)
-                cell->children.push_back(std::move(*value.editor));
-            else
-                cell->children.push_back(Text(std::move(value.text), {.source = source}));
+            cell->children.push_back(value.editor ? *value.editor : Text(value.text, {.source = source}));
             row->children.push_back(Element(std::move(cell)));
         }
-        owner->children.push_back(Element(std::move(row)));
-    }
+        return row;
+    };
+    if (!props.virtual_rows)
+        for (std::size_t at = 0; at < rows.size(); ++at) owner->children.push_back(Element(lower(at)));
+    else
+        for (const auto& place : realize_rows(*owner, std::move(*props.virtual_rows), logical, prefix + "-header",
+                                              prefix + "-row-", false)) {
+            auto row = lower(place.row);
+            place_row(*row, place);
+            owner->children.push_back(Element(std::move(row)));
+        }
     return Element(std::move(owner));
 }
 
@@ -3899,48 +3918,68 @@ Element Table(std::string label, std::vector<TableColumn> columns, std::vector<T
         for (auto& text : row.cells) cells.push_back({std::move(text)});
         display.push_back({std::move(row.key), std::move(cells)});
     }
-    return detail::Lowerer::attach(again, detail::Lowerer::table(std::move(label), std::move(columns),
-                                                                 std::move(display), std::move(props), false));
+    return detail::Lowerer::attach(again,
+                                   detail::Lowerer::table(std::move(label), columns, display, std::move(props), false));
 }
 
 Element Table(std::string label, Binding<std::string> selected, std::vector<TableColumn> columns,
               std::vector<TableRow> rows, TableProps props) {
     using L = detail::Lowerer;
-    return L::deferred(std::move(props), [label, selected, columns, rows](const ReactiveRuntime& runtime,
-                                                                          TableProps p) {
-        std::vector<Diagnostic> errors;
-        const auto key = L::read(selected, runtime, errors);
-        if (!errors.empty()) return L::rejected(std::move(errors), p.node);
-        const auto action = L::action(selected);
-        std::optional<std::string> chosen;
-        std::vector<TreeTableRow> shown;
-        shown.reserve(rows.size());
-        for (const auto& row : rows) {
-            // The rows are the host's and may leave with their key still in the state.
-            if (!key->empty() && row.key == *key) chosen = *key;
-            std::vector<DataGridCell> cells;
-            cells.reserve(row.cells.size());
-            for (const auto& text : row.cells) cells.push_back({text});
-            shown.push_back({.key = row.key,
-                             .cells = std::move(cells),
-                             .action = action,
-                             .arguments = {{"key", CommandValue(row.key)}}});
-        }
-        TreeTableProps table{
-            .node = std::move(p.node), .header = std::move(p.header), .cell = std::move(p.cell), .striped = p.striped};
-        return L::bound_to(L::tree_table(label, std::move(chosen), columns, std::move(shown), std::move(table), true),
-                           {{action, BoundCommand{.state = L::state(selected)}}});
-    });
+    return L::deferred(
+        std::move(props), [label, selected, columns, rows](const ReactiveRuntime& runtime, TableProps p) {
+            std::vector<Diagnostic> errors;
+            const auto key = L::read(selected, runtime, errors);
+            if (!errors.empty()) return L::rejected(std::move(errors), p.node);
+            const auto action = L::action(selected);
+            std::optional<std::string> chosen;
+            std::vector<TreeTableRow> shown;
+            shown.reserve(rows.size());
+            for (const auto& row : rows) {
+                // The rows are the host's and may leave with their key still in the state.
+                if (!key->empty() && row.key == *key) chosen = *key;
+                std::vector<DataGridCell> cells;
+                cells.reserve(row.cells.size());
+                for (const auto& text : row.cells) cells.push_back({text});
+                shown.push_back({.key = row.key,
+                                 .cells = std::move(cells),
+                                 .action = action,
+                                 .arguments = {{"key", CommandValue(row.key)}}});
+            }
+            TreeTableProps table{.node = std::move(p.node),
+                                 .header = std::move(p.header),
+                                 .cell = std::move(p.cell),
+                                 .striped = p.striped,
+                                 .virtual_rows = std::move(p.virtual_rows)};
+            return L::bound_to(L::tree_table(label, std::move(chosen), columns, shown, std::move(table), true),
+                               {{action, BoundCommand{.state = L::state(selected)}}});
+        });
 }
+
+namespace {
+// The rows are shared with what a modifier composes again from, not copied for it.
+Element data_grid(std::string label, std::vector<TableColumn> columns,
+                  std::shared_ptr<const std::vector<DataGridRow>> rows, TableProps props) {
+    const auto again =
+        detail::again(props, [=](TableProps p) { return data_grid(label, columns, rows, std::move(p)); });
+    return detail::Lowerer::attach(again,
+                                   detail::Lowerer::table(std::move(label), columns, *rows, std::move(props), true));
+}
+template<class Selection>
+Element tree_table(std::string label, Selection selected, std::vector<TableColumn> columns,
+                   std::shared_ptr<const std::vector<TreeTableRow>> rows, TreeTableProps props) {
+    const auto again = detail::again(
+        props, [=](TreeTableProps p) { return tree_table(label, selected, columns, rows, std::move(p)); });
+    return detail::Lowerer::attach(
+        again, detail::Lowerer::tree_table(std::move(label), std::move(selected), columns, *rows, std::move(props)));
+}
+} // namespace
 
 Element DataGrid(std::string label, std::vector<TableColumn> columns, std::vector<DataGridRow> rows, TableProps props) {
-    const auto again = detail::again(props, [=](TableProps p) { return DataGrid(label, columns, rows, std::move(p)); });
-    return detail::Lowerer::attach(
-        again, detail::Lowerer::table(std::move(label), std::move(columns), std::move(rows), std::move(props), true));
+    return data_grid(std::move(label), std::move(columns), shared_items(std::move(rows)), std::move(props));
 }
 
-Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::vector<TableColumn> columns,
-                                    std::vector<TreeTableRow> rows, TreeTableProps props, bool flat) {
+Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const std::vector<TableColumn>& columns,
+                                    const std::vector<TreeTableRow>& rows, TreeTableProps props, bool flat) {
     auto owner = std::make_shared<ElementData>();
     owner->props = std::move(props.node);
     const auto prefix = owner->props.id.value_or("");
@@ -3963,34 +4002,35 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
     bool deep = false;
     std::function<void(const std::vector<TreeTableRow>&, std::size_t)> measure = [&](const auto& level,
                                                                                      std::size_t depth) {
-        if (level.empty() || count > limit) return;
+        if (level.empty() || (count > limit && !props.virtual_rows)) return;
         if (depth > max_document_depth) {
             deep = true;
             return;
         }
         for (const auto& row : level) {
-            if (++count > limit) return;
+            if (++count > limit && !props.virtual_rows) return;
             measure(row.children, depth + 1);
         }
     };
     measure(rows, 1);
     if (deep) error("collection_limit", "Keep logical tree depth within 64 levels.");
-    if (count > limit) error("table_limit", "Keep the tree table within document node limits.");
+    if (count > limit && !props.virtual_rows) error("table_limit", "Keep the tree table within document node limits.");
     if (!owner->diagnostics.empty()) return Element(std::move(owner));
 
     table_frame(*owner, std::move(label), "tree_table", columns, widths, std::move(props.header));
     owner->disabled = props.disabled;
     if (chosen.multiple) owner->properties["multiselectable"] = true;
     SelectionCheck selection(chosen);
-    std::set<std::string, std::less<>> keys;
-    std::size_t shown_rows = 0; // Striping counts the rows expansion shows.
+    std::unordered_set<std::string_view> keys;
+    std::vector<std::pair<const TreeTableRow*, std::size_t>> entries; // Every row in preorder, with its depth.
+    std::vector<LogicalRow> logical;
     const auto line_part = [&](StyleDeclarations style) {
         auto part = std::make_shared<ElementData>();
         part->props = {.style = std::move(style), .source = source};
         return part;
     };
-    std::function<void(TreeTableRow&, std::size_t, bool, bool, const std::string*)> walk;
-    walk = [&](TreeTableRow& value, std::size_t depth, bool shown, bool disabled, const std::string* parent) {
+    std::function<void(const TreeTableRow&, std::size_t, bool, bool, std::size_t)> walk;
+    walk = [&](const TreeTableRow& value, std::size_t depth, bool shown, bool disabled, std::size_t parent) {
         disabled = disabled || value.disabled;
         if (value.key.empty() || !keys.insert(value.key).second)
             error("collection_keys", "Supply unique nonempty item keys across the collection.");
@@ -4006,19 +4046,32 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
         for (const auto& cell : value.cells)
             if (cell.editor && !cell.activate.empty())
                 error("table_cell_action", "Put an edited cell's actions on its editor.");
+        const auto here = entries.size();
+        entries.emplace_back(&value, depth);
+        logical.push_back({&value.key, parent, shown, disabled});
+        for (const auto& child : value.children) walk(child, depth + 1, shown && value.expanded, disabled, here);
+    };
+    for (const auto& value : rows) walk(value, 1, true, false, no_row);
+    if (const auto* problem = selection.problem()) error("collection_selection", problem);
+    if (!owner->diagnostics.empty()) return Element(std::move(owner));
+    // `position` counts the rows expansion shows, for striping.
+    const auto lower = [&](std::size_t at, std::size_t position) {
+        const auto& [record, depth] = entries[at];
+        const auto& value = *record;
+        const auto& [key, parent, shown, disabled] = logical[at];
         const bool selected = selection.selected(value.key);
         const auto id = prefix + "-item-" + value.key;
         auto style = selected ? props.selected : StyleDeclarations{};
         style.display = shown ? Display::grid : Display::none;
         auto row = table_row(id, std::move(style), widths, source);
         row->part = "row";
-        row->look = row_look(true, true, props.striped && shown && shown_rows++ % 2 == 1);
+        row->look = row_look(true, true, props.striped && shown && position % 2 == 1);
         row->properties["collection_role"] = std::string("tree_item");
         row->properties["selected"] = selected;
         row->properties["labelled_by"] = NodeReference{prefix + "-label-" + value.key};
-        if (parent) row->properties["tree_parent"] = NodeReference{*parent};
+        if (parent != no_row) row->properties["tree_parent"] = NodeReference{prefix + "-item-" + *logical[parent].key};
         if (!value.action.empty()) row->action = value.action;
-        row->arguments = std::move(value.arguments);
+        row->arguments = value.arguments;
         row->disabled = disabled;
         const bool branch = !value.children.empty();
         if (branch) {
@@ -4028,13 +4081,13 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
         }
         if (value.cells.size() == columns.size())
             for (std::size_t i = 0; i < columns.size(); ++i) {
-                auto& cell_value = value.cells[i];
+                const auto& cell_value = value.cells[i];
                 auto cell = value_cell(prefix, value.key, columns[i], cell_value, props.cell, "grid_cell", source);
                 if (i > 0) {
                     if (cell_value.editor)
-                        cell->children.push_back(std::move(*cell_value.editor));
+                        cell->children.push_back(*cell_value.editor);
                     else
-                        cell->children.push_back(Text(std::move(cell_value.text), {.source = source}));
+                        cell->children.push_back(Text(cell_value.text, {.source = source}));
                     row->children.push_back(Element(std::move(cell)));
                     continue;
                 }
@@ -4060,34 +4113,37 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
                     line->children.push_back(Element(std::move(editor)));
                     name.style.display = Display::none;
                 }
-                line->children.push_back(Text(std::move(cell_value.text), std::move(name)));
+                line->children.push_back(Text(cell_value.text, std::move(name)));
                 cell->children.push_back(Element(std::move(line)));
                 row->children.push_back(Element(std::move(cell)));
             }
-        owner->children.push_back(Element(std::move(row)));
-        for (auto& child : value.children) walk(child, depth + 1, shown && value.expanded, disabled, &id);
+        return row;
     };
-    for (auto& value : rows) walk(value, 1, true, false, nullptr);
-    if (const auto* problem = selection.problem()) error("collection_selection", problem);
+    if (!props.virtual_rows) {
+        std::size_t position = 0;
+        for (std::size_t at = 0; at < entries.size(); ++at)
+            owner->children.push_back(Element(lower(at, logical[at].shown ? position++ : 0)));
+    } else {
+        for (const auto& place : realize_rows(*owner, std::move(*props.virtual_rows), logical, prefix + "-header",
+                                              prefix + "-item-", props.disabled)) {
+            auto row = lower(place.row, place.position ? place.position - 1 : 0);
+            place_row(*row, place);
+            owner->children.push_back(Element(std::move(row)));
+        }
+    }
     return Element(std::move(owner));
 }
 
 Element TreeTable(std::string label, std::optional<std::string> selected, std::vector<TableColumn> columns,
                   std::vector<TreeTableRow> rows, TreeTableProps props) {
-    const auto again =
-        detail::again(props, [=](TreeTableProps p) { return TreeTable(label, selected, columns, rows, std::move(p)); });
-    return detail::Lowerer::attach(again,
-                                   detail::Lowerer::tree_table(std::move(label), std::move(selected),
-                                                               std::move(columns), std::move(rows), std::move(props)));
+    return tree_table(std::move(label), std::move(selected), std::move(columns), shared_items(std::move(rows)),
+                      std::move(props));
 }
 
 Element TreeTable(std::string label, MultipleSelection selected, std::vector<TableColumn> columns,
                   std::vector<TreeTableRow> rows, TreeTableProps props) {
-    const auto again =
-        detail::again(props, [=](TreeTableProps p) { return TreeTable(label, selected, columns, rows, std::move(p)); });
-    return detail::Lowerer::attach(again,
-                                   detail::Lowerer::tree_table(std::move(label), std::move(selected),
-                                                               std::move(columns), std::move(rows), std::move(props)));
+    return tree_table(std::move(label), std::move(selected), std::move(columns), shared_items(std::move(rows)),
+                      std::move(props));
 }
 
 std::vector<std::string> selectable_keys(const std::vector<TreeTableRow>& rows) {

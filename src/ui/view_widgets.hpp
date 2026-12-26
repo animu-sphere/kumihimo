@@ -369,6 +369,23 @@ inline constexpr P table_properties[] = {
      .type = boolean,
      .fallback = "false",
      .accepts = "a bool, or a name or expression that reads one; true fills every second row"},
+    {.name = "virtual_rows",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true composes only the rows near the viewport"},
+    {.name = "estimate",
+     .type = number,
+     .fallback = "24",
+     .accepts = "points, the height of a virtual row until it is measured"},
+    {.name = "overscan",
+     .type = whole,
+     .fallback = "2",
+     .accepts = "the virtual rows composed beyond each edge of the viewport, from 0 to 64"},
+    {.name = "follow_end",
+     .type = boolean,
+     .fallback = "false",
+     .accepts =
+         "a bool, or a name or expression that reads one; true keeps virtual rows at the end while some are added"},
 };
 inline constexpr P virtual_grid_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},

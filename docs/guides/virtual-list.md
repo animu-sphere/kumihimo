@@ -3,7 +3,7 @@
 A virtual collection shows any number of items and realizes only the ones near its viewport. The [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) measures what is realized and keeps the scroll position.
 
 - **[VirtualGrid](#virtualgrid)** holds any elements, in one column or several, in lines of any height. Use it for a log, a large pack or an asset browser.
-- **[Virtual rows](#virtual-rows)** make a [ListView or TreeView](tree-list.md) of any size, with its selection, disclosure and keyboard navigation.
+- **[Virtual rows](#virtual-rows)** make a [ListView, TreeView](tree-list.md), [Table, DataGrid](table.md) or [TreeTable](tree-table.md) of any size, with its selection, disclosure and keyboard navigation.
 
 Both keep the same rules for [heights, places and the end](#virtualgrid).
 
@@ -63,7 +63,7 @@ The [game UI](../integrations/game-ui.md#pack)'s pack is a VirtualGrid of 2,000 
 
 ## Virtual rows
 
-Give a ListView or TreeView `virtual_rows` when its rows would exceed the document node limit or slow down every update:
+Give a collection or table `virtual_rows` when its rows would exceed the document node limit or slow down every update:
 
 ```cpp
 auto log = ui::ListView("Event log", selected_event, events,
@@ -72,13 +72,16 @@ auto log = ui::ListView("Event log", selected_event, events,
 auto scene = ui::TreeView("Scene", selected_object, outline,
     {.node = {.id = "scene", .style = {.height = Dimension::points(200)}},
      .virtual_rows = ui::VirtualRows{.layout = app.virtual_layout("scene"), .estimate = 28}});
+auto joints = ui::Table("Joints", ui::bind(joint), columns, rows,
+    {.node = {.id = "joints", .style = {.height = Dimension::points(320)}},
+     .virtual_rows = ui::VirtualRows{.layout = app.virtual_layout("joints"), .estimate = 31}});
 ```
 
 Items, generated IDs, roles, looks, selection, disclosure, commands and keyboard and gamepad navigation are those of the collection without it. Rows may differ in height; `estimate` stands for a row that was never realized. `overscan` and `follow_end` work as on a VirtualGrid. The collection needs a bounded height, and its padding and gap are the ones set on its own node, not by a rule.
 
 These rows are realized besides the ones near the viewport:
 
-- the first and last enabled rows, which Home and End reach;
+- the first and last enabled rows, which Home and End reach; in a DataGrid, the first and last rows with a command or an editor, and in a Table that does not select, none;
 - the focused row and the source of a [row drag](tree-list.md#drag-items-to-reorder), each with the enabled rows beside it, so arrows and Tab go on from a row scrolled out of view, and focus recovers beside it when it is removed;
 - every logical parent of a realized tree row, so Left and disabled ancestry reach it;
 - a focused row that a collapsed branch hides, not displayed, so focus goes to that branch. When the row at the leading edge is hidden, the branch takes its place there.
@@ -86,6 +89,23 @@ These rows are realized besides the ones near the viewport:
 A row scrolled out of view may therefore still be in the document. `Change::reveal_item(id, key)` reaches any row that is not under a collapsed branch, realized or not. Every key, selection and branch is validated, including rows that are not realized, and each update visits all of them, so its cost still grows a little with the row count. At most 1024 rows are realized (`collection_limit`), and all rows must fit in 2^24 logical units (`virtual_extent`).
 
 For a [`MultipleSelection`](tree-list.md#select-several-items), pass `selectable_keys(items)` as the selection order, not the realized rows. `virtual_keys(items)` lists the visible logical keys in order.
+
+A table's header row scrolls with its rows. To keep it in view, give its `header_row` [part](table.md#restyle-its-parts) a [sticky position](../architecture/layout.md#implemented-sticky-positioning) with `top` 0, a `z_index` and a background; a row that arrows reach upward can then lie under it.
+
+In a `.kumihimo` view, a [Table](table.md#write-a-table-in-a-view) takes `virtual_rows: true`, with `estimate`, `overscan` and `follow_end`:
+
+```kumihimo
+Table {
+    id: joints
+    label: "Joints"
+    rows: joints
+    row_key: path
+    height: 320
+    virtual_rows: true
+    estimate: 31
+    TableColumn { key: path label: "Joint" }
+}
+```
 
 Without the runtime facade, a host supplies its own `VirtualLayout`: the viewport's size, the scroll offset, the header's height and the keys to pin. Nothing then measures the rows, so they must be as tall as `estimate`.
 
@@ -103,6 +123,6 @@ ctest --test-dir build -C Debug -R '^virtual_collection$' --output-on-failure --
 
 The [owner fixture](../../tests/input/virtual_collection_tests.cpp) covers lowering without the runtime facade: a bounded realized set of 10,000 rows, tree parents, collapse recovery, codecs, replay and rejection.
 
-The [runtime tests](../../tests/ui/runtime_tests.cpp) cover VirtualGrid against a Grid of every item in geometry and CPU pixels, in one column and several; places held across insertion, removal and resize; following the end; revealed items; and keyboard movement and focus beyond the viewport. They compare a ListView and a TreeView of 280 rows of different heights, with and without virtual rows, in the rows shown, pixels and focus: scrolled, by arrows, Tab, Home and End, after the focused row is removed out of view and after a branch collapses. A row drag scrolls to a row that was not realized. The [view tests](../../tests/ui/view_source_tests.cpp) compare the `.kumihimo` form with the C++ one, and the [game UI](../../examples/game-ui/main.cpp) moves items across its pack by gamepad and by a drag that a wheel scrolls under.
+The [runtime tests](../../tests/ui/runtime_tests.cpp) cover VirtualGrid against a Grid of every item in geometry and CPU pixels, in one column and several; places held across insertion, removal and resize; following the end; revealed items; and keyboard movement and focus beyond the viewport. They compare a ListView and a TreeView of 280 rows of different heights, with and without virtual rows, in the rows shown, pixels and focus: scrolled, by arrows, Tab, Home and End, after the focused row is removed out of view and after a branch collapses. A row drag scrolls to a row that was not realized. Tables of 160 rows, some with wrapped cells, are compared the same way for a Table, a selectable Table, a DataGrid and a TreeTable, and a row of a 20,000-row Table is revealed. The [view tests](../../tests/ui/view_source_tests.cpp) compare the `.kumihimo` forms with the C++ ones, and the [game UI](../../examples/game-ui/main.cpp) moves items across its pack by gamepad and by a drag that a wheel scrolls under.
 
-Table rows and columns are not virtualized. Recycled item instances, automatic scrolling while dragging, lazy loading, native accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.
+Columns are not virtualized. Recycled item instances, automatic scrolling while dragging, lazy loading, native accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.

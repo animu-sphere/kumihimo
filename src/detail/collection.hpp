@@ -27,6 +27,14 @@ inline bool tree_owner_role(std::string_view role) { return role == "tree" || ro
 inline bool table_owner_role(std::string_view role) { return role == "table" || role == "data_grid"; }
 inline bool table_value_role(std::string_view role) { return role == "cell" || role == "grid_cell"; }
 
+// Collections that report how many logical items they have, and items that report which one they are.
+inline bool counted_owner_role(std::string_view role) {
+    return role == "list" || tree_owner_role(role) || table_owner_role(role);
+}
+inline bool counted_item_role(std::string_view role) {
+    return role == "list_item" || role == "tree_item" || role == "table_row";
+}
+
 // Items whose group is one sequential focus stop and whose movement requests selection.
 inline bool roving_item(std::string_view role) { return role == "radio" || role == "tab"; }
 

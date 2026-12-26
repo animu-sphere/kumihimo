@@ -146,7 +146,7 @@ void bounded_realization() {
           "Logical count/position survive Semantic JSON");
     auto bad = snapshot;
     bad.nodes.back().item_count = 4;
-    check(!validate(bad).empty(), "Only lists and trees carry an item count");
+    check(!validate(bad).empty(), "Only collections carry an item count");
     bad = snapshot;
     for (auto& node : bad.nodes)
         if (node.role == SemanticRole::list_item) node.item_position = 0;
@@ -284,7 +284,7 @@ void rejection() {
     document.root.properties["collection_role"] = std::string("menu");
     document.root.properties["item_count"] = 1.0;
     check(has(validate(document), "collection_state", "/root/properties/item_count"),
-          "Only lists and trees report a count");
+          "Only lists, trees and tables report a count");
 }
 } // namespace
 

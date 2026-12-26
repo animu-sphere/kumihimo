@@ -496,22 +496,23 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         };
         if (const auto found = node.properties.find(property_names::item_count); found != node.properties.end()) {
             const auto* count = std::get_if<double>(&found->second);
-            if (role != "list" && role != "tree")
+            if (!detail::counted_owner_role(role))
                 error("collection_state", path + "/properties/item_count",
-                      "Only lists and trees report a logical item count.");
+                      "Only lists, trees and tables report a logical item count.");
             else if (count && !whole(*count, 0))
                 error("item_count", path + "/properties/item_count", "Use a whole logical item count within 2^53 - 1.");
         }
         const auto* parent_count = [&]() -> const double* {
-            if (!parent || (role != "list_item" && role != "tree_item")) return nullptr;
+            if (!parent || !detail::counted_item_role(role)) return nullptr;
             const auto found = parent->properties.find(property_names::item_count);
             return found == parent->properties.end() ? nullptr : std::get_if<double>(&found->second);
         }();
         if (const auto found = node.properties.find(property_names::item_position); found != node.properties.end()) {
             const auto* position = std::get_if<double>(&found->second);
             const auto location = path + "/properties/item_position";
-            if (role != "list_item" && role != "tree_item")
-                error("collection_state", location, "Only list and tree items report a logical position.");
+            if (!detail::counted_item_role(role))
+                error("collection_state", location,
+                      "Only list items, tree items and table rows report a logical position.");
             else if (!parent_count)
                 error("item_position", location, "A logical position requires the collection's item_count.");
             else if (position && (!whole(*position, 1) || *position > *parent_count))
