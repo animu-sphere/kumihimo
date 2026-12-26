@@ -132,6 +132,49 @@ These columns are realized besides the ones near the viewport:
 
 A row is as tall as its tallest realized cell. Keep cells to one line, or the rows change height as columns with taller cells come into view. A `column_gap` that a rule sets on the rows is not counted.
 
+## Load rows as they are needed
+
+When a collection holds only part of what there is, name the commands that bring the rest in `loading`, on `VirtualRows` or `VirtualGridProps`:
+
+```cpp
+const auto older = *app.command(ui::Command("feed.older", "Load older entries").run([&](ui::Change& change) {
+    change.set(loading, true);
+    fetch_before(entries.read().front().id); // Later: update() prepends what came and clears `loading`.
+})).value;
+// In the composition function:
+ui::ListView("Feed", selected, rows.read(),
+    {.node = {.id = "feed", .style = {.height = Dimension::points(320)}},
+     .virtual_rows = ui::VirtualRows{
+         .layout = app.virtual_layout("feed"),
+         .follow_end = true,
+         .loading = {.before = has_older.read() && !loading.read() ? std::optional(older) : std::nullopt}}});
+```
+
+The runtime requests `before` when less than a viewport of rows lies above what is shown, and `after` when less than that lies below. It does so after any update, input, resize or the first frame, and the command runs like any other, with its arguments and an entry in `RuntimeUpdate::executions`. The host fetches the rows and puts them in its own state; the leading row [stays in place](#virtualgrid) as they arrive.
+
+- **Once for each end.** The runtime does not request a side again until another row ends it, so scrolling to and fro does not repeat a request that is under way.
+- **No more rows, or a failure.** Leave the command out when there is nothing more on that side. Setting it again requests it again. A host that leaves it out while a fetch runs, as above, must therefore keep it out after a failure until the user retries, for example with a Retry button, or the failed fetch starts over at once.
+- **An empty collection** requests `after`, or `before` when that is all it has, so it can load its first rows too.
+- **A command that adds rows at once** is requested again until a viewport of rows is left, at most 16 times in one call.
+- **A command that is disabled or fails** changes nothing else about the update, and is requested again when that end comes near once more.
+
+A collection that follows its end cannot load rows there and rejects `after` with `virtual_load`. A command that is not registered is rejected with `runtime_virtual_load`. `item_count` and `item_position` count the rows the collection has, not the ones still to come. A collection that is not displayed requests nothing.
+
+In a `.kumihimo` view, a VirtualGrid and a Table with `virtual_rows` take the commands as `on load_before` and `on load_after`, and `more_before` and `more_after`, true by default, say whether there are more:
+
+```kumihimo
+VirtualGrid {
+    id: feed
+    label: "Feed"
+    height: 320
+    on load_after: feed.load(older: false)
+    more_after: more
+    for entry in entries {
+        Text { key: entry.id  text: entry.title }
+    }
+}
+```
+
 ## Share the rows
 
 A composition that is given its rows as a vector copies and checks every one of them, so each update, such as a step of the wheel, costs more the more rows there are. Give a large collection `SharedRows` that outlive the composition instead:
@@ -168,4 +211,6 @@ The [runtime tests](../../tests/ui/runtime_tests.cpp) cover VirtualGrid against 
 
 They also compare the four tables with and without virtual columns, 40 columns by 50 rows, in the rows and cells shown, pixels and focus: scrolled both ways, resized, by arrows, Tab and Shift+Tab over cells that are far apart, and after columns leave. A column of a 3,000-column Table is revealed.
 
-Recycled item instances, automatic scrolling while dragging, lazy loading, native accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.
+Each kind of collection is checked to request rows once for each end, to keep its place as they arrive on either side, to fill when empty and to request again after a withdrawn or disabled command; the view tests check the `.kumihimo` events. Fetching itself is the host's, and no application loads rows this way yet.
+
+Recycled item instances, automatic scrolling while dragging, native accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.

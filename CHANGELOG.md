@@ -4,6 +4,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- A VirtualGrid, or a collection or table with virtual rows, [loads rows as they are needed](docs/guides/virtual-list.md#load-rows-as-they-are-needed): `VirtualLoading` names the commands that bring rows before the first and after the last, which the runtime facade requests once when an end comes near, and what is shown stays in place as they arrive. A `.kumihimo` VirtualGrid or Table takes them as `on load_before` and `on load_after`.
 - A Table, DataGrid or TreeTable takes [`virtual_columns`](docs/guides/virtual-list.md#virtual-columns) with virtual rows, in C++ and, for a Table, in a `.kumihimo` view: it composes only the columns near its viewport and the ones keyboard navigation needs, and can have 4,096 of them. `Change::reveal_column` brings any of them into view, and the header reports how many columns there are.
 - A table row whose columns all have widths in points is as wide as them, so its fill and divider no longer end at the viewport's width when the table scrolls sideways.
 - Arrows and Tab reach the next enabled row of a collection with virtual rows even when it is far from a focus that moved within view. They could skip it or stop before.

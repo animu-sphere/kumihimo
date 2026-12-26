@@ -558,17 +558,19 @@ struct Lowerer {
     static bool same(const std::shared_ptr<const VirtualControl>& a, const std::shared_ptr<const VirtualControl>& b) {
         if (a == b || !a || !b) return a == b;
         const auto& [rows, layout, columns, min_item_width, estimate, column_gap, row_gap, overscan, follow_end, across,
-                     lines, offset, lead, tail, header, prefix, disabled, kept, table, realized_columns, offset_x] = *a;
+                     lines, offset, lead, tail, header, prefix, disabled, kept, table, realized_columns, offset_x,
+                     loading] = *a;
         // Which cells take focus is the rows' to tell, so virtual columns compare the rows themselves.
         if (table || b->table)
             if (!table || !b->table || rows != b->rows || *table != *b->table ||
                 realized_columns != b->realized_columns || offset_x != b->offset_x)
                 return false;
-        return columns == b->columns && min_item_width == b->min_item_width && estimate == b->estimate &&
-               column_gap == b->column_gap && row_gap == b->row_gap && overscan == b->overscan &&
-               follow_end == b->follow_end && across == b->across && lines == b->lines && offset == b->offset &&
-               lead == b->lead && tail == b->tail && header == b->header && prefix == b->prefix &&
-               disabled == b->disabled && kept == b->kept && layout == b->layout && rows->same_items(*b->rows);
+        return loading == b->loading && columns == b->columns && min_item_width == b->min_item_width &&
+               estimate == b->estimate && column_gap == b->column_gap && row_gap == b->row_gap &&
+               overscan == b->overscan && follow_end == b->follow_end && across == b->across && lines == b->lines &&
+               offset == b->offset && lead == b->lead && tail == b->tail && header == b->header &&
+               prefix == b->prefix && disabled == b->disabled && kept == b->kept && layout == b->layout &&
+               rows->same_items(*b->rows);
     }
     static bool same(const MenuActions& a, const MenuActions& b) {
         const auto& [close, open] = a;
@@ -2744,6 +2746,9 @@ std::vector<RealizedRow> realize_rows(detail::ElementData& owner, VirtualRows pr
         !valid_layout(props.layout))
         return error("virtual_window", "Use a positive finite estimate, at most 64 overscan rows and the layout "
                                        "Runtime::virtual_layout returns.");
+    if (props.follow_end && props.loading.after)
+        return error("virtual_load", "Rows loaded at an end that the collection follows would never stop; give only "
+                                     "VirtualLoading::before with follow_end.");
     const auto& rows = index->rows;
     const auto displayed = [&](std::size_t row) {
         while (!rows[row].shown) row = rows[row].parent;
@@ -2770,6 +2775,7 @@ std::vector<RealizedRow> realize_rows(detail::ElementData& owner, VirtualRows pr
     control->row_gap = *style.gap;
     control->overscan = props.overscan;
     control->follow_end = props.follow_end;
+    control->loading = std::move(props.loading);
     control->lead = style.padding->top;
     control->tail = style.padding->bottom;
     control->header = std::move(header);
@@ -2999,6 +3005,9 @@ Element VirtualGrid(std::string label, SharedRows<VirtualItem> items, std::funct
     if (!valid)
         error("virtual_window", "Use 1 to 64 columns, a positive finite estimate, finite nonnegative widths and gaps, "
                                 "at most 64 overscan lines and the layout Runtime::virtual_layout returns.");
+    if (props.follow_end && props.loading.after)
+        error("virtual_load", "Rows loaded at an end that the collection follows would never stop; give only "
+                              "VirtualLoading::before with follow_end.");
     if (rows->bad_keys) error("collection_keys", "Supply unique nonempty item keys across the collection.");
     auto control = std::make_shared<VirtualControl>();
     const auto top = [&](std::size_t line) { return detail::virtual_top(*control, line); };
@@ -3012,6 +3021,7 @@ Element VirtualGrid(std::string label, SharedRows<VirtualItem> items, std::funct
         control->row_gap = props.row_gap;
         control->overscan = props.overscan;
         control->follow_end = props.follow_end;
+        control->loading = std::move(props.loading);
         detail::arrange_virtual(*control, std::move(props.layout));
         if (top(control->layout.heights->lines()) > max_virtual_extent) {
             error("virtual_extent", "Keep the lines and their gaps within 2^24 logical units.");

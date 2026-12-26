@@ -4222,6 +4222,12 @@ struct detail::ViewLoader {
             made.overscan =
                 *overscan < 0 ? std::numeric_limits<std::size_t>::max() : static_cast<std::size_t>(*overscan);
         if (const auto* follow = arguments.get<bool>("follow_end")) made.follow_end = *follow;
+        const auto load = [&](const char* event, const char* more) {
+            const auto* requested = arguments.get<CommandHandle>(event);
+            const auto* remains = arguments.get<bool>(more);
+            return requested && (!remains || *remains) ? std::optional(*requested) : std::nullopt;
+        };
+        made.loading = {load("load_before", "more_before"), load("load_after", "more_after")};
     }
     // One `for` over one element, which is composed only for the items the grid realizes; every item's key is read.
     std::optional<Element> lower_virtual_grid(const Node& node, Props&& props, Arguments& arguments, bool) {

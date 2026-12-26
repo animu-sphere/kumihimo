@@ -5116,6 +5116,38 @@ void virtual_tables() {
     same(cpp, view, "A view's virtual Table must keep its place as the C++ one does");
 }
 
+// A view's virtual collections request the commands that load rows while there are more.
+void virtual_loading() {
+    PlaceholderTextShaper text;
+    const auto view = [](const std::string& collection) {
+        return "view Feed {\n    input entries: list<record>\n    input more: bool\n    command feed.load(older: bool)\n    Column {\n        id: root\n        " +
+               collection + "\n    }\n}\n";
+    };
+    const std::string events =
+        " height: 100 on load_before: feed.load(older: true) more_before: false on load_after: feed.load(older: false) "
+        "more_after: more ";
+    for (const auto& collection :
+         {"Table { id: feed label: \"Feed\" rows: entries row_key: id virtual_rows: true" + events +
+              "TableColumn { key: id label: \"ID\" } }",
+          "VirtualGrid { id: feed label: \"Feed\"" + events + "for e in entries { Text { key: e.id text: e.id } } }"}) {
+        Runtime app({.viewport = {320, 240}, .text = &text});
+        std::string requests;
+        (void)take(app.command(
+            Command("feed.load", "Load")
+                .parameter({.name = "older", .type = CommandParameterType::boolean})
+                .run([&](Change& c) { requests += std::get<bool>(c.arguments().at("older")) ? 'B' : 'A'; })));
+        std::vector<ViewRecord> entries;
+        for (int i = 0; i < 100; ++i) entries.push_back({{"id", "e" + std::to_string(i)}});
+        (void)app.state("entries", entries);
+        const auto more = app.state("more", false);
+        take(app.mount(take(Runtime::load_view(view(collection), "test.kumihimo"))));
+        take(app.update([](Change& c) { c.scroll("feed", {0, 1e6f}); }));
+        check(requests.empty(), "A view must not load rows when there are no more");
+        take(app.update([&](Change& c) { c.set(more, true); }));
+        check(requests == "A", "A view must load rows once there are more");
+    }
+}
+
 // A Table with virtual columns in a view realizes the columns the C++ one does.
 void virtual_columns() {
     PlaceholderTextShaper text;
@@ -7717,6 +7749,7 @@ int main() {
         virtual_grids();
         virtual_tables();
         virtual_columns();
+        virtual_loading();
         kept_rows();
         resource_types();
         diagnostics();
