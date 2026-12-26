@@ -1,4 +1,5 @@
 #include <kumihimo/ui/runtime.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/replay/replay_serialization.hpp>
 #include <kumihimo/style/widget_tokens.hpp>
 #include "../check.hpp"
@@ -3163,6 +3164,198 @@ void accessible_names() {
               rejected(Button("A", "use", {.accessible_name = "Named"})),
           "A control must be named by its label or by a name under its ID");
 }
+// A VirtualGrid realizes the items near its viewport and keeps the leading one in place while the ones around it are
+// measured, added, removed and arranged in other columns; what shows is what a Grid of every item shows.
+void virtual_grid() {
+    PlaceholderTextShaper text;
+    struct Log {
+        Runtime app;
+        Signal<std::vector<int>> items;
+        bool every, follow;
+        float width;
+        std::size_t composed = 0;
+        Log(TextShaper& text, std::vector<int> first, float width, bool every = false, bool follow = false)
+            : app({.viewport = {400, 300}, .text = &text}), items(app.state("items", std::move(first))), every(every),
+              follow(follow), width(width) {
+            (void)app.command(Command("app.pick", "Pick").run([](Change&) {}));
+            take(app.mount([this] {
+                const auto shown = items.read();
+                const auto content = [this, shown](std::size_t i) {
+                    ++composed;
+                    const auto name = std::to_string(shown[i]);
+                    return Button(name, "app.pick")
+                        .id("pick-" + name)
+                        .height(Dimension::points(20.f + static_cast<float>(shown[i] * 7 % 5) * 15));
+                };
+                const Props node{.id = "log", .style = {.height = Dimension::points(240)}};
+                std::vector<Element> children{Button("Before", "app.pick").id("before")};
+                if (this->every) {
+                    std::vector<Element> all;
+                    for (std::size_t i = 0; i < shown.size(); ++i)
+                        all.push_back(Column({content(i)}).id("log-item-" + std::to_string(shown[i])));
+                    auto props = node;
+                    props.style.overflow = Overflow::scroll;
+                    props.style.grid_fill_columns = std::optional(GridTrack::fraction(1, this->width));
+                    props.style.grid_auto_rows = std::optional(GridTrack{});
+                    props.style.column_gap = props.style.row_gap = 4.f;
+                    children.push_back(Grid(std::move(all), std::move(props)));
+                } else {
+                    std::vector<VirtualItem> keys;
+                    for (const auto item : shown)
+                        keys.push_back({std::to_string(item), "Entry " + std::to_string(item)});
+                    children.push_back(VirtualGrid("Log", std::move(keys), content,
+                                                   {.node = node,
+                                                    .layout = app.virtual_layout("log"),
+                                                    .min_item_width = this->width,
+                                                    .estimate = 30,
+                                                    .column_gap = 4,
+                                                    .row_gap = 4,
+                                                    .follow_end = this->follow}));
+                }
+                children.push_back(Button("After", "app.pick").id("after"));
+                return Column(std::move(children)).id("root");
+            }));
+        }
+        float offset() const { return app.scroll("log")->geometry.offset.y; }
+        float end() const {
+            const auto box = *app.scroll("log");
+            return box.geometry.extent.height - box.viewport.height;
+        }
+        void scroll(float to) {
+            take(app.update([&](Change& c) { c.scroll("log", {0, to}); }));
+        }
+        std::size_t realized() const {
+            std::size_t count = 0;
+            for (const auto& element : app.inspection().elements)
+                count += element.id && element.id->starts_with("pick-");
+            return count;
+        }
+        // Where a displayed item stands from the viewport's leading edge.
+        std::optional<float> at(int item) const {
+            std::optional<float> top, box;
+            for (const auto& element : app.inspection().elements)
+                if (element.id && element.geometry) {
+                    if (*element.id == "pick-" + std::to_string(item)) top = element.geometry->border_box.origin.y;
+                    if (*element.id == "log") box = element.geometry->border_box.origin.y;
+                }
+            return top ? std::optional(*top - *box) : std::nullopt;
+        }
+        // The first item whose box starts in the viewport.
+        int leading() const {
+            for (const auto item : items.read())
+                if (const auto top = at(item); top && *top >= 0) return item;
+            return -1;
+        }
+    };
+    const auto numbers = [](int first, int last) {
+        std::vector<int> result;
+        for (int i = first; i < last; ++i) result.push_back(i);
+        return result;
+    };
+    const auto near = [](std::optional<float> a, std::optional<float> b) { return a && b && std::abs(*a - *b) <= .1f; };
+    for (const float width : {400.f, 120.f}) {
+        Log grid(text, numbers(0, 240), width), full(text, numbers(0, 240), width, true);
+        // Every item measured on the way down, so the whole extent is known.
+        for (float y = 0; y < full.end() + 200; y += 200) {
+            grid.scroll(y);
+            check(grid.realized() < 60, "A VirtualGrid must realize only the items near its viewport");
+        }
+        check(std::abs(grid.end() - full.end()) < .1f, "A measured VirtualGrid must be as tall as every item stacked");
+        for (const float y : {0.f, 333.f, 1777.f, full.end()}) {
+            grid.scroll(y);
+            full.scroll(y);
+            std::size_t seen = 0;
+            for (int i = 0; i < 240; ++i) {
+                const auto there = full.at(i);
+                if (!there || *there < -20 || *there > 240) continue;
+                ++seen;
+                check(near(grid.at(i), there),
+                      "A VirtualGrid must place items where a Grid of every item does: " + std::to_string(i) + " at " +
+                          std::to_string(*there) + ", not " + std::to_string(grid.at(i).value_or(-1)));
+            }
+            check(seen > 2, "The compared items must be in view");
+            const auto pixels = [](const Runtime& app) {
+                auto list = app.frame(); // Placeholder glyphs have no atlas.
+                std::erase_if(list.commands,
+                              [](const DrawCommand& command) { return std::holds_alternative<DrawGlyphRun>(command); });
+                std::vector<std::uint8_t> target(400 * 300 * 4);
+                CpuRenderer renderer;
+                renderer.set_target({{400, 300}, target});
+                check(renderer.submit({1, {400, 300}, 1}, list).empty(), "The frame submits");
+                return target;
+            };
+            check(pixels(grid.app) == pixels(full.app), "A VirtualGrid must paint what a Grid of every item paints");
+        }
+    }
+    Log log(text, numbers(1000, 6000), 400);
+    check(log.composed < 200, "Mounting must compose the items near the viewport, not every one");
+    const auto semantic = take(log.app.semantic("log-item-1001"));
+    check(semantic.item_position == 2 && semantic.name == "Entry 1001" &&
+              take(log.app.semantic("log")).item_count == 5000,
+          "Items must say which of how many they are");
+    // A far jump lands on lines never measured, and what is there stays while the lines around it are measured.
+    log.scroll(50000);
+    const auto item = log.leading();
+    const auto place = log.at(item);
+    check(item > 2000 && place, "A jump must show the items there");
+    log.app.frame();
+    const auto holds = [&](const char* message) { check(near(log.at(item), place), message); };
+    auto more = numbers(0, 6000);
+    take(log.app.update([&](Change& c) { c.set(log.items, more); }));
+    holds("Items added before the leading one must not move it");
+    std::erase_if(more, [&](int i) { return i % 2 && i < item - 1; });
+    take(log.app.update([&](Change& c) { c.set(log.items, more); }));
+    holds("Items removed before the leading one must not move it");
+    take(log.app.resize({300, 260}));
+    holds("A resize must keep the leading item in place");
+    take(log.app.resize({400, 300}));
+    holds("A resize back must keep the leading item in place");
+    // Keyboard and gamepad reach the lines beyond the viewport, and focus outlives a scroll away from it.
+    take(log.app.update([&](Change& c) {
+        c.reveal_item("log", "4000");
+        c.focus("pick-4000");
+    }));
+    const auto focused = [&] { return log.app.focused().value_or(""); };
+    check(focused() == "pick-4000", "A change must focus a control in an item it reveals");
+    for (int i = 1; i <= 40; ++i) {
+        take(log.app.dispatch({std::chrono::microseconds{i}, Navigate{Direction::down, false}},
+                              CommandSource::keyboard));
+        const auto top = log.at(4000 + i);
+        check(focused() == "pick-" + std::to_string(4000 + i) && top && *top >= -.1f && *top < 240,
+              "Down must reach each item in order and reveal it: " + focused() + " at " +
+                  std::to_string(top.value_or(-1)) + " after " + std::to_string(i));
+    }
+    log.scroll(0);
+    check(log.leading() == 0 && focused() == "pick-4040", "Focus must stay on its item while it is scrolled away");
+    take(log.app.dispatch({std::chrono::microseconds{50}, FocusPrevious{}}, CommandSource::keyboard));
+    check(focused() == "pick-4039" && log.at(4039), "Shift+Tab must go on from the focused item");
+    take(log.app.dispatch({std::chrono::microseconds{60}, Scroll{{200, 100}, {0, 90}}}, CommandSource::pointer));
+    check(focused() == "pick-4039", "A wheel must scroll without moving focus");
+    const auto missing = log.app.update([](Change& c) { c.reveal_item("log", "none"); });
+    check(!missing && missing.diagnostics[0].code == "runtime_virtual_target", "An unknown item must be reported");
+
+    // A log follows its end until the user scrolls away, and again when it is asked to.
+    Log tail(text, numbers(0, 100), 400, false, true);
+    const auto ends = [&] { return std::abs(tail.offset() - tail.end()) < .1f; };
+    const auto add = [&](int count) {
+        take(tail.app.update([&](Change& c) { c.set(tail.items, numbers(0, count)); }));
+    };
+    check(ends() && tail.at(99), "A grid that follows its end must open there");
+    add(150);
+    check(ends() && tail.at(149), "It must stay there while items are added");
+    tail.scroll(tail.offset() - 200);
+    const auto read = tail.leading();
+    const auto left = tail.at(read);
+    add(200);
+    check(!ends() && near(tail.at(read), left), "Scrolling away must stop it, with the content in place");
+    take(tail.app.update([](Change& c) { c.follow_end("log"); }));
+    check(ends() && tail.at(199), "It must follow the end again when asked");
+    add(3);
+    check(tail.offset() == 0 && tail.at(2), "Fewer items than fit must show from the start");
+    add(0);
+    check(tail.realized() == 0, "A grid without items must show none");
+}
+
 void replay_recording() {
     PlaceholderTextShaper text;
     constexpr Color idle{0.5f, 0.5f, 0.5f, 1}, hover{0, 0, 1, 1}, focus{1, 0.5f, 0, 1};
@@ -5744,6 +5937,7 @@ int main() {
         tooltips();
         dialog_popups();
         accessible_names();
+        virtual_grid();
         number_scrub();
         number_adjust();
         number_binding();

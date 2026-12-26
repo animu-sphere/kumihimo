@@ -16,6 +16,7 @@
 #include <limits>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace kumihimo::authoring {
 namespace detail {
@@ -127,7 +128,8 @@ struct ElementData {
     std::optional<HsvColor> color_picker;         // A ColorPicker trigger's presented color, under its author ID.
     std::optional<CollectionReorder> reorder;     // A ListView's or TreeView's row dragging, under its author ID.
     std::optional<DockControl> dock;              // A DockSpace's tab dragging, under its author ID.
-    std::optional<float> tooltip;                 // A routed Tooltip's delay, under its anchor's author ID.
+    std::shared_ptr<const VirtualControl> virtual_grid; // A VirtualGrid's arrangement, under its author ID.
+    std::optional<float> tooltip;                       // A routed Tooltip's delay, under its anchor's author ID.
     CommandArguments arguments; // What a Button's activation requests its command with, under its author ID.
     // The generated actions a bound control requests and what their commands do.
     std::vector<std::pair<std::string, BoundCommand>> bindings;
@@ -529,6 +531,15 @@ struct Lowerer {
         const auto& [target, horizontal, viewport, scroll] = a;
         return target == b.target && horizontal == b.horizontal && viewport == b.viewport && scroll == b.scroll;
     }
+    static bool same(const std::shared_ptr<const VirtualControl>& a, const std::shared_ptr<const VirtualControl>& b) {
+        if (a == b || !a || !b) return a == b;
+        const auto& [items, layout, columns, min_item_width, estimate, column_gap, row_gap, overscan, follow_end,
+                     across, starts, lines, offset] = *a;
+        return columns == b->columns && min_item_width == b->min_item_width && estimate == b->estimate &&
+               column_gap == b->column_gap && row_gap == b->row_gap && overscan == b->overscan &&
+               follow_end == b->follow_end && across == b->across && lines == b->lines && offset == b->offset &&
+               layout == b->layout && starts == b->starts && (items == b->items || *items == *b->items);
+    }
     static bool same(const MenuActions& a, const MenuActions& b) {
         const auto& [close, open] = a;
         return close == b.close && open == b.open;
@@ -566,8 +577,8 @@ struct Lowerer {
         const auto& [kind, props, text, checked, checked_styles, checked_defaults, disabled, editing, edit_part,
                      presence_styles, edit_lines, action, events, properties, children, diagnostics, part, owns_parts,
                      part_classes, defaults, look, again, reusable, slider, scrollbar, split, combobox, searchable,
-                     menu, menu_bar, palette, modal_close, color_picker, reorder, dock, tooltip, arguments, bindings,
-                     deferred, extensions, loaded] = a;
+                     menu, menu_bar, palette, modal_close, color_picker, reorder, dock, virtual_grid, tooltip,
+                     arguments, bindings, deferred, extensions, loaded] = a;
         (void)children, (void)again, (void)reusable;
         return !deferred && !b.deferred && kind == b.kind && same(text, b.text) && action == b.action &&
                properties == b.properties && same(props, b.props) && same(checked, b.checked) &&
@@ -579,7 +590,8 @@ struct Lowerer {
                same(slider, b.slider) && same(scrollbar, b.scrollbar) && split == b.split && combobox == b.combobox &&
                searchable == b.searchable && same(menu, b.menu) && menu_bar == b.menu_bar && same(palette, b.palette) &&
                modal_close == b.modal_close && color_picker == b.color_picker && same(reorder, b.reorder) &&
-               same(dock, b.dock) && tooltip == b.tooltip && arguments == b.arguments &&
+               same(dock, b.dock) && same(virtual_grid, b.virtual_grid) && tooltip == b.tooltip &&
+               arguments == b.arguments &&
                std::ranges::equal(
                    bindings, b.bindings,
                    [](const auto& x, const auto& y) { return x.first == y.first && same(x.second, y.second); }) &&
@@ -768,7 +780,7 @@ struct Lowerer {
                (data.props.id &&
                 (data.slider || data.scrollbar || data.split || data.combobox || !data.searchable.empty() ||
                  data.menu || data.menu_bar || data.palette || !data.modal_close.empty() || data.color_picker ||
-                 data.reorder || data.dock || !data.arguments.empty()));
+                 data.reorder || data.dock || data.virtual_grid || !data.arguments.empty()));
     }
     template<class Path> void record(const ElementData& data, std::uint32_t index, const Path& path) {
         for (const auto& [action, command] : data.bindings) {
@@ -795,6 +807,7 @@ struct Lowerer {
             if (data.color_picker) result.color_pickers[*data.props.id] = *data.color_picker;
             if (data.reorder) result.reorders.emplace(*data.props.id, *data.reorder);
             if (data.dock) result.docks.emplace(*data.props.id, *data.dock);
+            if (data.virtual_grid) result.virtuals.emplace(*data.props.id, *data.virtual_grid);
             if (!data.arguments.empty()) result.arguments.emplace(*data.props.id, data.arguments);
         }
     }
@@ -3053,6 +3066,181 @@ Element VirtualTreeView(std::string label, MultipleSelection selected, std::vect
     return detail::Lowerer::attach(again,
                                    detail::Lowerer::virtual_collection(std::move(label), std::move(selected),
                                                                        std::move(items), std::move(props), true));
+}
+
+namespace {
+constexpr std::size_t max_virtual_columns = 64;
+constexpr std::size_t max_virtual_lines = max_grid_tracks;
+} // namespace
+
+bool VirtualLayout::operator==(const VirtualLayout& other) const {
+    return viewport == other.viewport && offset == other.offset && anchor == other.anchor &&
+           following == other.following && reveal == other.reveal && pinned == other.pinned && slack == other.slack &&
+           (extents == other.extents || (extents && other.extents && *extents == *other.extents));
+}
+
+void detail::arrange_virtual(VirtualControl& control, VirtualLayout layout) {
+    const auto& items = *control.items;
+    control.across = control.columns;
+    if (control.min_item_width > 0) {
+        const auto fit = std::floor((static_cast<double>(layout.viewport.width) + control.column_gap) /
+                                    (static_cast<double>(control.min_item_width) + control.column_gap));
+        control.across = static_cast<std::size_t>(std::clamp(fit, 1.0, static_cast<double>(max_virtual_columns)));
+    }
+    const auto count = (items.size() + control.across - 1) / control.across;
+    const double gap = control.row_gap;
+    control.starts.assign(count + 1, 0);
+    for (std::size_t line = 0; line < count; ++line) {
+        double extent = 0;
+        if (layout.extents && !layout.extents->empty())
+            for (auto i = line * control.across; i < std::min(items.size(), (line + 1) * control.across); ++i)
+                if (const auto found = layout.extents->find(items[i].key); found != layout.extents->end())
+                    extent = std::max(extent, static_cast<double>(found->second));
+        control.starts[line + 1] = control.starts[line] + (extent > 0 ? extent : control.estimate) + gap;
+    }
+    control.lines.clear();
+    control.offset = 0;
+    control.layout = std::move(layout);
+    const auto& from = control.layout;
+    if (!count) return;
+    const auto line_of = [&](std::string_view key) -> std::optional<std::size_t> {
+        const auto found = std::ranges::find(items, key, &VirtualItem::key);
+        if (found == items.end()) return std::nullopt;
+        return static_cast<std::size_t>(found - items.begin()) / control.across;
+    };
+    const double viewport = from.viewport.height;
+    const double limit = std::max(0.0, control.starts.back() - gap - viewport);
+    double offset = from.offset;
+    if (control.follow_end && from.following)
+        offset = limit;
+    else if (from.anchor)
+        if (const auto line = line_of(from.anchor->key)) offset = control.starts[*line] + from.anchor->offset;
+    if (from.reveal)
+        if (const auto line = line_of(*from.reveal)) {
+            const double top = control.starts[*line], bottom = control.starts[*line + 1] - gap;
+            if (top < offset || bottom - top > viewport)
+                offset = top;
+            else if (bottom > offset + viewport)
+                offset = bottom - viewport;
+        }
+    offset = std::clamp(offset, 0.0, limit);
+    control.offset = static_cast<float>(offset);
+    const auto at = [&](double position) {
+        const auto after = std::upper_bound(control.starts.begin(), control.starts.end() - 1, position);
+        return static_cast<std::size_t>(std::max<std::ptrdiff_t>(after - control.starts.begin() - 1, 0));
+    };
+    const auto around = control.overscan;
+    const auto first = at(offset), last = at(std::max(offset, offset + viewport - 1e-3));
+    std::set<std::size_t> lines;
+    const auto keep = [&](std::size_t begin, std::size_t end) {
+        for (auto line = begin; line < std::min(end, count) && lines.size() <= max_virtual_lines; ++line)
+            lines.insert(line);
+    };
+    keep(first > around ? first - around : 0, last + around + from.slack + 1);
+    for (const auto& key : from.pinned)
+        if (const auto line = line_of(key)) keep(*line ? *line - 1 : 0, *line + 2);
+    control.lines.assign(lines.begin(), lines.end());
+}
+
+std::optional<VirtualAnchor> detail::virtual_anchor_at(const VirtualControl& control, float offset) {
+    if (control.items->empty()) return std::nullopt;
+    const auto after = std::upper_bound(control.starts.begin(), control.starts.end() - 1, static_cast<double>(offset));
+    const auto line = static_cast<std::size_t>(std::max<std::ptrdiff_t>(after - control.starts.begin() - 1, 0));
+    return VirtualAnchor{(*control.items)[line * control.across].key,
+                         static_cast<float>(offset - control.starts[line])};
+}
+
+Element VirtualGrid(std::string label, std::vector<VirtualItem> items, std::function<Element(std::size_t)> item,
+                    VirtualGridProps props) {
+    auto shared = std::make_shared<const std::vector<VirtualItem>>(std::move(items));
+    const auto again = detail::again(
+        props, [label, shared, item](VirtualGridProps p) { return VirtualGrid(label, *shared, item, std::move(p)); });
+    auto data = std::make_shared<detail::ElementData>();
+    const auto prefix = props.node.id.value_or("");
+    const auto source = props.node.source;
+    const auto error = [&](const char* code, const char* message) {
+        data->diagnostics.push_back({code, Severity::error, {}, message});
+    };
+    const auto length = [](float value) { return std::isfinite(value) && value >= 0; };
+    if (prefix.empty()) error("collection_id", "Give the collection a stable nonempty author ID.");
+    if (label.empty()) error("collection_label", "Give the collection a nonempty label.");
+    if (!item) error("virtual_item", "Give the VirtualGrid a function that composes an item.");
+    const bool valid = props.columns >= 1 && props.columns <= max_virtual_columns && length(props.min_item_width) &&
+                       length(props.estimate) && props.estimate > 0 && length(props.column_gap) &&
+                       length(props.row_gap) && props.overscan <= max_virtual_overscan &&
+                       length(props.layout.viewport.width) && length(props.layout.viewport.height) &&
+                       std::isfinite(props.layout.offset) && props.layout.pinned.size() <= max_virtual_pinned;
+    if (!valid)
+        error("virtual_window", "Use 1 to 64 columns, a positive finite estimate, finite nonnegative widths and gaps, "
+                                "at most 64 overscan lines and the layout Runtime::virtual_layout returns.");
+    std::unordered_set<std::string_view> keys;
+    keys.reserve(shared->size());
+    if (!std::ranges::all_of(
+            *shared, [&](const VirtualItem& value) { return !value.key.empty() && keys.insert(value.key).second; }))
+        error("collection_keys", "Supply unique nonempty item keys across the collection.");
+    auto control = std::make_shared<VirtualControl>();
+    control->items = shared;
+    if (data->diagnostics.empty()) {
+        control->columns = props.columns;
+        control->min_item_width = props.min_item_width;
+        control->estimate = props.estimate;
+        control->column_gap = props.column_gap;
+        control->row_gap = props.row_gap;
+        control->overscan = props.overscan;
+        control->follow_end = props.follow_end;
+        detail::arrange_virtual(*control, std::move(props.layout));
+        if (control->starts.back() > max_virtual_extent) {
+            error("virtual_extent", "Keep the lines and their gaps within 2^24 logical units.");
+            control->lines.clear();
+        } else if (control->lines.size() > max_virtual_lines ||
+                   control->lines.size() * control->across > max_virtual_realized) {
+            error("collection_limit", "Keep the realized lines within 256 and their items within 1024; reduce the "
+                                      "viewport, overscan or columns, or raise the estimate.");
+            control->lines.clear();
+        }
+    }
+    data->children.push_back(
+        Text(std::move(label), {.id = prefix + "-title", .style = {.display = Display::none}, .source = source}));
+    // Unrealized lines are the margins of the realized ones beside them, so the scroll extent and every position are
+    // those of the whole grid.
+    std::size_t next = 0;
+    for (const auto line : control->lines) {
+        const auto before = static_cast<float>(control->starts[line] - control->starts[next]);
+        const auto after = line == control->lines.back()
+                               ? static_cast<float>(control->starts.back() - control->starts[line + 1])
+                               : 0.f;
+        next = line + 1;
+        for (auto i = line * control->across; i < std::min(shared->size(), next * control->across); ++i) {
+            const auto& value = (*shared)[i];
+            auto entry = std::make_shared<detail::ElementData>();
+            const auto id = prefix + "-item-" + value.key;
+            entry->props = {.id = id, .style = {.margin = Edges{before, 0, after, 0}}, .source = source};
+            entry->props.style.direction = FlexDirection::column;
+            entry->properties["collection_role"] = std::string("list_item");
+            entry->properties["item_position"] = static_cast<double>(i + 1);
+            if (!value.label.empty()) {
+                entry->children.push_back(
+                    Text(value.label, {.id = id + "-name", .style = {.display = Display::none}, .source = source}));
+                entry->properties["labelled_by"] = NodeReference{id + "-name"};
+            }
+            entry->children.push_back(item(i));
+            data->children.push_back(Element(std::move(entry)));
+        }
+    }
+    data->props = std::move(props.node);
+    auto& style = data->props.style;
+    if (style.display != Display::none) style.display = Display::grid;
+    style.grid_columns = std::vector<GridTrack>(control->across, GridTrack::fraction(1));
+    style.grid_auto_rows = std::optional<GridTrack>(GridTrack{});
+    style.column_gap = control->column_gap;
+    style.row_gap = control->row_gap;
+    style.overflow = Overflow::scroll;
+    style.padding = Edges{};
+    data->properties["collection_role"] = std::string("list");
+    data->properties["labelled_by"] = NodeReference{prefix + "-title"};
+    data->properties["item_count"] = static_cast<double>(shared->size());
+    data->virtual_grid = std::move(control);
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 std::vector<std::string> virtual_keys(const std::vector<ListItem>& items) {

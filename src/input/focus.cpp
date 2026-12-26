@@ -147,9 +147,15 @@ bool navigate_toolbar(const HitTestInput& input, const detail::Targeting& target
 
 // Geometry-based movement between border boxes. A candidate must lie wholly beyond the focused box's
 // edge in the direction (touching allowed). Lower (unaligned, edge distance, orthogonal gap, preorder)
-// wins, so boxes whose orthogonal projections overlap are preferred. There is no wrapping.
+// wins, so boxes whose orthogonal projections overlap are preferred. There is no wrapping. With `within`, only aligned
+// boxes inside that box are candidates.
 std::optional<std::uint32_t> neighbor(const LayoutResult& layout, const std::vector<std::uint32_t>& candidates,
-                                      std::uint32_t from, Direction direction) {
+                                      std::uint32_t from, Direction direction,
+                                      std::uint32_t within = no_layout_parent) {
+    const auto inside = [&](std::uint32_t box) {
+        while (box != no_layout_parent && box != within) box = layout.boxes[box].parent;
+        return box == within;
+    };
     struct Span {
         double start, end;
     };
@@ -174,12 +180,24 @@ std::optional<std::uint32_t> neighbor(const LayoutResult& layout, const std::vec
                                     : main.start - main_other.end;
         if (distance < 0) continue;
         const bool aligned = cross_other.start < cross.end && cross.start < cross_other.end;
+        if (within != no_layout_parent && (!aligned || !inside(index))) continue;
         const double gap = std::max({0.0, cross_other.start - cross.end, cross.start - cross_other.end});
         const std::tuple score{!aligned, distance, gap, index};
         if (!best || score < *best) best = score;
     }
     if (!best) return {};
     return std::get<3>(*best);
+}
+
+// Movement goes on inside each scroll box around the focused control, innermost first, while a control lies straight
+// ahead in it, in view or not, before it goes to a nearer one beside the scroll box.
+std::optional<std::uint32_t> neighbor_through_scrolls(const LayoutResult& layout,
+                                                      const std::vector<std::uint32_t>& candidates, std::uint32_t from,
+                                                      Direction direction) {
+    for (auto box = layout.boxes[from].parent; box != no_layout_parent; box = layout.boxes[box].parent)
+        if (layout.boxes[box].scroll)
+            if (const auto next = neighbor(layout, candidates, from, direction, box)) return next;
+    return neighbor(layout, candidates, from, direction);
 }
 
 // Navigate::leave_groups: a direction moves inside the focused control's group only to what lies there. Returns
@@ -419,8 +437,8 @@ Result<FocusDispatchResult> FocusDispatcher::dispatch(const HitTestInput& input,
                     }
                     if (!focused) {
                         if (!focusable.empty()) focused = boxes[focusable.front()].node;
-                    } else if (const auto next =
-                                   neighbor(*input.layout, reachable, targeting.box(*focused), data.direction)) {
+                    } else if (const auto next = neighbor_through_scrolls(*input.layout, reachable,
+                                                                          targeting.box(*focused), data.direction)) {
                         focused = boxes[*next].node;
                     }
                 } else if constexpr (std::is_same_v<T, KeyDown>) {
