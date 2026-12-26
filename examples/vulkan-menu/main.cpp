@@ -411,6 +411,14 @@ struct App {
     std::vector<SwapchainImage> images;
     std::unique_ptr<kumihimo::VulkanRenderer> renderer;
     std::uint64_t last_frame = 0, presented = 0;
+    // Acquired for a frame that the renderer rejected, and used by the next one, which finds slot_index's semaphore
+    // signaled. The window meanwhile shows the last presented image.
+    std::optional<std::uint32_t> held_image;
+    std::string rejection; // What the latest frame was rejected for; empty after a presented one.
+    // Smoke-only: submits more layers than the renderer takes, in the menu's list or the performance view's.
+    enum class Overload : std::uint8_t { none, menu, view } overload = Overload::none;
+    std::uint64_t overload_from = 0; // Presentations when the overload began.
+    bool overload_dirty = false;     // Recreate the swapchain after the overload's first rejection.
     VkSampler glyph_sampler = VK_NULL_HANDLE;
     // The emblem's tile image: uploaded once, recorded into the first frame's transfer buffer, and bound to the
     // renderer as Menu::mosaic_tiles for the renderer's lifetime.
@@ -1124,6 +1132,16 @@ struct App {
         if (swapchain) vkDestroySwapchainKHR(device, swapchain, nullptr);
         swapchain = replacement;
         extent = size;
+        if (held_image) {
+            // The image went with its swapchain, and nothing will wait for its semaphore.
+            held_image.reset();
+            auto& acquired = slots[slot_index].acquired;
+            vkDestroySemaphore(device, acquired, nullptr);
+            acquired = VK_NULL_HANDLE;
+            VkSemaphoreCreateInfo semaphore{};
+            semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+            require(vkCreateSemaphore(device, &semaphore, nullptr, &acquired), "create semaphore");
+        }
         require(vkGetSwapchainImagesKHR(device, swapchain, &count, nullptr), "get swapchain images");
         std::vector<VkImage> handles(count);
         require(vkGetSwapchainImagesKHR(device, swapchain, &count, handles.data()), "get swapchain images");
@@ -1282,21 +1300,23 @@ struct App {
         // A fence signal covers earlier submissions on this queue, so every frame <= slot.frame completed.
         renderer->retire(slot.frame);
         clear_atlas(slot);
-        std::uint32_t index = 0;
-        const auto acquired =
-            vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, slot.acquired, VK_NULL_HANDLE, &index);
-        if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
-            swapchain_dirty = true;
-            return;
+        if (!held_image) {
+            std::uint32_t next = 0;
+            const auto acquired =
+                vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, slot.acquired, VK_NULL_HANDLE, &next);
+            if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
+                swapchain_dirty = true;
+                return;
+            }
+            if (acquired != VK_SUBOPTIMAL_KHR) require(acquired, "acquire swapchain image");
+            held_image = next;
         }
-        if (acquired != VK_SUBOPTIMAL_KHR) require(acquired, "acquire swapchain image");
+        const auto index = *held_image;
         auto& target = images[index];
         if (target.fence && target.fence != slot.fence) {
             require(vkWaitForFences(device, 1, &target.fence, VK_TRUE, UINT64_MAX), "wait image fence");
             renderer->retire(target.frame);
         }
-        target.fence = slot.fence;
-        require(vkResetFences(device, 1, &slot.fence), "reset fence");
         // The recorded frame starts after the waits for the GPU and the swapchain, which are not the menu's work.
         const bool profiled = profiler && menu_frame;
         if (profiled) profiler->begin(presented + 1);
@@ -1310,6 +1330,8 @@ struct App {
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         require(vkBeginCommandBuffer(slot.commands, &begin), "begin commands");
         require(vkBeginCommandBuffer(slot.layers, &begin), "begin layer commands");
+        const bool mosaic_uploaded = mosaic.recorded;
+        const auto accepted_frame = last_frame;
         upload_mosaic(slot.layers);
         std::optional<kumihimo::GlyphAtlasFrame> atlas;
         if (menu.glyph_cache) {
@@ -1339,7 +1361,9 @@ struct App {
                                capture ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR}});
         // The target is the whole window, which the menu shares with the performance view when there is one.
         const kumihimo::FrameInfo frame{last_frame + 1, window_size(), scale};
-        const auto diagnostics = renderer->submit(frame, atlas ? atlas->draw_list : menu.paint());
+        auto diagnostics = overload == Overload::menu
+                               ? renderer->submit(frame, overloaded(atlas ? atlas->draw_list : menu.paint()))
+                               : renderer->submit(frame, atlas ? atlas->draw_list : menu.paint());
         if (profiled)
             profiler->end(diagnostics.empty() ? kumihimo::FrameOutcome::unchanged : kumihimo::FrameOutcome::rejected);
         if (smoke && diagnostics.empty()) {
@@ -1384,13 +1408,16 @@ struct App {
                 std::cout << "Menu batching: " << stats.primitives << " primitives, " << stats.draw_calls << " draw, "
                           << stats.upload_bytes << " upload bytes per frame.\n";
         }
-        if (diagnostics.empty())
+        if (diagnostics.empty()) {
             last_frame = frame.frame;
-        else {
-            print(diagnostics);
-            ++submit_errors;
+            diagnostics = submit_view(slot);
         }
-        submit_view(slot);
+        if (!diagnostics.empty()) {
+            drop_frame(accepted_frame, diagnostics);
+            if (!mosaic_uploaded) mosaic.recorded = false;
+            return;
+        }
+        rejection.clear();
         vkCmdEndRenderPass(slot.commands);
         if (capture) record_capture(slot.commands, target.image);
         require(vkEndCommandBuffer(slot.commands), "end commands");
@@ -1409,7 +1436,10 @@ struct App {
         submit.pCommandBuffers = &slot.commands;
         submit.signalSemaphoreCount = 1;
         submit.pSignalSemaphores = &target.rendered;
+        require(vkResetFences(device, 1, &slot.fence), "reset fence");
         require(vkQueueSubmit(queue, 2, submits, slot.fence), "submit queue");
+        held_image.reset();
+        target.fence = slot.fence;
         slot.frame = target.frame = last_frame;
         VkPresentInfoKHR present{};
         present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
@@ -1434,6 +1464,52 @@ struct App {
             verify_capture();
         }
     }
+    // Neither executes nor presents the recorded commands, so the window keeps what it shows. The slot and the
+    // acquired image serve the next frame. Everything in flight retires, which gives one more try all the
+    // room there is; if that is rejected too, the next one waits for a change.
+    void drop_frame(std::uint64_t accepted_frame, const std::vector<kumihimo::Diagnostic>& diagnostics) {
+        ++submit_errors;
+        for (auto dropped = accepted_frame + 1; dropped <= last_frame; ++dropped) renderer->abandon(dropped);
+        require(vkDeviceWaitIdle(device), "wait idle after a rejected frame");
+        renderer->retire(last_frame);
+        std::string reason;
+        for (const auto& diagnostic : diagnostics)
+            reason += diagnostic.code + '\n' + diagnostic.path + '\n' + diagnostic.message + '\n';
+        const bool retry = rejection.empty();
+        if (reason != rejection) print(diagnostics); // Motion tries every frame.
+        rejection = std::move(reason);
+        menu.changed = retry;
+        exposed = false;
+#ifdef KUMIHIMO_MENU_PERFORMANCE
+        if (performance) performance->changed = retry;
+#endif
+    }
+    // The list with more layers than one submission takes.
+    static kumihimo::UiDrawList overloaded(kumihimo::UiDrawList list) {
+        for (std::size_t i = 0; i <= kumihimo::max_vulkan_layers; ++i)
+            list.commands.insert(
+                list.commands.end(),
+                {kumihimo::PushLayer{}, kumihimo::DrawRect{{{0, 0}, {8, 8}}, {1, 0, 0, 1}}, kumihimo::PopLayer{}});
+        return list;
+    }
+    void begin_overload(Overload kind) {
+        overload = kind;
+        overload_from = presented;
+    }
+    // Smoke: after three rejected frames nothing was presented; then captures the next frame.
+    void overload_step() {
+        if (overload_dirty && submit_errors == 1) {
+            expect(held_image.has_value(), "A rejected frame gave up its image");
+            swapchain_dirty = true;
+            overload_dirty = false;
+        }
+        if (submit_errors < 3) return;
+        expect(submit_errors == 3 && presented == overload_from, "A rejected frame was presented");
+        expect(held_image.has_value() && renderer->pending_uploads() == 0, "A rejected frame left work in flight");
+        overload = Overload::none;
+        submit_errors = 0;
+        capture_next = true;
+    }
     // The logical size of the presented window.
     kumihimo::Size window_size() const {
 #ifdef KUMIHIMO_MENU_PERFORMANCE
@@ -1443,25 +1519,25 @@ struct App {
     }
     // Draws the performance view over its part of the window as a second submission. No profiler frame is open, so
     // neither its CPU nor its GPU time joins the menu's: it follows the menu's commands, after their last timestamp.
-    void submit_view(FrameSlot& slot) {
+    std::vector<kumihimo::Diagnostic> submit_view(FrameSlot& slot) {
 #ifdef KUMIHIMO_MENU_PERFORMANCE
-        if (!performance) return;
+        if (!performance) return {};
         refresh_view();
         auto atlas = take(kumihimo::prepare_glyph_atlas(performance->runtime().frame(), performance->glyphs(), scale,
                                                         {first_view_page + slot_index * view_pages_per_slot},
                                                         {512, view_pages_per_slot, 8192}),
                           "Performance view glyph preparation rejected");
         upload_atlas(slot, atlas);
-        const auto diagnostics = renderer->submit({last_frame + 1, window_size(), scale}, atlas.draw_list);
-        if (diagnostics.empty())
+        if (overload == Overload::view) atlas.draw_list = overloaded(std::move(atlas.draw_list));
+        auto diagnostics = renderer->submit({last_frame + 1, window_size(), scale}, atlas.draw_list);
+        if (diagnostics.empty()) {
             ++last_frame;
-        else {
-            print(diagnostics);
-            ++submit_errors;
+            performance->changed = false;
         }
-        performance->changed = false;
+        return diagnostics;
 #else
         (void)slot;
+        return {};
 #endif
     }
     void record_capture(VkCommandBuffer commands, VkImage image) {
@@ -2446,7 +2522,9 @@ struct App {
                "logical viewport does not map to the extent");
     }
     void smoke_step() {
-        if (!smoke || quit || presented < step_ready) return;
+        if (!smoke || quit) return;
+        if (overload != Overload::none) return overload_step(); // Presents nothing to wait for.
+        if (presented < step_ready) return;
         if (hot_reload_smoke) return hot_reload_step();
         if (ui_reload_smoke) return ui_reload_step();
         if (performance_smoke) return performance_step();
@@ -2599,6 +2677,15 @@ struct App {
                 break;
             case 29:
                 expect(captures == 6, "Shown presentation was not captured");
+                begin_overload(Overload::menu);
+                break;
+            case 30:
+                expect(captures == 7, "The frame after rejected ones was not captured");
+                begin_overload(Overload::menu);
+                overload_dirty = true; // Recreates the swapchain while a rejected frame holds its image.
+                break;
+            case 31:
+                expect(captures == 8 && !overload_dirty, "The frame in a new swapchain was not captured");
                 click("quit");
                 break;
             default:
@@ -2974,6 +3061,12 @@ struct App {
             case 6:
                 if (capture_next) return;
                 expect(captures == 1, "The view was not captured");
+                begin_overload(Overload::view);
+                smoke_clock += std::chrono::seconds(1); // Visible motion between the captures.
+                break;
+            case 7:
+                if (capture_next) return;
+                expect(captures == 2, "The frame after rejected views was not captured");
                 quit = true;
                 break;
             default:
@@ -3271,10 +3364,10 @@ int wmain(int argc, wchar_t** argv) {
         if (app.view_reloads != 4 || app.view_rejections != 2) app.fail("Unexpected UI reload counts");
         if (app.actions != std::vector<std::string>{"start-game"}) app.fail("Unexpected host action sequence");
     } else if (app.performance_smoke) {
-        if (app.failure.empty() && app.step != 7)
+        if (app.failure.empty() && app.step != 8)
             app.fail("Performance smoke ended early at step " + std::to_string(app.step));
     } else if (app.smoke) {
-        if (app.failure.empty() && app.step != 30)
+        if (app.failure.empty() && app.step != 32)
             app.fail("Smoke sequence ended early at step " + std::to_string(app.step));
         if (app.actions != std::vector<std::string>{"start-game", "start-game", "show-credits", "start-game",
                                                     "show-credits", "show-credits", "quit-game"})
