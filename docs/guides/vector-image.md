@@ -41,6 +41,27 @@ ui::TreeView("Hierarchy", selected, {{.key = "cube", .label = "Cube", .action = 
 
 The Button's icon is `<id>-icon`, 6 units before the centered label; a collection row's icon is `<id>-icon-<key>`. Both follow the control's text color, so a disabled Button greys its icon and a selected row whitens it. The [Inspector](inspector-hierarchy.md#hierarchy-and-toolbar-icons) uses both.
 
+### In a `.kumihimo` view
+
+A Button takes the same markup as `icon`. Quote the SVG's attributes with `'`, or write `\"`:
+
+```text
+Button {
+    id: "zoom-in"
+    label: ""
+    icon: "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'><path d='M12 5v14M5 12h14'/></svg>"
+    accessible_name: "Zoom in"
+    on activate: view.zoom_in
+}
+```
+
+- With an empty `label` the Button shows only its icon and needs an `accessible_name`.
+- `icon` can also be a name or an expression, so a string the host binds as `toggle_icon` turns one Button from play to pause: `icon: toggle_icon`. An empty string shows no icon.
+- To write markup once, pass it to a component with a `prop icon: string`, or let the host bind it by a name.
+- A style's `part icon { ... }` block styles the icon.
+
+`kumihimo_view check` reports an SVG written as one string that the parser cannot use at its line and column, with the codes [below](#supported-svg). Markup read from a name or an expression is checked when the view is composed and reported at the property's value.
+
 ## Supported SVG
 
 The subset covers what icon sets use:

@@ -5030,6 +5030,84 @@ view Slots {
     expect("Button { id: a label: \"A\" accessible_name: \"\" on activate: app.press }", "\"\"");
 }
 
+// `icon` puts SVG markup before a Button's label as the C++ prop does, from a string, a component's prop or a value that
+// changes, and markup the subset does not cover is reported at its byte.
+void button_icons() {
+    PlaceholderTextShaper text;
+    const std::string stop = "<svg viewBox='0 0 8 8'><rect width='8' height='8'/></svg>";
+    const std::string play = "<svg viewBox=\"0 0 8 8\"><path d=\"M1 0 8 4 1 8Z\"/></svg>";
+    const auto loaded = take(Runtime::load_view(R"view(
+component Tool {
+    prop name: string
+    prop svg: string
+    prop press: command
+    Button { id: tool  label: ""  icon: svg  accessible_name: name  on activate: press }
+}
+view Transport {
+    input toggle_icon: string
+    command app.press
+    Row {
+        id: root
+        Button { id: toggle  label: "Run"  icon: toggle_icon  on activate: app.press }
+        Button {
+            id: play
+            label: "Play"
+            icon: "<svg viewBox=\"0 0 8 8\"><path d=\"M1 0 8 4 1 8Z\"/></svg>"
+            on activate: app.press
+            disabled: true
+        }
+        Tool { id: stop  name: "Stop"  svg: "<svg viewBox='0 0 8 8'><rect width='8' height='8'/></svg>"  on press: app.press }
+    }
+}
+)view",
+                                                "test.kumihimo"));
+    Runtime cpp({.viewport = {320, 240}, .text = &text}), view({.viewport = {320, 240}, .text = &text});
+    std::vector<Signal<std::string>> icons;
+    for (auto* app : {&cpp, &view}) {
+        take(app->command(Command("app.press", "Press").run([](Change&) {})));
+        icons.push_back(app->state("toggle_icon", play));
+    }
+    take(view.mount(loaded));
+    const std::string tool = [&] {
+        for (const auto& element : view.inspection().elements)
+            if (element.id && element.id->ends_with("tool")) return *element.id;
+        return std::string();
+    }();
+    take(cpp.mount([&] {
+        return Row({Button("Run", "app.press", {.node = {.id = "toggle"}, .icon = icons[0].read()}),
+                    Button("Play", "app.press", {.node = {.id = "play"}, .disabled = true, .icon = play}),
+                    Button("", "app.press", {.node = {.id = tool}, .icon = stop, .accessible_name = "Stop"})})
+            .id("root");
+    }));
+    same(cpp, view, "A view's icons must be the C++ ones");
+    for (const auto& next : {stop, std::string()}) {
+        take(cpp.update([&](Change& c) { c.set(icons[0], next); }));
+        take(view.update([&](Change& c) { c.set(icons[1], next); }));
+        same(cpp, view, "Both must follow the icon they read, and an empty one must show none");
+    }
+    const auto rejected = view.update([&](Change& c) { c.set(icons[1], std::string("<svg")); });
+    check(!rejected && rejected.diagnostics.front().code == "invalid_svg" && rejected.diagnostics.front().source,
+          "A host's malformed icon must be reported at the property that reads it");
+    same(cpp, view, "A rejected icon must keep the presentation");
+
+    const auto expect = [&](const std::string& icon, std::string_view code, std::string_view covered) {
+        const auto source =
+            "view V { input svg: string command app.press Column { id: root Button { id: a label: \"A\" icon: " + icon +
+            " on activate: app.press } } }";
+        const Result<bool> checked{std::nullopt, check_view(take(LoadedView::parse(source, "test.kumihimo")))};
+        if (code.empty())
+            check(checked.diagnostics.empty(), "The view check must accept: " + icon);
+        else
+            check(reports(checked, code, source, covered.substr(0, 1)) &&
+                      checked.diagnostics.front().byte_offset == source.find(covered),
+                  "The view check must report: " + icon);
+    };
+    expect("\"\"", "", "");
+    expect("svg", "", "");
+    expect("\"<svg viewBox='0 0 8 8'>\" + svg", "", "");
+    expect(R"("<svg viewBox=\"0 0 8 8\"><text/></svg>")", "unsupported_svg", "<text/>");
+}
+
 // A VirtualGrid composes its `for` only for the items the runtime realizes, as the C++ one does.
 void virtual_grids() {
     PlaceholderTextShaper text;
@@ -7900,6 +7978,7 @@ int main() {
         progress_and_notices();
         tooltips();
         accessible_names();
+        button_icons();
         drag_previews();
         virtual_grids();
         virtual_tables();

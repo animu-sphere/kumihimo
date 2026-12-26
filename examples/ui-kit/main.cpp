@@ -457,9 +457,11 @@ private:
 
     ui::Element compose_cpp() const {
         const auto spacer = [](std::string id) { return ui::Box({}, {.id = std::move(id), .style = {.grow = 1.f}}); };
-        const auto button = [this](std::string id, std::string label) {
-            return ui::Button(std::move(label), activate_, {.node = {.id = std::move(id)}});
+        const auto button = [this](std::string id, std::string label, std::string icon = {}) {
+            return ui::Button(std::move(label), activate_, {.node = {.id = std::move(id)}, .icon = std::move(icon)});
         };
+        const std::string plus = "<svg viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.5' "
+                                 "stroke-linecap='round'><path d='M8 3v10M3 8h10'/></svg>";
         const auto text = [this](std::string id, std::string value, std::string_view named) {
             return ui::Text(std::move(value), {.id = std::move(id), .classes = {style(named)}});
         };
@@ -479,7 +481,7 @@ private:
         return ui::Column(
             {
                 ui::Row({text("brand", "Atlas", "Brand"), spacer("header-spacer"), button("share", "Share"),
-                         button("new-project", "New project")},
+                         button("new-project", "New project", plus)},
                         {.id = "header",
                          .classes = {style("Bar")},
                          .style = {.align = Align::center,
