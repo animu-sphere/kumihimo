@@ -157,8 +157,18 @@ struct detail::ViewMemo {
         std::uint64_t composition;
         std::size_t expanded; // Elements composed, itself included.
     };
+    // The rows a Table or VirtualGrid made from a list, which its later compositions share while the names they
+    // were made from hold the same values.
+    struct Rows {
+        std::variant<SharedRows<TableRow>, SharedRows<VirtualItem>> rows;
+        std::vector<Name*> names;
+        std::uint64_t made, used; // The compositions that made them and that last used them.
+    };
+    // An element's node and what else its rows were made from, such as the fields its columns show.
+    using RowsKey = std::pair<const Node*, std::vector<std::string>>;
     std::map<std::string, Name, std::less<>> names;
     std::map<const Node*, Kept> kept;
+    std::map<RowsKey, Rows> rows;
     std::uint64_t composition = 0;
     std::pair<std::uint64_t, std::uint64_t> scopes; // The entries the scopes held.
     std::vector<Name*> read;                        // The names this composition read, in order.
@@ -170,7 +180,9 @@ struct detail::ViewMemo {
 
     void begin(const ViewScope& bound, const ViewScope& fallback) {
         const std::pair now{bound.changes_, fallback.changes_};
+        std::erase_if(rows, [&](const auto& entry) { return entry.second.used < composition; });
         if (now != scopes) {
+            rows.clear();
             kept.clear();
             names.clear();
             scopes = now;
@@ -179,6 +191,7 @@ struct detail::ViewMemo {
         std::size_t live = 0;
         for (const auto& instance : instances) live += instance.states.size();
         if (own.states_.size() > 2 * live + 64) {
+            rows.clear();
             kept.clear();
             names.clear();
             own = {};
@@ -352,8 +365,53 @@ struct detail::ViewLoader {
     }
     const Local* local_entry(std::string_view name) const {
         for (auto it = locals.rbegin(); it != locals.rend(); ++it)
-            if (it->name == name) return &*it;
+            if (it->name == name) {
+                if (static_cast<std::size_t>(&*it - locals.data()) < outer_locals) read_outer = true;
+                return &*it;
+            }
         return nullptr;
+    }
+    // While rows are made from a list, how many props and items surround it, and whether one of them was read.
+    std::size_t outer_locals = 0;
+    mutable bool read_outer = false;
+    // The rows of a Table or VirtualGrid, as `make` makes them from what `from` and the names it reads hold, or
+    // as an earlier composition made them from the same. `make` returns no value once it reported a problem.
+    template<class Row, class Make>
+    std::optional<SharedRows<Row>> rows_from(const Node& node, std::vector<std::string> from, const Make& make) {
+        if (!memo) {
+            auto made = make();
+            return made ? std::optional(share_rows(std::move(*made))) : std::nullopt;
+        }
+        ViewMemo::RowsKey key{&node, std::move(from)};
+        if (const auto found = memo->rows.find(key); found != memo->rows.end()) {
+            auto& held = found->second;
+            for (auto* name : held.names) memo->refresh(*name, bound, fallback);
+            if (std::ranges::all_of(held.names, [&](const auto* name) { return name->changed <= held.made; })) {
+                memo->read.insert(memo->read.end(), held.names.begin(), held.names.end());
+                held.used = memo->composition;
+                return std::get<SharedRows<Row>>(held.rows);
+            }
+            memo->rows.erase(found);
+        }
+        const auto first = static_cast<std::ptrdiff_t>(memo->read.size());
+        const auto outside = std::exchange(outer_locals, locals.size());
+        const bool outer = std::exchange(read_outer, false);
+        auto made = make();
+        outer_locals = outside;
+        // A surrounding prop, item or instance state may differ the next time this node is composed.
+        const bool own_only = !std::exchange(read_outer, outer || read_outer);
+        std::vector<ViewMemo::Name*> names(memo->read.begin() + first, memo->read.end());
+        std::ranges::sort(names);
+        names.erase(std::ranges::unique(names).begin(), names.end());
+        // Every row reads the same names, which the element needs to have read only once.
+        memo->read.resize(static_cast<std::size_t>(first));
+        memo->read.insert(memo->read.end(), names.begin(), names.end());
+        if (!made) return std::nullopt;
+        auto shared = share_rows(std::move(*made));
+        if (own_only && std::ranges::none_of(names, [](const auto* name) { return is_own(name->text); }))
+            memo->rows.insert_or_assign(std::move(key),
+                                        ViewMemo::Rows{shared, std::move(names), memo->composition, memo->composition});
+        return shared;
     }
     // The record item a dotted name reads a field of, if its first part names one.
     std::optional<std::string_view> record_of(std::string_view name) const {
@@ -1062,7 +1120,7 @@ struct detail::ViewLoader {
         }
         Items items;
         try {
-            std::visit([&](const auto& list) { items = list.read(); }, found->second);
+            std::visit([&](const auto& list) { items = list.share(); }, found->second);
         } catch (const ReactiveError& error) {
             errors.push_back(error.diagnostic());
             return std::nullopt;
@@ -1070,7 +1128,7 @@ struct detail::ViewLoader {
         if (p.fields.size() != 1) return std::nullopt;
         const auto& item = p.fields.front();
         CommandList made;
-        if (const auto* strings = std::get_if<std::vector<std::string>>(&items)) {
+        if (const auto* strings = strings_of(items)) {
             if (item.type != CommandParameterType::string && item.type != CommandParameterType::enumeration &&
                 item.type != CommandParameterType::object_id) {
                 report("view_value", written.span,
@@ -1084,7 +1142,7 @@ struct detail::ViewLoader {
                        "'" + name + "' is a list of records; `" + argument.name + "` takes " + spelled(p, false) + ".");
                 return std::nullopt;
             }
-            const auto& records = std::get<std::vector<ViewRecord>>(items);
+            const auto& records = *records_of(items);
             const bool typed = typed_records(name) != nullptr;
             for (std::size_t i = 0; i < records.size(); ++i) {
                 auto value = record_argument(records[i], item, "Record " + std::to_string(i) + " of '" + name + "'",
@@ -2857,8 +2915,8 @@ struct detail::ViewLoader {
                 }
             } else if (node.shape == Node::Shape::loop) {
                 const auto items = list(node);
-                if (!items) continue;
-                const auto* records = std::get_if<std::vector<ViewRecord>>(&*items);
+                if (!items || !distinct(*items, node)) continue;
+                const auto* records = records_of(*items);
                 const auto* declared = records ? typed_records(node.collection) : nullptr;
                 if (declared && !conforms(*records, *declared, node)) continue;
                 repetitions.push_back({&node, depth, records != nullptr, {}});
@@ -2866,7 +2924,7 @@ struct detail::ViewLoader {
                     for (const auto& record : *records)
                         with_record(node, record, declared, [&] { children(node.children, out); });
                 else
-                    for (const auto& item : std::get<std::vector<std::string>>(*items)) {
+                    for (const auto& item : *strings_of(*items)) {
                         locals.push_back({node.variable, Scalar(item)});
                         children(node.children, out);
                         locals.pop_back();
@@ -3065,7 +3123,7 @@ struct detail::ViewLoader {
     }
 
     // The records of a list a property names, such as a Table's rows.
-    std::optional<std::vector<ViewRecord>> records(const Property& property) {
+    std::optional<std::shared_ptr<const std::vector<ViewRecord>>> records(const Property& property) {
         const auto& written = property.value;
         if (written.form != Written::Form::name) {
             report("view_value", written.span, "Name a list of records for `" + property.name + "`.");
@@ -3085,7 +3143,7 @@ struct detail::ViewLoader {
             return std::nullopt;
         }
         try {
-            return list->read();
+            return list->share();
         } catch (const ReactiveError& error) {
             errors.push_back(error.diagnostic());
             return std::nullopt;
@@ -3097,8 +3155,18 @@ struct detail::ViewLoader {
         if (const auto* number = std::get_if<double>(&field)) return format_number(*number);
         return std::get<bool>(field) ? "true" : "false";
     }
-    // The items a `for` repeats over: distinct strings, or records whose elements' keys tell them apart.
-    using Items = std::variant<std::vector<std::string>, std::vector<ViewRecord>>;
+    // The items a `for` repeats over, shared with the value that holds them: strings, which distinct() checks, or
+    // records whose elements' keys tell them apart.
+    using Items =
+        std::variant<std::shared_ptr<const std::vector<std::string>>, std::shared_ptr<const std::vector<ViewRecord>>>;
+    static const std::vector<std::string>* strings_of(const Items& items) {
+        const auto* found = std::get_if<0>(&items);
+        return found ? found->get() : nullptr;
+    }
+    static const std::vector<ViewRecord>* records_of(const Items& items) {
+        const auto* found = std::get_if<1>(&items);
+        return found ? found->get() : nullptr;
+    }
     std::optional<Items> list(const Node& node) {
         if (!local(node.collection) && !reaches(node.collection, node.collection_span, Reach::list))
             return std::nullopt;
@@ -3113,21 +3181,25 @@ struct detail::ViewLoader {
         }
         Items items;
         try {
-            std::visit([&](const auto& list) { items = list.read(); }, found->second);
+            std::visit([&](const auto& list) { items = list.share(); }, found->second);
         } catch (const ReactiveError& error) {
             errors.push_back(error.diagnostic());
             return std::nullopt;
         }
-        if (const auto* strings = std::get_if<std::vector<std::string>>(&items)) {
-            std::set<std::string, std::less<>> seen;
-            for (const auto& item : *strings)
-                if (!seen.insert(item).second) {
-                    report("view_value", node.collection_span,
-                           "Repeat over distinct items: '" + item + "' appears in '" + node.collection + "' twice.");
-                    return std::nullopt;
-                }
-        }
         return items;
+    }
+    // Whether no string of a `for`'s list repeats; reports the first that does.
+    bool distinct(const Items& items, const Node& node) {
+        const auto* strings = strings_of(items);
+        if (!strings) return true;
+        std::unordered_set<std::string_view> seen;
+        for (const auto& item : *strings)
+            if (!seen.insert(item).second) {
+                report("view_value", node.collection_span,
+                       "Repeat over distinct items: '" + item + "' appears in '" + node.collection + "' twice.");
+                return false;
+            }
+        return true;
     }
     // Checks an element's `key`. An element a `for` repeats may take one, a string or a number distinct among the
     // elements that `for` repeats, and needs one when the `for` repeats over records; no other element takes one.
@@ -3553,7 +3625,7 @@ struct detail::ViewLoader {
         const Property* property = nullptr;
         std::variant<std::monostate, Value<std::string>, std::string, float, int, bool, Color, PlotRange,
                      const ViewScope::State*, CommandHandle, const ViewScope::Data*, std::vector<GridTrack>, GridTrack,
-                     std::vector<ViewRecord>>
+                     std::shared_ptr<const std::vector<ViewRecord>>>
             value;
     };
     // An element's widget properties in its descriptor's order, and whether every one is present where required
@@ -4167,10 +4239,9 @@ struct detail::ViewLoader {
         }
         const auto list_items = list(*loop);
         if (!arguments.valid || !list_items) return std::nullopt;
-        const auto* records = std::get_if<std::vector<ViewRecord>>(&*list_items);
-        const auto* strings = std::get_if<std::vector<std::string>>(&*list_items);
+        const auto* records = records_of(*list_items);
+        const auto* strings = strings_of(*list_items);
         const auto* declared = records ? typed_records(loop->collection) : nullptr;
-        if (declared && !conforms(*records, *declared, *loop)) return std::nullopt;
         const auto& body = loop->children.front();
         const auto key = std::ranges::find_if(
             body.properties, [](const Property& property) { return !property.event && property.name == "key"; });
@@ -4187,38 +4258,48 @@ struct detail::ViewLoader {
             locals.pop_back();
         };
         const auto* label_field = arguments.get<std::string>("item_label");
-        const auto count = records ? records->size() : strings->size();
-        std::vector<VirtualItem> items;
-        items.reserve(count);
-        std::unordered_set<std::string> keys;
-        for (std::size_t i = 0; i < count; ++i) {
-            VirtualItem item{.key = strings ? (*strings)[i] : std::string(), .label = {}};
-            bool valid = true;
-            if (key != body.properties.end())
-                with_item(i, [&] {
-                    const auto value = scalar(*key);
-                    if (value && std::holds_alternative<bool>(*value))
-                        report("view_value", key->value.span, "Give `key` a string or a number, not a bool.");
-                    valid = value && !std::holds_alternative<bool>(*value);
-                    if (valid) item.key = shown(*value);
-                });
-            if (valid && !keys.insert(item.key).second) {
-                report("view_value", key == body.properties.end() ? loop->span : key->value.span,
-                       "Give each element `for " + loop->variable + " in " + loop->collection +
-                           "` repeats its own key; '" + item.key + "' repeats.");
-                valid = false;
+        const auto make = [&]() -> std::optional<std::vector<VirtualItem>> {
+            // What follows is as true of the same list the next time, so it is checked only here.
+            (void)scope(loop->collection);
+            if (!distinct(*list_items, *loop) || (declared && !conforms(*records, *declared, *loop)))
+                return std::nullopt;
+            const auto count = records ? records->size() : strings->size();
+            std::vector<VirtualItem> items;
+            items.reserve(count);
+            std::unordered_set<std::string> keys;
+            for (std::size_t i = 0; i < count; ++i) {
+                VirtualItem item{.key = strings ? (*strings)[i] : std::string(), .label = {}};
+                bool valid = true;
+                if (key != body.properties.end())
+                    with_item(i, [&] {
+                        const auto value = scalar(*key);
+                        if (value && std::holds_alternative<bool>(*value))
+                            report("view_value", key->value.span, "Give `key` a string or a number, not a bool.");
+                        valid = value && !std::holds_alternative<bool>(*value);
+                        if (valid) item.key = shown(*value);
+                    });
+                if (valid && !keys.insert(item.key).second) {
+                    report("view_value", key == body.properties.end() ? loop->span : key->value.span,
+                           "Give each element `for " + loop->variable + " in " + loop->collection +
+                               "` repeats its own key; '" + item.key + "' repeats.");
+                    valid = false;
+                }
+                if (valid && label_field && records) {
+                    const auto found = (*records)[i].find(*label_field);
+                    if (found == (*records)[i].end())
+                        report("view_value", arguments["item_label"].property->value.span,
+                               "A record of `" + loop->collection + "` has no `" + *label_field + "` field.");
+                    valid = found != (*records)[i].end();
+                    if (valid) item.label = shown(found->second);
+                }
+                if (!valid) return std::nullopt;
+                items.push_back(std::move(item));
             }
-            if (valid && label_field && records) {
-                const auto found = (*records)[i].find(*label_field);
-                if (found == (*records)[i].end())
-                    report("view_value", arguments["item_label"].property->value.span,
-                           "A record of `" + loop->collection + "` has no `" + *label_field + "` field.");
-                valid = found != (*records)[i].end();
-                if (valid) item.label = shown(found->second);
-            }
-            if (!valid) return std::nullopt;
-            items.push_back(std::move(item));
-        }
+            return items;
+        };
+        auto items =
+            rows_from<VirtualItem>(node, label_field ? std::vector{*label_field} : std::vector<std::string>{}, make);
+        if (!items) return std::nullopt;
         VirtualGridProps grid{.node = std::move(props)};
         if (const auto* columns = arguments.get<int>("columns"))
             grid.columns = static_cast<std::size_t>(std::max(*columns, 0));
@@ -4234,7 +4315,7 @@ struct detail::ViewLoader {
         const auto realized = std::make_shared<Realized>();
         repetitions.push_back({loop, depth, records != nullptr, {}});
         auto made = VirtualGrid(
-            *arguments.get<std::string>("label"), std::move(items),
+            *arguments.get<std::string>("label"), std::move(*items),
             [&, realized](std::size_t i) {
                 if (const auto found = realized->elements.find(i); found != realized->elements.end())
                     return found->second;
@@ -4252,14 +4333,13 @@ struct detail::ViewLoader {
     }
     std::optional<Element> lower_table(const Node& node, Props&& props, Arguments& arguments, bool) {
         auto columns = entries(node, "TableColumn", widget_table::column_properties);
-        const auto* rows = arguments.get<std::vector<ViewRecord>>("rows");
+        const auto* rows = arguments.get<std::shared_ptr<const std::vector<ViewRecord>>>("rows");
         if (!arguments.valid || !columns || !rows) return std::nullopt;
         std::vector<TableColumn> made_columns;
         for (auto& column : *columns)
             made_columns.push_back({std::move(column.key), std::move(column.label), column.width});
         const auto& key = *arguments.get<std::string>("row_key");
         const auto span = arguments["rows"].property->value.span;
-        std::vector<TableRow> made_rows;
         // A field a record lacks is located at `rows`; a host-free check, whose records are stand-ins, shows it empty.
         const auto field = [&](const ViewRecord& record, const std::string& name) -> std::optional<std::string> {
             if (const auto found = record.find(name); found != record.end()) return shown(found->second);
@@ -4267,26 +4347,36 @@ struct detail::ViewLoader {
             report("view_value", span, "A record of `rows` has no `" + name + "` field.");
             return std::nullopt;
         };
-        for (const auto& record : *rows) {
-            auto row_key = field(record, key);
-            if (!row_key) return std::nullopt;
-            TableRow row{.key = std::move(*row_key)};
-            for (const auto& column : made_columns) {
-                auto cell = field(record, column.key);
-                if (!cell) return std::nullopt;
-                row.cells.push_back(std::move(*cell));
+        const auto make = [&]() -> std::optional<std::vector<TableRow>> {
+            (void)scope(arguments["rows"].property->value.text);
+            std::vector<TableRow> made_rows;
+            made_rows.reserve((*rows)->size());
+            for (const auto& record : **rows) {
+                auto row_key = field(record, key);
+                if (!row_key) return std::nullopt;
+                TableRow row{.key = std::move(*row_key)};
+                for (const auto& column : made_columns) {
+                    auto cell = field(record, column.key);
+                    if (!cell) return std::nullopt;
+                    row.cells.push_back(std::move(*cell));
+                }
+                made_rows.push_back(std::move(row));
             }
-            made_rows.push_back(std::move(row));
-        }
+            return made_rows;
+        };
         const auto* striped = arguments.get<bool>("striped");
         const auto& label = *arguments.get<std::string>("label");
         TableProps table{.node = std::move(props), .striped = striped && *striped};
         if (const auto* near = arguments.get<bool>("virtual_rows"); near && *near)
             realize_near(table.virtual_rows.emplace(), table.node.id, arguments);
+        std::vector<std::string> fields{key};
+        for (const auto& column : made_columns) fields.push_back(column.key);
+        auto made_rows = rows_from<TableRow>(node, std::move(fields), make);
+        if (!made_rows) return std::nullopt;
         if (arguments["selected"].property)
             return Table(label, bind(arguments.signal<std::string>("selected")), std::move(made_columns),
-                         std::move(made_rows), std::move(table));
-        return Table(label, std::move(made_columns), std::move(made_rows), std::move(table));
+                         std::move(*made_rows), std::move(table));
+        return Table(label, std::move(made_columns), std::move(*made_rows), std::move(table));
     }
     std::optional<Element> lower_external_texture(const Node& node, Props&& props, Arguments& arguments, bool) {
         std::vector<Element> overlay;

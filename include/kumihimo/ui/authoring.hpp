@@ -28,6 +28,7 @@ struct Lowered;
 struct RowIndex;
 struct LazyRowIndex;
 class RowHeights;
+struct ViewLoader;
 } // namespace detail
 class Element;
 class Runtime;
@@ -65,6 +66,17 @@ private:
             },
             value_);
     }
+    // The value as read() gives it, not copied. A literal is this Value's own and lasts only as long as it does.
+    std::shared_ptr<const T> share() const {
+        return std::visit(
+            [](const auto& value) -> std::shared_ptr<const T> {
+                if constexpr (std::is_same_v<std::decay_t<decltype(value)>, T>)
+                    return {std::shared_ptr<const void>(), &value};
+                else
+                    return kumihimo::detail::ReactiveIdentity::share<T>(value);
+            },
+            value_);
+    }
     // Changes whenever the value does; 0 for a literal.
     std::uint64_t revision() const {
         return std::visit(
@@ -80,6 +92,7 @@ private:
     friend struct detail::Lowerer;
     friend class Runtime;
     friend class ViewScope;
+    friend struct detail::ViewLoader;
 };
 
 // The states a control can be bound to: a Checkbox's or Switch's checked value or a Dropdown's open state, a text
