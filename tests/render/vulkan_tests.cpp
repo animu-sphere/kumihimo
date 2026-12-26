@@ -1193,6 +1193,9 @@ void batch_fixtures(Host& host) {
                       accepted.counter(WorkCounter::upload_bytes) == stats.upload_bytes &&
                       accepted.counter(WorkCounter::pending_uploads) == 1u &&
                       accepted.counter(WorkCounter::retiring_shaders) == 0u &&
+                      accepted.counter(WorkCounter::render_passes) == 0u &&
+                      accepted.counter(WorkCounter::surfaces) == 0u &&
+                      accepted.counter(WorkCounter::surface_bytes) == 0u &&
                       accepted.stage(kumihimo::CpuStage::command_record).exclusive.status ==
                           kumihimo::SampleStatus::available,
                   "A profiled submission records its frame, statistics, resources and recording time");
@@ -2735,6 +2738,11 @@ void layer_fixtures(Host& host) {
               "Sixteen layers fit one submission");
         // Every surface now belongs to an unretired frame.
         const auto pending = gpu.pending_uploads();
+        const auto held = gpu.submission_stats();
+        // Each surface holds at least one 64x64 image of four half floats.
+        check(held.render_passes == max_vulkan_layers && held.surfaces == max_vulkan_layers &&
+                  held.surface_bytes >= std::uint64_t(max_vulkan_layers) * 64 * 64 * 8,
+              "Layer passes, surfaces and their memory must be counted");
         check(has(gpu.submit({frame + 1, {32, 32}, 2}, one), "layer_limit", "/commands") &&
                   gpu.pending_uploads() == pending && gpu.submission_stats().layers == max_vulkan_layers,
               "Layers must not reuse surfaces of unretired frames");
@@ -2747,6 +2755,9 @@ void layer_fixtures(Host& host) {
         host.begin(gpu);
         check(gpu.submit({frame, {16, 16}, 1}, one).empty() && gpu.submission_stats().layers == 1,
               "Layers reuse retired surfaces after resize");
+        check(gpu.submission_stats().render_passes == 1 && gpu.submission_stats().surfaces == held.surfaces &&
+                  gpu.submission_stats().surface_bytes == held.surface_bytes,
+              "Retired surfaces stay held, and counted, beyond what a submission uses");
         host.finish("layer-resized.ppm");
         gpu.retire(frame++);
         host.resize({64, 64});
@@ -2844,7 +2855,8 @@ void path_fixtures(Host& host) {
                       << " largest step difference=" << largest << " pixels beyond two steps=" << flipped << '\n';
             check(flipped == 0,
                   "GPU paths must cover the CPU reference's samples, differing only by blending rounding");
-            check(stats.path_tiles > 0 && stats.layers == 1, "Path tiles must be drawn and counted");
+            check(stats.path_tiles > 0 && stats.layers == 1 && stats.render_passes == 1,
+                  "Path tiles must be drawn and counted");
         }
         // Rejections are atomic: nothing is recorded or retained.
         host.resize({48, 48});
@@ -2989,6 +3001,8 @@ void backdrop_fixtures(Host& host) {
                           << " steps, blur effect: " << effect << ")\n";
                 check(stats.backdrop_blurs == blurs && sharp_stats.backdrop_blurs == 0 && stats.layers == layers,
                       "Each visible blur must filter its backdrop once");
+                check(stats.render_passes == layers + 2 * blurs && sharp_stats.render_passes == sharp_stats.layers,
+                      "A blur adds its filter pass and the resumed pass");
                 check(effect > 8.0 / 255, "The scene must make the blur visible");
                 // Half-float surfaces and float sums may round the filtered result one step differently.
                 check(error <= 3.0 / 255 && steps <= baseline + 1,

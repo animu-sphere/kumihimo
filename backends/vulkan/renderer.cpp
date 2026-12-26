@@ -351,6 +351,7 @@ struct VulkanRenderer::Impl {
         VkFramebuffer framebuffer = VK_NULL_HANDLE;
         VkDescriptorSet set = VK_NULL_HANDLE;
         VkExtent2D extent{};
+        VkDeviceSize bytes = 0; // Allocated for the image, alignment included.
         std::uint64_t last_use = 0;
     };
     std::vector<Surface> surfaces;
@@ -431,6 +432,7 @@ struct VulkanRenderer::Impl {
             writes[1].pImageInfo = &sampling;
             vkUpdateDescriptorSets(device, 2, writes, 0, nullptr);
             surface.extent = size;
+            surface.bytes = allocation.allocationSize;
             surface.last_use = 0;
         } catch (...) {
             destroy(surface);
@@ -2222,6 +2224,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         begin.clearValueCount = 1;
         begin.pClearValues = &clear;
         vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
+        ++stats.render_passes;
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, p.backdrop_layer);
         // backdropMain statically reads sets 0, 2 and 3; the horizontal pass samples only the copy.
         const VkDescriptorSet copies[]{source.set, source.set, source.set};
@@ -2235,6 +2238,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         begin.clearValueCount = 0;
         begin.pClearValues = nullptr;
         vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
+        ++stats.render_passes;
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, parent ? p.backdrop_layer : p.backdrop_main);
         const auto foreground =
             backdrop.foreground >= 0 ? p.surfaces[passes[std::size_t(backdrop.foreground)].surface].set : source.set;
@@ -2346,6 +2350,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         begin.clearValueCount = 1;
         begin.pClearValues = &clear;
         vkCmdBeginRenderPass(p.target.layers, &begin, VK_SUBPASS_CONTENTS_INLINE);
+        ++stats.render_passes;
         record(p.target.layers, pass.first, pass.end, pass.area, index);
         vkCmdEndRenderPass(p.target.layers);
         surface.last_use = frame.frame;
@@ -2356,6 +2361,8 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     timestamp(p.target.commands, 1);
     for (auto image : referenced_images) p.images.at(image).last_use = frame.frame;
     for (auto* fill : referenced_fills) fill->last_use = frame.frame;
+    stats.surfaces = p.surfaces.size();
+    for (const auto& surface : p.surfaces) stats.surface_bytes += surface.bytes;
     p.last_frame = frame.frame;
     p.stats = stats;
     if (auto* profiler = p.profiler) {
@@ -2368,8 +2375,11 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         profiler->count(WorkCounter::primitives, stats.primitives);
         profiler->count(WorkCounter::upload_bytes, stats.upload_bytes);
         profiler->count(WorkCounter::layers, stats.layers);
+        profiler->count(WorkCounter::render_passes, stats.render_passes);
         profiler->set(WorkCounter::pending_uploads, p.uploads.size());
         profiler->set(WorkCounter::retiring_shaders, p.retiring.size());
+        profiler->set(WorkCounter::surfaces, stats.surfaces);
+        profiler->set(WorkCounter::surface_bytes, stats.surface_bytes);
     }
     return {};
 }

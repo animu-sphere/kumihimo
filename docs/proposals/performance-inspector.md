@@ -1,6 +1,6 @@
 # Performance Inspector
 
-> Proposed design, partly implemented. The [frame profiler](../architecture/inspection.md#implemented-frame-profiling), its [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) frames, renderer submission records, [Vulkan GPU intervals](../architecture/rendering.md#implemented-vulkan-gpu-timing), the [LinePlot](../guides/line-plot.md) and the live [PerformancePanel](../guides/performance-panel.md) of CPU update, stage and GPU history are the implemented part; active scope is in [current work](../roadmap/current.md).
+> Proposed design, partly implemented. The [frame profiler](../architecture/inspection.md#implemented-frame-profiling), its [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) frames, renderer submission records, [Vulkan GPU intervals](../architecture/rendering.md#implemented-vulkan-gpu-timing), the [LinePlot](../guides/line-plot.md) and the live [PerformancePanel](../guides/performance-panel.md) of CPU update, stage and GPU history and GPU work are the implemented part; active scope is in [current work](../roadmap/current.md).
 
 ## Goal
 
