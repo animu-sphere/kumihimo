@@ -73,9 +73,9 @@ A removed owner's cleanup runs once. A rejected candidate changes no existing st
 - Pipeline creation follows the backend's threading contract.
 - Old shaders, pipelines, descriptors and textures retire on GPU completion.
 - A compile or pipeline failure keeps the last good paint.
-- The cache key includes the Slang compiler, target, options, dependent sources and reflection.
+- Compiled artifacts are cached under the [shader ownership policy](look.md#shader-ownership-and-execution-policy).
 
-The menu's [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) already rebuilds artifacts and replaces registrations under these rules for one host; generalizing it is in the [backlog](../roadmap/backlog.md#slang-and-gpu-resources).
+The menu's [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) already rebuilds artifacts and replaces registrations under these rules for one host; a reusable host API for it is [current work](../roadmap/current.md), and one transaction for shaders and views is in the [backlog](../roadmap/backlog.md#authoring-and-tooling).
 
 ## Development connection
 
