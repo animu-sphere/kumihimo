@@ -127,6 +127,7 @@ struct ElementData {
     std::optional<HsvColor> color_picker;         // A ColorPicker trigger's presented color, under its author ID.
     std::optional<CollectionReorder> reorder;     // A ListView's or TreeView's row dragging, under its author ID.
     std::optional<DockControl> dock;              // A DockSpace's tab dragging, under its author ID.
+    std::optional<float> tooltip;                 // A routed Tooltip's delay, under its anchor's author ID.
     CommandArguments arguments; // What a Button's activation requests its command with, under its author ID.
     // The generated actions a bound control requests and what their commands do.
     std::vector<std::pair<std::string, BoundCommand>> bindings;
@@ -531,14 +532,20 @@ struct Lowerer {
         return same(state, b.state) && range == b.range && decimal == b.decimal && key == b.key &&
                same(closes, b.closes) && focus == b.focus && same(value, b.value);
     }
+    // Whether this element, or one in it, requests an action or edits text.
+    static bool interactive(const Element& element) {
+        const auto* data = element.data_.get();
+        return data && (data->action || data->editing || data->deferred || !data->events.empty() ||
+                        std::ranges::any_of(data->children, interactive));
+    }
     static bool same(const ElementData& a, const ElementData& b) {
         // Names every member, so that one added later does not compile before it is compared here. What a modifier
         // composes again from, and whether an element is reusable, say nothing about what it lowers to.
         const auto& [kind, props, text, checked, checked_styles, checked_defaults, disabled, editing, edit_part,
                      presence_styles, edit_lines, action, events, properties, children, diagnostics, part, owns_parts,
                      part_classes, defaults, look, again, reusable, slider, scrollbar, split, combobox, searchable,
-                     menu, menu_bar, palette, modal_close, color_picker, reorder, dock, arguments, bindings, deferred,
-                     extensions, loaded] = a;
+                     menu, menu_bar, palette, modal_close, color_picker, reorder, dock, tooltip, arguments, bindings,
+                     deferred, extensions, loaded] = a;
         (void)children, (void)again, (void)reusable;
         return !deferred && !b.deferred && kind == b.kind && same(text, b.text) && action == b.action &&
                properties == b.properties && same(props, b.props) && same(checked, b.checked) &&
@@ -550,7 +557,7 @@ struct Lowerer {
                same(slider, b.slider) && same(scrollbar, b.scrollbar) && split == b.split && combobox == b.combobox &&
                searchable == b.searchable && same(menu, b.menu) && menu_bar == b.menu_bar && same(palette, b.palette) &&
                modal_close == b.modal_close && color_picker == b.color_picker && same(reorder, b.reorder) &&
-               same(dock, b.dock) && arguments == b.arguments &&
+               same(dock, b.dock) && tooltip == b.tooltip && arguments == b.arguments &&
                std::ranges::equal(
                    bindings, b.bindings,
                    [](const auto& x, const auto& y) { return x.first == y.first && same(x.second, y.second); }) &&
@@ -726,7 +733,7 @@ struct Lowerer {
         const auto registered = registering.size();
         mark(registering, previous->registering);
         for (auto i = registered; i < registering.size(); ++i)
-            record(*elements[registering[i]], [&] { return pointer(registering[i]); });
+            record(*elements[registering[i]], registering[i], [&] { return pointer(registering[i]); });
         return true;
     }
     std::string pointer(std::size_t index) const {
@@ -735,13 +742,13 @@ struct Lowerer {
     // Records what the element registers beside its node: its bindings and the controls the runtime facade routes.
     // `path` gives the node's pointer, for an error.
     static bool registers(const ElementData& data) {
-        return !data.bindings.empty() ||
+        return !data.bindings.empty() || data.tooltip ||
                (data.props.id &&
                 (data.slider || data.scrollbar || data.split || data.combobox || !data.searchable.empty() ||
                  data.menu || data.menu_bar || data.palette || !data.modal_close.empty() || data.color_picker ||
                  data.reorder || data.dock || !data.arguments.empty()));
     }
-    template<class Path> void record(const ElementData& data, const Path& path) {
+    template<class Path> void record(const ElementData& data, std::uint32_t index, const Path& path) {
         for (const auto& [action, command] : data.bindings) {
             const auto [bound, added] = result.bindings.emplace(action, command);
             if (!added && !same_binding(bound->second, command))
@@ -750,6 +757,9 @@ struct Lowerer {
                                       "' for different work, such as Sliders with different ranges or Dropdowns "
                                       "with different open states or IDs; bind them to separate state."});
         }
+        if (data.tooltip)
+            result.tooltips.emplace(std::get<std::string>(data.properties.find(property_names::popup_anchor)->second),
+                                    TooltipControl{index, *data.tooltip});
         if (data.props.id) {
             if (data.slider) result.sliders[*data.props.id] = *data.slider;
             if (data.scrollbar) result.scrollbars[*data.props.id] = *data.scrollbar;
@@ -860,7 +870,7 @@ struct Lowerer {
         const auto located = [&] { return path; };
         if (registers(data)) {
             registering.push_back(index);
-            record(data, located);
+            record(data, index, located);
         }
         node.kind = data.kind;
         node.id = data.props.id;
@@ -1162,7 +1172,7 @@ Element Spacer(Props props) {
 namespace {
 // Looks defined below with the other widget looks.
 std::shared_ptr<const WidgetLook> popup_surface_look();
-std::shared_ptr<const WidgetLook> tooltip_look();
+std::shared_ptr<const WidgetLook> tooltip_look(bool routed);
 std::shared_ptr<const WidgetLook> panel_look();
 std::shared_ptr<const WidgetLook> dialog_panel_look();
 std::shared_ptr<const WidgetLook> dialog_title_look();
@@ -1230,13 +1240,31 @@ Element Popup(std::string anchor, std::vector<Element> children, PopupProps prop
     data->children = std::move(children);
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
-Element Tooltip(std::string anchor, Value<std::string> text, PopupProps props) {
-    const auto again = detail::again(props, [=](PopupProps p) { return Tooltip(anchor, text, std::move(p)); });
+Element Tooltip(std::string anchor, Value<std::string> text, TooltipProps props) {
+    const auto again = detail::again(props, [=](TooltipProps p) { return Tooltip(anchor, text, std::move(p)); });
     const auto source = props.node.source;
-    auto popup = Popup(std::move(anchor), {Text(std::move(text), {.source = source})}, std::move(props));
+    const auto tooltip = Tooltip(std::move(anchor), {Text(std::move(text), {.source = source})}, std::move(props));
+    return detail::Lowerer::attach(again, Element(std::make_shared<detail::ElementData>(*tooltip.data_)));
+}
+Element Tooltip(std::string anchor, std::vector<Element> children, TooltipProps props) {
+    const auto again = detail::again(props, [=](TooltipProps p) { return Tooltip(anchor, children, std::move(p)); });
+    const bool interactive = std::ranges::any_of(children, detail::Lowerer::interactive);
+    const auto popup =
+        Popup(std::move(anchor), std::move(children),
+              {.node = std::move(props.node), .open = props.open.value_or(true), .side = props.side, .gap = props.gap});
     auto data = std::make_shared<detail::ElementData>(*popup.data_);
-    data->look = tooltip_look();
-    data->properties["pointer_events"] = false;
+    // Without `open` its look hides it, until the runtime facade marks it open.
+    data->look = tooltip_look(!props.open);
+    data->properties[std::string(property_names::pointer_events)] = false;
+    if (!props.open) data->tooltip = props.delay;
+    if (!std::isfinite(props.delay) || props.delay < 0)
+        data->diagnostics.push_back(
+            {"tooltip_delay", Severity::error, {}, "Give a Tooltip a finite nonnegative delay in seconds."});
+    if (interactive)
+        data->diagnostics.push_back({"tooltip_content",
+                                     Severity::error,
+                                     {},
+                                     "A Tooltip takes no input: leave controls out of it, or use a Popup."});
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 Element Menu(std::string label, std::string anchor, std::vector<MenuItem> items, PopupProps props,
@@ -2061,15 +2089,21 @@ std::shared_ptr<const WidgetLook> popup_surface_look() {
         std::make_shared<const WidgetLook>(floating_card(Edges{4, 4, 4, 4}, WidgetToken::surface_radius));
     return look;
 }
-// A Tooltip: the floating card with control_radius corners, 4 by 8 units of padding and the caption role's text.
-std::shared_ptr<const WidgetLook> tooltip_look() {
-    static const auto look = [] {
+// A Tooltip: the floating card with control_radius corners, 4 by 8 units of padding and the caption role's text. One the
+// runtime facade shows is not laid out until it is open.
+std::shared_ptr<const WidgetLook> tooltip_look(bool routed) {
+    static const auto make = [](bool hidden) {
         auto result = floating_card(Edges{4, 8, 4, 8}, WidgetToken::control_radius);
         result.variables.push_back({"text/size", font_role_size_reference(FontRole::caption)});
         result.variables.push_back({"text/weight", font_role_weight_reference(FontRole::caption)});
+        if (hidden) {
+            result.declarations.display = Display::none;
+            result.states.push_back({.states = {.open = true}, .declarations = {.display = Display::flex}});
+        }
         return std::make_shared<const WidgetLook>(std::move(result));
-    }();
-    return look;
+    };
+    static const auto controlled = make(false), hidden = make(true);
+    return routed ? hidden : controlled;
 }
 // A CommandPalette's panel: the floating card without padding of its own.
 std::shared_ptr<const WidgetLook> panel_look() {

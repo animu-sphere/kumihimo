@@ -86,6 +86,7 @@ view UiKit {
     input table_rows: list<record>
     input frames: data
     input dialog_open: bool
+    input tooltip_open: bool
     binding notify: bool
     binding beta: bool
     binding wifi: bool
@@ -449,6 +450,10 @@ view UiKit {
                     Text { text: "A panel on the canvas, without a border"  style: Note }
                 }
             }
+        }
+        // Shown by the overlays scenario; without `open` it would follow hover and focus.
+        if tooltip_open {
+            Tooltip { id: tooltip  anchor: "button-primary"  text: "Tooltip: a short hint"  open: true  side: right }
         }
         // Covers the screen, so only the dialog scenario opens it.
         if dialog_open {

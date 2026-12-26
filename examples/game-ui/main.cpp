@@ -257,8 +257,7 @@ public:
           reduce_motion_(app_.state("reduce_motion", settings_.reduce_motion)),
           difficulty_(app_.state("difficulty", settings_.difficulty)), applied_(app_.state("applied", settings_)),
           pack_(app_.state("pack", world_.pack)), held_(app_.state("held", std::string())),
-          focused_(app_.state("focused", std::string())), refused_(app_.state("refused", std::string())),
-          drag_(app_.state("drag", std::optional<ui::TypedDrag>{})) {
+          refused_(app_.state("refused", std::string())), drag_(app_.state("drag", std::optional<ui::TypedDrag>{})) {
         route_drags();
         if (source == Source::view)
             take(app_.mount(Look::view(GAME_UI_VIEW, "game-ui.kumihimo")));
@@ -336,14 +335,6 @@ private:
         const auto update = take(app_.dispatch({std::chrono::microseconds{++events_}, std::move(data)}, source));
         for (const auto& run : update.executions)
             require(run.outcome.status == CommandOutcomeStatus::success, "A menu command failed");
-        // The pack describes the slot that has focus, which a composition cannot read by itself.
-        if (!packing_.read()) return;
-        auto focused = app_.focused().value_or("");
-        if (focused != focused_.read())
-            take(app_.update([&](ui::Change& c) {
-                c.set(focused_, std::move(focused));
-                c.set(refused_, std::string());
-            }));
     }
 
     static std::string clock(double seconds) {
@@ -407,21 +398,25 @@ private:
             worn.push_back(slot(record));
         }
         const std::vector<GridTrack> columns(8, GridTrack::points(84));
-        return ui::Dialog(
-            "Pack",
-            {ui::Row(
-                 {ui::Grid(std::move(carried), {.id = "carried",
-                                                .style = {.grid_columns = columns,
-                                                          .grid_auto_rows = std::optional{GridTrack::points(56)},
-                                                          .column_gap = 6.f,
-                                                          .row_gap = 6.f}}),
-                  ui::Column(std::move(worn), {.id = "worn", .style = {.width = Dimension::points(96), .gap = 6.f}})})
-                 .gap(20),
-             ui::Column({ui::Text(item_name_).id("item-name"),
-                         ui::Text(item_about_).id("item-about").classes({style("Muted")})},
-                        {.id = "item", .style = {.gap = 4.f}}),
-             ui::Row({ui::Button("Back", stow_).id("pack-back")})},
-            {.node = {.id = "pack", .classes = {style("PackMenu")}}, .open = true, .close = stow_.id()});
+        std::vector<ui::Element> content{
+            ui::Row(
+                {ui::Grid(std::move(carried), {.id = "carried",
+                                               .style = {.grid_columns = columns,
+                                                         .grid_auto_rows = std::optional{GridTrack::points(56)},
+                                                         .column_gap = 6.f,
+                                                         .row_gap = 6.f}}),
+                 ui::Column(std::move(worn), {.id = "worn", .style = {.width = Dimension::points(96), .gap = 6.f}})})
+                .gap(20),
+            ui::Text(pack_status_).id("pack-status").classes({style("Muted")}),
+            ui::Row({ui::Button("Back", stow_).id("pack-back")})};
+        for (const auto& item : items_.read()) {
+            const auto text = [&](const char* field) { return std::get<std::string>(item.find(field)->second); };
+            content.push_back(ui::Tooltip("slot-" + text("slot"),
+                                          {ui::Text(text("name")), ui::Text(text("about")).classes({style("Muted")})},
+                                          {.node = {.id = "about-" + text("slot"), .classes = {style("ItemTip")}}}));
+        }
+        return ui::Dialog("Pack", std::move(content),
+                          {.node = {.id = "pack", .classes = {style("PackMenu")}}, .open = true, .close = stow_.id()});
     }
     ui::Element settings_screen() const {
         return ui::Dialog(
@@ -459,7 +454,7 @@ private:
     Signal<std::string> difficulty_;
     Signal<Settings> applied_;
     Signal<game::Pack> pack_;
-    Signal<std::string> held_, focused_, refused_; // The slot being moved, the control with focus, why a move failed.
+    Signal<std::string> held_, refused_; // The slot being moved, and why a move failed.
     Signal<std::optional<ui::TypedDrag>> drag_;
 
     // The slot a move starts from, by the gamepad or by a drag.
@@ -470,7 +465,7 @@ private:
     std::vector<ui::ViewRecord> slots(bool worn) const {
         const auto from = moving();
         const auto pack = pack_.read();
-        const auto over = drag_.read() && drag_.read()->target ? drag_.read()->target->target : focused_.read();
+        const auto over = drag_.read() && drag_.read()->target ? drag_.read()->target->target : std::string();
         std::vector<ui::ViewRecord> records;
         for (const auto& slot : pack.slots) {
             if (slot.takes.empty() == worn) continue;
@@ -489,23 +484,23 @@ private:
         }
         return records;
     }
-    std::optional<game::Item> described() const {
-        const auto from = moving(), focus = focused_.read();
+    std::vector<ui::ViewRecord> items() const {
+        std::vector<ui::ViewRecord> records;
         const auto pack = pack_.read();
-        const auto* slot = pack.find(!from.empty()                    ? from
-                                     : focus.starts_with(slot_prefix) ? focus.substr(slot_prefix.size())
-                                                                      : std::string());
-        return slot ? slot->item : std::nullopt;
+        for (const auto& slot : pack.slots)
+            if (slot.item)
+                records.push_back({{"slot", slot.id}, {"name", slot.item->name}, {"about", slot.item->about}});
+        return records;
     }
     Computed<std::vector<ui::ViewRecord>> carried_ = app_.computed("carried", [this] { return slots(false); });
     Computed<std::vector<ui::ViewRecord>> worn_ = app_.computed("worn", [this] { return slots(true); });
-    Computed<std::string> item_name_ = app_.computed("item_name", [this] {
-        const auto item = described();
-        return !item ? std::string("Empty slot") : moving().empty() ? item->name : "Moving: " + item->name;
-    });
-    Computed<std::string> item_about_ = app_.computed("item_about", [this] {
-        const auto item = described();
-        return !refused_.read().empty() ? refused_.read() : item ? item->about : std::string("Nothing here.");
+    Computed<std::vector<ui::ViewRecord>> items_ = app_.computed("items", [this] { return items(); });
+    Computed<std::string> pack_status_ = app_.computed("pack_status", [this] {
+        if (!refused_.read().empty()) return refused_.read();
+        const auto from = moving();
+        const auto pack = pack_.read();
+        const auto* slot = pack.find(from);
+        return slot && slot->item ? "Moving: " + slot->item->name : std::string("Choose an item to move it.");
     });
 
     // Each item is a payload of its kind and each slot a target for the kinds it takes. The game's own rule then
@@ -591,7 +586,6 @@ private:
     }
     ui::CommandHandle unpack_ = add({"pack.open", "Pack"}, [this](ui::Change& c) {
         c.set(pack_, world_.pack);
-        c.set(focused_, std::string(slot_prefix) + "pack-1");
         c.set(packing_, true);
     });
     ui::CommandHandle stow_ = add({"pack.close", "Back"}, [this](ui::Change& c) {
@@ -610,6 +604,7 @@ private:
             const auto id = text(c, "slot");
             const auto pack = pack_.read();
             const auto* slot = pack.find(id);
+            c.set(refused_, std::string());
             if (held_.read().empty()) {
                 if (slot && slot->item) c.set(held_, id);
             } else if (held_.read() == id) {
@@ -996,20 +991,30 @@ std::vector<std::array<Shown, 2>> play_pack(Size size, Source source) {
         return at && at->item ? at->item->id : std::string();
     };
     const auto name = [&](std::string_view id) { return take(app.semantic(id)).name; };
+    // The slot whose item a Tooltip describes, if one does.
+    const auto described = [&] {
+        std::string slot;
+        for (const auto& element : app.inspection().elements)
+            if (element.id && element.id->starts_with("about-") && element.geometry) {
+                require(slot.empty(), "One item is described at a time");
+                slot = element.id->substr(6);
+            }
+        return slot;
+    };
     const auto start = pack();
     player.press(a, "");
     player.press(menu, "resume");
     player.press(down, "pause-pack");
     player.press(a, "slot-pack-1");
-    require(name("item-name") == "Staff", "The pack must describe the item that has focus");
+    require(described() == "pack-1", "The pack must describe the item that has focus");
 
     // Lifted and put back, by Cancel from another slot and by A on its own.
     player.press(a, "slot-pack-1");
     player.press(right, "slot-pack-2");
-    require(name("item-name") == "Moving: Staff", "A lifted item must stay named while focus moves");
+    require(name("pack-status") == "Moving: Staff" && described() == "pack-2",
+            "A lifted item must stay named while focus moves");
     player.press(b, "slot-pack-1");
-    require(pack() == start && name("item-name") == "Staff" && app.semantic("pack"),
-            "Cancel must put the item back and keep the pack open");
+    require(pack() == start && app.semantic("pack"), "Cancel must put the item back and keep the pack open");
     player.press(a, "slot-pack-1");
     player.press(a, "slot-pack-1");
     require(pack() == start, "Putting an item down where it was must change nothing");
@@ -1033,7 +1038,7 @@ std::vector<std::array<Shown, 2>> play_pack(Size size, Source source) {
     player.press(right, "slot-weapon");
     const auto before = pack();
     player.press(a, "slot-weapon");
-    require(pack() == before && name("item-name") == "Moving: Bread" && name("item-about") == "That does not fit here.",
+    require(pack() == before && name("pack-status") == "That does not fit here.",
             "A refused move must change nothing, keep the item lifted and say why");
     player.press(b, "slot-pack-9");
     player.press(right, "slot-pack-10");
@@ -1060,7 +1065,11 @@ std::vector<std::array<Shown, 2>> play_pack(Size size, Source source) {
         grab(from, to);
         point(PointerUp{mouse, middle(app, to)});
     };
-    drag("slot-pack-2", "slot-weapon");
+    point(PointerMove{mouse, middle(app, "slot-pack-3")});
+    require(described() == "pack-3", "The pack must describe the item under the pointer");
+    grab("slot-pack-2", "slot-weapon");
+    require(described().empty(), "A drag must hide what describes an item");
+    point(PointerUp{mouse, middle(app, "slot-weapon")});
     require(item("weapon") == "axe" && item("pack-2") == "staff" && app.focused() == "slot-pack-2",
             "A drag must exchange items through the same rule");
     const auto settled = pack();
@@ -1070,8 +1079,7 @@ std::vector<std::array<Shown, 2>> play_pack(Size size, Source source) {
     require(pack() == settled, "A drop that would wear the other item wrongly must change nothing");
     grab("slot-pack-2", "slot-pack-20");
     point(PointerCancel{mouse});
-    require(pack() == settled && app.semantic("pack") && name("item-name") == "Staff",
-            "A cancelled drag must change nothing");
+    require(pack() == settled && app.semantic("pack"), "A cancelled drag must change nothing");
     grab("slot-pack-2", "slot-pack-20");
     player.press(b, "slot-pack-2");
     point(PointerUp{mouse, middle(app, "slot-pack-20")});

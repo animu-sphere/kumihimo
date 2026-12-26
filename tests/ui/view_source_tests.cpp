@@ -2447,6 +2447,7 @@ std::string smallest(std::string_view kind) {
         {"Text", "text: \"T\""},
         {"Grid", "id: w grid_columns: auto grid_rows: auto"},
         {"Dialog", "id: w title: \"D\" open: on on close: app.press"},
+        {"Tooltip", "id: w anchor: root text: \"T\""},
         {"Button", "id: w label: \"B\" on activate: app.press"},
         {"Checkbox", "id: w label: \"C\" checked: bind(on)"},
         {"Switch", "id: w label: \"S\" on: bind(on)"},
@@ -2490,7 +2491,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 33 && find_view_widget("Box") == &view_widgets().front() &&
+    check(view_widgets().size() == 34 && find_view_widget("Box") == &view_widgets().front() &&
               find_view_widget("LinePlot") == &view_widgets().back() && !find_view_widget("TreeTable") &&
               !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
@@ -4876,6 +4877,90 @@ view V {
                          "test.kumihimo")) ==
             "view V {\n    Column { child_presence { enter: 200ms ease_out  exit: 0s }  clip_shape: background }\n}\n",
         "The formatter must keep an element's timings");
+}
+
+// A view's Tooltip shows for its anchor as the C++ one does, with a text or with children, and reports an anchorless,
+// empty or interactive one.
+void tooltips() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(
+component Tool {
+    prop hint: string
+    prop press: command
+    Row {
+        Button { id: button  label: "Tool"  on activate: press }
+        Tooltip { id: hint  anchor: button  text: hint }
+    }
+}
+view Tools {
+    command app.press
+    Column {
+        id: root
+        Button { id: save  label: "Save"  on activate: app.press }
+        Tooltip {
+            id: about
+            anchor: save
+            side: right
+            distance: 8
+            delay: 0.25
+            gap: 2
+            Text { text: "Save" }
+            Text { text: "Writes the file" }
+        }
+        Tooltip { id: forced  anchor: save  text: "Always"  open: true  side: top }
+        Tool { id: tool  hint: "A component's"  on press: app.press }
+    }
+}
+)view";
+    const auto run = [](Change&) {};
+    Runtime cpp({.viewport = {320, 240}, .text = &text}), view({.viewport = {320, 240}, .text = &text});
+    for (auto* app : {&cpp, &view}) take(app->command(Command("app.press", "Press").run(run)));
+    const auto loaded = take(Runtime::load_view(source, "test.kumihimo"));
+    take(view.mount(loaded));
+    std::vector<std::string> ids;
+    for (const auto& element : view.inspection().elements)
+        if (element.id && element.id->starts_with("tool")) ids.push_back(*element.id);
+    check(ids.size() == 3, "The component must write its Row, Button and Tooltip");
+    const auto row = ids.front();
+    ids.erase(ids.begin());
+    take(cpp.mount([&] {
+        return Column({Button("Save", "app.press").id("save"),
+                       Tooltip("save", {Text("Save"), Text("Writes the file")},
+                               {.node = {.id = "about", .style = {.gap = 2.f}},
+                                .side = PopupSide::right,
+                                .gap = 8,
+                                .delay = .25f}),
+                       Tooltip("save", "Always", {.node = {.id = "forced"}, .open = true, .side = PopupSide::top}),
+                       Row({Button("Tool", "app.press").id(ids[0]),
+                            Tooltip(ids[0], "A component's", {.node = {.id = ids[1]}})})
+                           .id(row)})
+            .id("root");
+    }));
+    same(cpp, view, "Hidden Tooltips must present alike");
+    const auto shown = [&](std::string_view id) {
+        return std::ranges::any_of(view.inspection().elements, [&](const auto& element) {
+            return element.id == id && element.geometry.has_value();
+        });
+    };
+    for (auto* app : {&cpp, &view}) {
+        take(app->dispatch({1us, FocusNext{}}, CommandSource::keyboard));
+        take(app->advance(.25));
+    }
+    same(cpp, view, "Both forms must show the Tooltip after its delay");
+    check(shown("about") && !shown(ids[1]), "The focused control's Tooltip must show");
+    for (auto* app : {&cpp, &view}) take(app->dispatch({2us, FocusNext{}}, CommandSource::keyboard));
+    same(cpp, view, "Both forms must show the next Tooltip");
+    check(shown(ids[1]) && !shown("about"), "An anchor in a component must be the component's own control");
+
+    const auto expect = [&](const std::string& body, std::string_view code, std::string_view covered) {
+        const auto source = "view V { Column { id: root " + body + " } }";
+        check(reports(load(source), code, source, covered), "A view must report: " + body);
+    };
+    expect("Tooltip { text: \"T\" }", "view_property", "Tooltip { text: \"T\" }");
+    expect("Tooltip { anchor: root }", "view_property", "Tooltip { anchor: root }");
+    expect("Tooltip { anchor: root text: \"T\" Text { text: \"U\" } }", "view_property",
+           "Tooltip { anchor: root text: \"T\" Text { text: \"U\" } }");
+    expect("Tooltip { anchor: root text: \"T\" side: over }", "view_value", "over");
 }
 
 // ProgressBar and Notice present what their C++ forms present as the values they read change, with their roles, parts
@@ -7266,6 +7351,7 @@ int main() {
         transitions();
         presence_and_clip();
         progress_and_notices();
+        tooltips();
         resource_types();
         diagnostics();
         runtime_names();

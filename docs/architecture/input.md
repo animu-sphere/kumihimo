@@ -30,7 +30,15 @@ Dispatch runs before pointer/focus routing. Any pointer press outside the popup'
 
 `TooltipDispatcher(anchor)` returns immediate visibility while its eligible anchor (or a descendant) is hovered or focused. It retains one normalized pointer position/identity, recomputes stationary hover on refresh, and clears matching hover on PointerCancel. Cancel/Escape or a press suppresses help until both hover and focus leave. Pass current-snapshot focus after ordinary focus routing; stale handles fail explicitly. The host can hide help while a Popup is open and owns scheduling, optional delays and window-focus normalization. The dispatcher does not consume events.
 
-`pointer_events: false` excludes a node and its descendants from pointer hits independently of disabled state. It does not suppress painting, semantic text, focus eligibility or semantic actions; Tooltip composition contains only nonfocusable Text. Thus help never intercepts the anchor or a control beneath it. Ordinary popup option buttons remain ordinary semantic buttons; no tooltip role, accessibility description relationship or native accessibility adapter is introduced.
+The [runtime facade](ui-model.md#implemented-c-runtime-facade) routes every Tooltip without `TooltipProps::open` itself and shows at most one:
+
+- The last input decides. After a pointer event it is the one for the hovered control, or else for the focused one; after a gamepad or keyboard moved focus, the one for the focused control. Of controls inside each other the innermost with a Tooltip counts, and of Tooltips with one anchor the first.
+- A press, Cancel or Escape hides it until its anchor is neither hovered nor focused. It does not consume the event.
+- It stays hidden while a pointer drags anything and while a popup that takes input, such as a menu or a ComboBox list, is displayed, unless its anchor is inside that popup.
+- With a `delay` it shows once `Runtime::advance` reaches that long after its anchor was hovered or focused. `transitioning()` is true and `transitions_settle()` covers that time while one waits, with or without `RuntimeOptions::transitions`. Once one shows, moving to another anchor directly shows the next without a delay.
+- Replacements keep it by its anchor's author ID, and recordings play it back.
+
+`pointer_events: false` excludes a node and its descendants from pointer hits independently of disabled state. It does not suppress painting, semantic text, focus eligibility or semantic actions; Tooltip composition contains only nonfocusable content. Thus help never intercepts the anchor or a control beneath it. Ordinary popup option buttons remain ordinary semantic buttons; no tooltip role, accessibility description relationship or native accessibility adapter is introduced.
 
 [Owner checks](../guides/testing.md#verification-ownership) for Popup and Tooltip are listed in testing, with the [theme fixture](../../tests/render/latest_ui/popup_tooltip.cpp) of the latest-UI GPU regression as the consumer. The [guide](../guides/popup-tooltip.md) owns the host procedure.
 

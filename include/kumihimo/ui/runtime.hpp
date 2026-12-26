@@ -628,8 +628,8 @@ public:
     // host owns the clock, its origin and pausing; the time starts at 0, and while the runtime eases transitions it
     // does not go back (runtime_time). If a stage fails, the time stays.
     Result<RuntimeUpdate> advance(double time);
-    // Whether RuntimeOptions::transitions has a transition that the paint at time() has not finished, so the host
-    // should keep advancing; the host time at which the last one ends, if any.
+    // Whether RuntimeOptions::transitions has a transition that the paint at time() has not finished, or a Tooltip
+    // waits for its delay, so the host should keep advancing; the host time at which the last of them ends, if any.
     bool transitioning() const;
     std::optional<double> transitions_settle() const;
     // The motion preference the accepted presentation resolved with, or the next one will before mount.
@@ -732,6 +732,20 @@ private:
     Result<SharedStyles> checked(Result<SharedStyles>) const;
     // Marks the dragged Slider and SplitPane handle active, so a drag shows its feedback while it holds still.
     void hold(const View&, InteractionState&) const;
+    // Which Tooltip the view shows for this interaction at time(), marked open in it, and what decided so.
+    struct Tip {
+        std::optional<std::string> anchor;     // The hovered or focused control's, by author ID,
+        double due = 0;                        // which shows its Tooltip from this time on,
+        bool shown = false;                    // or already does.
+        std::optional<std::string> suppressed; // Stays hidden until it is neither hovered nor focused.
+        bool suppress = false;                 // A press or Cancel is being routed.
+        bool by_focus = false;                 // The last input moved focus rather than a pointer.
+        bool pending() const { return anchor && !shown; }
+        bool operator==(const Tip&) const = default;
+    };
+    Tip tip(const View&, InteractionState&) const;
+    // Shows the Tooltip that what the call routed asks for.
+    Result<RuntimeUpdate> explain(Result<RuntimeUpdate>);
     Result<bool> show(View&, FocusDispatcher, std::optional<NodeHandle> focused, PointerDispatcher,
                       std::vector<PointerState>) const;
     Result<bool> grab(View&, std::optional<NodeHandle> control) const;

@@ -56,7 +56,7 @@ struct Fixture {
              ui::Button("Under", "under",
                         {.node = {.id = "under",
                                   .style = {.height = Dimension::points(50), .background = Color{1, 0, 0, 1}}}}),
-             tooltip ? ui::Tooltip("anchor", "Help", props)
+             tooltip ? ui::Tooltip("anchor", "Help", {.node = props.node, .open = open, .side = side})
                      : ui::Popup("anchor",
                                  {ui::Button("Choose", "choose",
                                              {.node = {.id = "item", .style = {.height = Dimension::points(30)}}})},
@@ -265,6 +265,18 @@ void validation_and_serialization() {
     invalid.root.children.back().properties["popup_anchor"] = std::string("item");
     check(has(validate(invalid, actions), "popup_anchor", "/root/children/2/properties/popup_anchor"),
           "Popup descendants cannot be cyclic anchors");
+    // A popup declared in the same Modal as its anchor follows it, and one declared outside that Modal cannot.
+    const auto dialog = [&](bool beside) {
+        ui::Session session;
+        std::vector<ui::Element> inside{ui::Button("In", "open", {.node = {.id = "in"}})}, outside{ui::Text("Behind")};
+        (beside ? inside : outside)
+            .push_back(ui::Popup("in", {ui::Text("Beside")}, {.node = {.id = "near"}, .open = true}));
+        outside.push_back(ui::Modal(std::move(inside), {.node = {.id = "dialog"}, .open = true}));
+        return session.lower(ui::Column(std::move(outside)), actions);
+    };
+    check(bool(dialog(true)) &&
+              has(dialog(false).diagnostics, "popup_anchor", "/root/children/1/properties/popup_anchor"),
+          "A popup may anchor inside the layer that declares it, and inside no other");
     auto reordered = f.tree->document();
     std::swap(reordered.root.children[1], reordered.root.children[2]);
     check(validate(reordered, actions).empty(), "Ordinary content may follow a popup, which presents above it");

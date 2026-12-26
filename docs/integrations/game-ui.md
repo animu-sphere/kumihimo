@@ -79,11 +79,11 @@ What the first HUD showed:
 
 The pack, opened from the pause menu, has forty slots and three that are worn, each of which takes one kind of item. The [game's own rule](../../examples/game-ui/pack.hpp) says which moves fit and knows nothing of the UI. A lifts an item and A on another slot puts it there or exchanges the two; Cancel puts a lifted item back and returns focus to it, and closes the pack only when nothing is lifted. A pointer drags instead. What it showed:
 
-- It needs nothing new from core. Slots are Buttons in a [Grid](../guides/grid.md), which geometric movement crosses to the worn slots and back. A [typed drag](../architecture/input.md#implemented-typed-drag-and-drop) has one payload type per kind of item, and a check on its state clears a target that the game's rule refuses.
+- Slots are Buttons in a [Grid](../guides/grid.md), which geometric movement crosses to the worn slots and back. A [typed drag](../architecture/input.md#implemented-typed-drag-and-drop) has one payload type per kind of item, and a check on its state clears a target that the game's rule refuses.
 - One command moves items for the gamepad, a drag and a program, and refuses what the rule does not allow, so the screens cannot disagree about it.
 - What a move makes of each slot is a word in the slot's record, which the view gives to `variant`, so the lifted item, the slots that take it and the one under it need no composition of their own.
 - Slots keep their IDs while items move between them, so focus stays on its slot.
-- A composition cannot read which control has focus, so the host copies it into a state after each input to describe the item. A [Tooltip](../guides/popup-tooltip.md) needs a dispatcher in the host for the same reason: the runtime facade does not route one.
+- A [Tooltip](../guides/popup-tooltip.md#explain-a-control) beside each item describes it, on gamepad focus and under a pointer alike, without a state for focus in the host. While an item is lifted the Tooltip shows what is in the slot it would go to.
 - A Button's label is its accessible name, so every free slot reads and is announced as "Empty", without its place.
 
 The drag shows its source and target but no [preview](../guides/drag-preview.md) under the pointer, which a `.kumihimo` view cannot write. Every slot is composed; a pack too large for that waits for a [virtual grid](../roadmap/backlog.md#collections-and-containers).
