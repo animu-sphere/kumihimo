@@ -204,6 +204,9 @@ inline constexpr P tooltip_properties[] = {
 inline constexpr P button_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "activate", .type = command, .required = true, .event = true, .accepts = "a registered command"},
+    {.name = "accessible_name",
+     .type = text,
+     .accepts = "a string, an expression or a text the view follows, which names the control in place of its label"},
     {.name = "disabled",
      .type = boolean,
      .fallback = "false",
@@ -212,6 +215,9 @@ inline constexpr P button_properties[] = {
 inline constexpr P checkbox_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "checked", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
+    {.name = "accessible_name",
+     .type = text,
+     .accepts = "a string, an expression or a text the view follows, which names the control in place of its label"},
     {.name = "disabled",
      .type = boolean,
      .fallback = "false",
@@ -220,6 +226,9 @@ inline constexpr P checkbox_properties[] = {
 inline constexpr P switch_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "on", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
+    {.name = "accessible_name",
+     .type = text,
+     .accepts = "a string, an expression or a text the view follows, which names the control in place of its label"},
     {.name = "disabled",
      .type = boolean,
      .fallback = "false",

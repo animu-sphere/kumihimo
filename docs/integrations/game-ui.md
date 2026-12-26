@@ -84,7 +84,7 @@ The pack, opened from the pause menu, has forty slots and three that are worn, e
 - What a move makes of each slot is a word in the slot's record, which the view gives to `variant`, so the lifted item, the slots that take it and the one under it need no composition of their own.
 - Slots keep their IDs while items move between them, so focus stays on its slot.
 - A [Tooltip](../guides/popup-tooltip.md#explain-a-control) beside each item describes it, on gamepad focus and under a pointer alike, without a state for focus in the host. While an item is lifted the Tooltip shows what is in the slot it would go to.
-- A Button's label is its accessible name, so every free slot reads and is announced as "Empty", without its place.
+- Many slots show the same label, so each has an [accessible name](../architecture/ui-model.md#implemented-c-form-authoring) of its own that says where it is, such as "Empty slot 12" and "Staff, slot 1", for assistive technology and for programs that find controls by name.
 
 The drag shows its source and target but no [preview](../guides/drag-preview.md) under the pointer, which a `.kumihimo` view cannot write. Every slot is composed; a pack too large for that waits for a [virtual grid](../roadmap/backlog.md#collections-and-containers).
 

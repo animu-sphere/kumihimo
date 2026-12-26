@@ -861,7 +861,7 @@ struct detail::ViewLoader {
         const auto& written = property.value;
         if (!code || written.form != Written::Form::string || written.strings.size() != 1 || !written.text.empty())
             return true;
-        report(code, written.span, "Give `label` a nonempty string.");
+        report(code, written.span, "Give `" + property.name + "` a nonempty string.");
         return false;
     }
     // An ID or an entry's key: a bare name is itself, unless it names a prop or an item.
@@ -3866,20 +3866,30 @@ struct detail::ViewLoader {
         if (!arguments.valid) return std::nullopt;
         return Text(*arguments.get<Value<std::string>>("text"), std::move(props));
     }
+    // Whether a control whose label may be empty is named by it or by `accessible_name`, which `name` receives.
+    bool named(const Arguments& arguments, std::optional<Value<std::string>>& name) {
+        const auto& given = arguments["accessible_name"];
+        if (const auto* text = arguments.get<Value<std::string>>("accessible_name")) name = *text;
+        return labelled(*(given.property ? given : arguments["label"]).property, "accessible_name");
+    }
     std::optional<Element> lower_button(const Node&, Props&& props, Arguments& arguments, bool) {
-        if (!arguments.valid) return std::nullopt;
+        std::optional<Value<std::string>> name;
+        if (!arguments.valid || !named(arguments, name)) return std::nullopt;
         return Button(*arguments.get<Value<std::string>>("label"), *arguments.get<CommandHandle>("activate"),
-                      {.node = std::move(props), .disabled = disabled(arguments)});
+                      {.node = std::move(props), .disabled = disabled(arguments), .accessible_name = std::move(name)});
     }
     std::optional<Element> lower_checkbox(const Node&, Props&& props, Arguments& arguments, bool) {
-        if (!arguments.valid) return std::nullopt;
-        return Checkbox(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<bool>("checked")),
-                        {.node = std::move(props), .disabled = disabled(arguments)});
+        std::optional<Value<std::string>> name;
+        if (!arguments.valid || !named(arguments, name)) return std::nullopt;
+        return Checkbox(
+            *arguments.get<Value<std::string>>("label"), bind(arguments.signal<bool>("checked")),
+            {.node = std::move(props), .disabled = disabled(arguments), .accessible_name = std::move(name)});
     }
     std::optional<Element> lower_switch(const Node&, Props&& props, Arguments& arguments, bool) {
-        if (!arguments.valid) return std::nullopt;
+        std::optional<Value<std::string>> name;
+        if (!arguments.valid || !named(arguments, name)) return std::nullopt;
         return Switch(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<bool>("on")),
-                      {.node = std::move(props), .disabled = disabled(arguments)});
+                      {.node = std::move(props), .disabled = disabled(arguments), .accessible_name = std::move(name)});
     }
     std::optional<Element> lower_text_input(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;

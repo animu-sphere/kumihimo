@@ -227,6 +227,28 @@ struct Lowerer {
                                                     }});
         return Element(std::move(data));
     }
+    // Names a control apart from its label through an undisplayed Text, or reports one that nothing would name.
+    static void name_control(ElementData& control, const Value<std::string>& label,
+                             std::optional<Value<std::string>> name) {
+        const auto empty = [](const Value<std::string>& value) {
+            const auto* literal = std::get_if<std::string>(&value.value_);
+            return literal && literal->empty();
+        };
+        const auto error = [&](const char* message) {
+            control.diagnostics.push_back({"accessible_name", Severity::error, {}, message});
+        };
+        if (!name) {
+            if (empty(label)) error("Give a control that shows no label an accessible_name.");
+            return;
+        }
+        if (empty(*name)) return error("Give accessible_name a nonempty text, or leave it out to use the label.");
+        const auto id = control.props.id.value_or("");
+        if (id.empty()) return error("Give a control with an accessible_name a stable nonempty author ID.");
+        control.children.push_back(
+            Text(std::move(*name),
+                 {.id = id + "-name", .style = {.display = Display::none}, .source = control.props.source}));
+        control.properties[std::string(property_names::labelled_by)] = NodeReference{id + "-name"};
+    }
     // Lets modifiers compose `element` again from changed node props.
     static Element attach(const Again& again, Element element) {
         auto data = element.data_.use_count() == 1 ? std::const_pointer_cast<ElementData>(element.data_)
@@ -1817,7 +1839,10 @@ Element detail::Lowerer::button(Value<std::string> label, std::string action, Co
     }
     // The icon and the label are the Button's parts, which a style's `part icon` and `part label` blocks style.
     data->owns_parts = true;
-    data->children.push_back(detail::Lowerer::part(Text(std::move(label), {.source = data->props.source}), "label"));
+    if (const auto* shown = std::get_if<std::string>(&label.value_); !shown || !shown->empty())
+        data->children.push_back(detail::Lowerer::part(Text(label, {.source = data->props.source}), "label"));
+    // A disclosure toggle or an inline option, which has no look of its own, is named by the widget it belongs to.
+    if (look) name_control(*data, label, std::move(props.accessible_name));
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 Element Button(Value<std::string> label, const CommandHandle& command, ButtonProps props) {
@@ -1928,7 +1953,8 @@ Element Checkbox(Value<std::string> label, Value<bool> checked, std::string acti
     data->owns_parts = true;
     data->children.push_back(Element(std::move(marker)));
     data->children.push_back(detail::Lowerer::part(
-        Text(std::move(label), {.id = data->props.id.value_or("") + "-label", .source = data->props.source}), "label"));
+        Text(label, {.id = data->props.id.value_or("") + "-label", .source = data->props.source}), "label"));
+    detail::Lowerer::name_control(*data, label, std::move(props.accessible_name));
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
@@ -2026,8 +2052,9 @@ Element Switch(Value<std::string> label, Value<bool> on, std::string action, Swi
     part->children.push_back(Element(std::move(thumb)));
     data->owns_parts = true;
     data->children.push_back(Element(std::move(part)));
-    data->children.push_back(detail::Lowerer::part(
-        Text(std::move(label), {.id = prefix + "-label", .source = data->props.source}), "label"));
+    data->children.push_back(
+        detail::Lowerer::part(Text(label, {.id = prefix + "-label", .source = data->props.source}), "label"));
+    detail::Lowerer::name_control(*data, label, std::move(props.accessible_name));
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 Element Switch(Value<std::string> label, Value<bool> on, const CommandHandle& command, SwitchProps props) {
