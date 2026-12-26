@@ -72,8 +72,9 @@ The game owns which screen is open; the UI presents it from state and requests c
 What the first HUD showed:
 
 - Ordinary flex layout keeps the parts apart at every aspect ratio without anchors: a row of vitals, objective and notices, and a row of skills. The objective needs `shrink: 1` to wrap between its neighbors.
+- A round cooldown is a [conic gradient](../architecture/rendering.md#implemented-conic-gradients) with a hard stop at the share that is left, clipped to a round Box. A view's gradient [reads the share](../architecture/ui-model.md#implemented-kumihimo-views) from the skill's record.
 - A gauge is two Boxes that `grow` by the value and by what is missing, clipped to the [rounded background](../architecture/rendering.md#implemented-shape-clipping) of the track around them. It has no gauge role, so a Text beside it states the value.
-- A view cannot write a [ProgressBar](../guides/progress-bar.md) or a [Toast](../guides/toast.md), whose roles say what a gauge and a notice are, or give a gradient's angle or stops a value, which a round cooldown needs. This HUD does without; the [backlog](../roadmap/backlog.md#kumihimo-language-candidates) has the candidate.
+- A view cannot write a [ProgressBar](../guides/progress-bar.md) or a [Toast](../guides/toast.md), whose roles say what a gauge and a notice are, so this HUD does without; the [backlog](../roadmap/backlog.md#kumihimo-language-candidates) has the candidate.
 
 ### Input shared with the world
 

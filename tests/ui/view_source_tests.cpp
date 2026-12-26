@@ -3620,7 +3620,9 @@ view V { Column { id: root  Column { id: panel  width: 40  height: 40  style: Pa
     expect("linear(0 0, 0 1, #000000 0.5, #FFFFFF 0.25)", "view_value", "0.25", "Offsets must not decrease");
     expect("linear(0 0, 0 1, #000000 0, #FFFFFF 2)", "view_value", "2", "An offset must be from 0 to 1");
     expect("linear(0 0 0 1, #000000, #FFFFFF)", "view_syntax", "0", "A gradient's arguments must be separated");
-    expect("linear(0 0, 0 1, red, #FFFFFF)", "view_syntax", "red", "A stop must be a color");
+    expect("linear(0 0, 0 1, \"red\", #FFFFFF)", "view_syntax", "\"red\"", "A stop must be a color");
+    expect("linear(0 0, 0 1, red, #FFFFFF)", "view_name", "red", "A stop's color must be a name the view reads");
+    expect("linear(0 0, 0 1, token(sky), #FFFFFF)", "view_syntax", "token", "A stop must not take a token");
     expect("linear(0 0, 0 1, #000000, #FFFFFF 50%)", "view_syntax", "50%", "An offset must be a plain number");
     {
         const std::string text = "view V { Column { color: linear(0 0, 0 1, #000000, #FFFFFF) } }";
@@ -3631,6 +3633,122 @@ view V { Column { id: root  Column { id: panel  width: 40  height: 40  style: Pa
                            "a.kumihimo")) ==
               "view V {\n    Column { background: linear(0 0, 0 1, #203040 0, rgb(0, 0, 0) 1) }\n}\n",
           "format_view must write a gradient as one call");
+}
+
+// An element's own gradient reads its numbers and colors: a round cooldown and a gradient in every form present what
+// the C++ gradients of the same values present, as the values change, and a wrong value rejects the change.
+void gradient_values() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(
+component Cooldown {
+    prop left: number
+    Column {
+        width: 40
+        height: 40
+        background: conic(0.5 0.5, (0), #203040 0, #203040 left, #80C0FF left, #80C0FF 1)
+    }
+}
+view Hud {
+    input skills: list<record>
+    input angle: float
+    input share: float
+    binding tint: color
+    Column {
+        id: root
+        for skill in skills { Cooldown { key: skill.id  id: skill.id  left: skill.left } }
+        Column { id: turned  height: 20  background: conic(share 0.5, angle, tint, #000000) }
+        Column { id: across  height: 20  background: linear(0 0, share 1, tint 0, #000000 share) }
+        Column { id: around  height: 20  background: radial(0.5 share, share 0.5, #000000, tint, rgb(1, 1, 1)) }
+    }
+}
+)view";
+    struct App {
+        Runtime runtime;
+        Signal<std::vector<ViewRecord>> skills;
+        Signal<float> angle, share;
+        Signal<HsvColor> tint;
+        explicit App(TextShaper& text)
+            : runtime({.viewport = {160, 160}, .text = &text}),
+              skills(runtime.state("skills", std::vector<ViewRecord>{{{"id", std::string("dash")}, {"left", 0.}}})),
+              angle(runtime.state("angle", 0.f)), share(runtime.state("share", .5f)),
+              tint(runtime.state("tint", HsvColor{120, 1, 1})) {}
+        auto change(double left, float turn, float part, HsvColor color) {
+            return runtime.update([&](Change& c) {
+                c.set(skills, std::vector<ViewRecord>{{{"id", std::string("dash")}, {"left", left}}});
+                c.set(angle, turn);
+                c.set(share, part);
+                c.set(tint, color);
+            });
+        }
+    };
+    App cpp(text), view(text);
+    const auto hex = [](int r, int g, int b) { return Color{r / 255.f, g / 255.f, b / 255.f, 1}; };
+    const auto shade = hex(0x20, 0x30, 0x40), clear = hex(0x80, 0xc0, 0xff);
+    const Color black{0, 0, 0, 1}, white{1, 1, 1, 1};
+    take(cpp.runtime.mount([&] {
+        std::vector<Element> children;
+        for (const auto& skill : cpp.skills.read()) {
+            const auto left = static_cast<float>(std::get<double>(skill.find("left")->second));
+            children.push_back(Column({}).id("dash").width(40.f).height(40.f).fill(
+                ConicGradient{{.5f, .5f}, 0, {}, {}, {{0, shade}, {left, shade}, {left, clear}, {1, clear}}}));
+        }
+        const float share = cpp.share.read();
+        const auto tint = to_color(cpp.tint.read());
+        children.push_back(
+            Column({}).id("turned").height(20.f).fill(ConicGradient{{share, .5f}, cpp.angle.read(), tint, black, {}}));
+        children.push_back(Column({}).id("across").height(20.f).fill(
+            LinearGradient{{0, 0}, {share, 1}, {}, {}, {{0, tint}, {share, black}}}));
+        children.push_back(Column({}).id("around").height(20.f).fill(
+            RadialGradient{{.5f, share}, {share, .5f}, {}, {}, {{0, black}, {.5f, tint}, {1, white}}}));
+        return Column(std::move(children)).id("root");
+    }));
+    take(view.runtime.mount(take(Runtime::load_view(source, "test.kumihimo"))));
+    same(cpp.runtime, view.runtime, "A view's gradients must read the values they name");
+    for (const float at : {0.f, .25f, .8f, .999f}) {
+        const HsvColor tint{at * 300, 1, .5};
+        for (auto* app : {&cpp, &view}) take(app->change(at, at * 720 - 90, .1f + at / 2, tint));
+        same(cpp.runtime, view.runtime, "A view's gradients must follow the values they name");
+    }
+    for (auto* app : {&cpp, &view}) take(app->change(1, 0, .5f, {0, 0, 1}));
+    same(cpp.runtime, view.runtime, "A cooldown must also present its full turn");
+
+    // A value out of range rejects the change where it is read, and the accepted presentation stays.
+    const auto before = view.runtime.frame();
+    const auto rejected = [&](const Result<RuntimeUpdate>& result, std::string_view covered, const char* message) {
+        check(reports(result, "view_value", source, covered) && view.runtime.frame() == before, message);
+    };
+    rejected(view.change(1.5, 0, .5f, {0, 0, 1}), "left", "An offset above 1 must reject the change");
+    rejected(view.change(-.1, 0, .5f, {0, 0, 1}), "left", "An offset below 0 must reject the change");
+    rejected(view.change(1, 0, 0, {0, 0, 1}), "share 0.5", "A radius of 0 must reject the change");
+
+    const auto checked = [](const std::string& body) {
+        const auto source = "token sky: gradient = linear(0 0, 0 1, #000000, #FFFFFF)\nview V { input share: float "
+                            "input name: string binding tint: color Column { background: " +
+                            body + " } }";
+        return std::pair{source,
+                         Result<int>{std::nullopt, check_view(take(LoadedView::parse(source, "test.kumihimo")))}};
+    };
+    check(checked("conic(share share, share, tint 0, tint share, #000000 (share))").second.diagnostics.empty(),
+          "check_view must accept the names an interface declares");
+    for (const auto& [body, code, covered] : std::vector<std::tuple<std::string, std::string, std::string>>{
+             {"conic(0.5 0.5, turn, tint, #000000)", "view_name", "turn"},
+             {"conic(0.5 0.5, 0, tint 0.5, #000000 0.25)", "view_value", "0.25"},
+             {"conic(0.5 0.5, 0, tint 0.5, tint share, #000000 0.25)", "view_value", "0.25"},
+         }) {
+        const auto [source, result] = checked(body);
+        check(reports(result, code, source, covered), "check_view must report " + covered + " in " + body);
+    }
+    // What many elements share is written out.
+    for (const std::string written : {"style S { background: conic(0.5 0.5, share, #000000, #FFFFFF) }",
+                                      "token sky: gradient = conic(0.5 0.5, share, #000000, #FFFFFF)"}) {
+        const auto source = written + " view V { Column { } }";
+        check(reports(take(LoadedView::parse(source, "test.kumihimo")).sheet(), "view_value", source, "share"),
+              "A shared gradient must not read a value: " + written);
+    }
+    check(take(format_view("view V { Column { background: conic(0.5   0.5,angle , tint 0,#000000 ( share )) } }",
+                           "a.kumihimo")) ==
+              "view V {\n    Column { background: conic(0.5 0.5, angle, tint 0, #000000 (share)) }\n}\n",
+          "format_view must keep the names a gradient reads");
 }
 
 // A texture parameter written in a view names an image the file imports, which the host resolves to the handle
@@ -7007,6 +7125,7 @@ int main() {
         shaped_fill_pairs();
         font_imports();
         gradients();
+        gradient_values();
         shader_textures();
         shader_animation();
         theme_tokens();

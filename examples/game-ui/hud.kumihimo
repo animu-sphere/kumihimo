@@ -4,21 +4,17 @@
 
 import "game-ui.style.kumihimo"
 
-// A skill and how much of its cooldown is left, of 100.
+// A skill and the share of its cooldown that is left, which shades its circle from the top round.
 component Skill {
     prop label: string
     prop status: string
     prop cooling: number
-    prop ready: number
 
     Stack {
         style: Slot
         width: 80
         height: 80
-        Column {
-            Box { style: Cooling  grow: cooling }
-            Box { grow: ready }
-        }
+        Box { background: conic(0.5 0.5, 0, #3B4468 0, #3B4468 cooling, #00000000 cooling, #00000000 1) }
         Column {
             align: center
             stack_horizontal: center
@@ -99,7 +95,6 @@ view GameHud {
                         label: skill.label
                         status: skill.status
                         cooling: skill.cooling
-                        ready: skill.ready
                     }
                 }
             }

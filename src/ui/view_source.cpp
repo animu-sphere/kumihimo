@@ -1896,8 +1896,11 @@ struct detail::ViewLoader {
                     if (const auto made = font(*name, written.span)) return ThemeValue{*made};
                 break;
             case TokenDeclaration::Type::gradient:
-                if (written.form == Written::Form::gradient)
-                    return ThemeValue{std::optional<Gradient>{*written.gradient}};
+                if (written.form == Written::Form::gradient) {
+                    if (auto made = gradient(*written.gradient, "token"))
+                        return ThemeValue{std::optional<Gradient>{std::move(*made)}};
+                    break;
+                }
                 report("view_value", written.span,
                        "Give the gradient token `" + property.name +
                            "` a gradient: linear(...), radial(...) or conic(...).");
@@ -2105,9 +2108,97 @@ struct detail::ViewLoader {
                "Give `" + property.name + "` `shadow(<x> <y>, <softness>, <color>)` or `none`.");
         return std::nullopt;
     }
+    // A gradient with its values read now and checked. `shared` names what holds it, a style or a token, where it is
+    // made once for every element and so written out.
+    std::optional<Gradient> gradient(const WrittenGradient& written, const char* shared) {
+        bool valid = true;
+        const auto literal = [&](const Property& value) {
+            if (!shared || value.value.form == Written::Form::numbers || value.value.form == Written::Form::color)
+                return true;
+            report("view_value", value.span,
+                   "A " + std::string(shared) +
+                       "'s gradient is written out, such as `0.4` or `#FF0000`; read values in an element's own "
+                       "`background` instead.");
+            return false;
+        };
+        const auto read = [&](const Property& value) {
+            const auto made = literal(value) ? number(value) : std::nullopt;
+            valid = valid && made;
+            return made;
+        };
+        const auto fail = [&](SourceSpan span, const char* message) {
+            report("view_value", span, message);
+            valid = false;
+        };
+        // A pair of numbers, x and y, as fractions of the border box; none while either is unknown.
+        const auto pair = [&](std::size_t first) -> std::optional<Point> {
+            const auto x = read(written.numbers[first]), y = read(written.numbers[first + 1]);
+            if (!x || !y) return std::nullopt;
+            return Point{*x, *y};
+        };
+        const auto span = [&](std::size_t first) {
+            return SourceSpan{written.numbers[first].span.begin, written.numbers[first + 1].span.end};
+        };
+        const auto unit = [](float value) { return value >= 0 && value <= 1; };
+        const auto within = [&](const std::optional<Point>& point, std::size_t first) {
+            if (point && !(unit(point->x) && unit(point->y)))
+                fail(span(first), "Keep a gradient's point within the box: x and y from 0 to 1.");
+        };
+        Gradient made;
+        const auto first = pair(0);
+        within(first, 0);
+        if (written.kind == WrittenGradient::Kind::linear) {
+            const auto end = pair(2);
+            within(end, 2);
+            if (first && end && *end == *first) fail(span(2), "Give a linear gradient two distinct points.");
+            made = LinearGradient{first.value_or(Point{}), end.value_or(Point{}), {}, {}, {}};
+        } else if (written.kind == WrittenGradient::Kind::radial) {
+            const auto radius = pair(2);
+            if (radius && !(radius->x > 0 && radius->y > 0))
+                fail(span(2), "Give a radial gradient radii greater than 0.");
+            made = RadialGradient{first.value_or(Point{}), radius ? Size{radius->x, radius->y} : Size{}, {}, {}, {}};
+        } else {
+            made = ConicGradient{first.value_or(Point{}), read(written.numbers[2]).value_or(0.f), {}, {}, {}};
+        }
+        std::vector<GradientStop> stops;
+        float reached = 0; // The highest offset known so far, which a later stop's cannot be below.
+        for (std::size_t i = 0; i < written.stops.size(); ++i) {
+            const auto& stop = written.stops[i];
+            const auto color = literal(stop.color) ? shader_color(stop.color) : std::nullopt;
+            valid = valid && color;
+            float offset = static_cast<float>(i) / static_cast<float>(written.stops.size() - 1);
+            if (stop.offset) {
+                const auto given = read(*stop.offset);
+                if (given && !unit(*given))
+                    fail(stop.offset->span, "Write a stop's offset as a number from 0 to 1.");
+                else if (given && *given < reached)
+                    fail(stop.offset->span, "Give each stop an offset no lower than the one before.");
+                else if (given)
+                    reached = *given;
+                offset = given.value_or(0.f);
+            }
+            stops.push_back({offset, color.value_or(Color{})});
+        }
+        if (!valid) return std::nullopt;
+        std::visit(
+            [&](auto& gradient) {
+                // Two stops at the ends are the two-color shorthand.
+                if (stops.size() == 2 && stops[0].offset == 0 && stops[1].offset == 1) {
+                    gradient.start_color = stops[0].color;
+                    gradient.end_color = stops[1].color;
+                } else {
+                    gradient.stops = std::move(stops);
+                }
+            },
+            made);
+        return made;
+    }
     // A color or a gradient: `linear(...)`, `radial(...)` or `conic(...)`.
     std::optional<std::variant<Color, Gradient>> paint(const Property& property) {
-        if (property.value.form == Written::Form::gradient) return *property.value.gradient;
+        if (property.value.form == Written::Form::gradient) {
+            if (auto made = gradient(*property.value.gradient, styling ? "style" : nullptr)) return std::move(*made);
+            return std::nullopt;
+        }
         if (property.value.form == Written::Form::color) return property.value.color;
         report("view_value", property.value.span,
                "Give `" + property.name + "` a color or a gradient: linear(...), radial(...) or conic(...).");

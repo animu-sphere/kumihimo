@@ -132,6 +132,7 @@ struct WrittenTrack {
     SourceSpan span;
 };
 struct Property;
+struct WrittenGradient;
 // A property's value as written.
 struct Written {
     // `tracks` is a list of `auto`, numbers and `<n>fr` that holds an `auto` or an `fr`; `numbers` holds only numbers.
@@ -167,7 +168,7 @@ struct Written {
     bool percent = false; // One number written with `%`, such as `width: 50%`.
     Color color;
     std::shared_ptr<const Expr> expression;
-    std::shared_ptr<const Gradient> gradient;
+    std::shared_ptr<const WrittenGradient> gradient;
     BoxShadow shadow;
     // A shader instance's, an animation's, a call's or a timing block's members.
     std::shared_ptr<const std::vector<Property>> members;
@@ -183,6 +184,17 @@ struct Property {
     // value's text is its easing, empty where none is written, with a cubic_bezier's four numbers in its numbers.
     std::optional<float> seconds;
     std::optional<float> delay = std::nullopt; // A timing block's field's `delay <time>`, in seconds.
+};
+// `linear(...)`, `radial(...)` or `conic(...)` as written: each number a number, a name or an expression, and each
+// stop's color a color or a name.
+struct WrittenGradient {
+    enum class Kind { linear, radial, conic } kind = Kind::linear;
+    std::vector<Property> numbers; // x and y, then x and y again, or a conic gradient's angle.
+    struct Stop {
+        Property color;
+        std::optional<Property> offset;
+    };
+    std::vector<Stop> stops; // At least two, with an offset on each or on none.
 };
 // An element, an `if` with its arms, a `for` with its body or a `slot <name>` with what fills that named slot.
 struct Node {
@@ -1236,7 +1248,7 @@ private:
             written.color = channels(name.text == "rgb" ? 3 : 4);
         } else if (name.text == "linear" || name.text == "radial" || name.text == "conic") {
             written.form = Written::Form::gradient;
-            written.gradient = std::make_shared<const Gradient>(gradient(name.text));
+            written.gradient = std::make_shared<const WrittenGradient>(gradient(name.text));
         } else if (name.text == "shadow" && current_.token == Token::number) {
             written.form = Written::Form::shadow;
             written.shadow = shadow();
@@ -1306,77 +1318,83 @@ private:
         if (made.percent || made.fraction || made.seconds) fail(made.span, message);
         return made;
     }
-    // Two numbers, x and y, as fractions of the border box; `unit` keeps each within 0 to 1.
-    std::pair<Point, SourceSpan> pair(const char* message, bool unit) {
-        const auto x = plain(message);
-        const auto y = plain(message);
-        const SourceSpan span{x.span.begin, y.span.end};
-        if (unit && !(x.number >= 0 && x.number <= 1 && y.number >= 0 && y.number <= 1))
-            fail(span, "Keep a gradient's point within the box: x and y from 0 to 1.", "view_value");
-        return {Point{x.number, y.number}, span};
+    // One value a gradient or its stop reads, named for its diagnostics: a number, a name or an expression in
+    // parentheses.
+    Property operand(std::string name, const char* message) {
+        Property made{std::move(name), false, {}, current_.span};
+        if (current_.token == Token::number) {
+            made.value.form = Written::Form::numbers;
+            made.value.numbers = {plain(message).number};
+        } else if (current_.token == Token::name || current_.token == Token::left) {
+            auto read = primary();
+            if (current_.token == Token::left) fail(read.span, message);
+            made.span = read.span;
+            made.value.form = read.op == Expr::Op::name ? Written::Form::name : Written::Form::expression;
+            if (read.op == Expr::Op::name)
+                made.value.text = std::move(read.text);
+            else
+                made.value.expression = std::make_shared<const Expr>(std::move(read));
+        } else {
+            fail(current_.span, message);
+        }
+        made.value.span = made.span;
+        return made;
     }
     // A gradient whose name and `(` have been read, up to the `)`: its geometry, then two or more color stops, each
     // `<color>` or `<color> <offset>`.
     //   linear(<start x> <start y>, <end x> <end y>, <stops>)  endpoints as fractions of the border box
     //   radial(<center x> <center y>, <radius x> <radius y>, <stops>)
     //   conic(<center x> <center y>, <start angle>, <stops>)   degrees clockwise from up
-    // Stops without offsets are spread evenly; given offsets, every stop has one, from 0 to 1 and nondecreasing.
-    Gradient gradient(std::string_view kind) {
+    // Stops without offsets are spread evenly; given offsets, every stop has one, from 0 to 1 and nondecreasing. Any
+    // number can be a name or an expression and any color a name, which the loader reads as it checks the values.
+    WrittenGradient gradient(std::string_view kind) {
+        WrittenGradient made;
+        made.kind = kind == "linear"   ? WrittenGradient::Kind::linear
+                    : kind == "radial" ? WrittenGradient::Kind::radial
+                                       : WrittenGradient::Kind::conic;
+        const auto number = [&](const char* name, const char* message) {
+            made.numbers.push_back(operand(name, message));
+        };
         const char* const point = "Write a gradient's point as two numbers, x and y.";
-        const auto [first, first_span] = pair(point, true);
+        number("x", point);
+        number("y", point);
         take(Token::comma, "Separate a gradient's arguments with `,`.");
-        Gradient made;
-        if (kind == "linear") {
-            const auto [end, end_span] = pair(point, true);
-            if (end == first) fail(end_span, "Give a linear gradient two distinct points.", "view_value");
-            made = LinearGradient{first, end, {}, {}, {}};
-        } else if (kind == "radial") {
-            const auto [radius, span] = pair("Write a radial gradient's radii as two numbers, x and y.", false);
-            if (!(radius.x > 0 && radius.y > 0))
-                fail(span, "Give a radial gradient radii greater than 0.", "view_value");
-            made = RadialGradient{first, Size{radius.x, radius.y}, {}, {}, {}};
+        if (made.kind == WrittenGradient::Kind::conic) {
+            number("angle", "Write a conic gradient's start angle in degrees.");
         } else {
-            made = ConicGradient{first, plain("Write a conic gradient's start angle in degrees.").number, {}, {}, {}};
+            const char* const second = made.kind == WrittenGradient::Kind::linear
+                                           ? point
+                                           : "Write a radial gradient's radii as two numbers, x and y.";
+            number("x", second);
+            number("y", second);
         }
-        std::vector<GradientStop> stops;
+        const char* const stop_form =
+            "Write a gradient stop as a color, such as `#203040`, or the name of a color, and an optional offset.";
         std::size_t offsets = 0;
         SourceSpan span = current_.span;
         while (current_.token == Token::comma) {
             advance();
-            GradientStop stop;
-            const auto begin = current_.span.begin;
-            std::size_t end = 0;
-            std::tie(stop.color, end) =
-                paint_color("Write a gradient stop as a color, such as `#203040`, and an optional offset.");
-            if (current_.token == Token::number) {
-                const auto offset = plain("Write a stop's offset as a number from 0 to 1.");
-                if (!(offset.number >= 0 && offset.number <= 1))
-                    fail(offset.span, "Write a stop's offset as a number from 0 to 1.", "view_value");
-                if (offsets && offset.number < stops.back().offset)
-                    fail(offset.span, "Give each stop an offset no lower than the one before.", "view_value");
-                stop.offset = offset.number;
-                end = offset.span.end;
+            WrittenGradient::Stop stop;
+            span = current_.span;
+            if (current_.token == Token::name && current_.text != "rgb" && current_.text != "rgba") {
+                stop.color = operand("color", stop_form);
+                span = stop.color.span;
+            } else {
+                stop.color.name = "color";
+                stop.color.value.form = Written::Form::color;
+                std::tie(stop.color.value.color, span.end) = paint_color(stop_form);
+                stop.color.span = stop.color.value.span = span;
+            }
+            if (current_.token != Token::comma && current_.token != Token::right) {
+                stop.offset = operand("offset", "Write a stop's offset as a number from 0 to 1.");
+                span.end = stop.offset->span.end;
                 ++offsets;
             }
-            span = {begin, end};
-            stops.push_back(stop);
-            if (offsets && offsets != stops.size()) fail(span, "Give every stop an offset, or none.", "view_value");
+            made.stops.push_back(std::move(stop));
+            if (offsets && offsets != made.stops.size())
+                fail(span, "Give every stop an offset, or none.", "view_value");
         }
-        if (stops.size() < 2) fail(span, "Give a gradient at least two color stops.", "view_value");
-        if (!offsets)
-            for (std::size_t i = 0; i < stops.size(); ++i)
-                stops[i].offset = static_cast<float>(i) / static_cast<float>(stops.size() - 1);
-        std::visit(
-            [&](auto& gradient) {
-                // Two stops at the ends are the two-color shorthand.
-                if (stops.size() == 2 && stops[0].offset == 0 && stops[1].offset == 1) {
-                    gradient.start_color = stops[0].color;
-                    gradient.end_color = stops[1].color;
-                } else {
-                    gradient.stops = std::move(stops);
-                }
-            },
-            made);
+        if (made.stops.size() < 2) fail(span, "Give a gradient at least two color stops.", "view_value");
         return made;
     }
 
