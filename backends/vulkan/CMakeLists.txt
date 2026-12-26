@@ -67,7 +67,7 @@ if(BUILD_TESTING AND KUMIHIMO_BUILD_TESTING)
         add_dependencies(kumihimo_vulkan_tests kumihimo_vulkan_test_${shape}_shape)
     endforeach()
     kumihimo_add_fragment_artifact(kumihimo_vulkan_test_legacy_shape ../../tests/render/shapes/legacy.slang
-        "${CMAKE_CURRENT_BINARY_DIR}/shaders/shape.legacy.spv" shapeMain parameters.slang sdf-v1)
+        "${CMAKE_CURRENT_BINARY_DIR}/shaders/shape.legacy.spv" shapeMain sdf-v1)
     add_dependencies(kumihimo_vulkan_tests kumihimo_vulkan_test_legacy_shape)
     foreach(pair IN ITEMS ellipse-solid ellipse-texture probe-probe)
         string(REPLACE "-" ";" parts "${pair}")
