@@ -1,4 +1,6 @@
 // The caption main.kumihimo imports, which check-documents.cmake edits.
+import icon "mark.svg" as Mark
+
 component Caption {
     prop label: string
     Text { text: label }

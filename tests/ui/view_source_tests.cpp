@@ -5108,6 +5108,83 @@ view Transport {
     expect(R"("<svg viewBox=\"0 0 8 8\"><text/></svg>")", "unsupported_svg", "<text/>");
 }
 
+// `import icon` gives a file's name to an .svg file's markup, read through the view's sources and parsed with the view.
+void imported_icons() {
+    PlaceholderTextShaper text;
+    const std::string play =
+        "<?xml version=\"1.0\"?>\n<svg viewBox=\"0 0 8 8\">\n  <path d=\"M1 0 8 4 1 8Z\"/>\n</svg>\n";
+    std::map<std::string, std::string, std::less<>> files{
+        {"icons/play.svg", play},
+        {"icons/stop.svg", "<svg viewBox='0 0 8 8'><rect width='8' height='8'/></svg>"},
+        {"parts/tool.kumihimo",
+         "import icon \"../icons/play.svg\" as Mark\ncomponent Tool {\n    prop svg: string\n"
+         "    Row { Button { id: \"tool-a\"  label: \"A\"  icon: svg  on activate: app.press }\n"
+         "    Button { id: \"tool-b\"  label: \"B\"  icon: Mark  on activate: app.press } }\n}\n"}};
+    std::vector<std::string> asked;
+    const ViewSources sources = [&](std::string_view file) -> std::optional<std::string> {
+        asked.emplace_back(file);
+        const auto found = files.find(file);
+        return found == files.end() ? std::nullopt : std::optional(found->second);
+    };
+    const std::string source = R"view(import "../parts/tool.kumihimo"
+import icon "../icons/play.svg" as Play
+import icon "../icons/stop.svg" as Mark
+
+view Transport {
+    command app.press
+    Column {
+        id: root
+        Button { id: play  label: "Play"  icon: Play  on activate: app.press }
+        Tool { svg: Mark }
+    }
+}
+)view";
+    const auto loaded = take(LoadedView::parse(source, "ui/transport.kumihimo", sources));
+    check(loaded.icon_files() == std::vector<std::string>{"icons/play.svg", "icons/stop.svg"} &&
+              std::ranges::count(asked, "icons/play.svg") == 1,
+          "A view must list each icon it imports once and read it once");
+    check(check_view(loaded).empty(), "The view check must accept imported icons");
+    check(take(format_view(source, "ui/transport.kumihimo")) == source, "An icon import must format canonically");
+
+    Runtime cpp({.viewport = {320, 240}, .text = &text}), view({.viewport = {320, 240}, .text = &text});
+    for (auto* app : {&cpp, &view}) take(app->command(Command("app.press", "Press").run([](Change&) {})));
+    // An alias names the file's own icon, ahead of what the host has under it.
+    (void)view.state("Play", std::string("host"));
+    take(view.mount(loaded));
+    std::vector<std::string> ids;
+    for (const auto& element : view.inspection().elements)
+        if (element.id && (element.id->ends_with("tool-a") || element.id->ends_with("tool-b")))
+            ids.push_back(*element.id);
+    check(ids.size() == 2, "The component's Buttons must be composed");
+    take(cpp.mount([&] {
+        return Column({Button("Play", "app.press", {.node = {.id = "play"}, .icon = play}),
+                       Row({Button("A", "app.press", {.node = {.id = ids[0]}, .icon = files["icons/stop.svg"]}),
+                            Button("B", "app.press", {.node = {.id = ids[1]}, .icon = play})})})
+            .id("root");
+    }));
+    same(cpp, view, "Imported icons must be the C++ ones, each alias in its own file and through a prop");
+
+    const auto expect = [&](const std::string& import, std::string_view covered, const ViewSources& from) {
+        const auto body = import + "\nview V { Column { } }";
+        check(reports(LoadedView::parse(body, "test.kumihimo", from), "view_import", body, covered),
+              "An icon import must be reported: " + import);
+    };
+    const std::string known = "import icon \"icons/play.svg\" as P";
+    expect(known, known, {});
+    for (const std::string import : {"import icon \"icons/none.svg\" as P", "import icon \"icons/play.png\" as P",
+                                     "import icon \"../play.svg\" as P"})
+        expect(import, import, sources);
+    expect(known + "\nimport font \"d.ttf\" as P", "P", sources);
+
+    // A problem in the markup stands in the .svg file.
+    files["icons/play.svg"] = "<svg viewBox='0 0 8 8'>\n  <text/></svg>";
+    const auto rejected = LoadedView::parse(source, "ui/transport.kumihimo", sources);
+    check(!rejected && rejected.diagnostics.front().code == "unsupported_svg" &&
+              rejected.diagnostics.front().source->location.file == "icons/play.svg" &&
+              rejected.diagnostics.front().byte_offset == files["icons/play.svg"].find("<text"),
+          "An icon the parser cannot use must be reported in its own file");
+}
+
 // A VirtualGrid composes its `for` only for the items the runtime realizes, as the C++ one does.
 void virtual_grids() {
     PlaceholderTextShaper text;
@@ -7979,6 +8056,7 @@ int main() {
         tooltips();
         accessible_names();
         button_icons();
+        imported_icons();
         drag_previews();
         virtual_grids();
         virtual_tables();

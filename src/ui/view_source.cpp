@@ -119,7 +119,11 @@ struct detail::ViewTree {
     std::vector<std::string> shader_files; // Each shader file imported, once, in the order they were loaded.
     std::vector<std::string> image_files;  // Each image file imported, once, in the order they were loaded.
     std::vector<std::string> font_files;   // Each font file imported, once, in the order they were loaded.
-    std::deque<TokenDeclaration> tokens;   // Each file's tokens in source order, as styles are.
+    // For each file, by alias: the markup of the icons it imports itself, which parsed when it was loaded.
+    std::vector<std::map<std::string, std::shared_ptr<const std::string>, std::less<>>> icons;
+    std::map<std::string, std::shared_ptr<const std::string>, std::less<>> icon_sources; // By identity.
+    std::vector<std::string> icon_files; // Each icon file imported, once, in the order they were loaded.
+    std::deque<TokenDeclaration> tokens; // Each file's tokens in source order, as styles are.
     // For each file, by name: its own tokens and those of the files it imports.
     std::vector<std::map<std::string, const TokenDeclaration*, std::less<>>> visible_tokens;
     std::deque<ThemeDeclaration> themes;   // Each file's themes, as tokens are.
@@ -744,6 +748,12 @@ struct detail::ViewLoader {
                        "'; the host names its fonts with ViewScope::font or Runtime::font.");
         return std::nullopt;
     }
+    // The markup of an icon the file imports under this name, unless a prop or an item hides it, or null.
+    const std::string* icon(std::string_view name) const {
+        const auto& imports = tree.icons[modules.back()];
+        const auto found = imports.find(name);
+        return found == imports.end() || local_entry(name) ? nullptr : found->second.get();
+    }
     // The value a name holds now.
     std::optional<Scalar> read(const std::string& name, SourceSpan span) {
         if (name == "true" || name == "false") return Scalar(name == "true");
@@ -773,6 +783,7 @@ struct detail::ViewLoader {
             }
             return std::nullopt;
         }
+        if (const auto* svg = icon(name)) return Scalar(*svg);
         return read_scope(name, span);
     }
     // The value a name of the scope holds now.
@@ -884,7 +895,8 @@ struct detail::ViewLoader {
     // The text a property shows: a string, a scope value or string state the text follows, or a value read now.
     std::optional<Value<std::string>> text(const Property& property) {
         const auto& written = property.value;
-        if (const auto name = written.form == Written::Form::name ? scoped(written.text) : std::nullopt) {
+        if (const auto name =
+                written.form == Written::Form::name && !icon(written.text) ? scoped(written.text) : std::nullopt) {
             if (!reaches(*name, written.span, Reach::read)) return std::nullopt;
             const auto& names = scope(*name);
             if (const auto found = names.values_.find(*name); found != names.values_.end()) return found->second;
@@ -4764,6 +4776,7 @@ struct ImportLoader {
         tree.shaders.emplace_back();
         tree.images.emplace_back();
         tree.fonts.emplace_back();
+        tree.icons.emplace_back();
         own.emplace_back();
         own_styles.emplace_back();
         own_tokens.emplace_back();
@@ -4814,6 +4827,33 @@ struct ImportLoader {
                 tree.shaders[module].emplace(import.alias, detail::ViewTree::ShaderImport{*path, import.span});
                 if (std::find(tree.shader_files.begin(), tree.shader_files.end(), *path) == tree.shader_files.end())
                     tree.shader_files.push_back(*path);
+                continue;
+            }
+            if (import.kind == Import::Kind::icon) {
+                const auto path = resource_path(import.path, file, ".svg");
+                if (!path)
+                    fail(file, import.span,
+                         "Import an .svg icon by a path relative to this file, with `/` between folders, that stays "
+                         "within the root.");
+                auto& svg = tree.icon_sources[*path];
+                if (!svg) {
+                    auto text = sources ? sources(*path) : std::nullopt;
+                    if (!text)
+                        fail(file, import.span,
+                             sources ? "No source is named '" + *path + "'."
+                                     : "Supply the view's sources to import '" + *path + "'.");
+                    if (text->size() > max_view_bytes)
+                        fail(*path, {0, 0}, "Keep an icon's source within 1 MiB.", "view_size");
+                    const auto parsed = kumihimo::detail::cached_svg_image(*text);
+                    if (!*parsed) {
+                        const auto& problem = parsed->diagnostics.front();
+                        const auto at = std::min(problem.byte_offset.value_or(0), text->size());
+                        fail(*path, {at, std::min(at + 1, text->size())}, problem.message, problem.code.c_str());
+                    }
+                    svg = std::make_shared<const std::string>(std::move(*text));
+                    tree.icon_files.push_back(*path);
+                }
+                tree.icons[module].emplace(import.alias, svg);
                 continue;
             }
             const auto path = import_path(import.path, file);
@@ -5022,6 +5062,7 @@ const std::vector<std::string>& LoadedView::files() const noexcept { return tree
 const std::vector<std::string>& LoadedView::shader_files() const noexcept { return tree_->shader_files; }
 const std::vector<std::string>& LoadedView::image_files() const noexcept { return tree_->image_files; }
 const std::vector<std::string>& LoadedView::font_files() const noexcept { return tree_->font_files; }
+const std::vector<std::string>& LoadedView::icon_files() const noexcept { return tree_->icon_files; }
 bool LoadedView::declares_interface() const noexcept { return !tree_->interface.empty(); }
 
 Result<Element> LoadedView::compose(const ViewScope& fallback) const { return compose(fallback, nullptr, nullptr); }
@@ -5115,6 +5156,7 @@ const std::vector<std::string>& LoadedStyles::files() const noexcept { return tr
 const std::vector<std::string>& LoadedStyles::shader_files() const noexcept { return tree_->shader_files; }
 const std::vector<std::string>& LoadedStyles::image_files() const noexcept { return tree_->image_files; }
 const std::vector<std::string>& LoadedStyles::font_files() const noexcept { return tree_->font_files; }
+const std::vector<std::string>& LoadedStyles::icon_files() const noexcept { return tree_->icon_files; }
 
 Result<StyleSheet> LoadedStyles::sheet(const ViewScope& scope) const {
     detail::ViewLoader loader{scope, scope, *tree_};

@@ -358,9 +358,9 @@ struct ImportedName {
     SourceSpan span;   // From the name to the alias.
 };
 // `import "<file>"`, `import { <Name> [as <Alias>], ... } from "<file>"`, or a resource:
-// `import shader|image|font "<file>" as <Alias>`.
+// `import shader|image|font|icon "<file>" as <Alias>`.
 struct Import {
-    enum class Kind { view, shader, image, font } kind = Kind::view;
+    enum class Kind { view, shader, image, font, icon } kind = Kind::view;
     std::string path;
     SourceSpan span; // From `import` to the path, or to the alias.
     std::string alias;
@@ -433,14 +433,15 @@ public:
             if (!first) first = keyword.span;
             if (keyword.text == "import") {
                 if (defined) fail(keyword.span, "Write imports before components and the view.");
-                // `shader`, `image` or `font` before the path imports a resource under an alias.
+                // `shader`, `image`, `font` or `icon` before the path imports a resource under an alias.
                 auto kind = Import::Kind::view;
                 std::string noun;
-                if (current_.token == Token::name &&
-                    (current_.text == "shader" || current_.text == "image" || current_.text == "font")) {
+                if (current_.token == Token::name && (current_.text == "shader" || current_.text == "image" ||
+                                                      current_.text == "font" || current_.text == "icon")) {
                     kind = current_.text == "shader"  ? Import::Kind::shader
                            : current_.text == "image" ? Import::Kind::image
-                                                      : Import::Kind::font;
+                           : current_.text == "font"  ? Import::Kind::font
+                                                      : Import::Kind::icon;
                     noun = current_.text;
                     advance();
                 }
@@ -477,7 +478,9 @@ public:
                                                           "<Alias>`."
                          : kind == Import::Kind::image  ? "Name the image in quotes: `import image \"<file>\" as "
                                                           "<Alias>`."
-                                                        : "Name the font in quotes: `import font \"<file>\" as "
+                         : kind == Import::Kind::font   ? "Name the font in quotes: `import font \"<file>\" as "
+                                                          "<Alias>`."
+                                                        : "Name the icon in quotes: `import icon \"<file>\" as "
                                                           "<Alias>`.");
                 Import import{kind, path.text, {keyword.span.begin, path.span.end}, {}, selective, std::move(names)};
                 if (kind != Import::Kind::view) {
@@ -485,10 +488,10 @@ public:
                     const auto as = take(Token::name, named.c_str());
                     if (as.text != "as") fail(as.span, named);
                     const auto alias = take(Token::name, ("Name the " + noun + " after `as`.").c_str());
-                    // Shaders, images and fonts share one set of aliases in a file.
+                    // Shaders, images, fonts and icons share one set of aliases in a file.
                     for (const auto& earlier : parsed.imports)
                         if (earlier.kind != Import::Kind::view && earlier.alias == alias.text)
-                            fail(alias.span, "Import one shader, image or font as '" + alias.text + "'.",
+                            fail(alias.span, "Import one shader, image, font or icon as '" + alias.text + "'.",
                                  "view_import");
                     import.alias = alias.text;
                     import.span.end = alias.span.end;

@@ -57,10 +57,23 @@ Button {
 
 - With an empty `label` the Button shows only its icon and needs an `accessible_name`.
 - `icon` can also be a name or an expression, so a string the host binds as `toggle_icon` turns one Button from play to pause: `icon: toggle_icon`. An empty string shows no icon.
-- To write markup once, pass it to a component with a `prop icon: string`, or let the host bind it by a name.
 - A style's `part icon { ... }` block styles the icon.
 
 `kumihimo_view check` reports an SVG written as one string that the parser cannot use at its line and column, with the codes [below](#supported-svg). Markup read from a name or an expression is checked when the view is composed and reported at the property's value.
+
+### Import an `.svg` file
+
+`import icon` names a file's markup, so an icon stays the file a design tool wrote and several Buttons share it:
+
+```text
+import icon "../icons/play.svg" as Play
+
+view Transport {
+    Button { id: play  label: "Play"  icon: Play  on activate: transport.play }
+}
+```
+
+The path is relative to the importing file. The host supplies the markup through the same `ViewSources` as imported views, so `kumihimo_view check` and `kumihimo_add_documents` read, copy and watch `.svg` files without more options. An SVG the parser cannot use rejects the view and is reported at its line and column in the `.svg` file. Give the markup `currentColor` paints to have it follow the Button's text color; a color the design tool wrote stays as it is. The [views contract](../architecture/ui-model.md#implemented-kumihimo-views) owns the rules.
 
 ## Supported SVG
 

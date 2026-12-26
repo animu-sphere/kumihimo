@@ -9,6 +9,7 @@
 // - The main area scrolls the cards it cannot show; the header and footer stay in place.
 
 import "app-screen.style.kumihimo"
+import icon "icons/plus.svg" as Plus
 
 view AppScreen {
     command ui_kit.activate
@@ -29,12 +30,7 @@ view AppScreen {
             Text { id: brand  text: "Atlas"  style: Brand }
             Box { id: "header-spacer"  grow: 1 }
             Button { id: share  label: "Share"  on activate: ui_kit.activate }
-            Button {
-                id: "new-project"
-                label: "New project"
-                icon: "<svg viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round'><path d='M8 3v10M3 8h10'/></svg>"
-                on activate: ui_kit.activate
-            }
+            Button { id: "new-project"  label: "New project"  icon: Plus  on activate: ui_kit.activate }
         }
 
         Row {

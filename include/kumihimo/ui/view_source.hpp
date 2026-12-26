@@ -198,7 +198,8 @@ private:
 
 // The source of a file a view imports, by its identity relative to the host's asset root, such as
 // "components/field.kumihimo", or no value when the host has none of that name. Core opens no file: the host
-// decides where sources come from, and an identity that import_path returns never leaves the root.
+// decides where sources come from, and an identity that import_path returns never leaves the root. It also supplies
+// the markup of the .svg files `import icon "<file>.svg" as <Alias>` names, such as "icons/play.svg".
 using ViewSources = std::function<std::optional<std::string>(std::string_view file)>;
 
 // The identity of the file `import "<path>"` names in the file `from`: `path` joined to the folder of `from`, with
@@ -334,6 +335,9 @@ public:
     // The identity of each font file the view's files import, in the order they were loaded, each once: the files a
     // host reads and gives its text service.
     const std::vector<std::string>& font_files() const noexcept;
+    // The identity of each .svg file the view's files import as an icon, in the order they were loaded, each once. Their
+    // sources come from ViewSources, as an imported view file's does, and are parsed with the view.
+    const std::vector<std::string>& icon_files() const noexcept;
     // Composes the view as load_view does: each name resolves first to what this view binds, then to the
     // fallback's entry of that name, checked with its type. Reports view_kind, view_property, view_value and
     // view_name.
@@ -383,10 +387,11 @@ public:
     const std::string& file() const noexcept;
     // The module's file, then each file it imports, directly or through another, in the order they were loaded.
     const std::vector<std::string>& files() const noexcept;
-    // The identities of the shader, image and font files the module's files import, as LoadedView gives them.
+    // The identities of the shader, image, font and icon files the module's files import, as LoadedView gives them.
     const std::vector<std::string>& shader_files() const noexcept;
     const std::vector<std::string>& image_files() const noexcept;
     const std::vector<std::string>& font_files() const noexcept;
+    const std::vector<std::string>& icon_files() const noexcept;
     // The class that gives an element a style of this module, or of one it imports, as LoadedView::style_class does.
     Result<std::string> style_class(std::string_view style, std::string_view variant = {}) const;
     // The rules LoadedView::sheet gives the same declarations, in the same order: an element takes a style through
