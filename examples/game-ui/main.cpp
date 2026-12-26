@@ -391,21 +391,37 @@ private:
             .id("slot-" + text("id"))
             .classes({style("ItemSlot"), look_.style("ItemSlot", text("look"))});
     }
+    ui::Element about(const ui::ViewRecord& record) const {
+        const auto text = [&](const char* field) { return std::get<std::string>(record.find(field)->second); };
+        return ui::Tooltip("slot-" + text("id"),
+                           {ui::Text(text("label")), ui::Text(text("about")).classes({style("Muted")})},
+                           {.node = {.id = "about-" + text("id"), .classes = {style("ItemTip")}}});
+    }
     ui::Element pack_screen() const {
-        std::vector<ui::Element> carried, worn;
-        for (const auto& record : carried_.read()) carried.push_back(slot(record));
+        const auto carried = carried_.read();
+        std::vector<ui::VirtualItem> places;
+        for (const auto& record : carried)
+            places.push_back(
+                {std::get<std::string>(record.find("id")->second), std::get<std::string>(record.find("name")->second)});
+        const auto place = [&](std::size_t i) {
+            std::vector<ui::Element> parts{slot(carried[i])};
+            if (std::get<bool>(carried[i].find("filled")->second)) parts.push_back(about(carried[i]));
+            return ui::Column(std::move(parts)).padding(4);
+        };
+        std::vector<ui::Element> worn;
         for (const auto& record : worn_.read()) {
             worn.push_back(ui::Text(std::get<std::string>(record.find("caption")->second)).classes({style("Muted")}));
             worn.push_back(slot(record));
         }
-        const std::vector<GridTrack> columns(8, GridTrack::points(84));
         std::vector<ui::Element> content{
             ui::Row(
-                {ui::Grid(std::move(carried), {.id = "carried",
-                                               .style = {.grid_columns = columns,
-                                                         .grid_auto_rows = std::optional{GridTrack::points(56)},
-                                                         .column_gap = 6.f,
-                                                         .row_gap = 6.f}}),
+                {ui::VirtualGrid(
+                     "Carried", std::move(places), place,
+                     {.node = {.id = "carried",
+                               .style = {.width = Dimension::points(720), .height = Dimension::points(340)}},
+                      .layout = app_.virtual_layout("carried"),
+                      .columns = 8,
+                      .estimate = 64}),
                  ui::Column(std::move(worn), {.id = "worn", .style = {.width = Dimension::points(96), .gap = 6.f}})})
                 .gap(20),
             ui::Text(pack_status_).id("pack-status").classes({style("Muted")}),
@@ -413,12 +429,8 @@ private:
         if (const auto drag = drag_.read())
             content.push_back(ui::DragPreview(drag->position, {ui::Text(lifted_)},
                                               {.node = {.id = "drag-preview", .classes = {style("ItemDrag")}}}));
-        for (const auto& item : items_.read()) {
-            const auto text = [&](const char* field) { return std::get<std::string>(item.find(field)->second); };
-            content.push_back(ui::Tooltip("slot-" + text("slot"),
-                                          {ui::Text(text("name")), ui::Text(text("about")).classes({style("Muted")})},
-                                          {.node = {.id = "about-" + text("slot"), .classes = {style("ItemTip")}}}));
-        }
+        for (const auto& record : worn_.read())
+            if (std::get<bool>(record.find("filled")->second)) content.push_back(about(record));
         return ui::Dialog("Pack", std::move(content),
                           {.node = {.id = "pack", .classes = {style("PackMenu")}}, .open = true, .close = stow_.id()});
     }
@@ -470,10 +482,11 @@ private:
         const auto from = moving();
         const auto pack = pack_.read();
         const auto over = drag_.read() && drag_.read()->target ? drag_.read()->target->target : std::string();
+        const auto* source = pack.find(from);
         std::vector<ui::ViewRecord> records;
         for (const auto& slot : pack.slots) {
             if (slot.takes.empty() == worn) continue;
-            const bool open = !from.empty() && pack.allows(from, slot.id);
+            const bool open = source && game::Pack::allows(*source, slot);
             const std::string look = slot.id == from                                      ? "held"
                                      : open && std::string(slot_prefix) + slot.id == over ? "over"
                                      : open && !slot.takes.empty()                        ? "open"
@@ -487,21 +500,14 @@ private:
                                {"label", slot.item ? slot.item->name : std::string("Empty")},
                                {"name", slot.item ? slot.item->name + ", " + place : "Empty " + place},
                                {"caption", std::move(caption)},
+                               {"filled", slot.item.has_value()},
+                               {"about", slot.item ? slot.item->about : std::string()},
                                {"look", look}});
         }
         return records;
     }
-    std::vector<ui::ViewRecord> items() const {
-        std::vector<ui::ViewRecord> records;
-        const auto pack = pack_.read();
-        for (const auto& slot : pack.slots)
-            if (slot.item)
-                records.push_back({{"slot", slot.id}, {"name", slot.item->name}, {"about", slot.item->about}});
-        return records;
-    }
     Computed<std::vector<ui::ViewRecord>> carried_ = app_.computed("carried", [this] { return slots(false); });
     Computed<std::vector<ui::ViewRecord>> worn_ = app_.computed("worn", [this] { return slots(true); });
-    Computed<std::vector<ui::ViewRecord>> items_ = app_.computed("items", [this] { return items(); });
     Computed<std::string> lifted_ = app_.computed("lifted", [this] {
         const auto from = moving();
         const auto pack = pack_.read();
@@ -677,6 +683,8 @@ struct Player {
                                                   [&](const LayoutBox& b) { return b.node == node.node; });
             require(box != game.app().presentation().layout.boxes.end(), "A control has no box" + step);
             const auto bounds = box->visual_bounds();
+            // The pack scrolls to the slots outside its viewport.
+            if (!node.focused && node.id && node.id->starts_with("slot-pack-")) continue;
             require(bounds.origin.x >= 0 && bounds.origin.y >= 0 && bounds.origin.x + bounds.size.width <= size.width &&
                         bounds.origin.y + bounds.size.height <= size.height,
                     node.id.value_or("A control") + " leaves the screen" + step);
@@ -1020,9 +1028,13 @@ std::vector<std::array<Shown, 2>> play_pack(Size size, Source source) {
     std::set<std::string> names;
     for (const auto& element : app.inspection().elements)
         if (element.id && element.id->starts_with("slot-") && element.semantic) names.insert(name(*element.id));
-    require(names.size() == pack().slots.size() && names.contains("Staff, slot 1") && names.contains("Empty slot 12") &&
-                names.contains("Empty weapon slot"),
-            "Every slot must have a name of its own");
+    std::size_t composed = 0;
+    for (const auto& element : app.inspection().elements)
+        composed += element.id && element.id->starts_with("slot-") && element.semantic;
+    require(names.size() == composed && composed < 80 && pack().slots.size() > 2000,
+            "Only the slots near what shows must be composed, each with a name of its own");
+    require(names.contains("Staff, slot 1") && names.contains("Empty slot 12") && names.contains("Empty weapon slot"),
+            "A slot's name must say where it is");
     require(described() == "pack-1", "The pack must describe the item that has focus");
 
     // Lifted and put back, by Cancel from another slot and by A on its own.
@@ -1109,6 +1121,29 @@ std::vector<std::array<Shown, 2>> play_pack(Size size, Source source) {
     point(PointerUp{mouse, middle(app, "slot-pack-20")});
     require(!carried() && pack() == settled && app.semantic("pack"),
             "Cancel must end the drag and leave the pack open");
+
+    // Far down the pack: the gamepad carries an item to a slot that was not composed when it was lifted, and a wheel
+    // brings one under a drag. The window's shape changes nothing here, so one is enough.
+    if (size == Size{1280, 720}) {
+        const auto top = [&] { return app.scroll("carried")->geometry.offset.y; };
+        player.press(a, "slot-pack-2");
+        for (int row = 1; row <= 12; ++row) player.press(down, "slot-pack-" + std::to_string(2 + 8 * row));
+        require(top() > 300 && name("pack-status") == "Moving: Staff", "The lifted item must stay lifted out of view");
+        player.press(a, "slot-pack-98");
+        require(item("pack-98") == "staff" && item("pack-2").empty(), "An item must move to a slot far down the pack");
+        grab("slot-pack-98", "slot-pack-90");
+        point(Scroll{middle(app, "carried"), {0, 1600}});
+        require(top() > 1500 && carried() && app.semantic("slot-pack-283"),
+                "A wheel must scroll the pack under a drag");
+        point(PointerMove{mouse, middle(app, "slot-pack-283")});
+        point(PointerUp{mouse, middle(app, "slot-pack-283")});
+        require(item("pack-283") == "staff" && !carried(), "A drag must drop where the pack was scrolled to");
+        grab("slot-pack-283", "slot-pack-284");
+        point(Scroll{middle(app, "carried"), {0, -2400}});
+        point(PointerMove{mouse, middle(app, "slot-pack-2")});
+        point(PointerUp{mouse, middle(app, "slot-pack-2")});
+        require(top() == 0 && pack() == settled, "Moves back must leave the pack as it was");
+    }
 
     // A move that is refused when a program asks for it leaves the same pack, and one that fits runs the same command.
     const auto refused = take(app.invoke("pack.move", {{"from", std::string("pack-9")}, {"to", std::string("light")}}));

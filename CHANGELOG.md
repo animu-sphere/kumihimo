@@ -4,6 +4,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- A `.kumihimo` view can write a [VirtualGrid](docs/guides/virtual-list.md#in-a-kumihimo-view) around a `for`, which composes only the items near the viewport. The game UI's pack has 2,000 slots in one, moved by gamepad and by drags that a wheel scrolls under.
 - A [VirtualGrid](docs/guides/virtual-list.md#virtualgrid) shows any number of items in one column or several, with lines of any height, and composes only the ones near its viewport. The runtime facade measures them and keeps the leading item in place while others are added, removed or rearranged by a resize; it can follow its end, and `Change::reveal_item` reaches an item that is not realized.
 - A direction [stays in a scroll box](docs/architecture/input.md#implemented-prototype-focus-dispatch) while a control lies straight ahead in it, in view or not. It left for a nearer control beside the box before.
 - A `.kumihimo` view can write a [DragPreview](docs/guides/drag-preview.md#in-a-kumihimo-view), which follows the state of a typed, row or tab drag and is composed only while something is dragged. The game UI's pack names the item it drags with one.

@@ -859,6 +859,7 @@ Runtime::Runtime(RuntimeOptions options)
     : options_(options), sheet_(options.sheet ? options.sheet : &no_sheet), theme_(options.theme), host_sheet_(sheet_),
       shaders_(options.shaders), motion_(options.motion), viewport_(options.viewport) {
     names_.scroll_boxes([this](std::string_view author_id) { return scroll(author_id); });
+    names_.virtual_layouts([this](std::string_view author_id) { return virtual_layout(author_id); });
     // A view's shaped fills are checked against the catalog the composition is prepared with, a change's replacement
     // among them.
     names_.shaped_fills([this](std::string_view shape, std::string_view fill) -> std::optional<ShapedFillDeclaration> {

@@ -160,6 +160,13 @@ public:
         ++changes_;
         return *this;
     }
+    // How a VirtualGrid was last laid out, by author ID, when it is composed; without one, it is composed as before
+    // its first layout. Runtime::mount supplies the runtime's virtual_layout().
+    ViewScope& virtual_layouts(std::function<VirtualLayout(std::string_view)> find) {
+        virtual_layouts_ = std::move(find);
+        ++changes_;
+        return *this;
+    }
 
 private:
     using State = std::variant<Signal<bool>, Signal<TextEditState>, Signal<int>, Signal<float>, Signal<std::string>,
@@ -181,6 +188,7 @@ private:
     ViewImages images_;
     ViewFonts fonts_by_file_;
     std::function<std::optional<ScrollBox>(std::string_view)> scroll_boxes_;
+    std::function<VirtualLayout(std::string_view)> virtual_layouts_;
     std::uint64_t changes_ = 0; // Entries added or replaced so far.
     // Appends the revision of each value the scope holds under this name. Throws ReactiveError as reading one does.
     void revisions(std::string_view name, std::vector<std::uint64_t>& out) const;

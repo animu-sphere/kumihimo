@@ -13,7 +13,6 @@ view GameMenus {
     input played: string
     input carried: list<record>
     input worn: list<record>
-    input items: list<record>
     input pack_status: string
     input drag: data
     input lifted: string
@@ -87,21 +86,36 @@ view GameMenus {
                 on close: pack.close
                 Row {
                     gap: 20
-                    Grid {
+                    // Only the slots near what shows are composed, and the runtime keeps the place.
+                    VirtualGrid {
                         id: carried
-                        grid_columns: 84 84 84 84 84 84 84 84
-                        grid_auto_rows: 56
-                        column_gap: 6
-                        row_gap: 6
+                        label: "Carried"
+                        item_label: name
+                        width: 720
+                        height: 340
+                        columns: 8
+                        estimate: 64
                         for slot in carried {
-                            Button {
+                            Column {
                                 key: slot.id
-                                id: "slot-" + slot.id
-                                style: ItemSlot
-                                variant: slot.look
-                                label: slot.label
-                                accessible_name: slot.name
-                                on activate: pack.use(slot: slot.id)
+                                padding: 4
+                                Button {
+                                    id: "slot-" + slot.id
+                                    style: ItemSlot
+                                    variant: slot.look
+                                    label: slot.label
+                                    accessible_name: slot.name
+                                    on activate: pack.use(slot: slot.id)
+                                }
+                                if slot.filled {
+                                    Tooltip {
+                                        id: "about-" + slot.id
+                                        anchor: "slot-" + slot.id
+                                        style: ItemTip
+                                        Text { text: slot.label }
+                                        Text { text: slot.about  style: Muted }
+                                    }
+                                }
                             }
                         }
                     }
@@ -126,14 +140,16 @@ view GameMenus {
                 Text { id: "pack-status"  text: pack_status  style: Muted }
                 Row { Button { id: "pack-back"  label: "Back"  on activate: pack.close } }
                 DragPreview { id: "drag-preview"  drag: drag  style: ItemDrag  Text { text: lifted } }
-                for item in items {
-                    Tooltip {
-                        key: item.slot
-                        id: "about-" + item.slot
-                        anchor: "slot-" + item.slot
-                        style: ItemTip
-                        Text { text: item.name }
-                        Text { text: item.about  style: Muted }
+                for slot in worn {
+                    if slot.filled {
+                        Tooltip {
+                            key: slot.id
+                            id: "about-" + slot.id
+                            anchor: "slot-" + slot.id
+                            style: ItemTip
+                            Text { text: slot.label }
+                            Text { text: slot.about  style: Muted }
+                        }
                     }
                 }
             }

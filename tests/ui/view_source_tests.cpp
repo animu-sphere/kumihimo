@@ -2450,6 +2450,7 @@ std::string smallest(std::string_view kind) {
         {"Dialog", "id: w title: \"D\" open: on on close: app.press"},
         {"Tooltip", "id: w anchor: root text: \"T\""},
         {"DragPreview", "id: w drag: dragged"},
+        {"VirtualGrid", "id: w label: \"V\" for upload in uploads { Text { key: upload.kind text: upload.kind } }"},
         {"Button", "id: w label: \"B\" on activate: app.press"},
         {"Checkbox", "id: w label: \"C\" checked: bind(on)"},
         {"Switch", "id: w label: \"S\" on: bind(on)"},
@@ -2493,7 +2494,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 35 && find_view_widget("Box") == &view_widgets().front() &&
+    check(view_widgets().size() == 36 && find_view_widget("Box") == &view_widgets().front() &&
               find_view_widget("LinePlot") == &view_widgets().back() && !find_view_widget("TreeTable") &&
               !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
@@ -5017,6 +5018,67 @@ view Slots {
     expect("Button { id: a label: \"A\" accessible_name: \"\" on activate: app.press }", "\"\"");
 }
 
+// A VirtualGrid composes its `for` only for the items the runtime realizes, as the C++ one does.
+void virtual_grids() {
+    PlaceholderTextShaper text;
+    const std::string source =
+        "view Log {\n    input entries: list<record>\n    Column {\n        id: root\n        VirtualGrid {\n"
+        "            id: log\n            label: \"Log\"\n            item_label: title\n            height: 120\n"
+        "            min_item_width: 100\n            estimate: 20\n            column_gap: 4\n            row_gap: 2\n"
+        "            for entry in entries {\n                Text { key: entry.id  text: entry.title  height: entry.size }\n"
+        "            }\n        }\n    }\n}\n";
+    const auto entries = [](int first, int last) {
+        std::vector<ViewRecord> made;
+        for (int i = first; i < last; ++i)
+            made.push_back({{"id", "e" + std::to_string(i)},
+                            {"title", "Entry " + std::to_string(i)},
+                            {"size", 20.0 + i % 3 * 10}});
+        return made;
+    };
+    Runtime cpp({.viewport = {320, 240}, .text = &text}), view({.viewport = {320, 240}, .text = &text});
+    const auto list = view.state("entries", entries(0, 400)), records = cpp.state("entries", entries(0, 400));
+    take(view.mount(take(Runtime::load_view(source, "test.kumihimo"))));
+    take(cpp.mount([&] {
+        const auto now = records.read();
+        const auto field = [&](std::size_t i, const char* name) { return std::get<std::string>(now[i].at(name)); };
+        std::vector<VirtualItem> items;
+        for (std::size_t i = 0; i < now.size(); ++i) items.push_back({field(i, "id"), field(i, "title")});
+        return Column({VirtualGrid("Log", std::move(items),
+                                   [&](std::size_t i) {
+                                       const auto size = static_cast<float>(std::get<double>(now[i].at("size")));
+                                       return Text(field(i, "title")).height(Dimension::points(size));
+                                   },
+                                   {.node = {.id = "log", .style = {.height = Dimension::points(120)}},
+                                    .layout = cpp.virtual_layout("log"),
+                                    .min_item_width = 100,
+                                    .estimate = 20,
+                                    .column_gap = 4,
+                                    .row_gap = 2})})
+            .id("root");
+    }));
+    same(cpp, view, "A view's VirtualGrid must open as the C++ one does");
+    check(view.semantic("log-item-e0") && !view.semantic("log-item-e200"), "Only items in view must be composed");
+    for (const float y : {500.f, 1500.f}) {
+        for (auto* app : {&cpp, &view}) take(app->update([&](Change& c) { c.scroll("log", {0, y}); }));
+        same(cpp, view, "A view's VirtualGrid must scroll as the C++ one does");
+    }
+    take(view.update([&](Change& c) { c.set(list, entries(-50, 420)); }));
+    take(cpp.update([&](Change& c) { c.set(records, entries(-50, 420)); }));
+    same(cpp, view, "A view's VirtualGrid must keep its place as the C++ one does");
+
+    const auto refused = [&](std::string_view children, std::string_view code, std::string_view at) {
+        const auto wrong = "view V { input entries: list<record> Column { id: root VirtualGrid { id: g label: \"G\" " +
+                           std::string(children) + " } } }";
+        Runtime app({.viewport = {320, 240}, .text = &text});
+        (void)app.state("entries", entries(0, 6));
+        check(reports(app.mount(take(Runtime::load_view(wrong, "test.kumihimo"))), code, wrong, at),
+              "Expected " + std::string(code) + " for " + std::string(children));
+    };
+    refused("for e in entries { Text { text: e.title } }", "view_property", "Text { text: e.title }");
+    refused("for e in entries { Text { key: e.size text: e.title } }", "view_value", "e.size");
+    refused("item_label: owner for e in entries { Text { key: e.id text: e.title } }", "view_value", "owner");
+}
+
 // A DragPreview follows the drag a state holds, whichever kind of drag the runtime stages there, as the C++ one does at
 // its position, and composes nothing without one.
 void drag_previews() {
@@ -7453,6 +7515,7 @@ int main() {
         tooltips();
         accessible_names();
         drag_previews();
+        virtual_grids();
         resource_types();
         diagnostics();
         runtime_names();

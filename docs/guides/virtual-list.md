@@ -34,6 +34,31 @@ At most 256 lines and 1024 items are realized at once (`collection_limit`), and 
 
 Without the runtime facade, a VirtualGrid still lowers from the `VirtualLayout` it is given, but nothing measures or anchors it.
 
+### In a `.kumihimo` view
+
+```kumihimo
+VirtualGrid {
+    id: log
+    label: "Event log"
+    item_label: title
+    height: 240
+    estimate: 48
+    row_gap: 4
+    follow_end: true
+    for entry in entries {
+        Column {
+            key: entry.id
+            Text { text: entry.title }
+            Text { text: entry.detail }
+        }
+    }
+}
+```
+
+Its one child is a `for` that repeats one element, composed only for the realized items. Every item's `key` is read, and `item_label` names the record field that names the item. The other properties are the C++ ones, with `column_gap` and `row_gap` as on a Grid. A mounted view gets its layout from the runtime. A host that composes a view itself supplies `ViewScope::virtual_layouts`.
+
+The [game UI](../integrations/game-ui.md#pack)'s pack is a VirtualGrid of 2,000 slots.
+
 ## VirtualListView and VirtualTreeView
 
 VirtualListView and VirtualTreeView present collections too large to realize, such as a 50,000-row event log, through public `kumihimo::core` APIs while realizing only the rows near the window. No application uses them yet; the [owner fixture](../../tests/input/virtual_collection_tests.cpp) is the evidence.
@@ -106,6 +131,6 @@ ctest --test-dir build -C Debug -R '^virtual_collection$' --output-on-failure --
 
 The [owner fixture](../../tests/input/virtual_collection_tests.cpp) covers the bounded realized set beyond the ordinary node limit, window arithmetic, anchors and reveal, CPU pixel and geometry parity with a fully realized collection at several offsets, navigation through pinned neighbors and disabled runs, Home/End, offscreen focus, removal, tree ancestors, collapse recovery, codecs, replay and rejection.
 
-The [runtime tests](../../tests/ui/runtime_tests.cpp) cover VirtualGrid against a Grid of every item in geometry and CPU pixels, in one column and several; places held across insertion, removal and resize; following the end; revealed items; and keyboard movement and focus beyond the viewport.
+The [runtime tests](../../tests/ui/runtime_tests.cpp) cover VirtualGrid against a Grid of every item in geometry and CPU pixels, in one column and several; places held across insertion, removal and resize; following the end; revealed items; and keyboard movement and focus beyond the viewport. The [view tests](../../tests/ui/view_source_tests.cpp) compare the `.kumihimo` form with the C++ one, and the [game UI](../../examples/game-ui/main.cpp) moves items across its pack by gamepad and by a drag that a wheel scrolls under.
 
 In VirtualListView and VirtualTreeView, rows of different heights and windows that the runtime drives are not included. In any of the three, recycled item instances, horizontal and table virtualization, drag reordering with `CollectionDragDispatcher`, automatic scrolling while dragging, lazy loading, native accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.
