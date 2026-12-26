@@ -39,7 +39,7 @@
 #include <set>
 #include <span>
 #include <stdexcept>
-#include "benchmark.hpp"
+#include "../../tools/benchmark/benchmark.hpp"
 #include "cell_text.hpp"
 #ifdef _WIN32
 #include "../settings-starter/native_win32.hpp"
@@ -8915,7 +8915,7 @@ const SnapshotScenario* find_scenario(std::string_view name) {
     return nullptr;
 }
 
-inspector_benchmark::Counters benchmark_counts(const App& app) {
+kumihimo::benchmark::Counters benchmark_counts(const App& app) {
     return {{"scene_items", app.state.items.size()},
             {"document_nodes", app.view.tree->size()},
             {"layout_boxes", app.view.layout->boxes.size()},
@@ -8925,7 +8925,7 @@ inspector_benchmark::Counters benchmark_counts(const App& app) {
             {"viewport_height", static_cast<std::size_t>(app.viewport.height)}};
 }
 
-inspector_benchmark::Counters benchmark_name_edit(inspector_benchmark::Sample& sample, std::size_t extra_items) {
+kumihimo::benchmark::Counters benchmark_name_edit(kumihimo::benchmark::Sample& sample, std::size_t extra_items) {
     App app(extra_items, sample.profiler);
     app.focus_id("name");
     app.input({1us, KeyDown{Key::a, {.control = true}}});
@@ -8940,9 +8940,9 @@ inspector_benchmark::Counters benchmark_name_edit(inspector_benchmark::Sample& s
     return counts;
 }
 
-int benchmark(std::span<char*> args) {
-    using inspector_benchmark::Sample;
-    using inspector_benchmark::Workload;
+int run_benchmark(std::span<char*> args) {
+    using kumihimo::benchmark::Sample;
+    using kumihimo::benchmark::Workload;
     const std::array workloads{
         Workload{"launch", "Construct the Inspector and publish its initial view",
                  [](Sample& sample) {
@@ -9061,7 +9061,7 @@ int benchmark(std::span<char*> args) {
             },
             "cpu-scalar", "synthetic-fixture"},
     };
-    return inspector_benchmark::run(args, workloads);
+    return kumihimo::benchmark::run(args, {"kumihimo_inspector_hierarchy", "inspector-cell-text", workloads});
 }
 
 // With explain_layout, layout.json also records why each box has its size, for kumihimo_snapshot explain.
@@ -9888,7 +9888,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (std::string_view(argv[1]) == "--benchmark")
-            return benchmark({argv + 2, static_cast<std::size_t>(argc - 2)});
+            return run_benchmark({argv + 2, static_cast<std::size_t>(argc - 2)});
         if (argc == 4 && std::string_view(argv[1]) == "--snapshot") return snapshot(argv[2], argv[3]);
         if (argc == 5 && std::string_view(argv[1]) == "--snapshot" && std::string_view(argv[4]) == "--explain-layout")
             return snapshot(argv[2], argv[3], true);

@@ -19,6 +19,16 @@ kumihimo_add_check(tool_panel kumihimo_tool_panel smoke examples)
 kumihimo_add_check(editor_prototype kumihimo_editor_prototype smoke examples)
 # The game UI: its scripted gamepad session, then one verified bundle per snapshot scenario.
 kumihimo_add_check(game_ui kumihimo_game_ui smoke examples)
+# Every workload with its own checks, then two runs of one that must report the same work and allocations.
+kumihimo_add_check(game_ui_benchmark kumihimo_game_ui smoke examples --benchmark all --warmup 0 --samples 2 --profile)
+foreach(run IN ITEMS 1 2)
+    kumihimo_add_check(game_ui_benchmark_run.${run} kumihimo_game_ui smoke examples
+        --benchmark hud-active --warmup 1 --samples 2 --out ${CMAKE_CURRENT_BINARY_DIR}/game-ui-benchmark-${run}.json)
+    set_tests_properties(game_ui_benchmark_run.${run} PROPERTIES FIXTURES_SETUP game_ui_benchmark_runs)
+endforeach()
+kumihimo_add_check(game_ui_benchmark_compare kumihimo_game_ui smoke examples --benchmark --compare
+    ${CMAKE_CURRENT_BINARY_DIR}/game-ui-benchmark-1.json ${CMAKE_CURRENT_BINARY_DIR}/game-ui-benchmark-2.json)
+set_tests_properties(game_ui_benchmark_compare PROPERTIES FIXTURES_REQUIRED game_ui_benchmark_runs)
 foreach(scenario IN ITEMS title settings hud pause pack confirm)
     set(game_ui_bundle ${CMAKE_CURRENT_BINARY_DIR}/game-ui/${scenario})
     kumihimo_add_check(game_ui_snapshot.${scenario} kumihimo_game_ui smoke examples

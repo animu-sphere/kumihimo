@@ -611,20 +611,24 @@ Each example should prove one boundary and identify placeholder behavior. Schedu
 
 ## Performance Benchmark Suite
 
-Build the [Hierarchy / Inspector application](inspector-hierarchy.md) in Release and run its window-free benchmark mode. The mode uses the ordinary Inspector host and its fixed-cell placeholder text service.
+Two reference applications have a window-free benchmark mode: the [Hierarchy / Inspector application](inspector-hierarchy.md) for editing a desktop tool, and the [game UI](../integrations/game-ui.md#reference-application) for sequences of frames. Build them in Release. Both use their ordinary host and a placeholder text service.
 
 ```powershell
-cmake --build build --config Release --target kumihimo_inspector_hierarchy
-$benchmark = '.\build\Release\kumihimo_inspector_hierarchy.exe'
+cmake --build build --config Release --target kumihimo_inspector_hierarchy kumihimo_game_ui
+$benchmark = '.\build\Release\kumihimo_game_ui.exe'
 & $benchmark --benchmark --list
 $processor = (Get-ItemPropertyValue 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' ProcessorNameString).Trim()
 $revision = git rev-parse --short HEAD
-& $benchmark --benchmark all --machine $processor --revision $revision > build\benchmark.json
+& $benchmark --benchmark all --machine $processor --revision $revision --out build\before.json
 ```
 
-Pass a workload name in place of `all` to repeat just that case. Defaults are three warmups and 20 recorded samples per workload. `--warmup` accepts 0–1000 and `--samples` accepts 1–1000. `--machine` and `--revision` are optional UTF-8 labels. For a dirty checkout, label the revision with the local changes as well.
+Pass a workload name in place of `all` to repeat just that case. Defaults are three warmups and 20 recorded samples per workload. `--warmup` accepts 0–1000 and `--samples` accepts 1–1000. `--machine` and `--revision` are optional UTF-8 labels. For a dirty checkout, label the revision with the local changes as well. Without `--out` the report goes to stdout.
 
-`--profile` gives the Inspector's runtime a [frame profiler](../architecture/inspection.md#implemented-frame-profiling) that records only the frames starting within each timed operation. Each workload that runs the runtime then reports `profile.work`, the frame count, outcomes, stage calls and work counters of one sample, which must repeat in every sample, and `profile.stage_exclusive_median_ns`, each stage's summed exclusive time per sample as a median over the samples in which it ran. The time outside every stage, such as acceptance and recording, is not reported. `cpu-render` profiles its capture as one frame of its own, with the scalar raster time, target pixels and submission. Compare a profiled run with an unprofiled one to see the profiler's own cost.
+A sample is one run of a workload, which times one operation or a sequence of them, such as one per frame. The report counts what each sample did in `counters`, and in `allocations` what the timed operations requested from `operator new`. Both should repeat exactly; `allocations.repeated` says whether the latter did.
+
+`--profile` gives the application's runtimes a [frame profiler](../architecture/inspection.md#implemented-frame-profiling) that records only the frames starting within each timed operation. Each workload that runs the runtime then reports `profile.work`, the frame count, outcomes, stage calls and work counters of one sample, which must repeat in every sample, and `profile.stage_exclusive_ns`, the median, p95 and p99 of each stage's exclusive time per operation, over the operations in which it ran. The time outside every stage, such as acceptance and recording, is not reported. `cpu-render` profiles its capture as one frame of its own, with the scalar raster time, target pixels and submission. Compare a profiled run with an unprofiled one to see the profiler's own cost.
+
+The Inspector's workloads each time one operation:
 
 | Workload | Timed operation |
 | --- | --- |
@@ -636,7 +640,27 @@ Pass a workload name in place of `all` to repeat just that case. Defaults are th
 | `replay` | Play the existing `edit-name` recording in memory, from the launch view through the renamed, focused Sphere. |
 | `cpu-render` | Capture the initial paint list with the scalar CPU renderer at scale 1, using synthetic glyph rasterization and a fresh glyph cache. The timed capture includes glyph atlas preparation and target allocation. |
 
-Each sample prepares its starting state outside the timed interval. The benchmark checks the published name, focus, history and resized geometry. It compares layout and Replay results with the reference fixtures and checks repeated CPU pixels. The versioned JSON report writes deterministic workload counters separately from wall-clock times. `timing_ns` contains samples in collection order, minimum, median, nearest-rank p95 and maximum. The process publishes a report after all selected checks succeed and returns a nonzero status on invalid arguments or a failed workload.
+The game UI's time a frame at 60 frames per second: the world's new values projected into the HUD, both runtimes advanced and their draw lists ready.
+
+| Workload | Timed operations |
+| --- | --- |
+| `first-frame` | Construct the game with its styles and views, read from files, through the title screen. |
+| `hud-idle` | 360 frames in which the world changes nothing the HUD shows. |
+| `hud-active` | 360 frames from the start of a game, with two cooldowns that change in every one, falling health and notices that come and go. |
+| `hud-active-cpp` | The same frames of the HUD composed in C++. |
+| `pause-open` | The press that opens the pause menu, then each frame of its fade. |
+| `pack-open` | The press that opens the pack of 2,000 slots, then each frame of its fade. |
+| `pack-scroll` | 60 frames that each scroll the open pack by 48 logical units. |
+
+Each sample prepares its starting state outside the timed interval. The Inspector's benchmark checks the published name, focus, history and resized geometry. It compares layout and Replay results with the reference fixtures and checks repeated CPU pixels. The game UI's checks that every active frame differs, that the idle HUD stays as it is and that the screens open and scroll. The versioned JSON report writes deterministic workload counters separately from wall-clock times. `timing_ns` contains every operation in collection order, minimum, median, nearest-rank p95 and p99 and maximum. A percentile needs enough operations to mean something: p99 of 20 is their maximum. For a sequence, `slowest_operation` names the one with the highest median over the samples, which is slow every time, unlike a maximum that the machine caused once. The process publishes a report after all selected checks succeed and returns a nonzero status on invalid arguments or a failed workload.
+
+Compare the reports of two builds:
+
+```powershell
+& $benchmark --benchmark --compare build\before.json build\after.json
+```
+
+It prints each count that differs, allocations included, then the change of median, p95 and p99. It exits with 0 when both did the same work, 1 when the work differs and 2 when it cannot read a report. Times never decide the status. They are compared only between runs that agree on build, machine label and profiling, and allocations only between equal builds.
 
 For before/after measurements, keep the compiler, build configuration, machine, warmup, sample count and workload inputs fixed. Use the counters to identify workload changes, such as an edited item against a larger document tree, and compare repeated runs when shifts are close to the observed timing spread. The suite measures in-process host and core work plus scalar CPU capture. Its reporting excludes native presentation, GPU execution, real-font shaping, file IO and process startup.
 

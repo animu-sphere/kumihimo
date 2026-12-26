@@ -1,6 +1,6 @@
 # Game UI
 
-> Consumer design. The Proposed sections describe a workload, not support; no game has shipped on Kumihimo and no game screen has been measured. [Current work](../roadmap/current.md) owns the selected scenarios, the [backlog](../roadmap/backlog.md#game-ui) the others and the [support matrix](../reference/support-matrix.md) the evidence.
+> Consumer design. The Proposed sections describe a workload, not support; no game has shipped on Kumihimo, and [the measured cost](#frame-cost) is that of the reference application. [Current work](../roadmap/current.md) owns the selected scenarios, the [backlog](../roadmap/backlog.md#game-ui) the others and the [support matrix](../reference/support-matrix.md) the evidence.
 
 A game is another consumer of the one runtime, beside desktop, DCC, editor and agent UI. Its menus, HUD and inventory use the same documents, layout, input, semantics, paint and Replay, in C++ or `.kumihimo`. There is no game runtime, and a need found here becomes a general capability only when composition cannot meet it.
 
@@ -47,7 +47,7 @@ cmake --build build --config Release --target kumihimo_game_ui
 & .\build\Release\kumihimo_game_ui.exe --snapshot confirm build\game-ui\confirm
 ```
 
-Without arguments it plays the scenario by gamepad presses at 4:3, 16:9 and 21:9, and fails unless focus is on the expected control after every press, the world holds still while the menus move, no press meant for a menu reaches the world, and the recording plays back to the same frames. It plays both forms and fails unless they give equal frames and semantics after every step, fades included. It then pauses in the middle of the HUD's motion: the HUD keeps one frame while the pause menu fades in above it, goes on from there on resuming, and both recordings play back to the same frames. It checks the HUD at the same aspect ratios, with title-safe margins and with a notch and a home bar, and with a long and a Japanese objective: every element stands inside the safe area, no part covers another, and at device scales 1, 1.5 and 2 the panels paint exactly where they keep a press from the world. Clicks and drags across the HUD, the pause menu and the world each act on one of them, also when the game pauses in the middle of a drag. It moves and wears items in the pack by gamepad alone and by drags, at each aspect ratio and in both forms, and requires the pack unchanged after every refused or cancelled move. `--snapshot` writes the `title`, `settings`, `hud`, `pause`, `confirm` or `pack` screen as a [snapshot bundle](../guides/inspector-hierarchy.md#snapshot-bundles), of the HUD's runtime for `hud` and of the menus' for the others.
+Without arguments it plays the scenario by gamepad presses at 4:3, 16:9 and 21:9, and fails unless focus is on the expected control after every press, the world holds still while the menus move, no press meant for a menu reaches the world, and the recording plays back to the same frames. It plays both forms and fails unless they give equal frames and semantics after every step, fades included. It then pauses in the middle of the HUD's motion: the HUD keeps one frame while the pause menu fades in above it, goes on from there on resuming, and both recordings play back to the same frames. It checks the HUD at the same aspect ratios, with title-safe margins and with a notch and a home bar, and with a long and a Japanese objective: every element stands inside the safe area, no part covers another, and at device scales 1, 1.5 and 2 the panels paint exactly where they keep a press from the world. Clicks and drags across the HUD, the pause menu and the world each act on one of them, also when the game pauses in the middle of a drag. It moves and wears items in the pack by gamepad alone and by drags, at each aspect ratio and in both forms, and requires the pack unchanged after every refused or cancelled move. `--benchmark` runs the [frame workloads](../guides/development.md#performance-benchmark-suite). `--snapshot` writes the `title`, `settings`, `hud`, `pause`, `confirm` or `pack` screen as a [snapshot bundle](../guides/inspector-hierarchy.md#snapshot-bundles), of the HUD's runtime for `hud` and of the menus' for the others.
 
 ## Proposed scenarios
 
@@ -109,7 +109,30 @@ The game supplies time, and pausing the game must not freeze the menu that pause
 
 ### Frame cost
 
-The whole frame is about 16.7 ms at 60 frames per second and 8.3 ms at 120, and the UI gets only a part that the game decides. Measure an idle HUD, a HUD whose values change every frame, opening a screen, and later a large collection, with median, p95 and p99 as well as the first frame, separately from the budget. An optimization follows a measured cost, matches the full-tree reference and belongs to the [performance candidates](../roadmap/backlog.md#performance).
+The whole frame is about 16.7 ms at 60 frames per second and 8.3 ms at 120, and the UI gets only a part that the game decides. The [benchmark](../guides/development.md#performance-benchmark-suite) times an idle HUD, a HUD whose values change every frame, opening a screen, a large collection and the first frame, separately from the budget.
+
+The baseline, from Release builds of 58267a5 with this benchmark on an AMD Ryzen 9 7950X under Windows (MSVC, placeholder text, 20 samples), as median / p95 / p99 of a frame. The stages come from a profiled run. Drawing is not included.
+
+| Frames of | Whole frame | Document update | Style | Layout | Semantics | Paint | Allocations per frame |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `hud-idle` | 49 µs / 57 µs / 86 µs | 28 µs / 37 µs / 52 µs | 2.8 µs / 3.5 µs / 5.1 µs | 1.3 µs / 1.7 µs / 2.5 µs | 1.4 µs / 1.8 µs / 2.7 µs | 3.7 µs / 4.5 µs / 6.7 µs | 728 |
+| `hud-active` | 134 µs / 233 µs / 324 µs | 83 µs / 101 µs / 146 µs | 6.9 µs / 7.9 µs / 14 µs | 2.7 µs / 26 µs / 35 µs | 3.0 µs / 7.5 µs / 9.2 µs | 10 µs / 20 µs / 25 µs | 1,382 |
+| `hud-active-cpp` | 106 µs / 196 µs / 238 µs | 55 µs / 67 µs / 87 µs | 6.5 µs / 7.7 µs / 12 µs | 2.5 µs / 25 µs / 34 µs | 2.7 µs / 7.2 µs / 8.3 µs | 9.7 µs / 19 µs / 25 µs | 1,239 |
+
+| Operation | Median | Allocations |
+| --- | --- | --- |
+| `first-frame` | 13.1 ms | 202,416 |
+| `pause-open`, the press | 5.0 ms | 99,755 |
+| `pack-open`, the press | 14.9 ms | 216,521 |
+| `pack-scroll`, one frame | 8.6 ms | 131,249 |
+
+What it showed:
+
+- The HUD takes about 1% of a 60 Hz frame while every value changes. An idle one still composes and accepts a new presentation each frame, because the host projects its unchanged world again.
+- Opening the pause menu spends less than a tenth of its time in the profiled stages. The rest copies and checks the drop targets of all 2,000 slots, which every accepted presentation of the menus' runtime does, although no pack is open.
+- More than half of a `pack-scroll` frame is outside the profiled stages too, and the frame alone exceeds one at 120 frames per second.
+
+An optimization follows a measured cost, matches the full-tree reference and belongs to the [performance candidates](../roadmap/backlog.md#performance).
 
 ### World-space views
 
