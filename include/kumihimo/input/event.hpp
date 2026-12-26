@@ -149,7 +149,8 @@ struct Navigate {
     bool repeat = false;
     // For input that has directions but no Tab, such as a gamepad: a direction in which the focused radio group,
     // tab list, toolbar, list or tree has nothing continues to the nearest control outside it instead of wrapping
-    // or stopping. Runtime::dispatch sets it for CommandSource::gamepad.
+    // or stopping. Reaching a radio does not choose it; Activate does. Runtime::dispatch sets it for
+    // CommandSource::gamepad.
     bool leave_groups = false;
     bool operator==(const Navigate&) const = default;
 };
