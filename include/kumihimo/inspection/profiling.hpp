@@ -68,10 +68,14 @@ enum class WorkCounter : std::uint8_t {
     primitives,    // GPU primitives recorded.
     upload_bytes,  // Bytes a GPU submission uploads.
     layers,        // Layer surfaces composed.
+    render_passes, // GPU render passes the renderer begins; not the host's own.
     raster_pixels, // Target pixels the scalar CPU backend rasterized.
     // Resources held for frames the host has not retired, set at each successful submission.
     pending_uploads,
     retiring_shaders,
+    // Intermediate surfaces the renderer holds for layers and backdrop blurs, reusable ones included, set likewise.
+    surfaces,
+    surface_bytes, // The device memory allocated for them.
     count,
 };
 inline constexpr std::size_t work_counter_count = std::size_t(WorkCounter::count);

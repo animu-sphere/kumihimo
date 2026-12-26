@@ -52,6 +52,9 @@ struct PerformancePanelProps {
 // - the <id>-stage-plot StackedBarPlot, CPU stages, of the stages the shown frames ran: each stage's exclusive time,
 //   so nothing is counted twice, then Other, the rest of the frame's total. A dropped stage or total leaves Other
 //   missing;
+// - the <id>-gpu-work Table, GPU work, when a shown frame counted any: the render passes, draw calls, primitives and
+//   uploaded bytes of the submissions, and the renderer's intermediate surfaces and their memory, each with its latest,
+//   median and highest value over the shown frames that counted it;
 // - the <id>-navigation Row: the <id>-older, <id>-newer and <id>-latest Buttons, requesting <command>.older,
 //   .newer and .latest and disabled where they would change nothing, then the <id>-selected Text;
 // - the <id>-frames Table, Frames, of the newest frames, newest first, keyed by sequence, with frame, outcome,

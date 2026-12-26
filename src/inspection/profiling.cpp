@@ -143,12 +143,18 @@ std::string_view to_string(WorkCounter counter) {
             return "upload_bytes";
         case WorkCounter::layers:
             return "layers";
+        case WorkCounter::render_passes:
+            return "render_passes";
         case WorkCounter::raster_pixels:
             return "raster_pixels";
         case WorkCounter::pending_uploads:
             return "pending_uploads";
         case WorkCounter::retiring_shaders:
             return "retiring_shaders";
+        case WorkCounter::surfaces:
+            return "surfaces";
+        case WorkCounter::surface_bytes:
+            return "surface_bytes";
         case WorkCounter::count:
             break;
     }
