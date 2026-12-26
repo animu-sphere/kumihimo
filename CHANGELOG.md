@@ -15,6 +15,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 - Revealing a row no longer leaves it under a [sticky](docs/architecture/layout.md#implemented-sticky-positioning) table header: `scroll_into_view`, focus and `Change::reveal_item` stop a target at the sticky box that holds the edge beside it ([#618](https://github.com/animu-sphere/kumihimo/issues/618)).
 - `VulkanContext::max_surface_bytes` bounds the [device memory of the surfaces](docs/architecture/rendering.md#implemented-offscreen-layers) that layers and backdrop blurs use, 1 GiB by default. A submission that needs more is rejected as `layer_limit` with the bytes it needs, before it changes anything, and surfaces kept for reuse are freed when another submission needs their place. `VulkanSubmissionStats::used_surface_bytes` tells the memory a submission draws into from what the renderer holds.
 - The Win32 Vulkan menu [keeps showing its last accepted frame](docs/architecture/rendering.md#implemented-win32-vulkan-example-host) when the renderer rejects one, for example over the surface budget. It presented a cleared window before.
+- Slang fills and shapes can [share modules](docs/architecture/rendering.md#implemented-shared-shader-modules) with `#include` or `import`: the host shader functions track every file `slangc` reads, so editing a shared module rebuilds each fill, shape and shaped fill that uses it. Before, the build kept their old artifacts.
 
 ## v0.11.0 — 2026-12-26
 
