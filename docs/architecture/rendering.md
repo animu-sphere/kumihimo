@@ -511,7 +511,7 @@ A host that sets `VulkanContext::timestamp_queue_family` to the family it submit
 
 #### Recorded frame cost
 
-The [Vulkan benchmark](../guides/development.md#performance-benchmark-suite) records what drawing the UI Kit and the Slang menu costs. The baseline is from Release builds of 4322fed with this benchmark on an AMD Ryzen 9 7950X and an NVIDIA RTX A5000 (driver 2504261632) under Windows, with MSVC, placeholder text and 20 samples of 60 frames. CPU time is from two runs without profiling and GPU time from two with it, taken in turn; no GPU sample was missing. Each cell gives both runs.
+The [Vulkan benchmark](../guides/development.md#performance-benchmark-suite) records what drawing the UI Kit and the Slang menu costs. The baseline is from Release builds of 264a173 with this benchmark on an AMD Ryzen 9 7950X and an NVIDIA RTX A5000 (driver 2504261632) under Windows, with MSVC, placeholder text and 20 samples of 60 frames. CPU time is from two runs without profiling and GPU time from two with it, taken in turn; no GPU sample was missing. Each cell gives both runs.
 
 | Frames of | CPU median | CPU p95 | GPU median | GPU p95 |
 | --- | --- | --- | --- | --- |
