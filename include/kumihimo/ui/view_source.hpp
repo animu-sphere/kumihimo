@@ -148,10 +148,18 @@ public:
         ++changes_;
         return *this;
     }
+    // An element the host composes in C++, which `HostElement { element: <name> }` places in the view as it is. The
+    // function is called whenever the view is composed, so it can read what the runtime reports, such as
+    // Runtime::scroll() and Runtime::virtual_layout().
+    ViewScope& element(std::string name, std::function<Element()> compose) {
+        elements_.insert_or_assign(std::move(name), std::move(compose));
+        ++changes_;
+        return *this;
+    }
     // Whether the scope holds anything under this name.
     bool contains(std::string_view name) const {
         return values_.contains(name) || states_.contains(name) || lists_.contains(name) || commands_.contains(name) ||
-               data_.contains(name);
+               data_.contains(name) || elements_.contains(name);
     }
     // Where a scrollbar finds the scroll box it targets, by author ID, when it is composed; without one, a scrollbar
     // is composed from an empty box. Runtime::mount supplies the runtime's scroll().
@@ -183,6 +191,7 @@ private:
     };
     std::map<std::string, Data, std::less<>> data_;
     std::map<std::string, FontId, std::less<>> fonts_;
+    std::map<std::string, std::function<Element()>, std::less<>> elements_;
     ViewShaders shaders_;
     ViewShapedFills shaped_fills_;
     ViewImages images_;
@@ -194,6 +203,7 @@ private:
     void revisions(std::string_view name, std::vector<std::uint64_t>& out) const;
     friend struct detail::ViewLoader;
     friend struct detail::ViewMemo;
+    friend class Runtime;
 };
 
 // The source of a file a view imports, by its identity relative to the host's asset root, such as
@@ -307,6 +317,13 @@ public:
         scope_.font(std::move(name), font);
         return *this;
     }
+    // `HostElement { element: <name> }` places what this function composes, called for every composition of the view. A
+    // mounted view with one composes again for every Runtime::update, unless RuntimeOptions::composes_from_state
+    // declares that the function reads only the runtime.
+    LoadedView& element(std::string name, std::function<Element()> compose) {
+        scope_.element(std::move(name), std::move(compose));
+        return *this;
+    }
     // What the view's `import shader` lines name; it replaces the fallback's.
     LoadedView& shaders(ViewShaders shaders) {
         scope_.shaders(std::move(shaders));
@@ -368,6 +385,7 @@ public:
 
 private:
     explicit LoadedView(std::shared_ptr<const detail::ViewTree> tree) : tree_(std::move(tree)) {}
+    friend class Runtime;
     friend std::vector<Diagnostic> check_view(const LoadedView&, const ViewShaders&, const ViewShapedFills&);
     friend Result<Element> detail::compose_presented(const LoadedView&, const ViewScope&, detail::ViewMemo&,
                                                      const Scope&);

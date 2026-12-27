@@ -305,8 +305,9 @@ struct Requirement {
         strings,
         records,
         data,
-        image, // `input <name>: image`: an ImageHandle the host supplies as data.
-        font,  // `input <name>: font`: a font the host registered under the name.
+        image,   // `input <name>: image`: an ImageHandle the host supplies as data.
+        font,    // `input <name>: font`: a font the host registered under the name.
+        element, // `input <name>: element`: an element the host composes.
         command
     } type = Type::command;
     std::string name;    // The name, the command ID, or a family's prefix without `.*`.
@@ -777,11 +778,10 @@ private:
         const auto type = take(Token::name, "Give the name a type.");
         made.span = {keyword.span.begin, type.span.end};
         using T = Requirement::Type;
-        const std::pair<std::string_view, T> words[] = {{"string", T::string}, {"bool", T::boolean},
-                                                        {"int", T::integer},   {"float", T::decimal},
-                                                        {"number", T::number}, {"text_edit", T::text_edit},
-                                                        {"color", T::color},   {"data", T::data},
-                                                        {"image", T::image},   {"font", T::font}};
+        const std::pair<std::string_view, T> words[] = {
+            {"string", T::string}, {"bool", T::boolean},        {"int", T::integer},    {"float", T::decimal},
+            {"number", T::number}, {"text_edit", T::text_edit}, {"color", T::color},    {"data", T::data},
+            {"image", T::image},   {"font", T::font},           {"element", T::element}};
         bool known = false;
         for (const auto& [word, value] : words)
             if (type.text == word) {
@@ -804,9 +804,9 @@ private:
         const bool input = made.kind == Requirement::Kind::input;
         if (!known || (input && (made.type == T::text_edit || made.type == T::color)) ||
             (!input && (made.type == T::strings || made.type == T::records || made.type == T::data ||
-                        made.type == T::image || made.type == T::font)))
+                        made.type == T::image || made.type == T::font || made.type == T::element)))
             fail(type.span, input ? "Give an input a type: string, bool, int, float, number, list<string>, "
-                                    "list<record>, data, image or font."
+                                    "list<record>, data, image, font or element."
                                   : "Give a binding a type: bool, int, float, number, string, text_edit or color.");
         return made;
     }

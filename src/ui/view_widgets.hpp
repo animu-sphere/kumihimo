@@ -465,6 +465,12 @@ inline constexpr P external_texture_properties[] = {
     {.name = "texture", .type = string, .required = true, .accepts = "the name of the host's texture slot"},
     {.name = "fit", .type = keyword, .fallback = "fill", .accepts = "fill, contain or cover"},
 };
+inline constexpr P host_element_properties[] = {
+    {.name = "element",
+     .type = element,
+     .required = true,
+     .accepts = "the name of an element the host composes in C++, placed as it is"},
+};
 inline constexpr P progress_bar_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
     {.name = "value",
@@ -568,6 +574,7 @@ inline constexpr W widgets[] = {
     {"Table", table_properties, columns, table_parts},
     {"VirtualGrid", virtual_grid_properties, elements},
     {"ExternalTextureView", external_texture_properties, elements},
+    {"HostElement", host_element_properties, none},
     {"ProgressBar", progress_bar_properties, none, progress_bar_parts},
     {"Notice", notice_properties, none, notice_parts},
     {"LinePlot", line_plot_properties, none, line_plot_parts},

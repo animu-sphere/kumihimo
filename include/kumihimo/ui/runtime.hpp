@@ -313,8 +313,8 @@ struct RuntimeOptions {
     FrameProfiler* profiler = nullptr;
     // Declares that a mounted composition function reads nothing that can change but this runtime: its states and
     // computed values, and what it reports, such as scroll() and virtual_layout(). update() then leaves the presentation alone when every
-    // state it sets has that value already, as it always does for a mounted Element or LoadedView. A function that
-    // also reads the host's own data must leave this off, or such an update would not show that data's change.
+    // state it sets has that value already, as it always does for a mounted Element or a LoadedView without host elements. A function that
+    // also reads the host's own data, as a LoadedView::element function may, must leave this off, or such an update would not show that data's change.
     bool composes_from_state = false;
 };
 
@@ -658,7 +658,7 @@ public:
     // Stages a change the host makes outside any command, such as data arriving from elsewhere. A change that
     // focuses a control reveals it unless it also requests an offset. A change that only sets states, all to the
     // values they have, replaces nothing (RuntimeUpdate::replaced is false) once its accepted work ran, when the
-    // runtime knows all that the composition reads: a mounted Element or LoadedView, or a function under
+    // runtime knows all that the composition reads: a mounted Element, a LoadedView without host elements, or either's function under
     // RuntimeOptions::composes_from_state, without RuntimeOptions::marks. So a host can give the UI its data every
     // frame and draws again only what is replaced. A change that sets nothing always composes again.
     Result<RuntimeUpdate> update(const std::function<void(Change&)>&);

@@ -2451,7 +2451,8 @@ struct SchemaRun {
         (void)take(app.command(Command("app.press", "Press")));
     }
     Result<RuntimeUpdate> mount(const std::string& source) {
-        return app.mount(take(Runtime::load_view(source, "test.kumihimo")));
+        auto view = take(Runtime::load_view(source, "test.kumihimo"));
+        return app.mount(view.element("panel", [] { return Text("Host").id("w"); }));
     }
 };
 // The smallest valid element of a built-in kind: its required properties and the children it needs.
@@ -2480,6 +2481,7 @@ std::string smallest(std::string_view kind) {
         {"VerticalSplitPane", "id: w size: bind(scale) Column { } Column { }"},
         {"VerticalScrollbar", "id: w label: \"V\" target: box on activate: app.press"},
         {"HorizontalScrollbar", "id: w label: \"H\" target: box on activate: app.press"},
+        {"HostElement", "element: panel"},
         {"ProgressBar", "id: w label: \"P\" value: 0.5"},
         {"Notice", "id: w message: \"N\""},
         {"LinePlot", "id: w label: \"P\" series: frames"},
@@ -2506,7 +2508,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 36 && find_view_widget("Box") == &view_widgets().front() &&
+    check(view_widgets().size() == 37 && find_view_widget("Box") == &view_widgets().front() &&
               find_view_widget("LinePlot") == &view_widgets().back() && !find_view_widget("TreeTable") &&
               !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
@@ -2570,7 +2572,13 @@ void schema() {
         SchemaRun styled;
         auto probe = base;
         probe.insert(kind.size() + 3, "style: Probe ");
-        check(styled.mount("style Probe { } " + in_view(probe)).diagnostics.empty(), kind + " must take a style");
+        const auto restyled = styled.mount("style Probe { } " + in_view(probe));
+        if (kind == "HostElement") {
+            check(mentions(restyled.diagnostics, "view_property", "put it in a Box"),
+                  "A HostElement must leave its element's style to the host");
+            continue;
+        }
+        check(restyled.diagnostics.empty(), kind + " must take a style");
         for (const auto& element : styled.app.inspection().elements)
             for (const auto& name : element.classes) {
                 if (!name.starts_with("Probe::")) continue;
@@ -7106,6 +7114,126 @@ view Inspector {
           "A ColorPicker's panel must need a root that holds children");
 }
 
+// An element the host composes in C++ stands in a view as it does in a C++ composition: a tree with virtual rows in a
+// pane, which reads its layout, scrolls, focuses and requests its commands alike.
+void host_elements() {
+    PlaceholderTextShaper text;
+    struct Panel {
+        Runtime app;
+        Signal<float> width = app.state("width", 160.0f);
+        std::string chosen = "k3";
+        int composed = 0;
+        std::int64_t time = 0;
+        explicit Panel(TextShaper& text) : app({.viewport = {400, 240}, .text = &text}) {
+            (void)take(app.command(Command("prims.select", "Select").run([this](Change&) { chosen = "k4"; })));
+        }
+        Element prims() {
+            ++composed;
+            std::vector<TreeItem> rows;
+            for (int i = 0; i < 200; ++i)
+                rows.push_back({.key = "k" + std::to_string(i), .label = "Prim", .action = "prims.select"});
+            return TreeView("Prims", chosen, std::move(rows),
+                            {.node = {.id = "prims", .classes = {"Outline"}, .style = {.grow = 1.f}},
+                             .virtual_rows = VirtualRows{app.virtual_layout("prims"), 20}});
+        }
+        void click(std::string_view id) {
+            const auto box =
+                app.inspection()
+                    .elements[take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)})).index]
+                    .geometry->border_box;
+            const Point at{box.origin.x + 30, box.origin.y + box.size.height / 2};
+            (void)take(app.dispatch({std::chrono::microseconds(++time), PointerDown{{1}, at}}, CommandSource::pointer));
+            (void)take(app.dispatch({std::chrono::microseconds(++time), PointerUp{{1}, at}}, CommandSource::pointer));
+        }
+    };
+    Panel cpp(text), view(text);
+    take(cpp.app.mount([&] {
+        return Column({Text("Stage"), HorizontalSplitPane(cpp.prims(), Column({Text("Viewport")}), bind(cpp.width),
+                                                          {.node = {.id = "panes"}})
+                                          .height(200)})
+            .id("root");
+    }));
+    const std::string source = R"view(
+view Window {
+    input prims: element
+    binding width: float
+    Column {
+        id: root
+        Text { text: "Stage" }
+        HorizontalSplitPane {
+            id: panes
+            height: 200
+            size: bind(width)
+            HostElement { element: prims }
+            Column { Text { text: "Viewport" } }
+        }
+    }
+}
+)view";
+    auto loaded = take(Runtime::load_view(source, "test.kumihimo"));
+    check(check_view(loaded).empty(), "A declared host element must pass the check without a host");
+    check(reports(view.app.mount(loaded), "view_interface", source, "input prims: element"),
+          "A host element the host does not supply must be reported at its declaration");
+    loaded.element("prims", [&] { return view.prims(); });
+    take(view.app.mount(loaded));
+    same(cpp.app, view.app, "A host element must present in a view what it presents in a C++ composition");
+    for (auto* run : {&cpp, &view}) {
+        run->click("prims-item-k4");
+        check(run->app.focused() == "prims-item-k4" && run->chosen == "k4",
+              "A press in the element must focus it and request its command");
+    }
+    same(cpp.app, view.app, "A host element must follow its commands alike");
+    for (auto* run : {&cpp, &view})
+        (void)take(
+            run->app.dispatch({std::chrono::microseconds(++run->time), KeyDown{Key::end}}, CommandSource::keyboard));
+    check(view.app.focused() == "prims-item-k199", "The element must realize and focus rows beyond the viewport");
+    same(cpp.app, view.app, "A host element must read the runtime's layout alike");
+
+    // Host data the element reads can change without the runtime knowing, so an update that sets nothing new still
+    // composes it, as it does for a composition function.
+    view.chosen = "k199";
+    const auto before = view.composed;
+    const auto keep = [](Runtime& app, const Signal<float>& width) {
+        return take(app.update([&](Change& change) { change.set(width, 160.0f); }));
+    };
+    check(keep(view.app, view.width).replaced && view.composed > before &&
+              take(view.app.semantic("prims-item-k199")).selected == true,
+          "An update must compose a host element again");
+    Runtime quiet({.viewport = {200, 100}, .text = &text, .composes_from_state = true});
+    const auto width = quiet.state("width", 160.0f);
+    auto small = take(Runtime::load_view("view V { Column { HostElement { element: panel } } }", "test.kumihimo"));
+    small.element("panel", [] { return Text("Host").id("host"); });
+    take(quiet.mount(small));
+    check(!keep(quiet, width).replaced,
+          "A host that declares its element reads only the runtime must skip that update");
+
+    // A component's Slot and a keyed `for` place it too.
+    const auto scope = ViewScope()
+                           .element("panel", [] { return Text("Host").id("host"); })
+                           .element("none", {})
+                           .value("title", Value<std::string>(std::string("T")));
+    check(load("component Frame { Column { Slot { } } } view V { Frame { HostElement { element: panel } } }", scope)
+              .diagnostics.empty(),
+          "An invocation must pass a host element to a Slot");
+    const std::pair<const char*, std::pair<const char*, const char*>> rejected[] = {
+        {"view V { Column { HostElement { element: other } } }", {"view_name", "other"}},
+        {"view V { Column { HostElement { element: title } } }", {"view_name", "title"}},
+        {"view V { Column { HostElement { element: none } } }", {"view_name", "none"}},
+        {"view V { Column { HostElement { element: \"panel\" } } }", {"view_value", "\"panel\""}},
+        {"view V { Column { HostElement { element: panel id: x } } }", {"view_property", "id: x"}},
+        {"view V { Column { Text { text: panel } } }", {"view_name", "panel"}},
+        {"component C { HostElement { element: panel } } view V { Column { C { id: c } } }",
+         {"view_property", "HostElement { element: panel }"}},
+        {"view V { input panel: data Column { HostElement { element: panel } } }",
+         {"view_interface", "input panel: data"}},
+        {"view V { input title: string Column { HostElement { element: title } } }", {"view_name", "title"}},
+        {"view V { binding panel: element Column { } }", {"view_syntax", "element"}},
+    };
+    for (const auto& [written, expected] : rejected)
+        check(reports(load(written, scope), expected.first, written, expected.second),
+              (std::string("Must be rejected where it stands: ") + written).c_str());
+}
+
 // ExternalTextureViews written in a view present what the same C++ ExternalTextureViews present: one per record with
 // its slot named by an expression, and a scene whose overlay toolbar takes the pointer. Each requests its slot.
 void external_texture_parity() {
@@ -8083,6 +8211,7 @@ int main() {
         schema();
         line_plot_parity();
         external_texture_parity();
+        host_elements();
         color_picker_parity();
         grid_parity();
         stack_parity();
