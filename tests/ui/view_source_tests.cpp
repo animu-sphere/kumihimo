@@ -339,6 +339,8 @@ void settings_form_parity() {
     check(view.commands == 1 && cpp.commands == 1, "The view's Button must request its registered command");
 }
 
+constexpr const char* tree_icon = "<svg viewBox=\"0 0 8 8\"><path d=\"M1 0 8 4 1 8Z\"/></svg>";
+
 Result<Element> load(std::string_view source, const ViewScope& scope = {}) {
     return load_view(source, "test.kumihimo", scope);
 }
@@ -2446,6 +2448,12 @@ struct SchemaRun {
         (void)app.state("draft", take(make_text_edit_state(1, "Ada")));
         (void)app.state("tint", HsvColor{120, 0.5, 0.5});
         (void)app.state("dragged", std::optional<Point>{});
+        (void)app.state("scene", share_rows(std::vector<TreeItem>{{.key = "a",
+                                                                   .label = "A",
+                                                                   .action = "app.press",
+                                                                   .toggle_action = "app.press",
+                                                                   .icon = tree_icon,
+                                                                   .unloaded_children = true}}));
         (void)app.state("frames", std::vector<PlotSeries>{{.key = "cpu", .label = "CPU", .values = {4, 6, 5}}});
         (void)app.state("uploads", std::vector<ViewRecord>{{{"kind", std::string("mesh")}, {"count", 2.0}}});
         (void)take(app.command(Command("app.press", "Press")));
@@ -2468,6 +2476,8 @@ std::string smallest(std::string_view kind) {
         {"Checkbox", "id: w label: \"C\" checked: bind(on)"},
         {"Switch", "id: w label: \"S\" on: bind(on)"},
         {"TextInput", "id: w label: \"T\" value: bind(draft)"},
+        {"SearchBox", "id: w label: \"S\" value: bind(draft)"},
+        {"TreeView", "id: w label: \"T\" rows: scene height: 80"},
         {"NumberInput", "id: w label: \"N\" draft: bind(draft) value: bind(scale)"},
         {"VectorInput", "id: w label: \"V\" Component { key: x label: \"X\" draft: bind(draft) value: bind(scale) } "
                         "Component { key: y label: \"Y\" draft: bind(draft) value: bind(scale) }"},
@@ -2508,7 +2518,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 37 && find_view_widget("Box") == &view_widgets().front() &&
+    check(view_widgets().size() == 39 && find_view_widget("Box") == &view_widgets().front() &&
               find_view_widget("LinePlot") == &view_widgets().back() && !find_view_widget("TreeTable") &&
               !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
@@ -7234,6 +7244,165 @@ view Window {
               (std::string("Must be rejected where it stands: ") + written).c_str());
 }
 
+// A search box above a tree, written in a view, presents what the same C++ composition presents: typed, cleared,
+// scrolled, expanded and selected, with one selected row bound to a state and several given by the host's command.
+void tree_view_parity() {
+    PlaceholderTextShaper text;
+    struct Prims {
+        Runtime app;
+        Signal<TextEditState> search = app.state("search", take(app.text_edit_state("")));
+        Signal<std::string> chosen = app.state("chosen", std::string("p2"));
+        Signal<std::vector<std::string>> chosen_keys = app.state("chosen_keys", std::vector<std::string>{"p2", "p3"});
+        Signal<bool> open = app.state("open", false);
+        Computed<SharedRows<TreeItem>> prims = app.computed("prims", [open = open] {
+            std::vector<TreeItem> rows;
+            for (int i = 0; i < 300; ++i) {
+                const auto key = "p" + std::to_string(i);
+                TreeItem item{.key = key, .label = "Prim " + std::to_string(i), .disabled = i % 7 == 4};
+                if (i == 1) {
+                    item.expanded = open.read();
+                    item.unloaded_children = !item.expanded;
+                    if (item.expanded) item.children = {{.key = "child", .label = "Child", .icon = tree_icon}};
+                }
+                rows.push_back(std::move(item));
+            }
+            return share_rows(std::move(rows));
+        });
+        CommandHandle select, toggle;
+        std::string toggled; // The control that last requested `toggle`.
+        std::int64_t time = 0;
+        explicit Prims(TextShaper& text)
+            : app({.viewport = {240, 260}, .text = &text}),
+              select(take(app.command(Command("prims.select", "Select").run([this](Change& change) {
+                  change.set(chosen_keys, std::vector{change.control().substr(std::string("prims-item-").size())});
+              })))),
+              toggle(take(app.command(Command("prims.toggle", "Toggle").run([this](Change& change) {
+                  toggled = change.control();
+                  change.set(open, !open.read());
+              })))) {}
+        void click(std::string_view id) {
+            const auto target = take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}));
+            const auto box = app.inspection().elements[target.index].geometry->border_box;
+            const Point at{box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
+            (void)take(app.dispatch({std::chrono::microseconds(++time), PointerDown{{1}, at}}, CommandSource::pointer));
+            (void)take(app.dispatch({std::chrono::microseconds(++time), PointerUp{{1}, at}}, CommandSource::pointer));
+        }
+        void send(decltype(InputEvent::data) data) {
+            (void)take(app.dispatch({std::chrono::microseconds(++time), data}, CommandSource::keyboard));
+        }
+    };
+    for (const bool several : {false, true}) {
+        Prims cpp(text), view(text);
+        take(cpp.app.mount([&] {
+            VirtualRows near{cpp.app.virtual_layout("prims"), 20, 3};
+            CollectionProps props{.node = {.id = "prims", .style = {.height = Dimension::points(180)}},
+                                  .virtual_rows = std::move(near),
+                                  .toggle = cpp.toggle};
+            if (several) props.select = cpp.select;
+            return Column({SearchBox("Search", bind(cpp.search), {.node = {.id = "search"}, .placeholder = "Filter"}),
+                           several ? TreeView("Prims", MultipleSelection{cpp.chosen_keys.read()}, cpp.prims.read(),
+                                              std::move(props))
+                                   : TreeView("Prims", bind(cpp.chosen), cpp.prims.read(), std::move(props))})
+                .id("root");
+        }));
+        const std::string source = std::string(R"view(
+view Prims {
+    input prims: data
+    input chosen_keys: list<string>
+    binding chosen: string
+    binding search: text_edit
+    command prims.select
+    command prims.toggle
+    Column {
+        id: root
+        SearchBox { id: search  label: "Search"  value: bind(search)  placeholder: "Filter" }
+        TreeView {
+            id: prims
+            label: "Prims"
+            rows: prims
+            )view") + (several ? "selection: chosen_keys  on select: prims.select" : "selected: bind(chosen)") +
+                                   R"view(
+            on toggle: prims.toggle
+            virtual_rows: true
+            estimate: 20
+            overscan: 3
+            height: 180
+        }
+    }
+}
+)view";
+        const auto loaded = take(Runtime::load_view(source, "test.kumihimo"));
+        check(check_view(loaded).empty(), "A view's TreeView and SearchBox must pass the check without a host");
+        take(view.app.mount(loaded));
+        same(cpp.app, view.app, "A view's TreeView and SearchBox must present what the C++ ones present");
+        for (auto* run : {&cpp, &view}) run->click("prims-toggle-p1");
+        check(view.open.read() && resolve_target(view.app.inspection(), AuthorIdTarget{"prims-item-child"}),
+              "The disclosure must request `on toggle`, which supplies the children");
+        same(cpp.app, view.app, "A view's TreeView must expand alike");
+        check(view.toggled == "prims-toggle-p1", "A press on the disclosure must name it as the control");
+        check(view.app.focused() == "prims-item-p1", "A press on the disclosure must focus its row");
+        for (const Direction to : {Direction::left, Direction::right}) {
+            view.toggled.clear();
+            for (auto* run : {&cpp, &view}) run->send(Navigate{to});
+            check(view.open.read() == (to == Direction::right) && view.toggled == "prims-item-p1",
+                  "Left and Right on the row must toggle it as the control");
+        }
+        for (auto* run : {&cpp, &view}) run->click("prims-item-child");
+        check(several ? view.chosen_keys.read() == std::vector<std::string>{"child"} : view.chosen.read() == "child",
+              "A row must select through its binding or `on select`");
+        same(cpp.app, view.app, "A view's TreeView must select alike");
+        for (auto* run : {&cpp, &view}) run->send(KeyDown{Key::end});
+        check(view.app.focused() == "prims-item-p299", "The tree must reach rows beyond the viewport");
+        same(cpp.app, view.app, "A view's TreeView must scroll alike");
+        for (auto* run : {&cpp, &view}) {
+            run->click("search-field");
+            run->send(kumihimo::TextInput{"pr"});
+        }
+        check(view.search.read().text == "pr", "Typing in the box must edit its bound state");
+        same(cpp.app, view.app, "A view's SearchBox must present its query alike");
+        for (auto* run : {&cpp, &view}) run->click("search-clear");
+        check(view.search.read().text.empty(), "The clear part must clear the bound query");
+        same(cpp.app, view.app, "A view's SearchBox must clear alike");
+        const auto escape = [&](Modifiers modifiers = {}) {
+            return take(view.app.dispatch(
+                {std::chrono::microseconds(++view.time), KeyDown{.key = Key::escape, .modifiers = modifiers}},
+                CommandSource::keyboard));
+        };
+        view.send(kumihimo::TextInput{"pr"});
+        check(!escape({.shift = true}).consumed && view.search.read().text == "pr",
+              "Escape with a modifier must be left to the host");
+        check(escape().consumed && view.search.read().text.empty() && view.app.focused() == "search",
+              "Escape must clear a query and keep the focus");
+        check(!escape().consumed, "Escape in an empty SearchBox must be left to the host");
+    }
+
+    Prims host(text);
+    const auto scope = ViewScope()
+                           .state("chosen", host.chosen)
+                           .state("search", host.search)
+                           .list("keys", Value<std::vector<std::string>>(std::vector<std::string>{"p2"}))
+                           .data("prims", Value<SharedRows<TreeItem>>(host.prims))
+                           .data("other", Value<int>(1))
+                           .command(host.select)
+                           .command(host.toggle);
+    const auto tree = [](const std::string& body) {
+        return "view V { Column { TreeView { id: t label: \"T\" on toggle: prims.toggle " + body + " } } }";
+    };
+    check(load(tree("rows: prims"), scope).diagnostics.empty(), "A TreeView must do without a selection");
+    const std::pair<std::string, std::pair<const char*, const char*>> rejected[] = {
+        {"rows: other", {"view_name", "other"}},
+        {"rows: prims selection: chosen", {"view_name", "chosen"}},
+        {"rows: prims selected: bind(chosen) selection: keys", {"view_property", "selection: keys"}},
+        {"rows: prims selected: bind(chosen) on select: prims.select", {"view_property", "on select: prims.select"}},
+        {"rows: prims selected: bind(search)", {"view_name", "bind(search)"}},
+    };
+    for (const auto& [body, expected] : rejected) {
+        const auto written = tree(body);
+        check(reports(load(written, scope), expected.first, written, expected.second),
+              ("Must be rejected where it stands: " + body).c_str());
+    }
+}
+
 // ExternalTextureViews written in a view present what the same C++ ExternalTextureViews present: one per record with
 // its slot named by an expression, and a scene whose overlay toolbar takes the pointer. Each requests its slot.
 void external_texture_parity() {
@@ -8212,6 +8381,7 @@ int main() {
         line_plot_parity();
         external_texture_parity();
         host_elements();
+        tree_view_parity();
         color_picker_parity();
         grid_parity();
         stack_parity();

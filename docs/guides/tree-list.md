@@ -20,11 +20,42 @@ auto assets = ui::ListView("Assets", selected_asset, {
 
 Register every action in the validation context and command registry. The host owns the selected key, expanded branch flags, data and dependent details. Activation requests selection; disclosure requests the branch's toggle command. Neither lowering nor navigation mutates application state. Collapsing a branch retains a selected descendant. When replacing data, explicitly retain a surviving selected key, choose another or use `std::nullopt`; an unknown key fails lowering rather than silently clearing.
 
-Both collections require a stable nonempty ID and label. Keys must be nonempty and unique across the entire collection, including collapsed descendants. A branch requires `toggle_action`; a leaf cannot supply it or be expanded, unless it says that its children are [not loaded](#load-children-on-demand). `CollectionProps::disabled` disables the collection; a disabled tree item disables its logical descendants. Empty collections with no selection are valid. Invalid keys, state and document/depth limits return diagnostics through `Session::lower`.
+Both collections require a stable nonempty ID and label. Keys must be nonempty and unique across the entire collection, including collapsed descendants. A branch requires `toggle_action` or [`CollectionProps::toggle`](#one-command-for-every-row); a leaf cannot supply it or be expanded, unless it says that its children are [not loaded](#load-children-on-demand). `CollectionProps::disabled` disables the collection; a disabled tree item disables its logical descendants. Empty collections with no selection are valid. Invalid keys, state and document/depth limits return diagnostics through `Session::lower`.
 
 Generated IDs are `<id>-title`, `<id>-item-<key>`, `<id>-label-<key>` and, for branches, `<id>-toggle-<key>`. Items are ordinary flat Row Boxes in a scrollable Column, with indentation and a 16-unit disclosure on branches, a triangle that points right while collapsed and down while expanded; a tree leaf leaves the disclosure's place empty, so the labels of one level line up. The disclosure takes no focus and is named Expand or Collapse by its display-none `<id>-disclosure-<key>` Text; reserve that ID stem too. Set `TreeItem::icon` or `ListItem::icon` to SVG markup to show a decorative 16-unit [icon](vector-image.md) Box, `<id>-icon-<key>`, before the label. The row then centers its parts vertically; the icon takes the row's text color, as the label does, and adds no semantic entry or name. Label references keep the disclosure out of semantic names. A typed `tree_parent` reference preserves the logical hierarchy independently of row geometry; selected/expanded state reaches [semantics and owned snapshots](../architecture/semantics.md#implemented-prototype-projection), inspection and replay. No widget node kind or renderer dependency is introduced.
 
 Each row carries the selectable row [look](../architecture/styling.md#implemented-widget-looks): selection shows as the row's `selection` fill alone, with no mark beside the label, so selecting moves nothing. Other rows have no fill, and fill with `control` under the pointer. ListView rows draw a thin `border` divider along their bottom; TreeView rows draw none, and show the hierarchy by indentation and the disclosure. A ListView and a TreeView name `row`, and in each row `toggle`, `icon` and `label`, as [parts](../architecture/styling.md#implemented-widget-parts), so `of_class("Outline::row", {.selected = true})` restyles the selected rows of every collection with the class `Outline`, and theme and sheet rules replace the look as for any widget default.
+
+### One command for every row
+
+A tree built from application data usually requests the same thing for every row. Leave `TreeItem::action` empty and bind the selected key instead, and leave `toggle_action` empty and give one command for every branch:
+
+```cpp
+auto prims = ui::TreeView("Prims", ui::bind(selected_prim), rows, {.node = {.id = "prims"}, .toggle = toggle_prim});
+```
+
+A row then sets `selected_prim` to its key. A key that names no row selects nothing, so the state can outlive the row. `CollectionProps::select` is a command in place of the binding, for a host that keeps several keys or does more than set one; a ListView takes it too. Both commands are requested without arguments, and read which row asked from `Change::control()`: `<id>-item-<key>`, or `<id>-toggle-<key>` for a press on a branch's disclosure. An item's own `action` or `toggle_action` still wins.
+
+### In a `.kumihimo` view
+
+```kumihimo
+view Prims {
+    input prims: data
+    binding selected_prim: string
+    command prims.toggle
+    TreeView {
+        id: prims
+        label: "Prims"
+        rows: prims
+        selected: bind(selected_prim)
+        on toggle: prims.toggle
+        virtual_rows: true
+        height: 320
+    }
+}
+```
+
+`rows` is host data of the type `SharedRows<TreeItem>`, which `share_rows` makes from a vector: `names.data("prims", ui::Value<ui::SharedRows<ui::TreeItem>>(rows))`. The rows stay C++ data because a tree nests to any depth. For [several selected rows](#select-several-items), write `selection: chosen_prims`, a list of strings, with `on select` in place of `selected`. `virtual_rows` and the properties that go with it are [as on a Table](table.md#write-a-table-in-a-view).
 
 ## Load children on demand
 

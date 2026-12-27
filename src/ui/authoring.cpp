@@ -297,8 +297,9 @@ struct Lowerer {
     template<class Item> static std::shared_ptr<const RowIndex> index(const SharedRows<Item>& rows) {
         return rows.index();
     }
+    // With `bound`, a row whose item names no action requests that one with its key.
     static Element collection(std::string, ChosenKeys, const std::shared_ptr<const RowIndex>&, const ReadRow<TreeItem>&,
-                              CollectionProps, std::string_view);
+                              CollectionProps, std::string_view, const std::string& bound = {});
     // An `editable` table is a DataGrid. The rows of any other take no focus.
     static Element table(std::string, const std::vector<TableColumn>&, const std::shared_ptr<const RowIndex>&,
                          const ReadRow<DataGridRow>&, TableProps, bool editable);
@@ -334,11 +335,10 @@ struct Lowerer {
                                                    const TableColumn&, const DataGridCell&, StyleDeclarations,
                                                    float before, std::string_view role,
                                                    const std::optional<SourceLocation>&);
-    static std::shared_ptr<ElementData> collection_row(const std::string& prefix,
-                                                       const std::optional<SourceLocation>& source,
-                                                       const TreeItem& value, std::size_t depth, bool disabled,
-                                                       const std::optional<std::string>& parent, bool selected,
-                                                       std::string_view role);
+    static std::shared_ptr<ElementData>
+    collection_row(const std::string& prefix, const std::optional<SourceLocation>& source, const TreeItem& value,
+                   std::string action, CommandArguments arguments, const std::string& toggle_action, std::size_t depth,
+                   bool disabled, const std::optional<std::string>& parent, bool selected, std::string_view role);
     static Element icon_box(std::string svg, std::optional<std::string> id, const std::optional<SourceLocation>&);
     // A 16-unit chevron icon in the disclosure look, pointing the way the shown content opens.
     static Element chevron(Chevron, std::optional<std::string> id, const std::optional<SourceLocation>&);
@@ -2822,7 +2822,8 @@ void place_row(detail::ElementData& entry, const RealizedRow& place) {
 } // namespace
 
 Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, const std::shared_ptr<const RowIndex>& index,
-                                    const ReadRow<TreeItem>& read, CollectionProps props, std::string_view role) {
+                                    const ReadRow<TreeItem>& read, CollectionProps props, std::string_view role,
+                                    const std::string& bound) {
     const bool tree = role == "tree";
     const bool menu = role == "menu";
     auto data = std::make_shared<ElementData>();
@@ -2845,7 +2846,9 @@ Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, const 
     // Only a virtual collection holds more than a document does.
     const bool fits = !index->too_deep && (props.virtual_rows || rows.size() <= max_document_nodes);
     if (!fits) error("collection_limit", "Keep collection items within document depth and node limits.");
-    if (index->missing_toggle) error("tree_toggle", "Give each tree branch a host toggle action.");
+    if (index->missing_toggle && !props.toggle) error("tree_toggle", "Give each tree branch a host toggle action.");
+    if (props.toggle && !props.toggle->arguments().empty())
+        error("tree_toggle_arguments", "Give CollectionProps::toggle a command without arguments.");
     if (index->bad_leaf) error("tree_leaf", "Leaves cannot be expanded or declare a toggle action.");
     const SelectionCheck selection(chosen, *index);
     if (const auto* problem = selection.problem()) error("collection_selection", problem);
@@ -2867,8 +2870,19 @@ Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, const 
         TreeItem made;
         std::optional<std::string> parent;
         if (row.parent != no_row) parent = prefix + "-item-" + *rows[row.parent].key;
-        auto entry = collection_row(prefix, source, read(row.item, made), row.depth, row.disabled, parent,
-                                    selection.selected(*row.key),
+        const auto& value = read(row.item, made);
+        auto action = value.action;
+        auto arguments = value.arguments;
+        if (action.empty() && !bound.empty()) {
+            action = bound;
+            arguments = {{"key", CommandValue(value.key)}};
+        } else if (action.empty() && props.select) {
+            action = props.select->id();
+            arguments = props.select->arguments();
+        }
+        const auto& toggle = value.toggle_action.empty() && props.toggle ? props.toggle->id() : value.toggle_action;
+        auto entry = collection_row(prefix, source, value, std::move(action), std::move(arguments), toggle, row.depth,
+                                    row.disabled, parent, selection.selected(*row.key),
                                     menu   ? "menu_item"
                                     : tree ? "tree_item"
                                            : "list_item");
@@ -2890,7 +2904,8 @@ Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, const 
 
 std::shared_ptr<detail::ElementData>
 detail::Lowerer::collection_row(const std::string& prefix, const std::optional<SourceLocation>& source,
-                                const TreeItem& value, std::size_t depth, bool disabled,
+                                const TreeItem& value, std::string action, CommandArguments arguments,
+                                const std::string& toggle_action, std::size_t depth, bool disabled,
                                 const std::optional<std::string>& parent, bool selected, std::string_view role) {
     const bool menu = role == "menu_item";
     const bool tree = role == "tree_item";
@@ -2904,8 +2919,8 @@ detail::Lowerer::collection_row(const std::string& prefix, const std::optional<S
     const float gutter = tree && !branch ? disclosure + gap : 0;
     entry->props.style.padding = Edges{2, 4, 2, static_cast<float>(depth - 1) * 16 + 4 + gutter};
     entry->props.style.gap = gap;
-    entry->action = value.action;
-    entry->arguments = value.arguments;
+    entry->action = std::move(action);
+    entry->arguments = std::move(arguments);
     entry->disabled = disabled;
     entry->properties["collection_role"] = std::string(role);
     if (!menu) entry->properties["selected"] = selected;
@@ -2917,9 +2932,9 @@ detail::Lowerer::collection_row(const std::string& prefix, const std::optional<S
     if (parent) entry->properties["tree_parent"] = NodeReference{*parent};
     if (branch) {
         entry->properties["expanded"] = value.expanded;
-        entry->events["expand"] = value.toggle_action;
-        entry->events["collapse"] = value.toggle_action;
-        auto toggle = disclosure_toggle(prefix, value.key, value.expanded, value.toggle_action, source);
+        entry->events["expand"] = toggle_action;
+        entry->events["collapse"] = toggle_action;
+        auto toggle = disclosure_toggle(prefix, value.key, value.expanded, toggle_action, source);
         toggle->part = "toggle";
         entry->children.push_back(Element(std::move(toggle)));
     }
@@ -2973,6 +2988,27 @@ Element TreeView(std::string label, std::optional<std::string> selected, std::ve
 Element TreeView(std::string label, std::optional<std::string> selected, SharedRows<TreeItem> items,
                  CollectionProps props) {
     return list_view(std::move(label), std::move(selected), std::move(items), std::move(props));
+}
+
+Element TreeView(std::string label, Binding<std::string> selected, std::vector<TreeItem> items, CollectionProps props) {
+    return TreeView(std::move(label), std::move(selected), share_rows(std::move(items)), std::move(props));
+}
+
+Element TreeView(std::string label, Binding<std::string> selected, SharedRows<TreeItem> items, CollectionProps props) {
+    using L = detail::Lowerer;
+    return L::deferred(std::move(props), [label, selected, items](const ReactiveRuntime& runtime, CollectionProps p) {
+        std::vector<Diagnostic> errors;
+        const auto key = L::read(selected, runtime, errors);
+        if (!errors.empty()) return L::rejected(std::move(errors), p.node);
+        const auto action = L::action(selected);
+        const auto index = L::index(items);
+        // The rows are the host's and may leave with their key still in the state.
+        std::optional<std::string> chosen;
+        if (!key->empty() && index->by_key.contains(*key)) chosen = *key;
+        return L::bound_to(
+            L::collection(label, std::move(chosen), index, L::read_row<TreeItem>, std::move(p), "tree", action),
+            {{action, BoundCommand{.state = L::state(selected)}}});
+    });
 }
 
 Element TreeView(std::string label, MultipleSelection selected, std::vector<TreeItem> items, CollectionProps props) {

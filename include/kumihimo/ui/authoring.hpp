@@ -633,7 +633,9 @@ struct TreeItem {
     std::string key;
     std::string label;
     std::string action;
-    std::string toggle_action; // Required for branches, which have children; both expand/collapse request this command.
+    // Required for branches, which have children, unless CollectionProps::toggle is given; both expand and collapse
+    // request this command.
+    std::string toggle_action;
     bool expanded = false;
     bool disabled = false;
     std::vector<TreeItem> children;
@@ -771,6 +773,10 @@ struct CollectionProps {
     bool disabled = false;
     std::optional<CollectionReorder> reorder; // ListView and TreeView only.
     std::optional<VirtualRows> virtual_rows;  // ListView and TreeView only; every row is realized without it.
+    // ListView and TreeView only. What a row requests whose item names no `action`, and a TreeView branch whose item
+    // names no `toggle_action`, so rows that all request one command need not each name it. Each is requested alike
+    // for every row, `toggle` without arguments; the command reads which row it was from Change::control().
+    std::optional<CommandHandle> select, toggle;
 };
 using ComboBoxOption = ListItem;
 struct ExternalTextureProps {
@@ -1378,6 +1384,10 @@ Element ListView(std::string label, std::optional<std::string> selected, std::ve
 Element ListView(std::string label, std::optional<std::string> selected, SharedRows<ListItem>, CollectionProps = {});
 Element TreeView(std::string label, std::optional<std::string> selected, std::vector<TreeItem>, CollectionProps = {});
 Element TreeView(std::string label, std::optional<std::string> selected, SharedRows<TreeItem>, CollectionProps = {});
+// Bound to the selected row's key: a row whose item names no `action` requests the generated state.<name> with its key,
+// in place of CollectionProps::select. A key that names no row selects nothing.
+Element TreeView(std::string label, Binding<std::string> selected, std::vector<TreeItem>, CollectionProps = {});
+Element TreeView(std::string label, Binding<std::string> selected, SharedRows<TreeItem>, CollectionProps = {});
 // Multiselectable forms: the same rows, IDs, actions and navigation, marking every selected row and the
 // collection `multiselectable`. Activation still requests the item's action; the host decides how a
 // request changes its selection, for example with select_items in input/collection_selection.

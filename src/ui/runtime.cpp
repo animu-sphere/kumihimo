@@ -6,6 +6,7 @@
 #include <kumihimo/ui/property_metadata.hpp>
 #include <kumihimo/ui/tree.hpp>
 #include "../detail/checked_drag_drop.hpp"
+#include "../detail/collection.hpp"
 #include "../detail/layout_inputs.hpp"
 #include "../detail/layout_pass.hpp"
 #include "../detail/layout_snapshot.hpp"
@@ -145,10 +146,12 @@ TextKey text_key(const InputEvent& event, const TextEditState& state) {
     return {character, {}};
 }
 
-bool number_input(const UiNode& node) {
+bool edits_as(const UiNode& node, std::string_view name) {
     const auto* role = effective_property(node, property_names::edit_role);
-    return role && std::holds_alternative<std::string>(*role) && std::get<std::string>(*role) == "number_input";
+    return role && std::holds_alternative<std::string>(*role) && std::get<std::string>(*role) == name;
 }
+bool number_input(const UiNode& node) { return edits_as(node, "number_input"); }
+bool search_input(const UiNode& node) { return edits_as(node, "search_input"); }
 // What a key requests of a focused NumberInput or VectorInput component: absent when it is not one of its keys, and
 // an empty request for an Enter or Escape repeat, which it takes without acting.
 std::optional<std::optional<NumberAdjust>> number_key(const InputEvent& event, const UiNode& field) {
@@ -2291,11 +2294,24 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
         if (const auto* down = std::get_if<PointerDown>(&event.data); down && down->button == PointerButton::primary)
             for (const auto& state : result.value->pointers)
                 if (state.pointer == down->pointer && state.pressed) {
-                    auto candidate = accepted_->focus;
-                    if (auto moved = candidate.focus(accepted_->hit(), *state.pressed)) {
+                    const auto take = [&](NodeHandle control) {
+                        auto candidate = accepted_->focus;
+                        auto moved = candidate.focus(accepted_->hit(), control);
+                        if (!moved) return false;
                         focus = std::move(candidate);
                         focused = moved.value->focused;
-                    }
+                        return true;
+                    };
+                    if (take(*state.pressed)) break;
+                    // A branch's disclosure takes no focus of its own: its row takes it, so the arrow keys go on
+                    // from there.
+                    for (const auto* box = accepted_->box(*state.pressed); box;
+                         box = box->parent == no_layout_parent ? nullptr
+                                                               : &accepted_->shown_layout().boxes[box->parent])
+                        if (kumihimo::detail::collection_role(*accepted_->tree->get(box->node)) == "tree_item") {
+                            take(box->node);
+                            break;
+                        }
                 }
         shown = show(*accepted_, std::move(focus), focused, std::move(dispatcher), std::move(result.value->pointers));
     } else if (std::holds_alternative<FocusNext>(event.data) || std::holds_alternative<FocusPrevious>(event.data) ||
@@ -3129,6 +3145,12 @@ Result<RuntimeUpdate> Runtime::edit(const InputEvent& event, CommandSource sourc
     }
     if (state->second.lines == TextLines::multiple)
         if (auto moved = rows(event, *focused, state->second, update, source)) return std::move(*moved);
+    if (const auto* key = std::get_if<KeyDown>(&event.data);
+        key && key->key == Key::escape && key->modifiers == Modifiers{} && !state->second.text.empty() &&
+        !state->second.composition && search_input(*accepted_->tree->get(*focused))) {
+        update.consumed = true;
+        return clear(*focused, state->second, std::move(update), source, true);
+    }
     auto key = text_key(event, state->second);
     update.consumed = key.taken;
     if (!key.operation) return {std::move(update), {}};
@@ -3194,6 +3216,13 @@ Result<RuntimeUpdate> Runtime::edit(NodeHandle field, const TextEditState& state
     else
         change.failure_ = std::move(edited.diagnostics.front());
     return request(field, std::move(update), std::move(change), source, reveal);
+}
+
+Result<RuntimeUpdate> Runtime::clear(NodeHandle field, const TextEditState& state, RuntimeUpdate update,
+                                     CommandSource source, bool reveal) {
+    auto all = edit_text(state, {state.owner, state.revision, TextEditSelection{0, state.text.size()}});
+    if (!all) return fail<RuntimeUpdate>(all);
+    return edit(field, *all.value, TextEditErase{}, std::move(update), source, reveal);
 }
 
 // Copy and cut write the selection to the host's clipboard; cut and paste edit through the field's command.
@@ -3265,14 +3294,15 @@ std::optional<Result<RuntimeUpdate>> Runtime::step(const InputEvent& event, Comm
     const std::optional<std::string>* part = nullptr;
     for (; box; box = box->parent == no_layout_parent ? nullptr : &view.shown_layout().boxes[box->parent]) {
         const auto& node = *view.tree->get(box->node);
-        if (!number_input(node)) {
+        if (!number_input(node) && !search_input(node)) {
             part = &node.id;
             continue;
         }
         if (!part || !*part || !node.id || !node.events.contains("activate") || !view.enabled(box->node))
             return std::nullopt;
-        const int steps = **part == *node.id + "-decrease" ? -1 : **part == *node.id + "-increase" ? 1 : 0;
-        if (!steps) return std::nullopt;
+        const bool clears = search_input(node) && **part == *node.id + "-clear";
+        const int steps = clears ? 0 : **part == *node.id + "-decrease" ? -1 : **part == *node.id + "-increase" ? 1 : 0;
+        if (!steps && !clears) return std::nullopt;
         RuntimeUpdate update;
         update.consumed = true;
         auto grabbed = grab(view, box->node);
@@ -3281,6 +3311,13 @@ std::optional<Result<RuntimeUpdate>> Runtime::step(const InputEvent& event, Comm
         view.end_captures();
         text_pointer_.reset();
         slider_.reset();
+        if (clears) {
+            const auto state = view.edits.find(*node.id);
+            // An open composition ends through the platform, not by losing the text around it.
+            if (state == view.edits.end() || state->second.composition || state->second.text.empty())
+                return Result<RuntimeUpdate>{std::move(update), {}};
+            return clear(box->node, state->second, std::move(update), source, false);
+        }
         Change change;
         change.adjust_ = NumberAdjust{NumberAdjust::Kind::step, steps};
         return request(box->node, std::move(update), std::move(change), source, false);

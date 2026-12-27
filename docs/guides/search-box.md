@@ -22,6 +22,14 @@ The search box requires a stable nonempty ID; lowering without one fails with `s
 
 While the presented query is empty, `<id>-placeholder` is shown and `<id>-clear` is `display: none`. Otherwise the placeholder is hidden and the clear part shown. An open [composition](../architecture/input.md#implemented-ime-composition-state) counts as presented text, so a preedit hides the placeholder. Both follow reactive queries as other generated parts do. Style the parts by ID, or by the [part](../architecture/styling.md#implemented-widget-parts) classes `field`, `value`, `placeholder` and `clear`; the clear part has no decoration of its own.
 
+### In a `.kumihimo` view
+
+```kumihimo
+SearchBox { id: search  label: "Search prims"  value: bind(query)  placeholder: "Filter" }
+```
+
+`query` is a text edit state the host names, for example with `binding query: text_edit`. The host filters the rows it gives the view, as [below](#filter-items).
+
 ## Semantics and document vocabulary
 
 The box projects the additive `search_input` role. It is named by its label through `labelled_by` and carries `value`, the presented query including any preedit. While enabled it exposes focus and one ordinary `activate` action. The label, value, placeholder and clear parts are presentational; the clear part has no action. A disabled box stays exposed with its value but without actions or focus.
@@ -29,6 +37,8 @@ The box projects the additive `search_input` role. It is named by its label thro
 In UI JSON v1 the box uses `edit_role: search_input` with `edit_value`, under the same rules as the [TextInput roles](text-number-input.md#semantics-and-document-vocabulary). The role is serialized like every [semantic role](../architecture/semantics.md#implemented-prototype-projection). Older readers reject it.
 
 ## Wire input
+
+The [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) does all of this. A host that dispatches input itself follows these rules:
 
 - Keep the ordinary `PointerDispatcher` and `FocusDispatcher`; the box is one Tab stop.
 - While it is focused, map committed text and editing keys to revision-addressed `TextEditRequest`s before navigation and run them through the box's command, as for a [TextInput](text-number-input.md#wire-input). Copy, paste and IME composition work the same way.

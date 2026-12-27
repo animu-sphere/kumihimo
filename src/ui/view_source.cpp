@@ -927,6 +927,7 @@ struct detail::ViewLoader {
             {"Tabs", "tabs_label", "tabs_tab_label"},
             {"Accordion", nullptr, "accordion_label"},
             {"Table", "table_label", "table_column_label"},
+            {"TreeView", "collection_label", nullptr},
             {"ColorPicker", "color_picker_label", nullptr},
             {"ExternalTextureView", "external_texture_label", nullptr},
             {"ProgressBar", "progress_bar_label", nullptr},
@@ -3184,6 +3185,33 @@ struct detail::ViewLoader {
             return std::nullopt;
         }
     }
+    // The list of strings a property names, such as a TreeView's selected keys.
+    std::optional<std::vector<std::string>> names(const Property& property) {
+        const auto& written = property.value;
+        if (written.form != Written::Form::name || local(written.text)) {
+            report("view_value", written.span, "Name a list of strings for `" + property.name + "`.");
+            return std::nullopt;
+        }
+        const auto& name = written.text;
+        if (!reaches(name, written.span, Reach::list)) return std::nullopt;
+        const auto& reached = scope(name);
+        const auto found = reached.lists_.find(name);
+        const auto* list =
+            found == reached.lists_.end() ? nullptr : std::get_if<Value<std::vector<std::string>>>(&found->second);
+        if (!list) {
+            report("view_name", written.span,
+                   reached.contains(name)
+                       ? "'" + name + "' is not a list of strings; `" + property.name + "` reads one."
+                       : "No list the view reaches is named '" + name + "'.");
+            return std::nullopt;
+        }
+        try {
+            return list->read();
+        } catch (const ReactiveError& error) {
+            errors.push_back(error.diagnostic());
+            return std::nullopt;
+        }
+    }
     // A record field as a cell or key shows it: a string as written, a number in its shortest decimal form.
     static std::string shown(const ViewField& field) {
         if (const auto* text = std::get_if<std::string>(&field)) return *text;
@@ -3685,7 +3713,8 @@ struct detail::ViewLoader {
         const Property* property = nullptr;
         std::variant<std::monostate, Value<std::string>, std::string, float, int, bool, Color, PlotRange,
                      const ViewScope::State*, CommandHandle, const ViewScope::Data*, std::vector<GridTrack>, GridTrack,
-                     std::shared_ptr<const std::vector<ViewRecord>>, const std::function<Element()>*>
+                     std::shared_ptr<const std::vector<ViewRecord>>, const std::function<Element()>*,
+                     std::vector<std::string>>
             value;
     };
     // An element's widget properties in its descriptor's order, and whether every one is present where required
@@ -3766,6 +3795,9 @@ struct detail::ViewLoader {
                 break;
             case ViewValueType::element:
                 if (const auto* found = host_element(property)) out = found;
+                break;
+            case ViewValueType::names:
+                if (auto found = names(property)) out = std::move(*found);
                 break;
             default:
                 report("view_property", property.span,
@@ -4136,6 +4168,14 @@ struct detail::ViewLoader {
         if (!arguments.valid) return std::nullopt;
         return TextInput(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<TextEditState>("value")),
                          {.node = std::move(props), .disabled = disabled(arguments)});
+    }
+    std::optional<Element> lower_search_box(const Node&, Props&& props, Arguments& arguments, bool) {
+        if (!arguments.valid) return std::nullopt;
+        const auto* placeholder = arguments.get<std::string>("placeholder");
+        return SearchBox(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<TextEditState>("value")),
+                         {.node = std::move(props),
+                          .disabled = disabled(arguments),
+                          .placeholder = placeholder ? *placeholder : std::string()});
     }
     std::optional<Element> lower_number_input(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
@@ -4508,6 +4548,39 @@ struct detail::ViewLoader {
                          std::move(*made_rows), std::move(table));
         return Table(label, std::move(made_columns), std::move(*made_rows), std::move(table));
     }
+    // The rows are the host's, shared between compositions, so only those near the viewport are looked at again.
+    std::optional<Element> lower_tree_view(const Node&, Props&& props, Arguments& arguments, bool) {
+        const auto rows = data<SharedRows<TreeItem>>(arguments, "rows");
+        const auto *selected = arguments["selected"].property, *selection = arguments["selection"].property;
+        if (selected && selection) {
+            report("view_property", selection->span, "Give a TreeView `selected` or `selection`, not both.");
+            return std::nullopt;
+        }
+        const auto* select = arguments.get<CommandHandle>("select");
+        if (selected && select) {
+            report("view_property", arguments["select"].property->span,
+                   "`selected` already gives the rows what they request; read the key with `selection` to request a "
+                   "command instead.");
+            return std::nullopt;
+        }
+        const auto* toggle = arguments.get<CommandHandle>("toggle");
+        if (toggle && !toggle->arguments().empty()) {
+            report("view_property", arguments["toggle"].property->span,
+                   "Expanding a row passes no arguments; give `on toggle` a command without them.");
+            return std::nullopt;
+        }
+        if (!arguments.valid || !rows) return std::nullopt;
+        CollectionProps tree{.node = std::move(props), .disabled = disabled(arguments)};
+        if (const auto* near = arguments.get<bool>("virtual_rows"); near && *near)
+            realize_near(tree.virtual_rows.emplace(), tree.node.id, arguments);
+        if (select) tree.select = *select;
+        if (toggle) tree.toggle = *toggle;
+        const auto& label = *arguments.get<std::string>("label");
+        if (selected) return TreeView(label, bind(arguments.signal<std::string>("selected")), *rows, std::move(tree));
+        if (const auto* keys = arguments.get<std::vector<std::string>>("selection"))
+            return TreeView(label, MultipleSelection{*keys}, *rows, std::move(tree));
+        return TreeView(label, std::optional<std::string>(), *rows, std::move(tree));
+    }
     std::optional<Element> lower_external_texture(const Node& node, Props&& props, Arguments& arguments, bool) {
         std::vector<Element> overlay;
         children(node.children, overlay);
@@ -4570,6 +4643,7 @@ constexpr Lowering lowerings[] = {
     {"Checkbox", &Loader::lower_checkbox},
     {"Switch", &Loader::lower_switch},
     {"TextInput", &Loader::lower_text_input},
+    {"SearchBox", &Loader::lower_search_box},
     {"NumberInput", &Loader::lower_number_input},
     {"VectorInput", &Loader::lower_vector_input},
     {"Slider", &Loader::lower_slider},
@@ -4584,6 +4658,7 @@ constexpr Lowering lowerings[] = {
     {"VerticalScrollbar", &Loader::lower_scrollbar},
     {"HorizontalScrollbar", &Loader::lower_scrollbar},
     {"Table", &Loader::lower_table},
+    {"TreeView", &Loader::lower_tree_view},
     {"VirtualGrid", &Loader::lower_virtual_grid},
     {"ExternalTextureView", &Loader::lower_external_texture},
     {"HostElement", &Loader::lower_host_element},
