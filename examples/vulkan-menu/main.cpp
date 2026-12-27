@@ -2191,7 +2191,18 @@ struct App {
             }
         }
     }
+    // Whether the message is the desktop's own input: a device's, another program's injected one, the move Windows
+    // makes for a cursor resting over the window, or the real cursor or keyboard focus leaving it. The messages a
+    // smoke posts have no input source.
+    static bool desktop_input(UINT msg) {
+        if (msg == WM_MOUSELEAVE || msg == WM_KILLFOCUS) return true;
+        if (!(msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) && !(msg >= WM_KEYFIRST && msg <= WM_KEYLAST)) return false;
+        INPUT_MESSAGE_SOURCE source{};
+        return GetCurrentInputMessageSource(&source) && source.originId != IMO_UNAVAILABLE;
+    }
     LRESULT message(UINT msg, WPARAM wparam, LPARAM lparam) {
+        // A smoke holds presses and hover across frames, which whoever uses the desktop would otherwise change.
+        if (smoke && desktop_input(msg)) return 0;
         switch (msg) {
             case WM_MOUSEMOVE:
                 if (!tracking_leave) {
