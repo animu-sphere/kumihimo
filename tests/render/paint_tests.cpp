@@ -817,6 +817,52 @@ void layers() {
           "Eight nested layers are allowed");
 }
 
+// Paint pushes a border box around descendants only where something meets the inside of the border.
+void border_boxes() {
+    using namespace kumihimo;
+    // Preorder: 0 root, 1 bordered, 2 plain, 3 filled, 4 after it.
+    Fixture f(box({box({box({box()})}), box()}));
+    const Color white{1, 1, 1, 1};
+    f.styles[1].border = {1, 1, 1, 1};
+    f.styles[1].border_color = white;
+    f.styles[3].background = f.styles[4].background = white;
+    f.styles[3].height = f.styles[4].height = Dimension::points(10);
+    const auto count = [](const UiDrawList& list) {
+        return std::ranges::count_if(list.commands,
+                                     [](const DrawCommand& c) { return std::holds_alternative<PushBorderBox>(c); });
+    };
+    f.compute();
+    const auto& boxes = f.layout.boxes;
+    const DrawBorder border{boxes[1].border_box, f.styles[1].border, white};
+    const PushBorderBox pushed{boxes[1].border_box, f.styles[1].border};
+    check(f.paint() == UiDrawList{{border, pushed, DrawRect{boxes[3].border_box, white}, PopBorderBox{},
+                                   DrawRect{boxes[4].border_box, white}}},
+          "A border box surrounds the descendants of a border that one of them meets, however deep");
+
+    f.styles[1].overflow = Overflow::clip;
+    f.styles[1].clip_shape = ClipShape::background;
+    f.compute();
+    check(f.paint() == UiDrawList{{border, pushed, PushClip{boxes[1].padding_box()},
+                                   PushLayer{1, std::nullopt, LayerClip{boxes[1].padding_box()}},
+                                   DrawRect{boxes[3].border_box, white}, PopLayer{}, PopBorderBox{}, PopClip{},
+                                   DrawRect{boxes[4].border_box, white}}},
+          "A clip and a mask inside a border are pushed within its border box");
+    f.styles[1].composition = Composition::layer;
+    f.styles[1].transform = {{3, 2}, {1.5f, 1}};
+    f.compute();
+    check(count(f.paint()) == 1, "A transformed layer keeps its border box inside it");
+
+    f.styles[1] = {};
+    f.styles[1].border = {1, 1, 1, 1};
+    f.styles[1].border_color = white;
+    f.styles[1].padding = {2, 2, 2, 2};
+    f.compute();
+    check(count(f.paint()) == 0, "Content apart from the border needs no border box");
+    f.styles[1].padding = {};
+    f.styles[1].border_color = {};
+    f.compute();
+    check(count(f.paint()) == 0, "A border that does not show needs no border box");
+}
 void clip_shapes() {
     using namespace kumihimo;
     // Preorder: 0 clipping root, 1 child, 2 grandchild.
@@ -1389,6 +1435,7 @@ int main() {
         visibility_display_and_empty();
         clip_runs();
         layers();
+        border_boxes();
         clip_shapes();
         child_presence();
         invalid_input_and_topology();

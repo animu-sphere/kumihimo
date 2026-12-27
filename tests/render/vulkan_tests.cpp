@@ -1718,6 +1718,36 @@ void cpu_reference_fixtures(Host& host) {
         list.commands.push_back(PopTransform{});
         return list;
     }();
+    // Nested borders and what meets them from inside: hard and smooth fills, a clip, a masked layer and a mirrored box.
+    const auto bordered_content = [] {
+        using namespace kumihimo;
+        UiDrawList list{{DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}}}};
+        auto& out = list.commands;
+        const auto inset = [](const Rect& r, float by) {
+            return Rect{{r.origin.x + by, r.origin.y + by}, {r.size.width - 2 * by, r.size.height - 2 * by}};
+        };
+        const auto framed = [&](Rect box, std::vector<DrawCommand> content) {
+            const Edges widths{1, 1, 1, 1};
+            const auto inner = inset(box, 1);
+            out.insert(out.end(),
+                       {DrawBorder{box, widths, {.8f, .85f, .95f, 1}}, PushBorderBox{box, widths},
+                        DrawBorder{inner, widths, {.2f, .6f, .4f, 1}, 2.3f, true}, PushBorderBox{inner, widths}});
+            out.insert(out.end(), content.begin(), content.end());
+            out.insert(out.end(), {PopBorderBox{}, PopBorderBox{}});
+        };
+        const Color blue{.1f, .4f, .8f, .8f};
+        const DrawRect over{{{0, 0}, {32, 32}}, blue};
+        Rect box{{2.37f, 2.21f}, {11.71f, 10.43f}};
+        framed(box, {DrawRect{inset(box, 2), blue}});
+        box.origin = {17.13f, 2.37f};
+        framed(box, {DrawRect{inset(box, 2), blue, 1.3f, {}, FillShape::rectangle, true}});
+        box.origin = {2.21f, 17.13f};
+        framed(box, {PushLayer{1, std::nullopt, LayerClip{inset(box, 2), 1.3f}}, over, PopLayer{}});
+        out.push_back(PushTransform{{-1, 0, 0, 1, 32, 0}});
+        framed(box, {PushClip{inset(box, 2)}, over, PopClip{}});
+        out.push_back(PopTransform{});
+        return list;
+    }();
     const kumihimo::UiDrawList stroke_grid{
         {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
          kumihimo::DrawStroke{{{3.25f, 3.25f}, {25.5f, 9.5f}}, {.1f, .4f, .8f, 1}, .5f},
@@ -1920,7 +1950,7 @@ void cpu_reference_fixtures(Host& host) {
             compare(actual, expected.value->pixels, {extent.width, extent.height}, batched ? "batch" : "reference",
                     scale);
             gpu.retire(frame++);
-            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 22> gradient_scenes{
+            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 23> gradient_scenes{
                 {{"gradient", &gradients},
                  {"multi-gradient", &multi_gradients},
                  {"hard-gradient", &hard_gradients},
@@ -1940,6 +1970,7 @@ void cpu_reference_fixtures(Host& host) {
                  {"stroke", &strokes},
                  {"stroke-grid", &stroke_grid},
                  {"outline", &outlined_boxes},
+                 {"bordered-content", &bordered_content},
                  {"analytic-fill", &analytic_fills},
                  {"fill-grid", &fill_grid},
                  {"analytic-multi", &analytic_multi}}};
@@ -4273,11 +4304,14 @@ std::vector<std::uint8_t> ui_boundary_mask(const kumihimo::UiDrawList& list, kum
     };
     // Translations, such as those that place icons, move a command's rectangle. Others change what an edge is.
     std::vector<kumihimo::Affine2D> moves{{}};
+    kumihimo::detail::BorderBoxes borders;
     const auto shown = [&](kumihimo::Rect rect) { return moves.back().bounds(rect); };
     for (const auto& original : list.commands) {
         const auto command = std::visit(
             [&](const auto& value) -> kumihimo::DrawCommand {
-                if (auto aligned = kumihimo::detail::snapped(value, moves.back(), scale)) return *aligned;
+                const auto aligned = kumihimo::detail::snapped(value, moves.back(), scale, borders);
+                borders.apply(value, moves.back(), scale);
+                if (aligned) return *aligned;
                 return value;
             },
             original);
@@ -4332,6 +4366,8 @@ std::vector<std::uint8_t> ui_boundary_mask(const kumihimo::UiDrawList& list, kum
             // A soft outer shadow has no edge that a sample could fall on either side of, so it excludes no pixel.
             check(!shadow->inset && shadow->softness > 0,
                   "Extend the UI comparison oracle before adding inset or hard shadows");
+        } else if (std::holds_alternative<kumihimo::PushBorderBox>(command) ||
+                   std::holds_alternative<kumihimo::PopBorderBox>(command)) {
         } else if (std::holds_alternative<kumihimo::DrawPath>(command) ||
                    std::holds_alternative<kumihimo::DrawStroke>(command)) {
             // Vector outlines and strokes stay compared to their edges: they exclude no pixel.

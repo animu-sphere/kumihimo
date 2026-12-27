@@ -465,15 +465,17 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
     std::vector<State> states;
     states.reserve(list.commands.size());
     std::vector<std::optional<detail::DevicePath>> paths(list.commands.size());
+    detail::BorderBoxes compiled_borders, borders;
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
         const auto path = "/commands/" + std::to_string(i);
         std::visit(
             [&](const auto& command) {
                 using T = std::decay_t<decltype(command)>;
                 std::optional<T> aligned;
-                if constexpr (std::is_same_v<T, PushLayer>)
-                    aligned = detail::snapped(command, state.transform, frame.device_scale);
+                if constexpr (std::is_same_v<T, PushLayer> || std::is_same_v<T, PushClip>)
+                    aligned = detail::snapped(command, state.transform, frame.device_scale, compiled_borders);
                 const T& cmd = aligned ? *aligned : command;
+                compiled_borders.apply(command, state.transform, frame.device_scale);
                 if constexpr (std::is_same_v<T, PushLayer>) {
                     stack.push_back(state);
                     const auto region = pixels_in(state.clip, target_.extent);
@@ -522,6 +524,11 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                 } else if constexpr (std::is_same_v<T, PopTransform> || std::is_same_v<T, PopClip>) {
                     state = stack.back();
                     stack.pop_back();
+                } else if constexpr (std::is_same_v<T, PushBorderBox>) {
+                    if (!safe(cmd.rect, state.transform, frame.device_scale))
+                        check.error("geometry_overflow", path + "/rect",
+                                    "Transformed rectangle exceeds safe numeric bounds.");
+                } else if constexpr (std::is_same_v<T, PopBorderBox>) {
                 } else if constexpr (std::is_same_v<T, DrawPath>) {
                     const auto& t = state.transform;
                     const double scale = frame.device_scale;
@@ -577,8 +584,9 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
         std::visit(
             [&](const auto& command) {
                 using T = std::decay_t<decltype(command)>;
-                const std::optional<T> aligned = detail::snapped(command, s.transform, frame.device_scale);
+                const std::optional<T> aligned = detail::snapped(command, s.transform, frame.device_scale, borders);
                 const T& cmd = aligned ? *aligned : command;
+                borders.apply(command, s.transform, frame.device_scale);
                 if constexpr (std::is_same_v<T, PushLayer>) {
                     // Commands inside paint only within this clip, so the surface covers all of them.
                     const auto region = pixels_in(s.clip, target_.extent);

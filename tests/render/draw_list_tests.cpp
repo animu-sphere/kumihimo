@@ -462,6 +462,16 @@ void layers() {
     check(has(errors, "unbalanced_stack", "/commands/0") && has(errors, "unbalanced_stack", "/commands/2") &&
               has(errors, "unbalanced_stack", "/commands/4") && has(errors, "unbalanced_stack", "/commands"),
           "PopLayer must close the innermost PushLayer, and clips may not cross layers");
+    check(validate(UiDrawList{{PushClip{}, PushBorderBox{{{1, 1}, {4, 4}}, {1, 1, 1, 1}}, PopClip{}, PopBorderBox{}}})
+              .empty(),
+          "Border boxes may overlap clips");
+    errors = validate(UiDrawList{{PopBorderBox{}, PushBorderBox{{{0, 0}, {-1, 1}}, {-1, 0, 0, 0}}, PushLayer{},
+                                  PopBorderBox{}, PushBorderBox{}, PopLayer{}}});
+    check(has(errors, "unbalanced_stack", "/commands/0") && has(errors, "unbalanced_stack", "/commands/3") &&
+              has(errors, "unbalanced_stack", "/commands/5") && has(errors, "unbalanced_stack", "/commands") &&
+              has(errors, "out_of_range", "/commands/1/rect/size/width") &&
+              has(errors, "out_of_range", "/commands/1/widths/top"),
+          "Border boxes must have valid geometry and balance within each layer");
     UiDrawList deep;
     for (std::size_t i = 0; i < max_draw_layer_depth; ++i) deep.commands.push_back(PushLayer{});
     for (std::size_t i = 0; i < max_draw_layer_depth; ++i) deep.commands.push_back(PopLayer{});

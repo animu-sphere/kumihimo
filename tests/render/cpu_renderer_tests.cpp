@@ -1016,6 +1016,95 @@ void snapped_outlines() {
     check(capture(frames, {{stroke}}, {26, 26}, 1.25f) != capture(frames, {{plain}}, {26, 26}, 1.25f),
           "A stroke that surrounds no box must stay continuous");
 }
+// What fills a bordered box starts where its border ends: no backdrop between them and no border covered, also through
+// nested borders.
+void content_inside_borders() {
+    CpuFrameCapture frames;
+    const Color white{1, 1, 1, 1}, green{0, 1, 0, 1}, red{1, 0, 0, 1};
+    const auto inset = [](const Rect& r, float by) {
+        return Rect{{r.origin.x + by, r.origin.y + by}, {r.size.width - 2 * by, r.size.height - 2 * by}};
+    };
+    enum class Content { hard, smooth, clip, mask };
+    bool moved = false;
+    for (const float scale : {.5f, 1.f, 1.25f, 1.5f, 1.75f, 2.f, 2.5f})
+        for (const float width : {1.f, 1.5f})
+            for (const auto content : {Content::hard, Content::smooth, Content::clip, Content::mask})
+                for (int step = 0; step < 8; ++step) {
+                    const float at = 2 + step * .125f;
+                    const Rect outer{{at, at}, {25.3f, 24.7f}}, inner = inset(outer, width);
+                    const Rect filled = inset(inner, 1);
+                    const auto list = [&](bool boxes) {
+                        const Edges widths{width, width, width, width}, thin{1, 1, 1, 1};
+                        UiDrawList list;
+                        auto& out = list.commands;
+                        out.push_back(DrawBorder{outer, widths, white});
+                        if (boxes) out.push_back(PushBorderBox{outer, widths});
+                        out.push_back(DrawBorder{inner, thin, green, 3, true});
+                        if (boxes) out.push_back(PushBorderBox{inner, thin});
+                        const DrawRect fill{filled, red}, over{{{0, 0}, {30, 30}}, red};
+                        if (content == Content::hard) out.push_back(fill);
+                        if (content == Content::smooth)
+                            out.push_back(DrawRect{filled, red, 2, {}, FillShape::rectangle, true});
+                        if (content == Content::clip) out.insert(out.end(), {PushClip{filled}, over, PopClip{}});
+                        if (content == Content::mask)
+                            out.insert(out.end(), {PushLayer{1, std::nullopt, LayerClip{filled, 2}}, over, PopLayer{}});
+                        if (boxes) out.insert(out.end(), {PopBorderBox{}, PopBorderBox{}});
+                        return list;
+                    };
+                    const auto image = capture(frames, list(true), {30, 30}, scale);
+                    moved |= image != capture(frames, list(false), {30, 30}, scale);
+                    const auto first = unsigned(std::max(1.f, std::floor(width * scale)));
+                    const auto second = unsigned(std::max(1.f, std::floor(scale)));
+                    for (const bool column : {false, true}) {
+                        const double end = double(at) + (column ? outer.size.height : outer.size.width);
+                        const auto low = unsigned(std::ceil(at * double(scale) - .5)),
+                                   high = unsigned(std::ceil(end * scale - .5));
+                        const auto middle = unsigned(14 * scale);
+                        for (unsigned i = 0; i < unsigned(30 * scale); ++i) {
+                            const auto shown = column ? pixel(image, middle, i) : pixel(image, i, middle);
+                            using Pixel = std::array<std::uint8_t, 4>;
+                            const auto from_edge = i < low || i >= high ? 0 : std::min(i - low, high - 1 - i);
+                            const auto expected = i < low || i >= high         ? Pixel{0, 0, 0, 0}
+                                                  : from_edge < first          ? Pixel{255, 255, 255, 255}
+                                                  : from_edge < first + second ? Pixel{0, 255, 0, 255}
+                                                                               : Pixel{255, 0, 0, 255};
+                            check(shown == expected,
+                                  "Content must start at the pixel where each border around it ends");
+                        }
+                    }
+                }
+    check(moved, "The border boxes must be what closes the gap");
+
+    // Mirrored it covers the same pixels. A turned box joins nothing, and content that meets no border stays.
+    const Rect outer{{2.3f, 2.3f}, {11.3f, 11.3f}};
+    const Edges widths{1, 1, 1, 1};
+    const auto framed = [&](Rect box, Rect content) {
+        return UiDrawList{
+            {DrawBorder{box, widths, white}, PushBorderBox{box, widths}, DrawRect{content, red}, PopBorderBox{}}};
+    };
+    const auto under = [](const Affine2D& transform, UiDrawList list) {
+        list.commands.insert(list.commands.begin(), PushTransform{transform});
+        list.commands.push_back(PopTransform{});
+        return list;
+    };
+    const auto without = [](UiDrawList list) {
+        std::erase_if(list.commands, [](const DrawCommand& command) {
+            return std::holds_alternative<PushBorderBox>(command) || std::holds_alternative<PopBorderBox>(command);
+        });
+        return list;
+    };
+    auto mirrored = outer;
+    mirrored.origin.x = 16 - outer.origin.x - outer.size.width;
+    check(capture(frames, framed(outer, inset(outer, 1)), {16, 16}, 1.25f) ==
+              capture(frames, under({-1, 0, 0, 1, 16, 0}, framed(mirrored, inset(mirrored, 1))), {16, 16}, 1.25f),
+          "Mirrored content must meet its border at the pixels it mirrors");
+    const auto turned = under({.8f, .6f, -.6f, .8f, 6, 0}, framed(outer, inset(outer, 1)));
+    check(capture(frames, turned, {16, 16}, 1.25f) == capture(frames, without(turned), {16, 16}, 1.25f),
+          "Content of a turned border must stay continuous");
+    const auto apart = framed(outer, inset(outer, 1.4f));
+    check(capture(frames, apart, {16, 16}, 1.25f) == capture(frames, without(apart), {16, 16}, 1.25f),
+          "Content apart from the border must keep its own pixels");
+}
 // The fill, inset shadow and border of a box share its edge: behind them, the backdrop keeps the uncovered share.
 void shared_edges() {
     CpuFrameCapture frames;
@@ -1291,6 +1380,7 @@ int main() {
         blurred_shadows();
         snapped_borders();
         snapped_outlines();
+        content_inside_borders();
         shared_edges();
         images_and_lifetime();
         rejection_is_atomic();

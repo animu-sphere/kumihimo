@@ -20,6 +20,7 @@
 | `DrawPath` | [Vector path](#implemented-vector-paths) with an optional fill (nonzero or even-odd) and an optional stroke (width, cap, join, miter limit), with 4x4 pixel coverage |
 | `DrawGlyphRun` | Owned [`GlyphRun`](text.md) placed at the text box top left, with color |
 | `PushClip` / `PopClip` | Intersect / restore the axis-aligned clip |
+| `PushBorderBox` / `PopBorderBox` | Name the bordered box around the commands between them, whose edges [meet its border](#implemented-edge-snapping) |
 | `PushTransform` / `PopTransform` | Compose `current * transform` / restore; `Affine2D` maps `x' = a*x + c*y + tx`, `y' = b*x + d*y + ty` |
 | `PushLayer` / `PopLayer` | Paint into an isolated [offscreen layer](#implemented-offscreen-layers) / compose it once with its opacity, optionally through a [clip shape](#implemented-shape-clipping) |
 
@@ -418,7 +419,8 @@ Under an upright transform, both renderers place the straight edges of boxes on 
 - **Edges.** An edge at device position `e` moves to `ceil(e - 0.5)`, the pixel-center rule, so a painted edge moves by at most half a pixel, boxes that share an edge keep meeting, and a box covers the pixels its hard form would. A box with a positive size covers at least one pixel per axis.
 - **Border widths.** A side is its width in device pixels rounded down, but at least one pixel for a positive width. Equal sides are therefore equally wide wherever the box lies: a 1-unit border is one pixel at scales 1.25 and 1.5 and two at 2. Spread of a hard shadow rounds alike, and its inset offset to the nearest pixel.
 - **Outlines.** An outline's width rounds like a border side, and its distance to the box to the nearest pixel. Under a transform that scales the axes differently it stays continuous.
-- **What follows.** Content is placed by continuous layout, so at a fractional scale a child that fills its parent can start one pixel after the border's inner edge and show the parent's background between them. A box that moves slowly moves in whole pixels.
+- **Content inside a border.** A rounded-down width puts a border's inner edge up to a pixel from where layout places what fills the box. Paint therefore surrounds the descendants of a visible border with `PushBorderBox{rect, widths}` and `PopBorderBox` when one of them has an edge on that inner edge, or when the box clips them. Between the two, an edge on the border's inner edge, on the same side and within 1/64 of a device pixel, takes the border's pixel. This applies to rectangles, borders, inset and hard shadows, outlined boxes, `PushClip`, layer clips and backdrop masks, hard ones included. A border box is itself placed among the ones around it, so nested borders that meet leave no gap at any depth. An edge that meets no border keeps its own pixel. Border boxes draw nothing, are balanced within each layer, and may otherwise overlap clips and transforms; a list without them draws as before.
+- **What follows.** Images, vector icons and text inside a border stay where layout places them, so an image that fills a bordered box can still show one pixel of its background. A box that moves slowly moves in whole pixels.
 
 The [GPU fixtures](../../tests/render/vulkan_tests.cpp) verify fractional scales, noninteger padding and mixed-script baselines against independent raster sampling.
 
