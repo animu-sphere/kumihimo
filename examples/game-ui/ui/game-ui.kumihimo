@@ -1,4 +1,4 @@
-// The game's title, settings, pause and pack screens, which lie above the HUD of hud.kumihimo. main.cpp owns the states and
+// The game's title, settings, pause and pack screens, which lie above the HUD of hud.kumihimo. game.hpp owns the states and
 // commands they name, composes the same screens in C++ and checks that both present the same after every press of the
 // scenario.
 

@@ -2,6 +2,10 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
+## Unreleased
+
+- The [game UI](docs/integrations/game-ui.md#in-a-window) reference application also runs in a Win32 window through the Vulkan backend, `kumihimo_vulkan_game_ui`, played by gamepad, keys or pointer. A shader of its own draws the HUD's skill cooldowns, with the earlier gradient as its fallback. With `--hot-reload` it is the second application, after the menu, that [rebuilds and replaces a saved shader](docs/architecture/rendering.md#implemented-shader-hot-reload) while it runs; a refused one leaves the HUD as it is.
+
 ## v0.11.1 — 2026-12-27
 
 - Views and shaders: a `.kumihimo` view can write a TreeView, a SearchBox and Button icons, choose and repeat a widget's entries with `if` and `for`, and hold an element composed in C++, so an application keeps less of its layout in C++. Trees can say that a branch's children are not loaded. Slang fills and shapes build as [shader sets](docs/architecture/rendering.md#implemented-shader-sets) with shared modules and typed C++ handles, and any Vulkan host can [reload them](docs/architecture/rendering.md#implemented-shader-hot-reload) without a frame waiting. The Vulkan renderer measures its GPU time, counts its work and keeps its surfaces within a memory budget, all shown in the [PerformancePanel](docs/guides/performance-panel.md). The entry marked **Behavior change** and the `vulkan` component's new `find_package(Threads)` are what a host may need to adjust.

@@ -1,7 +1,7 @@
 #pragma once
 
-// Development-only hot reload for the menu host: observations of its shader sources and view, and the shader build it
-// starts. kumihimo::VulkanShaderReloader replaces the artifacts that build writes; reading and publishing the view
+// Development-only hot reload for the example hosts, the menu and the game UI: observations of its shader sources and view, and the shader build it
+// starts. kumihimo::VulkanShaderReloader replaces the artifacts that build writes; reading and publishing a view
 // stay in the host, which decides when a frame may change.
 
 #ifndef NOMINMAX
@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <map>
 #include <optional>
@@ -171,6 +172,47 @@ private:
         process_ = nullptr;
     }
     HANDLE process_ = nullptr;
+};
+
+// Rebuilds one CMake target, a host's shaders alone, whenever a shader source or editor metadata file in the watched
+// directories is saved.
+class SourceBuild {
+public:
+    struct Tree {
+        std::filesystem::path cmake, directory;
+        std::string configuration;
+    };
+    SourceBuild(std::vector<std::filesystem::path> directories, const Tree& tree, std::string target,
+                Clock::duration settle)
+        : sources_(std::move(directories), {".slang", ".editor.json"}, settle), target_(std::move(target)),
+          command_(L'"' + tree.cmake.wstring() + L"\" --build \"" + tree.directory.wstring() + L"\" --config " +
+                   std::filesystem::path(tree.configuration).wstring() + L" --target " +
+                   std::filesystem::path(target_).wstring()) {}
+    // While it runs, the build may be writing the artifacts.
+    bool running() const { return build_.running(); }
+    // Call every so often. A change during a build starts one more after it.
+    void poll(Clock::time_point now) {
+        if (const auto code = build_.finished()) {
+            std::cout << (*code ? "Shader build failed; the current shaders stay.\n" : "Shader build finished.\n");
+            if (std::exchange(again_, false)) start();
+        }
+        if (!sources_.settled(now)) return;
+        if (running())
+            again_ = true;
+        else
+            start();
+    }
+
+private:
+    void start() {
+        std::cout << "Shader sources changed; building " << target_ << ".\n";
+        if (!build_.start(command_)) std::cerr << "Cannot start the shader build (" << GetLastError() << ").\n";
+    }
+    DirectoryWatch sources_;
+    Build build_;
+    std::string target_;
+    std::wstring command_;
+    bool again_ = false; // Sources changed while the build ran.
 };
 
 } // namespace shader_reload

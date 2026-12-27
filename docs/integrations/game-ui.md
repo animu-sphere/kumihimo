@@ -37,9 +37,9 @@ These are building blocks with evidence of their own. Combining them into a game
 
 ## Reference application
 
-[`examples/game-ui`](../../examples/game-ui/main.cpp) is a window-free host with simulated game state, explicit time and scripted input: a world that keeps its own state and clock, stops while a menu runs and takes the input the UI leaves. It is not a game or an engine, and it grows [scenario by scenario](#proposed-scenarios).
+[`examples/game-ui`](../../examples/game-ui/main.cpp) is a host with simulated game state, explicit time and scripted input: a world that keeps its own state and clock, stops while a menu runs and takes the input the UI leaves. It is not a game or an engine, and it grows [scenario by scenario](#proposed-scenarios).
 
-It has the title, settings and pause screens, a pack of items and a HUD: health, the objective and notices along the top, and two skills with their cooldowns at the bottom right. The HUD is ordinary widgets, Boxes and Text over plain states and lists of records, which the game projects from its world each frame it runs; the host gives the safe area as the `safe_area` theme token. The game owns which are open; the settings, the pause menu and the question to quit are [Dialogs](../guides/modal-dialog.md#on-the-runtime-facade) composed only while open, which fade and stack. The settings edit a draft that only Apply gives to the game, and reduced motion reaches the runtime. The menus and the HUD each have a [runtime of their own](#time), painted one above the other. The look is a [theme and a few styles](../../examples/game-ui/game-ui.style.kumihimo) over the widgets' own. Both are written twice, as views ([menus](../../examples/game-ui/game-ui.kumihimo), [HUD](../../examples/game-ui/hud.kumihimo)) and in C++, over the same states and commands.
+It has the title, settings and pause screens, a pack of items and a HUD: health, the objective and notices along the top, and two skills with their cooldowns at the bottom right. The HUD is ordinary widgets, Boxes and Text over plain states and lists of records, which the game projects from its world each frame it runs; the host gives the safe area as the `safe_area` theme token. The game owns which are open; the settings, the pause menu and the question to quit are [Dialogs](../guides/modal-dialog.md#on-the-runtime-facade) composed only while open, which fade and stack. The settings edit a draft that only Apply gives to the game, and reduced motion reaches the runtime. The menus and the HUD each have a [runtime of their own](#time), painted one above the other. The look is a [theme and a few styles](../../examples/game-ui/ui/game-ui.style.kumihimo) over the widgets' own. Both are written twice, as views ([menus](../../examples/game-ui/ui/game-ui.kumihimo), [HUD](../../examples/game-ui/ui/hud.kumihimo)) and in C++, over the same states and commands. [game.hpp](../../examples/game-ui/game/game.hpp) holds all of it. Two hosts use it: `kumihimo_game_ui`, which checks it without a window, and a [window](#in-a-window).
 
 ```powershell
 cmake --build build --config Release --target kumihimo_game_ui
@@ -48,6 +48,12 @@ cmake --build build --config Release --target kumihimo_game_ui
 ```
 
 Without arguments it plays the scenario by gamepad presses at 4:3, 16:9 and 21:9, and fails unless focus is on the expected control after every press, the world holds still while the menus move, no press meant for a menu reaches the world, and the recording plays back to the same frames. It plays both forms and fails unless they give equal frames and semantics after every step, fades included. It then pauses in the middle of the HUD's motion: the HUD keeps one frame while the pause menu fades in above it, goes on from there on resuming, and both recordings play back to the same frames. It checks the HUD at the same aspect ratios, with title-safe margins and with a notch and a home bar, and with a long and a Japanese objective: every element stands inside the safe area, no part covers another, and at device scales 1, 1.5 and 2 the panels paint exactly where they keep a press from the world. Clicks and drags across the HUD, the pause menu and the world each act on one of them, also when the game pauses in the middle of a drag, and both recordings play back to the same frames. It moves and wears items in the pack by gamepad alone and by drags, at each aspect ratio and in both forms, and requires the pack unchanged after every refused or cancelled move. `--benchmark` runs the [frame workloads](../guides/development.md#performance-benchmark-suite). `--snapshot` writes the `title`, `settings`, `hud`, `pause`, `confirm` or `pack` screen as a [snapshot bundle](../guides/inspector-hierarchy.md#snapshot-bundles), of the HUD's runtime for `hud` and of the menus' for the others.
+
+### In a window
+
+`kumihimo_vulkan_game_ui` presents the same game in a [Win32 window](../../examples/game-ui/window/main.cpp) through the [Vulkan backend](../architecture/rendering.md#implemented-vulkan-primitive-boundary), with a plain background where a game would draw its world. The window follows its display's scale and any size, with the title-safe margins of the smaller screen. An XInput gamepad, the pointer and the keys play it: the arrow keys, Enter, Backspace and Escape stand for the directions, A, B and Menu. In the game, B dashes and Up throws a flare. It rests while minimized. Text is the placeholder shaper's fixed cells with glyphs from installed Windows fonts.
+
+Its own [shader](../../examples/game-ui/ui/shaders/cooldown.slang) draws what is left of each skill's cooldown, with smooth edges and a marker where it ends. The HUD imports the shader and gives it each skill's share. The gradient it replaces is its declared fallback, which the window-free host paints. That host builds no shader, so it gives the declaration in C++. With `--hot-reload`, saving the shader [builds and replaces it](../architecture/rendering.md#implemented-shader-hot-reload) while the game runs or is paused; [development](../guides/development.md#win32-vulkan-game-ui) has the commands.
 
 ## Proposed scenarios
 
@@ -72,12 +78,12 @@ The game owns which screen is open; the UI presents it from state and requests c
 What the first HUD showed:
 
 - Ordinary flex layout keeps the parts apart at every aspect ratio without anchors: a row of vitals, objective and notices, and a row of skills. The objective needs `shrink: 1` to wrap between its neighbors.
-- A round cooldown is a [conic gradient](../architecture/rendering.md#implemented-conic-gradients) with a hard stop at the share that is left, clipped to a round Box. A view's gradient [reads the share](../architecture/ui-model.md#implemented-kumihimo-views) from the skill's record.
+- A round cooldown is a [conic gradient](../architecture/rendering.md#implemented-conic-gradients) with a hard stop at the share that is left, clipped to a round Box, or a [shader](#in-a-window) over the same Box with that gradient as its fallback. A view's gradient [reads the share](../architecture/ui-model.md#implemented-kumihimo-views) from the skill's record.
 - Health is a [ProgressBar](../guides/progress-bar.md#in-a-kumihimo-view) whose fill eases to each value, and a notice a [Notice](../guides/toast.md#place-a-notice-yourself) in the HUD's own column, so the semantic tree names the gauge, its value and each notice's urgency.
 
 ### Pack
 
-The pack, opened from the pause menu, has 2,000 slots and three that are worn, each of which takes one kind of item. The [game's own rule](../../examples/game-ui/pack.hpp) says which moves fit and knows nothing of the UI. A lifts an item and A on another slot puts it there or exchanges the two; Cancel puts a lifted item back and returns focus to it, and closes the pack only when nothing is lifted. A pointer drags instead. What it showed:
+The pack, opened from the pause menu, has 2,000 slots and three that are worn, each of which takes one kind of item. The [game's own rule](../../examples/game-ui/game/pack.hpp) says which moves fit and knows nothing of the UI. A lifts an item and A on another slot puts it there or exchanges the two; Cancel puts a lifted item back and returns focus to it, and closes the pack only when nothing is lifted. A pointer drags instead. What it showed:
 
 - Slots are Buttons in a [VirtualGrid](../guides/virtual-list.md#virtualgrid), which composes only the ones near what shows. Geometric movement scrolls through it and crosses to the worn slots and back. A lifted item stays lifted while its slot is out of view, and a wheel scrolls the pack under a drag. A [typed drag](../architecture/input.md#implemented-typed-drag-and-drop) has one payload type per kind of item, and a check on its state clears a target that the game's rule refuses.
 - One command moves items for the gamepad, a drag and a program, and refuses what the rule does not allow, so the screens cannot disagree about it.
@@ -131,6 +137,7 @@ What it showed:
 
 - The HUD takes about 1% of a 60 Hz frame while every value changes. An idle one composed and accepted a new presentation each frame, because the host projects its unchanged world again. An update that changes no state now [replaces nothing](../architecture/ui-model.md#implemented-c-runtime-facade), so such a frame takes 2.5 µs / 4.0 µs / 4.7 µs with 62 allocations, in either form of the HUD, and the host need not draw it.
 - Opening the pause menu spent less than a tenth of its time in the profiled stages. The rest copied and checked the drop targets of all 2,000 slots, although no pack was open. Presentations now [share them until they change](../architecture/ui-model.md#implemented-c-runtime-facade). The last two columns are the same workloads with that change, over 10 samples.
+- The [cooldown shader](#in-a-window) adds about 20 µs to a frame of the active HUD in either form (132 to 155 µs and 107 to 124 µs at the median, 10 samples on the same machine) and 200 to 240 allocations, for checking and copying its named parameters. An idle HUD costs the same as before.
 - Opening the pack still composes and styles its first rows for most of its time.
 
 An optimization follows a measured cost, matches the full-tree reference and belongs to the [performance candidates](../roadmap/backlog.md#performance).
@@ -149,4 +156,4 @@ A UI in the world is an ordinary UI drawn into a target the host places. The hos
 
 ## Open questions
 
-Whether the Vulkan menu presents the reference application's view on screen, and which compositions are used often enough to become the kit.
+Which compositions are used often enough to become the kit.

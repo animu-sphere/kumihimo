@@ -486,7 +486,7 @@ Run just that fixture after building `kumihimo_vulkan_tests`:
 ctest --test-dir build-vulkan -C Debug -R '^vulkan_ui$' --output-on-failure --no-tests=error
 ```
 
-For local Windows automation, use the [driver](../../scripts/test-vulkan-ui.ps1). It configures both optional modules and examples, builds only the GPU test/menu executables, checks that all six expected tests are registered and enabled, then runs `vulkan`, `vulkan_ui`, `vulkan_menu_smoke`, `vulkan_menu_fonts_smoke`, `vulkan_menu_hot_reload` and `vulkan_menu_ui_reload` serially in Debug and Release. An interactive desktop, a hardware Vulkan device, validation layers and the installed font dependencies are required; do not move the mouse over the smoke window. There is no CPU/software-device substitution, skip or automatic retry.
+For local Windows automation, use the [driver](../../scripts/test-vulkan-ui.ps1). It configures both optional modules and examples, builds only the GPU test, menu and game UI executables, checks that all seven expected tests are registered and enabled, then runs `vulkan`, `vulkan_ui`, `vulkan_menu_smoke`, `vulkan_menu_fonts_smoke`, `vulkan_menu_hot_reload`, `vulkan_menu_ui_reload` and `vulkan_game_ui_hot_reload` serially in Debug and Release. An interactive desktop, a hardware Vulkan device, validation layers and the installed font dependencies are required; do not move the mouse over the smoke window. There is no CPU/software-device substitution, skip or automatic retry.
 
 ```powershell
 .\scripts\test-vulkan-ui.ps1 -BuildDirectory build-ui-vulkan -CMakeArguments @(
@@ -543,6 +543,18 @@ The same `--hot-reload` run also reloads the menu's [`.kumihimo` view](../archit
 ```
 
 For the original Bluetooth Joy-Con L/R pair, run the interactive executable with `--joycons` and bring the menu window to the foreground. Both sides must be connected; use the left directions/stick to move, right A to activate, and right B to cancel. This explicitly selects the pair even when a DualSense or XInput controller is also attached. Device mapping and limits belong to the [input contract](../architecture/input.md#host-boundary).
+
+### Win32 Vulkan game UI
+
+The same configuration builds the [game UI in a window](../integrations/game-ui.md#in-a-window):
+
+```powershell
+cmake --build build-vulkan --config Release --target kumihimo_vulkan_game_ui
+& .\build-vulkan\backends\vulkan\Release\kumihimo_vulkan_game_ui.exe
+& .\build-vulkan\backends\vulkan\Release\kumihimo_vulkan_game_ui.exe --hot-reload
+```
+
+With `--hot-reload`, saving [cooldown.slang](../../examples/game-ui/ui/shaders/cooldown.slang) builds `kumihimo_vulkan_game_ui_shaders` in the same tree and configuration and replaces the shader in the running game. A failed build or a refused shader is printed and leaves the HUD as it is; a parameter that the HUD gives and the shader lost is reported at its line in `hud.kumihimo`. As with the menu, leave other builds of that tree idle meanwhile. CTest registers `vulkan_game_ui_hot_reload`, which replaces the shader in a copy under `build-vulkan/backends/vulkan/game-ui-hot-reload-<config>`, needs an interactive desktop and the validation layer, and writes `vulkan-game-ui-{1,…,8}.ppm` beside the other captures.
 
 A separate fresh directory reproduces the host slice's independence check:
 
