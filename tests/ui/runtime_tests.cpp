@@ -4155,6 +4155,70 @@ void menu_bar_routing() {
           "FocusNext must close the menu and move on past the bar");
 }
 
+// With several MenuBars, F10 enters the first in document order that can take it, whatever their IDs, and leaves the bar
+// or menu that has the focus for the control focused before any bar.
+void several_menu_bars() {
+    for (const auto& [window, camera] : {std::pair<std::string, std::string>{"a", "z"}, {"z", "a"}}) {
+        PlaceholderTextShaper text;
+        Runtime app({.viewport = {360, 320}, .text = &text});
+        std::int64_t tick = 0;
+        const auto open = app.state("open", std::string());
+        const auto locked = app.state("locked", false);
+        for (const auto& id : {window, camera})
+            (void)app.command(Command("open." + id, "Open").run([&, id = id](Change& change) {
+                change.set(open, open.read() == id ? std::string() : id);
+            }));
+        (void)app.command(Command("item.run", "Run").run([](Change&) {}));
+        (void)app.command(Command("app.other", "Other").action("other"));
+        take(app.mount([&] {
+            std::vector<Element> children, menus;
+            for (const auto& id : {window, camera}) {
+                auto bar = MenuBar(
+                    "Menus " + id,
+                    {{"m", "Menu", "open." + id, {{"run", "Run", "item.run"}}, id == window && locked.read()}},
+                    {.node = {.id = id}, .open = open.read() == id ? std::optional<std::string>("m") : std::nullopt});
+                children.push_back(std::move(bar.bar));
+                for (auto& menu : bar.menus) menus.push_back(std::move(menu));
+            }
+            children.push_back(Button("Other", "other").id("other"));
+            for (auto& menu : menus) children.push_back(std::move(menu));
+            return Column(std::move(children)).id("form").gap(8);
+        }));
+        const auto send = [&](auto data) {
+            return take(app.dispatch({std::chrono::microseconds{++tick}, data}, CommandSource::keyboard));
+        };
+        const auto focus = [&](const std::string& id) {
+            (void)take(app.update([&](Change& change) { change.focus(id); }));
+        };
+        (void)send(KeyDown{Key::f10});
+        check(app.focused() == window + "-m", "F10 must enter the first bar in document order whatever its ID");
+        focus("other");
+        (void)send(KeyDown{Key::f10});
+        check(app.focused() == window + "-m", "F10 must enter the first bar from a control");
+        (void)send(KeyDown{Key::f10});
+        check(app.focused() == "other", "A second F10 must return to the control, not enter the other bar");
+        // Tab moves between the bars, which are no place to return to.
+        (void)send(KeyDown{Key::f10});
+        (void)send(FocusNext{});
+        check(app.focused() == camera + "-m", "Tab must reach the second bar");
+        (void)send(FocusPrevious{});
+        (void)send(FocusNext{});
+        (void)send(KeyDown{Key::f10});
+        check(app.focused() == "other", "F10 must leave the second bar for the control focused before the bars");
+        // From the second bar's open menu, F10 closes that menu and enters no bar.
+        focus(camera + "-m");
+        (void)send(KeyDown{Key::down});
+        check(open.read() == camera, "Down must open the second bar's menu");
+        const auto closed = send(KeyDown{Key::f10});
+        check(closed.consumed && open.read().empty() && app.focused() == "other",
+              "F10 must close the open menu and return to the control");
+        // A bar whose triggers are all disabled is passed over.
+        (void)take(app.update([&](Change& change) { change.set(locked, true); }));
+        (void)send(KeyDown{Key::f10});
+        check(app.focused() == camera + "-m", "F10 must enter the first bar that has an enabled trigger");
+    }
+}
+
 // An open CommandPalette with actions is a Modal the runtime routes: it focuses its search box and returns focus to
 // the opener, Up/Down request its active command with the next row, wrapping, Enter runs the active row while it is
 // enabled, and Escape requests its close command.
@@ -6104,6 +6168,7 @@ int main() {
         searchable_combobox_routing();
         menu_routing();
         menu_bar_routing();
+        several_menu_bars();
         command_palette_routing();
         modal_routing();
         claimed_input();

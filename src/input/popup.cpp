@@ -447,8 +447,15 @@ Result<MenuBarDispatchResult> MenuBarDispatcher::dispatch(const HitTestInput& in
                         std::any_of(menus.begin(), menus.end(),
                                     [&](const BarMenu& m) { return m.menu && descendant(input, *node, *m.menu); }));
     };
-    // The origin is the last focused control outside the bar and its menus.
-    if (focused && targeting.eligible(*focused) && !inside(focused)) origin_ = input.tree->get(*focused)->id;
+    // The origin is the last focused control outside the bar and its menus. Another bar's trigger is none, or leaving
+    // each bar would lead to the other.
+    const auto in_bar = [&](NodeHandle node) {
+        for (auto at = targeting.box(node); at != no_layout_parent; at = input.layout->boxes[at].parent)
+            if (detail::collection_role(*input.tree->get(input.layout->boxes[at].node)) == "menu_bar") return true;
+        return false;
+    };
+    if (focused && targeting.eligible(*focused) && !inside(focused) && !in_bar(*focused))
+        origin_ = input.tree->get(*focused)->id;
     const auto origin = focusable_id(input, targeting, origin_);
     const auto trigger_at = [&](std::optional<NodeHandle> node) {
         return std::find_if(menus.begin(), menus.end(), [&](const BarMenu& entry) {

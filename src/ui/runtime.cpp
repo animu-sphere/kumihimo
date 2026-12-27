@@ -2760,6 +2760,22 @@ void Runtime::bar(const InputEvent& event, CommandSource source, Popped& popped)
         }
         results.emplace_back(id, std::move(*result.value));
     }
+    // F10 is for one bar: the one whose menu it closes, else the one it leaves, else the first in document order that
+    // it can enter.
+    if (const auto* key = std::get_if<KeyDown>(&event.data); key && key->key == Key::f10 && results.size() > 1) {
+        const auto& tree = *accepted_->tree;
+        const auto rank = [&](const std::pair<std::string, MenuBarDispatchResult>& entry) {
+            const auto node = tree.find(entry.first);
+            const auto place = node ? node->index : std::numeric_limits<std::uint32_t>::max();
+            if (entry.second.dismiss) return std::pair{0, place};
+            if (node && accepted_->focused && kumihimo::detail::tree_descendant(tree, *accepted_->focused, *node))
+                return std::pair{1, place};
+            return std::pair{entry.second.consumed ? 2 : 3, place};
+        };
+        auto taken = std::move(*std::ranges::min_element(results, {}, rank));
+        results.clear();
+        results.push_back(std::move(taken));
+    }
     bool consumed = false;
     auto& update = popped.update;
     const bool reveal = !pointer_input(event);

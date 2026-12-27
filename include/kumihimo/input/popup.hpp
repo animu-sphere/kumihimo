@@ -64,8 +64,9 @@ struct MenuBarDispatchResult {
 // One MenuBar, identified by its bar's stable author ID; menu <key> has the trigger <id>-<key> and the
 // popup <id>-<key>-menu, and a submenu item <menu>-item-<item> has the popup <menu>-item-<item>-menu.
 // Refresh on every accepted snapshot, including closed ones, and dispatch before ordinary pointer/focus
-// routing, passing current-snapshot focus. The dispatcher remembers the last focused control outside the bar
-// and its menus that has an author ID, its origin.
+// routing, passing current-snapshot focus. The dispatcher remembers the last focused control outside every bar
+// and its own menus that has an author ID, its origin. With several bars, each answers F10: apply the answer of the
+// one that dismisses, else of the one with the focus, else of the first that consumed it.
 // - Refresh: opening a menu, or switching to another, requests its first eligible item's focus. Closing
 //   requests the origin's focus, or the trigger's when the origin is gone or after Escape. A submenu opened
 //   from the keyboard requests its first eligible item's focus, and closing one from the keyboard requests
