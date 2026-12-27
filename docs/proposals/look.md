@@ -42,9 +42,20 @@ These are extension points, not a requirement to redesign current `DrawRect` or 
 
 Implemented in the shared primitives, so no widget asks for it: [fills](../architecture/rendering.md#implemented-analytic-fills), [borders and the edge they share with what lies beneath](../architecture/rendering.md#implemented-smooth-borders), [hard and inset shadows](../architecture/rendering.md#implemented-box-shadows) and [edge snapping](../architecture/rendering.md#implemented-edge-snapping). Further changes to edges keep these decisions:
 
-- **Keep the 4x4 sample grid as the reference.** The CPU and Vulkan renderers agree on it within declared tolerances. Derivative-width distance coverage (`fwidth`) approximates it, differs between devices and has no CPU equivalent, so it stays an optional optimization, adopted only where its quality and GPU cost measure better than the reference.
-  - Measured offline on 60 random rounded boxes per case, against a 32x32 grid: for curves and upright edges, a distance ramp one pixel wide has about a quarter to two fifths of the 4x4 grid's RMS error (0.02 against 0.05 to 0.09 of a pixel). For a stroke 0.35 pixels wide the total ink is off by up to 5% against 45%.
-  - Turned edges gain little or nothing, and near sharp corners the ramp's worst pixel is off by up to 0.24 against the grid's 0.19. A ramp whose width comes from the known transform instead of `fwidth` would have a CPU equivalent. Its GPU cost is not measured yet, so the grid stays.
+- **Keep the 4x4 sample grid as the reference.** The CPU and Vulkan renderers agree on it within declared tolerances. Derivative-width distance coverage (`fwidth`) differs between devices and has no CPU equivalent, so it is not a candidate. Another method replaces the grid only where its quality and GPU cost measure better.
+  - *Candidate.* Exact edge coverage takes the area that a straight edge cuts from the pixel square, from the distance to the edge and the known transform. It needs no `fwidth`, so the CPU can evaluate the same formula. A box multiplies the shares of its two axes, a rounded corner uses the distance to its arc, and a border or solid stroke subtracts its hole.
+  - *Quality.* Measured offline on 60 random boxes per case, against a 32x32 grid. The candidate's RMS error is 0.003 to 0.024 of a pixel against the 4x4 grid's 0.025 to 0.081, and its worst pixel is off by 0.11 against 0.17. A plain distance ramp was off by up to 0.25 at sharp corners; there the candidate stays within 0.02. The total ink of a stroke 0.35 pixels wide is off by up to 2.5% against 30%. Only dots of 2 to 6 pixels lose: up to 8% of their ink against 5%.
+  - *GPU cost.* One submission in turn per shader, as a share of the 4x4 grid's time (median of paired frames of bee76a1e's renderer, Release, placeholder text). The optimized grid tests once whether a pixel lies wholly inside and steps its samples from the center; its images are identical to today's.
+
+    | Scene | RTX A5000: optimized grid | RTX A5000: candidate | Ryzen 7950X graphics: optimized grid | Ryzen 7950X graphics: candidate |
+    | --- | --- | --- | --- | --- |
+    | UI Kit launch screen at 1x, 1.5x, 2x | 0.96, 0.95, 0.94 | 0.58, 0.60, 0.62 | 0.93, 0.89, 0.88 | 0.60, 0.64, 0.67 |
+    | Bordered 28-unit boxes, upright and turned | 0.99, 0.97 | 0.30, 0.25 | 0.98, 0.97 | 0.25, 0.22 |
+    | Rings 1.5 and 12 units wide | 0.99, 0.96 | 0.23, 0.29 | 0.98, 0.97 | 0.22, 0.30 |
+    | 230-unit fills | 0.86 | 0.65 | 0.68 | 0.58 |
+
+    On the integrated GPU the launch screen at 2x drops from 18.9 ms to about 12.7 ms.
+  - *Not adopted yet.* Adopting it changes the CPU reference and every recorded image with a smooth edge. Dashes, ellipses, paths, hard shadows and layer masks were not tried and would keep the grid.
 - **Keep geometry continuous.** Layout, hit testing, curves, transforms, scrolling and motion are never rounded to pixels. Snapping is limited to straight axis-aligned edges at paint time.
 - **Spend samples only at edges.** Pixels wholly inside a shape skip the grid with an exact test that leaves the result unchanged.
 - **No full-screen method.** FXAA blurs text and thin lines; supersampling the whole frame is only for making comparison images. Hardware MSAA waits for a mesh or path consumer that the sample grid cannot serve. Glyph rasterization does not change.
