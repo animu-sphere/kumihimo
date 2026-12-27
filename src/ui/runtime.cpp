@@ -83,6 +83,18 @@ std::unique_ptr<const StyleSheet> merged(const StyleSheet& host, const StyleShee
     sheet->rules.insert(sheet->rules.end(), view->rules.begin(), view->rules.end());
     return sheet;
 }
+// The sheet a presentation resolves with when views placed in it bring their rules: `base` with the rules it does not
+// hold yet, or none when it holds them all, as after Change::sheet(LoadedView::sheet()).
+std::shared_ptr<const StyleSheet> with_placed(const StyleSheet& base,
+                                              const std::vector<std::shared_ptr<const StyleSheet>>& placed) {
+    std::shared_ptr<StyleSheet> sheet;
+    for (const auto& view : placed) {
+        if (!std::ranges::search(base.rules, view->rules).empty()) continue;
+        if (!sheet) sheet = std::make_shared<StyleSheet>(base);
+        sheet->rules.insert(sheet->rules.end(), view->rules.begin(), view->rules.end());
+    }
+    return sheet;
+}
 // Composes what a loaded view presents against the runtime's names for every replacement; a composition that fails
 // rejects the replacement with the view's diagnostics. Mount and reload compose the whole view first, so what a
 // collapsed Section or an unselected Tab holds is checked there and again when it shows.
@@ -429,6 +441,12 @@ struct Runtime::View {
     authoring::detail::Lowered lowered;
     bool same_shape = false; // Whether the tree has the shape of the accepted one this candidate was prepared after.
     SharedStyles styles;
+    // The rules of the loaded views placed in this presentation, and the sheet they make with `base`, the runtime's
+    // when it was prepared; null when that one stands.
+    std::vector<std::shared_ptr<const StyleSheet>> placed;
+    const StyleSheet* base = nullptr;
+    std::shared_ptr<const StyleSheet> sheet;
+    const StyleSheet* resolved_sheet() const { return sheet ? sheet.get() : base; }
     // How `styles` were resolved, which resolves them again for another interaction state.
     kumihimo::detail::StyleResolution resolution;
     Size viewport;
@@ -638,7 +656,8 @@ struct Runtime::Restyled {
 Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, const InteractionState& state,
                                                           View* candidate) const {
     using R = std::optional<Restyled>;
-    const kumihimo::detail::StyleRequest input(view.tree.get(), sheet_, state, view.lowered.looks, theme_, motion_);
+    const kumihimo::detail::StyleRequest input(view.tree.get(), view.resolved_sheet(), state, view.lowered.looks,
+                                               theme_, motion_);
     Restyled restyled;
     {
         auto scope = profile_stage(options_.profiler, CpuStage::style);
@@ -1192,11 +1211,18 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     lowered.tree = tree.get();
     document.close();
     kumihimo::detail::StyleResolution resolution;
+    // The accepted sheet stands while the same views are placed, so the styles that follow it do too.
+    auto placed = std::move(authored.value->sheets);
+    const bool same_placed =
+        accepted_ && accepted_->base == sheet_ &&
+        std::ranges::equal(accepted_->placed, placed, [](const auto& a, const auto& b) { return a == b || *a == *b; });
+    auto sheet = same_placed ? accepted_->sheet : with_placed(*sheet_, placed);
     bool same_shape = false;
     std::vector<std::uint32_t> counterparts;
     auto styles = [&] {
         auto scope = profile_stage(options_.profiler, CpuStage::style);
-        const kumihimo::detail::StyleRequest input(tree.get(), sheet_, {}, lowered.looks, theme_, motion_);
+        const kumihimo::detail::StyleRequest input(tree.get(), sheet ? sheet.get() : sheet_, {}, lowered.looks, theme_,
+                                                   motion_);
         if (!accepted_) return checked(resolution.resolve(input));
         const auto& prior = *accepted_;
         kumihimo::detail::TreeMatch match(*prior.tree, *tree);
@@ -1219,6 +1245,9 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                        .resolution = std::move(resolution),
                                        .viewport = viewport});
     view->retired = std::move(retired);
+    view->placed = std::move(placed);
+    view->base = sheet_;
+    view->sheet = std::move(sheet);
     view->same_shape = same_shape;
     view->counterparts = std::move(counterparts);
     {

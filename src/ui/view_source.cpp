@@ -5230,7 +5230,7 @@ Result<Element> LoadedView::compose(const ViewScope& fallback, detail::ViewMemo*
     loader.check_interface();
     if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
     auto element = loader.element(tree_->root, true);
-    (void)loader.styles();
+    auto rules = loader.styles();
     if (!loader.lists.empty()) {
         loader.modules = {loader.list_owner->first};
         loader.report("view_property", loader.list_owner->second,
@@ -5238,6 +5238,8 @@ Result<Element> LoadedView::compose(const ViewScope& fallback, detail::ViewMemo*
                       "container: make the view's root a Column, Row or ScrollView.");
     }
     if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
+    // The runtime resolves a mounted view with the styles it took from the view itself.
+    if (!memo) *element = detail::styled_element(std::move(*element), {std::move(rules)});
     return {std::move(*element), {}};
 }
 

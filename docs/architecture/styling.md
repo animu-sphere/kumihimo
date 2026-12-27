@@ -262,6 +262,7 @@ A `.kumihimo` [style](ui-model.md#implemented-kumihimo-views) belongs to the fil
 - An element reaches the styles of its own file and those a file it imports [shares](ui-model.md#implemented-kumihimo-views). Equal names in two files are two styles, and neither matches a host class.
 - Scoped rules are the component-local step of the [resolution order](#selectors-and-cascade), so a style's base rule replaces what a host's rule declares for the same element, its state rules included. They add no specificity, combinators or second resolver.
 - C++ takes a style through the class `LoadedView::style_class` or `LoadedStyles::style_class` returns, never by writing the class out.
+- The rules follow the view: the element `LoadedView::compose` gives brings them wherever it stands, in a [HostElement](ui-model.md#place-a-c-element-in-a-view) or a C++ composition, and the runtime resolves the presentation with the rules of the views in it. A host that lowers and resolves itself finds them in `Presentation::sheets`. Views shown together need distinct file names, since the name scopes their styles.
 - Slot content keeps the scope of the caller that wrote it. A component's root and generated parts are styled from outside only through its public [parts](#implemented-widget-parts), tokens and variants.
 - Rules meant for the whole application stay in the theme or the host's sheet, chosen explicitly, never by load order.
 
