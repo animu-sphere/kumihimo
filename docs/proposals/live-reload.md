@@ -1,6 +1,6 @@
 # Live reload transactions
 
-> Proposed design. The [Win32 Vulkan menu](../architecture/rendering.md#implemented-menu-view-reload) implements an atomic reload of its `.kumihimo` view and a [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) that checks the view against each reloaded manifest for its own host state, and the runtime facade [reloads a mounted `.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) explicitly; the general transaction below is not implemented. It covers UI sources, including the proposed [`.kumihimo` language](kumihimo-language.md), and Slang shaders. Active scope is in [current work](../roadmap/current.md).
+> Proposed design. The [Win32 Vulkan menu](../architecture/rendering.md#implemented-menu-view-reload) implements an atomic reload of its `.kumihimo` view and uses the Vulkan backend's [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload), which checks the view against each reloaded manifest for its own host state, and the runtime facade [reloads a mounted `.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) explicitly; the general transaction below is not implemented. It covers UI sources, including the proposed [`.kumihimo` language](kumihimo-language.md), and Slang shaders. Active scope is in [current work](../roadmap/current.md).
 
 ## Live reload transaction
 
@@ -75,7 +75,7 @@ A removed owner's cleanup runs once. A rejected candidate changes no existing st
 - A compile or pipeline failure keeps the last good paint.
 - Compiled artifacts are cached under the [shader ownership policy](look.md#shader-ownership-and-execution-policy).
 
-The menu's [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) already rebuilds artifacts, prepares their pipelines beside its frames and replaces registrations under these rules for one host; a reusable host API for it is [current work](../roadmap/current.md), and one transaction for shaders and views is in the [backlog](../roadmap/backlog.md#authoring-and-tooling).
+[Shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) already prepares and replaces artifacts under these rules for any Vulkan host, and the menu also rebuilds them; one transaction for shaders and views is in the [backlog](../roadmap/backlog.md#authoring-and-tooling).
 
 ## Development connection
 
