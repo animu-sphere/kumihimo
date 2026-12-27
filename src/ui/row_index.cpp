@@ -280,9 +280,9 @@ template SharedRows<VirtualItem> share_rows(std::vector<VirtualItem>);
 
 bool VirtualLayout::operator==(const VirtualLayout& other) const {
     return viewport == other.viewport && header == other.header && covered == other.covered && offset == other.offset &&
-           anchor == other.anchor && following == other.following && reveal == other.reveal && pinned == other.pinned &&
-           slack == other.slack && offset_x == other.offset_x && reveal_column == other.reveal_column &&
-           pinned_columns == other.pinned_columns &&
+           anchor == other.anchor && requested == other.requested && following == other.following &&
+           reveal == other.reveal && pinned == other.pinned && slack == other.slack && offset_x == other.offset_x &&
+           reveal_column == other.reveal_column && pinned_columns == other.pinned_columns &&
            (heights == other.heights || (heights && other.heights && *heights == *other.heights));
 }
 
@@ -381,8 +381,11 @@ void detail::arrange_virtual(VirtualControl& control, VirtualLayout layout) {
     const double viewport = from.viewport.height;
     const double limit = virtual_end(control);
     double offset = from.offset;
+    if (from.requested && *from.requested < limit) control.layout.following = false;
     if (control.follow_end && from.following)
         offset = limit;
+    else if (from.requested)
+        offset = *from.requested;
     else if (from.anchor)
         if (const auto line = line_of(from.anchor->key)) offset = virtual_top(control, *line) + from.anchor->offset;
     if (from.reveal)

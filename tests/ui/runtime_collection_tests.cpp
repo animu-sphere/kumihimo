@@ -1250,6 +1250,97 @@ void shared_rows() {
           "Repeated keys must be reported once");
 }
 
+// Change::scroll goes to its offset in the rows the change leaves, whichever of them stood at the leading edge; without
+// it the leading row stays in place.
+void scroll_in_new_rows() {
+    PlaceholderTextShaper text;
+    const auto make = [](int first, int count) {
+        std::vector<TableRow> rows;
+        for (int i = first; i < first + count; ++i) rows.push_back({"r" + std::to_string(i), {std::to_string(i)}});
+        return share_rows(std::move(rows));
+    };
+    struct List {
+        Runtime app;
+        Signal<SharedRows<TableRow>> rows;
+        Signal<bool> shown;
+        List(TextShaper& text, SharedRows<TableRow> first, bool follow, bool show = true)
+            : app({.viewport = {300, 200}, .text = &text}), rows(app.state("rows", std::move(first))),
+              shown(app.state("shown", show)) {
+            take(app.mount([this, follow] {
+                std::vector<Element> root;
+                if (shown.read())
+                    root.push_back(Table(
+                        "Rows", {{"name", "Name"}}, rows.read(),
+                        {.node = {.id = "rows", .style = {.height = Dimension::points(150)}},
+                         .virtual_rows =
+                             VirtualRows{.layout = app.virtual_layout("rows"), .estimate = 31, .follow_end = follow}}));
+                return Column(std::move(root)).id("root");
+            }));
+        }
+        float offset() const { return app.scroll("rows")->geometry.offset.y; }
+        float end() const {
+            const auto& geometry = app.scroll("rows")->geometry;
+            return geometry.extent.height - app.scroll("rows")->viewport.height;
+        }
+        void change(std::optional<SharedRows<TableRow>> next, std::optional<float> to) {
+            take(app.update([&](Change& c) {
+                if (next) c.set(rows, *next);
+                if (to) c.scroll("rows", {0, *to});
+            }));
+        }
+    };
+    const auto near = [](float a, float b) { return std::abs(a - b) < .1f; };
+    List list(text, make(50, 50), false);
+    list.change(make(0, 100), 0.f);
+    check(list.offset() == 0, "A scroll to the current offset must hold in rows that keep the leading one, got " +
+                                  std::to_string(list.offset()));
+    list.change({}, 620.f);
+    check(near(list.offset(), 620), "A scroll must reach its offset in the same rows");
+    list.change(make(10, 90), 310.f);
+    check(near(list.offset(), 310), "A scroll must reach its offset in new rows, got " + std::to_string(list.offset()));
+    // The offset may lie past the end of the rows shown before it, and is clamped by the ones after it.
+    list.change(make(10, 5), 0.f);
+    list.change(make(10, 90), 1550.f);
+    check(near(list.offset(), 1550), "New rows must bound the offset, got " + std::to_string(list.offset()));
+    list.change(make(0, 200), 1e6f);
+    check(list.offset() > 5000 && near(list.offset(), list.end()), "An offset past the end must stop at the new one");
+    list.change({}, -5.f);
+    check(list.offset() == 0, "A negative offset must stop at the start");
+    // Without a request the leading row stays in place, after a request as before one.
+    list.change(make(50, 50), 0.f);
+    list.change(make(0, 100), {});
+    check(near(list.offset(), 1550),
+          "Without a scroll the leading row must stay, got " + std::to_string(list.offset()));
+    // A wheel moves on from the row it was over.
+    take(list.app.dispatch({1us, Scroll{{100, 100}, {0, 31}}}, CommandSource::pointer));
+    check(near(list.offset(), 1581), "A wheel must move from what is shown, got " + std::to_string(list.offset()));
+    // A collection that the same change shows, for the first time or again, goes there too.
+    for (const bool before : {false, true}) {
+        List late(text, make(0, 100), false, before);
+        if (before) {
+            late.change({}, 930.f);
+            take(late.app.update([&](Change& c) { c.set(late.shown, false); }));
+        }
+        take(late.app.update([&](Change& c) {
+            c.set(late.shown, true);
+            c.scroll("rows", {0, 310});
+        }));
+        check(near(late.offset(), 310),
+              "A scroll must reach a collection the change shows, got " + std::to_string(late.offset()));
+    }
+    // A scroll away from the end stops following it, and one to the end does not.
+    List log(text, make(0, 100), true);
+    log.change(make(0, 120), 0.f);
+    check(log.offset() == 0, "A scroll must leave an end that is followed");
+    log.change(make(0, 140), {});
+    check(log.offset() == 0, "An end that was left must not be followed");
+    List tail(text, make(0, 100), true);
+    tail.change(make(0, 120), 1e6f);
+    tail.change(make(0, 140), {});
+    check(near(tail.offset(), tail.end()), "A scroll to the end must keep following it");
+    check(!list.app.update([](Change& c) { c.scroll("missing", {0, 0}); }), "A missing scroll box must be reported");
+}
+
 struct Group {
     std::string_view name;
     void (*run)();
@@ -1262,6 +1353,7 @@ constexpr Group groups[] = {
          virtual_rows_far_apart();
          virtual_rows_under_a_sticky_header();
          virtual_loading();
+         scroll_in_new_rows();
          shared_rows();
      }},
     {"tables", virtual_tables},

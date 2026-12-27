@@ -5,6 +5,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 ## Unreleased
 
 - The [game UI](docs/integrations/game-ui.md#in-a-window) reference application also runs in a Win32 window through the Vulkan backend, `kumihimo_vulkan_game_ui`, played by gamepad, keys or pointer. A shader of its own draws the HUD's skill cooldowns, with the earlier gradient as its fallback. With `--hot-reload` it is the second application, after the menu, that [rebuilds and replaces a saved shader](docs/architecture/rendering.md#implemented-shader-hot-reload) while it runs; a refused one leaves the HUD as it is.
+- `Change::scroll` on a [virtual collection](docs/guides/virtual-list.md) goes to the offset it names in the rows that the same change leaves. It kept the leading row in place instead when that row was still there, so replacing the rows and returning to the top took two updates ([#648](https://github.com/animu-sphere/kumihimo/issues/648)).
 
 ## v0.11.1 — 2026-12-27
 
