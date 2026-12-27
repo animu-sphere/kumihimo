@@ -21,9 +21,9 @@ auto form = ui::Column({
 });
 ```
 
-Register every action and command as usual, including disabled commands; project command eligibility into each item's `disabled` flag. `MenuItem` has the fields of a `ListItem`, and a [shortcut and separators](#shortcuts-and-separators), but commands have no selected/expanded state. The menu label and item labels must be nonempty; keys must be unique and nonempty. The host owns open state and context position. Keep at most one menu open in this operation.
+Register every action and command as usual, including disabled commands; project command eligibility into each item's `disabled` flag. `MenuItem` has the fields of a `ListItem`, a [shortcut and separators](#shortcuts-and-separators) and a [checked state](#check-and-radio-items), but commands have no selected/expanded state. The menu label and item labels must be nonempty; keys must be unique and nonempty. The host owns open state and context position. Keep at most one menu open in this operation.
 
-Both menus require a stable `node.id` and are [Portal](portal.md) layers declared anywhere below the root, usually beside their anchor or target. Generated IDs are `<id>-title`, `<id>-item-<key>` and `<id>-label-<key>`. A menu is a [Popup](popup-tooltip.md) card, and each item carries the menu item [look](../architecture/styling.md#implemented-widget-looks): `control_radius` corners that fill with `control_hover` under the pointer or while focused and `control_pressed` while pressed, with a `text_disabled` label while disabled. Items, their labels, icons and shortcuts, and the separators are the `item`, `label`, `icon`, `shortcut` and `separator` [parts](../architecture/styling.md#implemented-widget-parts). Props supply ordinary sizes, styles, classes and source. Menus are scrollable columns by default; constrain their size if needed.
+Both menus require a stable `node.id` and are [Portal](portal.md) layers declared anywhere below the root, usually beside their anchor or target. Generated IDs are `<id>-title`, `<id>-item-<key>` and `<id>-label-<key>`. A menu is a [Popup](popup-tooltip.md) card, and each item carries the menu item [look](../architecture/styling.md#implemented-widget-looks): `control_radius` corners that fill with `control_hover` under the pointer or while focused and `control_pressed` while pressed, with a `text_disabled` label while disabled. Items, their marks, labels, icons and shortcuts, and the separators are the `item`, `check`, `label`, `icon`, `shortcut` and `separator` [parts](../architecture/styling.md#implemented-widget-parts). Props supply ordinary sizes, styles, classes and source. Menus are scrollable columns by default; constrain their size if needed.
 
 `Menu` uses the ordinary [Popup side/gap and flip/shift rules](popup-tooltip.md). `ContextMenu` instead places its leading corner at the requested **root-logical** point and shifts it inside the root-content/viewport boundary on resize. Its `target` remains the visibility/lifetime anchor, not a strict reference. Missing, hidden, zero-area or fully clipped targets suppress the subtree. Scrolling a still-visible target retains the requested context point; this is not an anchor-relative offset. Root clips and minimum-size floors still apply.
 
@@ -39,6 +39,23 @@ const std::vector<ui::MenuItem> items{
 ```
 
 The shortcut, `<id>-shortcut-<key>`, is `text_muted`, or `text_disabled` in a disabled row, and is not part of the item's accessible name. It only shows the keys: the host handles them. A separator takes no input or focus, and the arrow keys skip it. It needs no key, and shows only between two commands: one at an end of the menu or beside another shows nothing, so a view or host can leave out commands without looking after the lines.
+
+### Check and radio items
+
+Give an item whose command turns something on and off a `checked` state, and set `radio` too on items of which one is chosen. A [MenuBar's items](menu-bar.md#compose-a-controlled-menubar) take both:
+
+```cpp
+const std::vector<ui::MenuItem> items{
+    {.key = "grid", .label = "Grid", .action = "view.grid", .checked = state.grid},
+    {.key = "axes", .label = "Axes", .action = "view.axes", .checked = state.axes},
+    {.separator = true},
+    {.key = "shaded", .label = "Shaded", .action = "view.shaded", .checked = !state.wireframe, .radio = true},
+    {.key = "wireframe", .label = "Wireframe", .action = "view.wireframe", .checked = state.wireframe, .radio = true}};
+```
+
+A checked item starts with a check, and a checked radio item with a dot, in the `accent` token. While a menu holds such an item, all its rows leave 16 units for the mark, so their labels line up; its submenus decide for themselves. The host owns the state: the item requests its command like any other, and closing the menu stays the host's choice. The menu does not count the chosen radio items, so check one of each group. An item with `radio` but no `checked`, and a submenu item with either, is rejected with `menu_item_checked`.
+
+A check item projects the role `menu_item_checkbox` and a radio item `menu_item_radio`, with the state in `selected`; any other item stays a `menu_item` without one.
 
 ## On the runtime facade
 
@@ -67,6 +84,7 @@ Menu {
     open: actions_open
     on close: menu.close
     MenuItem { key: rename  label: "Rename"  shortcut: "F2"  on activate: asset.rename }
+    MenuItem { key: pinned  label: "Pinned"  checked: pinned  on activate: asset.pin }
     MenuSeparator { }
     MenuItem { key: delete  label: "Delete"  disabled: locked  on activate: asset.delete }
 }
@@ -98,7 +116,7 @@ Include [popup.hpp](../../include/kumihimo/input/popup.hpp) and retain a `MenuDi
 
 Do not rebuild between an ordinary primary press/release pair unless intentionally cancelling it: tree replacement resets ordinary pointer state. Refresh returns new-snapshot handles; never retain an old handle across replacement. Dispatch rejects stale focus, malformed events, wrong target kinds and decreasing timestamps without advancing accepted state.
 
-The menus are non-modal, not a general focus trap. Hosts arbitrate other overlays, external focus changes, window-focus loss and owner-free shortcuts. Menu scopes do not block unrelated semantic commands. A [MenuBar](menu-bar.md) composes these menus along the top of a window, with its own dispatcher, and only its menus can hold [submenus](menu-bar.md#submenus). Menu and ContextMenu have no submenu, check/radio item, typeahead, touch long-press, generalized Portal, native accessibility adapter or native/device validation in this slice.
+The menus are non-modal, not a general focus trap. Hosts arbitrate other overlays, external focus changes, window-focus loss and owner-free shortcuts. Menu scopes do not block unrelated semantic commands. A [MenuBar](menu-bar.md) composes these menus along the top of a window, with its own dispatcher, and only its menus can hold [submenus](menu-bar.md#submenus). Menu and ContextMenu have no submenu, typeahead, touch long-press, generalized Portal, native accessibility adapter or native/device validation in this slice.
 
 ## Check it
 

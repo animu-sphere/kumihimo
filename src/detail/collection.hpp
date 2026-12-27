@@ -11,8 +11,14 @@ inline std::string_view collection_role(const UiNode& node) {
     return role ? std::string_view(*role) : std::string_view{};
 }
 
+// Menu items that show whether they are checked.
+inline bool checkable_menu_item(std::string_view role) {
+    return role == "menu_item_checkbox" || role == "menu_item_radio";
+}
+inline bool menu_item(std::string_view role) { return role == "menu_item" || checkable_menu_item(role); }
+
 inline bool collection_item(std::string_view role) {
-    return role == "list_item" || role == "tree_item" || role == "menu_item" || role == "radio" || role == "tab" ||
+    return role == "list_item" || role == "tree_item" || menu_item(role) || role == "radio" || role == "tab" ||
            role == "option";
 }
 

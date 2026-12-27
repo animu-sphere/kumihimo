@@ -57,9 +57,11 @@ enum class SemanticRole : std::uint8_t {
     column_header,
     cell,
     grid_cell,
-    tree_table, // A tree whose tree_item rows hold grid cells aligned under one header row.
-    paragraph,  // A Box with collection_role=paragraph, named by all its Text joined without separators.
-    link,       // A Box with collection_role=link and an activate binding, named by its Text.
+    tree_table,         // A tree whose tree_item rows hold grid cells aligned under one header row.
+    paragraph,          // A Box with collection_role=paragraph, named by all its Text joined without separators.
+    link,               // A Box with collection_role=link and an activate binding, named by its Text.
+    menu_item_checkbox, // A menu_item that is on or off by itself; `selected` is its checked state.
+    menu_item_radio,    // A menu_item of which one of several is chosen; `selected` is its checked state.
 };
 enum class NameSource : std::uint8_t { none, relationship, content };
 
@@ -85,7 +87,9 @@ struct SemanticNode {
     bool focusable = false;                // Focus eligibility, as FocusDispatcher decides it.
     bool focused = false;                  // The supplied focus is this eligible node.
     std::vector<SemanticAction> actions;   // Eligible actions only; empty when disabled.
-    std::optional<bool> selected;          // Collection items, radios, tabs and toggles only; independent of focus.
+    std::optional<bool>
+        selected; // Collection items, radios, tabs, toggles and checkable menu items only; independent of
+                  // focus.
     std::optional<bool> expanded; // Tree branches, comboboxes, color pickers and disclosure buttons; absent for leaves.
     std::optional<std::string> value; // Text inputs/editors and number inputs: presented text, never a parsed number;
                                       // comboboxes: the selected option label, or an editable one's presented

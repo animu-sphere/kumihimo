@@ -448,10 +448,11 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             role != "color_picker" && role != "menu_bar" && role != "status_bar" && role != "breadcrumb" &&
             !detail::table_owner_role(role) && !detail::table_value_role(role) && role != "table_row" &&
             role != "column_header" && role != "paragraph" && role != "link")
-            error("collection_role", path + "/properties/collection_role",
-                  "Choose list, tree, menu, radio_group, tab_list, listbox, toolbar, combobox, group, color_picker, "
-                  "menu_bar, status_bar, breadcrumb, list_item, tree_item, menu_item, radio, tab, option, table, "
-                  "data_grid, table_row, column_header, cell, grid_cell, tree_table, paragraph or link.");
+            error(
+                "collection_role", path + "/properties/collection_role",
+                "Choose list, tree, menu, radio_group, tab_list, listbox, toolbar, combobox, group, color_picker, "
+                "menu_bar, status_bar, breadcrumb, list_item, tree_item, menu_item, menu_item_checkbox, menu_item_radio, radio, "
+                "tab, option, table, data_grid, table_row, column_header, cell, grid_cell, tree_table, paragraph or link.");
         const auto parent_role = parent ? detail::collection_role(*parent) : std::string_view{};
         // A tree table's header is a table row of column headers; its body rows are tree items of grid cells.
         if ((role == "table_row" && !detail::table_owner_role(parent_role) && parent_role != "tree_table") ||
@@ -486,7 +487,7 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             error("table_child", path, "Give tree table rows only grid cells, and grid cells only to them.");
         if ((role == "list_item" && parent_role != "list") ||
             (role == "tree_item" && !detail::tree_owner_role(parent_role)) ||
-            (role == "menu_item" && parent_role != "menu") || (role == "radio" && parent_role != "radio_group") ||
+            (detail::menu_item(role) && parent_role != "menu") || (role == "radio" && parent_role != "radio_group") ||
             (role == "tab" && parent_role != "tab_list") || (role == "option" && parent_role != "listbox"))
             error("collection_parent", path, "Place collection items directly under their matching collection.");
         // Virtual collections report their logical size and each realized item's logical position.
@@ -530,10 +531,10 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         // A menu item presents its label, shortcut and submenu arrow: noninteractive Text and presentational Boxes.
         // Separators, which take no input either, group the items.
         const bool menu_interactive = !node.events.empty() || marked(property_names::focusable);
-        if ((parent_role == "menu" && role != "menu_item" &&
+        if ((parent_role == "menu" && !detail::menu_item(role) &&
              ((node.kind != NodeKind::text && !(marked(property_names::separator) && node.children.empty())) ||
               menu_interactive)) ||
-            (parent_role == "menu_item" && (menu_interactive || !role.empty())))
+            (detail::menu_item(parent_role) && (menu_interactive || !role.empty())))
             error(
                 "menu_child", path,
                 "Menus contain command items, separators and noninteractive Text; items contain noninteractive Text and "
@@ -542,9 +543,13 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             error("collection_state", path + "/properties/tree_parent", "Only tree items have a logical tree parent.");
         const bool toggle = check_control_roles(node, path, role, errors);
         if (node.properties.contains(property_names::selected) && role != "list_item" && role != "tree_item" &&
-            role != "radio" && role != "tab" && role != "option" && !toggle)
+            role != "radio" && role != "tab" && role != "option" && !detail::checkable_menu_item(role) && !toggle)
             error("collection_state", path + "/properties/selected",
-                  "Only list/tree items, radios, tabs, options and toggles have selection state.");
+                  "Only list/tree items, radios, tabs, options, checkable menu items and toggles have selection "
+                  "state.");
+        if (detail::checkable_menu_item(role) && !node.properties.contains(property_names::selected))
+            error("menu_item_checked", path + "/properties/selected",
+                  "Give a checkable menu item its checked state in selected.");
         // A disclosure button is an ordinary activate Box without another role or control marker.
         const bool disclosure = role.empty() && !toggle && node.events.contains("activate") &&
                                 !node.properties.contains(property_names::edit_role) &&
@@ -572,7 +577,7 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         };
         if (const auto* selected = effective_property(node, property_names::selected);
             selected && std::get_if<bool>(selected) && std::get<bool>(*selected) && detail::collection_item(role) &&
-            ++selected_counts[parent] > 1 && !multiple(parent))
+            !detail::menu_item(role) && ++selected_counts[parent] > 1 && !multiple(parent))
             error("collection_selection", path + "/properties/selected",
                   "Select at most one item in each collection unless it is a multiselectable list or tree.");
         if ((detail::collection_owner_role(role) || role == "toolbar" || role == "group" || role == "menu_bar" ||
@@ -585,7 +590,7 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         if (parent_role == "link" && (!node.events.empty() || marked(property_names::focusable) ||
                                       node.properties.contains(property_names::collection_role)))
             error("link_child", path, "Keep link content noninteractive Text and presentational Boxes, not controls.");
-        if (role == "menu_item" && !node.events.contains("activate"))
+        if (detail::menu_item(role) && !node.events.contains("activate"))
             error("menu_action", path + "/events/activate", "Give each menu item a registered command action.");
         if (role == "radio" && !node.events.contains("activate"))
             error("radio_action", path + "/events/activate", "Give each radio a registered selection action.");

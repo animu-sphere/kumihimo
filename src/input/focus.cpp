@@ -76,7 +76,7 @@ bool navigate_collection(const HitTestInput& input, const detail::Targeting& tar
     if (direction == Direction::up || direction == Direction::down) {
         if (direction == Direction::up && at != items.begin()) focused = boxes[*std::prev(at)].node;
         if (direction == Direction::down && std::next(at) != items.end()) focused = boxes[*std::next(at)].node;
-        if (role == "menu_item") {
+        if (detail::menu_item(role)) {
             if (direction == Direction::up && at == items.begin()) focused = boxes[items.back()].node;
             if (direction == Direction::down && std::next(at) == items.end()) focused = boxes[items.front()].node;
         }

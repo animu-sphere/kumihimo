@@ -18,6 +18,8 @@ std::optional<SemanticRole> collection_semantics(std::string_view role) {
         {"tree_item", tree_item},
         {"menu", menu},
         {"menu_item", menu_item},
+        {"menu_item_checkbox", menu_item_checkbox},
+        {"menu_item_radio", menu_item_radio},
         {"radio_group", radio_group},
         {"radio", radio},
         {"tab_list", tab_list},

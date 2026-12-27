@@ -361,7 +361,7 @@ struct Lowerer {
     static Element chevron(Chevron, std::optional<std::string> id, const std::optional<SourceLocation>&);
     // A choice list option's 16-unit check column: a check mark in the choice check look on the chosen option and
     // an empty Box on the others, so every label starts at the same place.
-    static Element choice_check(bool chosen, const std::optional<SourceLocation>&);
+    static Element choice_check(bool chosen, const std::optional<SourceLocation>&, bool dot = false);
     // A tree branch's disclosure: a 16-unit Button that requests `action` and shows a triangle, right while
     // collapsed and down while expanded, named Expand or Collapse by the display-none <prefix>-disclosure-<key>.
     static std::shared_ptr<ElementData> disclosure_toggle(const std::string& prefix, const std::string& key,
@@ -1398,6 +1398,8 @@ Element Menu(std::string label, std::string anchor, std::vector<MenuItem> items,
         std::vector<Element> entries{std::move(rows.front())};
         std::size_t at = 1;
         bool divided = false; // A separator waits for a command after it.
+        const bool checkable = std::ranges::any_of(
+            items, [](const MenuItem& item) { return !item.separator && item.checked.has_value(); });
         for (const auto& item : items) {
             if (item.separator) {
                 divided = at > 1;
@@ -1412,6 +1414,20 @@ Element Menu(std::string label, std::string anchor, std::vector<MenuItem> items,
                 entries.push_back(Element(std::move(line)));
             }
             auto row = std::move(rows[at++]);
+            if (checkable) {
+                auto data = std::make_shared<detail::ElementData>(*row.data_);
+                if (item.checked) {
+                    data->properties["collection_role"] =
+                        std::string(item.radio ? "menu_item_radio" : "menu_item_checkbox");
+                    data->properties["selected"] = *item.checked;
+                }
+                data->props.style.align = Align::center;
+                data->children.insert(
+                    data->children.begin(),
+                    detail::Lowerer::part(
+                        detail::Lowerer::choice_check(item.checked.value_or(false), source, item.radio), "check"));
+                row = Element(std::move(data));
+            }
             if (!item.shortcut.empty()) {
                 auto data = std::make_shared<detail::ElementData>(*row.data_);
                 auto text = std::make_shared<detail::ElementData>(*data->children.back().data_);
@@ -1437,6 +1453,11 @@ Element Menu(std::string label, std::string anchor, std::vector<MenuItem> items,
     data->owns_parts = true;
     data->properties.insert(content.data_->properties.begin(), content.data_->properties.end());
     data->diagnostics = content.data_->diagnostics;
+    if (std::ranges::any_of(items, [](const MenuItem& item) { return !item.separator && item.radio && !item.checked; }))
+        data->diagnostics.push_back({"menu_item_checked",
+                                     Severity::error,
+                                     {},
+                                     "Say with `checked` whether each radio item is the chosen one."});
     if (!actions.open.empty())
         data->diagnostics.push_back(
             {"menu_actions",
@@ -1509,7 +1530,13 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
                                 .icon = item.icon,
                                 .arguments = item.arguments,
                                 .shortcut = item.items.empty() ? item.shortcut : std::string(),
-                                .separator = item.separator});
+                                .separator = item.separator,
+                                .checked = item.checked,
+                                .radio = item.radio});
+            if (std::ranges::any_of(items, [](const MenuBarItem& item) {
+                    return !item.separator && !item.items.empty() && (item.checked || item.radio);
+                }))
+                error("menu_item_checked", "A submenu item opens its submenu and has no checked state.");
             auto menu_props = props.menu;
             menu_props.id = id;
             // A menu is composed apart from the bar, so it and its items name the bar's classes explicitly.
@@ -1810,11 +1837,14 @@ namespace {
 constexpr const char* choice_check_svg =
     R"(<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" )"
     R"(stroke-linejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>)";
+// The chosen one of a menu's radio items.
+constexpr const char* choice_dot_svg =
+    R"(<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="3"/></svg>)";
 } // namespace
 
-Element detail::Lowerer::choice_check(bool chosen, const std::optional<SourceLocation>& source) {
+Element detail::Lowerer::choice_check(bool chosen, const std::optional<SourceLocation>& source, bool dot) {
     auto check =
-        chosen ? icon_box(choice_check_svg, std::nullopt, source)
+        chosen ? icon_box(dot ? choice_dot_svg : choice_check_svg, std::nullopt, source)
                : Column({}, {.style = {.width = Dimension::points(16), .height = Dimension::points(16), .shrink = 0.f},
                              .source = source});
     std::const_pointer_cast<ElementData>(check.data_)->look = choice_check_look();

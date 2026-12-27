@@ -45,7 +45,7 @@ The bar is a Row with centered alignment unless `node.style` sets it. Each trigg
 | `<id>-<key>` | The menu's trigger, a button with `expanded`, holding its label Text |
 | `<id>-<key>-menu` | The menu's anchored Popup, projected as a `menu` |
 | `<id>-<key>-menu-title` | The display-none Text naming the menu with the trigger's label |
-| `<id>-<key>-menu-item-<item>` | A `menu_item` row with its `<id>-<key>-menu-label-<item>` Text |
+| `<id>-<key>-menu-item-<item>` | A `menu_item` row, or a `menu_item_checkbox` or `menu_item_radio` for a [check or radio item](menu-context.md#check-and-radio-items), with its `<id>-<key>-menu-label-<item>` Text |
 | `<menu>-shortcut-<item>` | The muted Text ending the row of an item with a `shortcut` |
 | `<menu>-arrow-<item>` | The `>` Text ending a submenu item's row in the menu `<menu>` |
 | `<menu>-item-<item>-menu` | The submenu of item `<item>` of the menu `<menu>`, projected as a `menu`, with `-title` and `-item-<key>` parts like a bar menu |
@@ -112,7 +112,7 @@ view Window {
 }
 ```
 
-The commands are the C++ form's: `menu.file` opens its menu or closes it while it is open, `menu.recent` does the same with its submenu, and an item's command also closes the menu. A `MenuBarMenu`'s command takes no arguments. A `MenuItem` whose `if` and `for` leave its submenu empty, such as a list of recent files at first, is disabled. The bar needs a container beside which its menus go, so it cannot be the view's root. A style's `trigger`, `trigger_label`, `menu`, `item`, `icon`, `label`, `shortcut`, `marker` and `separator` [parts](../architecture/styling.md#implemented-widget-parts) restyle it, as rules for the classes of the bar do in C++.
+The commands are the C++ form's: `menu.file` opens its menu or closes it while it is open, `menu.recent` does the same with its submenu, and an item's command also closes the menu. A `MenuBarMenu`'s command takes no arguments. A `MenuItem` whose `if` and `for` leave its submenu empty, such as a list of recent files at first, is disabled. The bar needs a container beside which its menus go, so it cannot be the view's root. A `MenuItem` with [`checked`, and `radio`](menu-context.md#check-and-radio-items), such as `MenuItem { key: grid  label: "Grid"  checked: grid_shown  on activate: view.grid }`, shows its state. A style's `trigger`, `trigger_label`, `menu`, `item`, `check`, `icon`, `label`, `shortcut`, `marker` and `separator` [parts](../architecture/styling.md#implemented-widget-parts) restyle it, as rules for the classes of the bar do in C++.
 
 ## Wire input
 
@@ -138,4 +138,4 @@ ctest --test-dir build -C Debug -R '^(menu_bar|inspector_hierarchy\..+)$' --outp
 
 The [owner fixture](../../tests/input/menu_bar_tests.cpp) covers semantics of the bar, triggers and open menu, UI/Semantic JSON, inspection targets and invariants, Replay v1/v2 trigger movement and activation, trigger order, menu placement and width, the open style, paint and hit order, Toolbar-like trigger focus, F10 entry and exit, opening with Down, switching by Left/Right, hover and press, hover focus on commands, every dismissal and its focus, host closure returning to the origin or the trigger, Modal and removal dismissal, rejection of stale focus and out-of-order events, and authoring and document diagnostics. For submenus it covers the expanded item projection and its documents, placement beside the item and inside a narrow window, the arrow, topmost hits, opening, entering and closing from the keyboard at two levels, opening, closing and focus by hovering, presses, closing before vertical movement, closure to the origin, Tab, Modal and disabled-item dismissal, and path, depth and binding diagnostics. Shortcuts line up outside the names and follow a disabled row, and separators show only between commands, take no pointer input or focus and are skipped by the arrows.
 
-A hover delay or a pointer path that keeps a submenu open while the pointer crosses other rows toward it, submenus in a [Menu](menu-context.md) or ContextMenu, check and radio items, access keys (Alt+letter) and their underlines, Alt alone entering the bar, opening on press rather than release, a native platform menu, native accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.
+A hover delay or a pointer path that keeps a submenu open while the pointer crosses other rows toward it, submenus in a [Menu](menu-context.md) or ContextMenu, access keys (Alt+letter) and their underlines, Alt alone entering the bar, opening on press rather than release, a native platform menu, native accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.
