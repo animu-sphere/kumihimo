@@ -444,7 +444,8 @@ struct Lowerer {
         };
         const auto value = [](const BoundCommand& command) {
             try {
-                return command.value ? command.value->path() : std::string{};
+                return command.value ? std::visit([](const auto& held) { return held.path(); }, *command.value)
+                                     : std::string{};
             } catch (const ReactiveError&) {
                 return std::string{};
             }
@@ -467,17 +468,22 @@ struct Lowerer {
         data->diagnostics.insert(data->diagnostics.end(), range_errors.begin(), range_errors.end());
         for (const auto& component : components) {
             if (component.draft.error_) data->diagnostics.push_back(*component.draft.error_);
-            if (component.value.error_) data->diagnostics.push_back(*component.value.error_);
-            if (!component.draft.error_ && !component.value.error_ && range_errors.empty())
-                data->bindings.push_back(
-                    {component.draft.action_,
-                     BoundCommand{.state = component.draft.state_, .decimal = range, .value = component.value.state_}});
+            std::visit(
+                [&](const auto& value) {
+                    if (value.error_) data->diagnostics.push_back(*value.error_);
+                    if (!component.draft.error_ && !value.error_ && range_errors.empty())
+                        data->bindings.push_back(
+                            {component.draft.action_,
+                             BoundCommand{.state = component.draft.state_, .decimal = range, .value = value.state_}});
+                },
+                component.value);
         }
         return attach(again, Element(std::move(data)));
     }
     // A NumberInput bound to its draft and its accepted value: one binding whose command commits the draft.
-    static Element number(Value<std::string> label, Binding<TextEditState> draft, Binding<float> value,
-                          NumberRange range, std::vector<Diagnostic> range_errors, NumberInputProps props) {
+    template<class T>
+    static Element number(Value<std::string> label, Binding<TextEditState> draft, Binding<T> value, NumberRange range,
+                          std::vector<Diagnostic> range_errors, NumberInputProps props) {
         const auto again = detail::again(
             props, [=](NumberInputProps p) { return number(label, draft, value, range, range_errors, std::move(p)); });
         auto element = NumberInput(label, Value<TextEditState>(draft.state_), draft.action_, std::move(props));
@@ -2765,6 +2771,13 @@ Result<double> parse_number(NumberRange range, std::string_view text) {
     return {parsed == 0 ? 0.0 : parsed, {}};
 }
 
+Element NumberInput(Value<std::string> label, Binding<TextEditState> draft, Binding<double> value, NumberRange range,
+                    NumberInputProps props) {
+    auto errors = check_range(range);
+    for (auto& error : errors) error.path.clear();
+    return detail::Lowerer::number(std::move(label), std::move(draft), std::move(value), range, std::move(errors),
+                                   std::move(props));
+}
 Element NumberInput(Value<std::string> label, Binding<TextEditState> draft, Binding<float> value, NumberRange range,
                     NumberInputProps props) {
     auto errors = check_range(range);
@@ -5142,7 +5155,9 @@ double decimal_value(NumberRange range, int stop) {
 }
 } // namespace
 
-Element Slider(std::string label, Binding<float> value, NumberRange range, SliderProps props) {
+namespace {
+// The state is a float or a double, which keeps its own precision.
+template<class T> Element decimal_slider(std::string label, Binding<T> value, NumberRange range, SliderProps props) {
     using L = detail::Lowerer;
     return L::deferred(std::move(props), [label, value, range](const ReactiveRuntime& runtime, SliderProps p) {
         std::vector<Diagnostic> errors;
@@ -5185,6 +5200,14 @@ Element Slider(std::string label, Binding<float> value, NumberRange range, Slide
                                node);
         return bound(format_number(shown), {stops_range, stop});
     });
+}
+} // namespace
+
+Element Slider(std::string label, Binding<float> value, NumberRange range, SliderProps props) {
+    return decimal_slider(std::move(label), std::move(value), range, std::move(props));
+}
+Element Slider(std::string label, Binding<double> value, NumberRange range, SliderProps props) {
+    return decimal_slider(std::move(label), std::move(value), range, std::move(props));
 }
 
 namespace {

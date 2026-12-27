@@ -34,7 +34,8 @@ std::string save_view_schema() {
                                     "components", "sections", "columns",   "menus",   "menu_items"};
     const std::pair<ViewStateTypes, const char*> states[] = {
         {ViewStateTypes::boolean, "bool"},  {ViewStateTypes::text_edit, "text_edit"}, {ViewStateTypes::integer, "int"},
-        {ViewStateTypes::decimal, "float"}, {ViewStateTypes::string, "string"},       {ViewStateTypes::color, "color"}};
+        {ViewStateTypes::decimal, "float"}, {ViewStateTypes::string, "string"},       {ViewStateTypes::color, "color"},
+        {ViewStateTypes::real, "double"}};
     const auto properties = [&](std::span<const ViewPropertyDescriptor> list, const char* indent) {
         std::string out = "[";
         for (std::size_t i = 0; i < list.size(); ++i) {

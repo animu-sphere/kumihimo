@@ -1345,7 +1345,7 @@ void diagnostics() {
     expect("view V { TextInput { id: t label: \"T\" value: bind(name) } }", "view_name", "bind(name)",
            "A TextInput must bind a text edit state");
     expect("view V { Slider { id: s label: \"S\" value: bind(name) } }", "view_name", "bind(name)",
-           "A Slider must bind an int or float state");
+           "A Slider must bind an int, float or double state");
     expect("view V { Slider { id: s label: \"S\" value: bind(count) step: 0.5 } }", "view_value", "0.5",
            "An integer Slider's step must be whole");
     expect("view V { HorizontalSplitPane { id: s size: bind(count) Column { } Column { } } }", "view_name",
@@ -6169,6 +6169,80 @@ view Shadows {
           "A view's NumberInput must apply its draft to its value");
 }
 
+// A `double` state keeps the digits a float rounds, through each control, a component's binding prop and state, and the
+// limits a view writes.
+void double_states() {
+    PlaceholderTextShaper text;
+    const auto loaded = take(Runtime::load_view(R"view(
+component Field {
+    prop v: number
+    prop value: binding<number>
+    prop draft: binding<text_edit>
+    NumberInput { id: input  label: "Frame"  draft: bind(draft)  value: bind(value)  min: 0  max: v }
+}
+component Own {
+    state level: double = 0.1
+    Slider { id: slider  label: "Level"  value: bind(level)  min: 0  max: 1  step: 0.1 }
+}
+view Timeline {
+    input shown: double
+    binding time: double
+    binding draft: text_edit
+    binding x: double
+    binding x_draft: text_edit
+    binding y: double
+    binding y_draft: text_edit
+    Column {
+        id: root
+        Slider { id: frames  label: "Frames"  value: bind(time)  min: 0  max: 16777219  step: 100  continuous: true }
+        Field { id: field  v: shown  value: bind(time)  draft: bind(draft) }
+        VectorInput { id: at  label: "At"  max: 16777219  Component { key: x  label: "X"  draft: bind(x_draft)  value: bind(x) }  Component { key: y  label: "Y"  draft: bind(y_draft)  value: bind(y) } }
+        Own { id: own }
+    }
+}
+)view",
+                                                "timeline.kumihimo"));
+    const auto found = check_view(loaded);
+    check(found.empty(), "check_view must accept doubles" + (found.empty() ? "" : ": " + found[0].message));
+    Runtime app({.viewport = {420, 240}, .text = &text});
+    const auto time = app.state("time", 5.0), x = app.state("x", 0.0);
+    (void)app.state("shown", 16777219.0);
+    const auto draft = app.state("draft", take(app.text_edit_state("5")));
+    (void)app.state("x_draft", take(app.text_edit_state("0")));
+    (void)app.state("y", 0.0);
+    (void)app.state("y_draft", take(app.text_edit_state("0")));
+    take(app.mount(loaded));
+    std::int64_t tick = 0;
+    const auto send = [&](auto data) {
+        return take(app.dispatch({std::chrono::microseconds(++tick), data}, CommandSource::keyboard));
+    };
+    const auto type = [&](const char* id, const char* written) {
+        (void)take(app.update([&](Change& change) { change.focus(id); }));
+        (void)send(KeyDown{Key::a, {.control = true}});
+        (void)send(kumihimo::TextInput{written});
+        return send(KeyDown{Key::enter}).executions.front().outcome.status == CommandOutcomeStatus::success;
+    };
+    check(type("field/input", "16777219") && time.read() == 16777219. && draft.read().text == "16777219" &&
+              take(app.semantic("frames")).name == "Frames: 16777219",
+          "A view's double must take what is typed up to an exact limit");
+    check(!type("field/input", "16777220") && time.read() == 16777219., "A limit read from a double must be exact");
+    check(type("at-x", "16777217") && x.read() == 16777217., "A view's component must keep a double");
+    (void)take(app.activate("own/slider"));
+    (void)take(app.activate("own/slider"));
+    check(take(app.semantic("own/slider")).name == "Level: 0.3", "A component's own double must step exactly");
+
+    const std::string split =
+        "view V { binding d: double HorizontalSplitPane { id: s size: bind(d) Column { } Column { } } }";
+    const Result<bool> checked{std::nullopt, check_view(take(LoadedView::parse(split, "test.kumihimo")))};
+    check(reports(checked, "view_name", split, "bind(d)"), "A SplitPane must still need a float");
+    Runtime wrong({.viewport = {420, 240}, .text = &text});
+    (void)wrong.state("n", 1.f);
+    const std::string held = "view V { binding n: double Slider { id: s label: \"S\" value: bind(n) } }";
+    check(mentions(wrong.mount(take(Runtime::load_view(held, "test.kumihimo"))).diagnostics, "view_interface",
+                   "a double"),
+          "A float must not stand for a declared double");
+}
+
 // A VectorInput written in a view presents what the same bound C++ VectorInput presents, and each component steps
 // and applies its own value alike; Component entries are checked against their descriptors.
 void vector_input_parity() {
@@ -9184,6 +9258,7 @@ int main() {
         reused_content();
         hidden_content();
         number_input_parity();
+        double_states();
         vector_input_parity();
         line_plot_diagnostics();
         view_interface();

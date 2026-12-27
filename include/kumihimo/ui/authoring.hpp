@@ -110,11 +110,12 @@ private:
 };
 
 // The states a control can be bound to: a Checkbox's or Switch's checked value or a Dropdown's open state, a text
-// field's editing state, an integer or decimal Slider's value, a SplitPane's first-pane size, a Dropdown's or
+// field's editing state, an integer or decimal Slider's value, a NumberInput's accepted number, a SplitPane's first-pane size, a Dropdown's or
 // Tabs' selected key and a ColorPicker's color.
 template<class T>
-concept BindableState = std::is_same_v<T, bool> || std::is_same_v<T, TextEditState> || std::is_same_v<T, int> ||
-                        std::is_same_v<T, float> || std::is_same_v<T, std::string> || std::is_same_v<T, HsvColor>;
+concept BindableState =
+    std::is_same_v<T, bool> || std::is_same_v<T, TextEditState> || std::is_same_v<T, int> || std::is_same_v<T, float> ||
+    std::is_same_v<T, double> || std::is_same_v<T, std::string> || std::is_same_v<T, HsvColor>;
 namespace detail {
 // The generated action of the state at this reactive path, or the diagnostic that rejects binding it.
 Result<std::string> state_action(const std::string& path);
@@ -1144,6 +1145,9 @@ Element NumberInput(Value<std::string> label, Binding<TextEditState> draft, Numb
 // change and stays as typed. The value is not watched: a host that sets it sets the draft's text too.
 Element NumberInput(Value<std::string> label, Binding<TextEditState> draft, Binding<float> value, NumberRange range,
                     NumberInputProps = {});
+// A double keeps every number as typed or stepped, where a float rounds it.
+Element NumberInput(Value<std::string> label, Binding<TextEditState> draft, Binding<double> value, NumberRange range,
+                    NumberInputProps = {});
 // Controlled single-line search query: a row with the display-none <id>-label Text naming it, an
 // <id>-field Row that grows and clips, holding the <id>-value query Text and, while the presented
 // query is empty, the <id>-placeholder Text, then a presentational 20-unit <id>-clear part shown
@@ -1175,7 +1179,7 @@ struct BoundVectorComponent {
     std::string key;
     Value<std::string> label;
     Binding<TextEditState> draft;
-    Binding<float> value;
+    std::variant<Binding<float>, Binding<double>> value;
 };
 // Bound components that share `range`: each commits its draft to its value as a NumberInput bound to both does.
 Element VectorInput(Value<std::string> label, std::vector<BoundVectorComponent> components, NumberRange range,
@@ -1673,6 +1677,7 @@ Element Slider(std::string label, Binding<int> value, SliderRange, SliderProps =
 // the stop step_number gives, so 0.1 + 0.2 sets 0.3. SliderProps::continuous accepts a value between stops, such as
 // a playing time: its caption shows the state's shortest decimal, and keys and Activate move to the next stop.
 Element Slider(std::string label, Binding<float> value, NumberRange, SliderProps = {});
+Element Slider(std::string label, Binding<double> value, NumberRange, SliderProps = {});
 // Controlled indicator of host-run work: `progress` is the completed fraction in [0, 1], or nullopt while
 // the amount is unknown. A Column <id> projected as a progress_bar named by its <id>-label Text, whose value
 // is progress_percent_text(progress), absent while indeterminate. It holds the <id>-header Row (the label
@@ -1784,7 +1789,8 @@ struct DockControl {
 
 // The command a bound control requests, as lowering presented it: the state it writes and what it writes there.
 struct BoundCommand {
-    std::variant<Signal<bool>, Signal<TextEditState>, Signal<int>, Signal<float>, Signal<std::string>, Signal<HsvColor>>
+    std::variant<Signal<bool>, Signal<TextEditState>, Signal<int>, Signal<float>, Signal<std::string>, Signal<HsvColor>,
+                 Signal<double>>
         state;
     std::optional<SliderRange> range; // A Slider's stops, for the step a request without a value takes.
     // A decimal Slider's range. Its presented stops, `range`, are the indices 0..n of minimum + index * step.
@@ -1796,7 +1802,7 @@ struct BoundCommand {
     std::optional<Signal<bool>> closes;
     std::string focus;
     // A NumberInput's accepted value, which its draft state commits to within `decimal`.
-    std::optional<Signal<float>> value;
+    std::optional<std::variant<Signal<float>, Signal<double>>> value;
 };
 
 // A VirtualGrid, or a collection with VirtualRows, as lowering presented it, for the runtime facade to settle: what it

@@ -16,7 +16,7 @@ static_assert(!std::is_copy_constructible_v<Runtime>);
 template<class T>
 concept Bindable = requires(Signal<T> state) { authoring::bind(state); };
 static_assert(Bindable<bool> && Bindable<TextEditState> && Bindable<int> && Bindable<float> && Bindable<std::string> &&
-                  !Bindable<double> && !Bindable<std::vector<std::string>>,
+                  Bindable<double> && !Bindable<long> && !Bindable<std::vector<std::string>>,
               "Only states a control presents can be bound");
 
 namespace {
@@ -2608,6 +2608,25 @@ void continuous_slider() {
     Runtime wide({.viewport = {320, 240}, .text = &text});
     const auto frame = wide.state("frame", 100000.25f);
     take(wide.mount(Slider("Frame", bind(frame), {.25, 100001, .5}, {.continuous = true}).id("frame")));
+
+    // A double shows and sets what a float would round.
+    Runtime exact({.viewport = {320, 240}, .text = &text});
+    const auto code = exact.state("code", 16777217.25);
+    const auto share = exact.state("share", 0.1);
+    take(exact.mount([&] {
+        return Column({Slider("Code", bind(code), {16777200, 16777300, 1}, {.continuous = true}).id("code"),
+                       Slider("Share", bind(share), {0, 1, .1}).id("share")});
+    }));
+    const auto told = [&](std::string_view id) { return take(exact.semantic(id)).name; };
+    check(told("code") == "Code: 16777217.25" && told("share") == "Share: 0.1", "A double must show every digit");
+    (void)take(exact.activate("code"));
+    (void)take(exact.activate("share"));
+    (void)take(exact.activate("share"));
+    check(code.read() == 16777218. && share.read() == 0.3, "A step must set the stop's double");
+    (void)take(exact.activate("code"));
+    check(code.read() == 16777219., "A step from a stop must reach the next one");
+    check(!exact.update([&](Change& change) { change.set(share, .25); }) && share.read() == 0.3,
+          "A double off the stops must be rejected");
     check(take(wide.semantic("frame")).name == "Frame: 100000.25", "A long range must keep its stops");
     (void)take(wide.activate("frame"));
     check(frame.read() == 100000.75f, "A long range must step from its stops");
@@ -3633,6 +3652,54 @@ void number_binding() {
     const auto mounted = wrong.mount(
         NumberInput("Bad", bind(wrong_draft), bind(wrong_value), NumberRange{1, 0, 1}, {.node = {.id = "bad"}}));
     check(!mounted && mounted.diagnostics.front().code == "number_range", "An empty range must be rejected");
+
+    // A double keeps what a float rounds: typed, stepped, scrubbed, and at limits beyond a float's digits.
+    Runtime exact({.viewport = {320, 160}, .text = &text});
+    const auto frame_draft = exact.state("frame_draft", take(exact.text_edit_state("5")));
+    const auto part_draft = exact.state("part_draft", take(exact.text_edit_state("0.1")));
+    const auto frame = exact.state("frame", 5.0);
+    const auto part = exact.state("part", 0.1);
+    const auto whole_draft = exact.state("whole_draft", take(exact.text_edit_state("1")));
+    const auto whole = exact.state("whole", 1.f);
+    take(exact.mount([&] {
+        return Column(
+                   {NumberInput("Frame", bind(frame_draft), bind(frame), {-16777217, 1e15, 1},
+                                {.node = {.id = "frame"}}),
+                    VectorInput("Parts",
+                                {{"a", "A", bind(part_draft), bind(part)}, {"b", "B", bind(whole_draft), bind(whole)}},
+                                {0, 1, 0.1}, {.node = {.id = "parts"}})})
+            .id("root");
+    }));
+    const auto press = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        (void)take(exact.dispatch({at(), data}, source));
+    };
+    const auto type = [&](const char* written) {
+        (void)take(exact.update([](Change& change) { change.focus("frame"); }));
+        press(KeyDown{Key::a, {.control = true}});
+        press(kumihimo::TextInput{written});
+        press(KeyDown{Key::enter});
+    };
+    type("16777217");
+    check(frame.read() == 16777217. && frame_draft.read().text == "16777217", "A double must take the typed integer");
+    press(KeyDown{Key::up});
+    press(KeyDown{Key::up});
+    check(frame.read() == 16777219. && frame_draft.read().text == "16777219", "Steps must keep double precision");
+    const auto grip = center(exact, "frame-label");
+    press(PointerDown{{1}, grip}, CommandSource::pointer);
+    press(PointerMove{{1}, {grip.x + 8, grip.y}}, CommandSource::pointer);
+    press(PointerUp{{1}, {grip.x + 8, grip.y}}, CommandSource::pointer);
+    check(frame.read() == 16777221., "A scrub must keep double precision");
+    type("12.1");
+    check(frame.read() == 12.1, "A typed decimal must arrive as typed");
+    type("-16777217");
+    check(frame.read() == -16777217., "A limit must keep double precision");
+    (void)take(exact.update([&](Change& change) { change.set(frame, 0.1 + 0.2); }));
+    press(KeyDown{Key::escape});
+    check(frame_draft.read().text == "0.30000000000000004", "A revert must show the double's shortest text");
+    (void)take(exact.update([](Change& change) { change.focus("parts-a"); }));
+    press(KeyDown{Key::up});
+    press(KeyDown{Key::up});
+    check(part.read() == 0.3 && part_draft.read().text == "0.3", "A component must step a double");
 
     // Each component of a bound VectorInput commits its own draft to its own value within the shared range.
     Runtime vector({.viewport = {320, 120}, .text = &text});

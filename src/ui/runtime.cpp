@@ -248,6 +248,19 @@ std::string shortest_text(float value) {
     const auto written = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, std::chars_format::fixed);
     return written.ec == std::errc{} ? std::string(buffer.data(), written.ptr) : format_number(value);
 }
+std::string shortest_text(double value) { return format_number(value); }
+// The command of a decimal Slider, which presents stop indices: the request's index, or the next one, maps to the stop's
+// value.
+template<class T> std::function<void(Change&)> set_stop(Signal<T> state, NumberRange range, int stops) {
+    return [=](Change& change) {
+        auto stop = change.value();
+        if (!stop)
+            stop = authoring::detail::stop_above(authoring::detail::stop_position(range, stops, state.read()), stops);
+        auto value = step_number(range, range.minimum, *stop);
+        if (!value) return change.fail(value.diagnostics.front().code, value.diagnostics.front().message);
+        change.set(state, static_cast<T>(*value.value));
+    };
+}
 // The generated command of a bound control. A Checkbox, Switch or Dropdown trigger toggles its state, and closing
 // the Dropdown focuses its trigger; a text
 // field sets its state to the runtime's edit, and a request without one, such as a press on the field, changes
@@ -277,7 +290,7 @@ Command bound_work(const std::string& action, const BoundCommand& bound) {
                 std::string shown;
                 double number = 0;
                 if (adjust && adjust->kind == NumberAdjust::Kind::revert) {
-                    shown = shortest_text(value.read());
+                    shown = std::visit([](const auto& held) { return shortest_text(held.read()); }, value);
                 } else {
                     const auto parsed = parse_number(range, scrub ? scrub->origin : draft.read().text);
                     if (!parsed)
@@ -287,7 +300,8 @@ Command bound_work(const std::string& action, const BoundCommand& bound) {
                         return change.fail(stepped.diagnostics.front().code, stepped.diagnostics.front().message);
                     number = *stepped.value;
                     shown = format_number(number);
-                    change.set(value, static_cast<float>(number));
+                    std::visit([&]<class T>(const Signal<T>& held) { change.set(held, static_cast<T>(number)); },
+                               value);
                 }
                 auto next = draft.read();
                 next.text = shown;
@@ -308,18 +322,10 @@ Command bound_work(const std::string& action, const BoundCommand& bound) {
                 change.set(state, static_cast<int>(std::min<std::int64_t>(range->maximum,
                                                                           std::int64_t{state.read()} + range->step)));
         });
-    // A decimal Slider presents stop indices: the request's index, or the next one, maps to the stop's value.
     if (const auto* decimal = std::get_if<Signal<float>>(&bound.state); decimal && bound.decimal && bound.range)
-        return Command(action, "Set " + name)
-            .run([state = *decimal, range = *bound.decimal, stops = bound.range->maximum](Change& change) {
-                auto stop = change.value();
-                if (!stop)
-                    stop = authoring::detail::stop_above(authoring::detail::stop_position(range, stops, state.read()),
-                                                         stops);
-                auto value = step_number(range, range.minimum, *stop);
-                if (!value) return change.fail(value.diagnostics.front().code, value.diagnostics.front().message);
-                change.set(state, static_cast<float>(*value.value));
-            });
+        return Command(action, "Set " + name).run(set_stop(*decimal, *bound.decimal, bound.range->maximum));
+    if (const auto* decimal = std::get_if<Signal<double>>(&bound.state))
+        return Command(action, "Set " + name).run(set_stop(*decimal, *bound.decimal, bound.range->maximum));
     if (const auto* color = std::get_if<Signal<HsvColor>>(&bound.state))
         return Command(action, "Set " + name).run([state = *color](Change& change) {
             if (const auto requested = change.color()) change.set(state, *requested);

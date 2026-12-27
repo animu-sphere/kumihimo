@@ -60,7 +60,8 @@ std::optional<std::string> resource_path(std::string_view path, std::string_view
 
 // The type a state of the scope holds, in the order of ViewScope::State's alternatives.
 constexpr ViewStateTypes state_types[] = {ViewStateTypes::boolean, ViewStateTypes::text_edit, ViewStateTypes::integer,
-                                          ViewStateTypes::decimal, ViewStateTypes::string,    ViewStateTypes::color};
+                                          ViewStateTypes::decimal, ViewStateTypes::string,    ViewStateTypes::color,
+                                          ViewStateTypes::real};
 
 } // namespace
 
@@ -506,7 +507,7 @@ struct detail::ViewLoader {
             if (requirement.family) continue;
             const auto& names = scope(requirement.name);
             const auto state = names.states_.find(requirement.name);
-            // The state's alternative: bool, text edit, int, float, string, color.
+            // The state's alternative: bool, text edit, int, float, string, color, double.
             const int held = state == names.states_.end() ? -1 : static_cast<int>(state->second.index());
             const auto list = names.lists_.find(requirement.name);
             const int listed = list == names.lists_.end() ? -1 : static_cast<int>(list->second.index());
@@ -521,7 +522,9 @@ struct detail::ViewLoader {
                     case T::decimal:
                         return held == 3;
                     case T::number:
-                        return held == 2 || held == 3;
+                        return held == 2 || held == 3 || held == 6;
+                    case T::real:
+                        return held == 6;
                     case T::string:
                         return held == 4;
                     case T::color:
@@ -557,7 +560,7 @@ struct detail::ViewLoader {
                                          "a bool",
                                          "an int",
                                          "a float",
-                                         "an int or float",
+                                         "an int, float or double",
                                          "a text edit",
                                          "a color",
                                          "a list of strings",
@@ -566,6 +569,7 @@ struct detail::ViewLoader {
                                          "an ImageHandle given as host data",
                                          "a font registered under the name",
                                          "an element the host composes",
+                                         "a double",
                                          ""};
             const std::string type = types[static_cast<int>(requirement.type)];
             const auto need = requirement.kind == K::command   ? std::string("a registered command")
@@ -808,7 +812,8 @@ struct detail::ViewLoader {
                         using T = std::decay_t<decltype(state.read())>;
                         if constexpr (std::is_same_v<T, std::string> || std::is_same_v<T, bool>)
                             value = Scalar(state.read());
-                        else if constexpr (std::is_same_v<T, int> || std::is_same_v<T, float>)
+                        else if constexpr (std::is_same_v<T, int> || std::is_same_v<T, float> ||
+                                           std::is_same_v<T, double>)
                             value = Scalar(static_cast<double>(state.read()));
                     },
                     found->second);
@@ -3351,7 +3356,7 @@ struct detail::ViewLoader {
         bool valid = true;
         for (const auto& declared : component.states) {
             using T = LocalState::Type;
-            const char* const types[] = {"a bool", "an int", "a float", "a string", "a string"};
+            const char* const types[] = {"a bool", "an int", "a float", "a string", "a string", "a double"};
             const auto value = scalar(Property{declared.name, false, declared.initial, declared.span});
             if (!value) {
                 valid = false;
@@ -3361,8 +3366,9 @@ struct detail::ViewLoader {
             const bool fits = declared.type == T::boolean ? std::holds_alternative<bool>(*value)
                               : declared.type == T::integer
                                   ? number && *number == std::trunc(*number) && std::abs(*number) <= 2147483647.0
-                              : declared.type == T::decimal ? number != nullptr
-                                                            : std::holds_alternative<std::string>(*value);
+                              : declared.type == T::decimal || declared.type == T::real
+                                  ? number != nullptr
+                                  : std::holds_alternative<std::string>(*value);
             if (!fits) {
                 report("view_value", declared.initial.span,
                        "Give state `" + declared.name + "` " + types[static_cast<int>(declared.type)] + ".");
@@ -3384,6 +3390,11 @@ struct detail::ViewLoader {
                         break;
                     case T::decimal:
                         keep(std::type_identity<float>{}, [&] { return static_cast<float>(*number); });
+                        break;
+                    case T::real:
+                        keep(std::type_identity<double>{}, [&] {
+                            return declared.initial.form == Written::Form::numbers ? declared.initial.exact : *number;
+                        });
                         break;
                     case T::string:
                         keep(std::type_identity<std::string>{}, [&] { return std::get<std::string>(*value); });
@@ -3916,6 +3927,24 @@ struct detail::ViewLoader {
         if (written.ec == std::errc{}) (void)std::from_chars(buffer.data(), written.ptr, read);
         return read;
     }
+    // A NumberRange's `min`, `max` and `step`, each its default where it is not written. A `double` state's keep the
+    // digits a float would round.
+    NumberRange limits(const Arguments& arguments, bool real) {
+        NumberRange range;
+        for (auto [name, field] :
+             {std::pair{"min", &range.minimum}, std::pair{"max", &range.maximum}, std::pair{"step", &range.step}}) {
+            const auto* number = arguments.get<float>(name);
+            if (!number) continue;
+            *field = decimal(*number);
+            if (!real) continue;
+            const auto& property = *arguments[name].property;
+            if (property.value.form == Written::Form::numbers)
+                *field = property.value.exact;
+            else if (const auto value = typed<double>(property, "a number"); value && *value != double{*number})
+                *field = *value;
+        }
+        return range;
+    }
     // A whole number a converted number property holds, for an int Slider's range.
     std::optional<int> whole_of(const Arguments& arguments, std::string_view name) {
         const auto* value = arguments.get<float>(name);
@@ -4364,15 +4393,22 @@ struct detail::ViewLoader {
                           .disabled = disabled(arguments),
                           .placeholder = placeholder ? *placeholder : std::string()});
     }
+    static constexpr bool holds_double(const Signal<double>&) { return true; }
+    static constexpr bool holds_double(const Signal<float>&) { return false; }
+    // Composes with the float or double state `value` binds.
+    static Element decimal_state(const Arguments& arguments, const auto& compose) {
+        const auto& value = **arguments.get<const ViewScope::State*>("value");
+        if (const auto* real = std::get_if<Signal<double>>(&value)) return compose(*real);
+        return compose(std::get<Signal<float>>(value));
+    }
     std::optional<Element> lower_number_input(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
-        NumberRange range;
-        for (auto [name, field] :
-             {std::pair{"min", &range.minimum}, std::pair{"max", &range.maximum}, std::pair{"step", &range.step}})
-            if (const auto* number = arguments.get<float>(name)) *field = decimal(*number);
-        return NumberInput(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<TextEditState>("draft")),
-                           bind(arguments.signal<float>("value")), range,
-                           {.node = std::move(props), .disabled = disabled(arguments)});
+        return decimal_state(arguments, [&](const auto& value) {
+            return NumberInput(*arguments.get<Value<std::string>>("label"),
+                               bind(arguments.signal<TextEditState>("draft")), bind(value),
+                               limits(arguments, holds_double(value)),
+                               {.node = std::move(props), .disabled = disabled(arguments)});
+        });
     }
     // A VectorInput's Component entries, each converted by the published component descriptors.
     std::optional<std::vector<BoundVectorComponent>> components(const Node& node) {
@@ -4414,8 +4450,11 @@ struct detail::ViewLoader {
                 valid = false;
                 return;
             }
-            made.push_back({std::move(*key), std::move(*label), bind(std::get<Signal<TextEditState>>(*draft)),
-                            bind(std::get<Signal<float>>(*value))});
+            const auto edited = bind(std::get<Signal<TextEditState>>(*draft));
+            if (const auto* real = std::get_if<Signal<double>>(value))
+                made.push_back({std::move(*key), std::move(*label), edited, bind(*real)});
+            else
+                made.push_back({std::move(*key), std::move(*label), edited, bind(std::get<Signal<float>>(*value))});
         });
         if (!valid || !settled) return std::nullopt;
         return made;
@@ -4423,10 +4462,9 @@ struct detail::ViewLoader {
     std::optional<Element> lower_vector_input(const Node& node, Props&& props, Arguments& arguments, bool) {
         auto parts = components(node);
         if (!arguments.valid || !parts) return std::nullopt;
-        NumberRange range;
-        for (auto [name, field] :
-             {std::pair{"min", &range.minimum}, std::pair{"max", &range.maximum}, std::pair{"step", &range.step}})
-            if (const auto* number = arguments.get<float>(name)) *field = decimal(*number);
+        const auto range = limits(arguments, std::ranges::all_of(*parts, [](const BoundVectorComponent& part) {
+                                      return std::holds_alternative<Binding<double>>(part.value);
+                                  }));
         return VectorInput(*arguments.get<Value<std::string>>("label"), std::move(*parts), range,
                            {.node = std::move(props), .disabled = disabled(arguments)});
     }
@@ -4453,16 +4491,14 @@ struct detail::ViewLoader {
                            .continuous = continuous,
                            .accessible_name = std::move(name)});
         }
-        NumberRange range;
-        for (auto [name, field] :
-             {std::pair{"min", &range.minimum}, std::pair{"max", &range.maximum}, std::pair{"step", &range.step}})
-            if (const auto* number = arguments.get<float>(name)) *field = decimal(*number);
         if (!arguments.valid) return std::nullopt;
-        return Slider(*arguments.get<std::string>("label"), bind(std::get<Signal<float>>(**found)), range,
-                      {.node = std::move(props),
-                       .disabled = disabled(arguments),
-                       .continuous = continuous,
-                       .accessible_name = std::move(name)});
+        return decimal_state(arguments, [&](const auto& value) {
+            return Slider(*arguments.get<std::string>("label"), bind(value), limits(arguments, holds_double(value)),
+                          {.node = std::move(props),
+                           .disabled = disabled(arguments),
+                           .continuous = continuous,
+                           .accessible_name = std::move(name)});
+        });
     }
     std::optional<Element> lower_tabs(const Node& node, Props&& props, Arguments& arguments, bool) {
         std::optional<std::string> selected;
@@ -5643,6 +5679,9 @@ std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& sh
                 case T::decimal:
                 case T::number:
                     scope.state(name, probe.state(name, 0.0f));
+                    break;
+                case T::real:
+                    scope.state(name, probe.state(name, 0.0));
                     break;
                 case T::text_edit:
                     if (auto edit = make_text_edit_state(1, "")) scope.state(name, probe.state(name, *edit.value));
