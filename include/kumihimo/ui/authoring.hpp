@@ -598,8 +598,23 @@ struct CommandPaletteProps {
     // the other is rejected with palette_actions.
     CommandPaletteActions actions;
 };
-using MenuItem = ListItem;
-// One command of a MenuBar menu, or, with `items`, a submenu item that opens a nested menu beside it.
+// One entry of a Menu or ContextMenu: a command, or a separator between commands.
+struct MenuItem {
+    std::string key;
+    std::string label;
+    std::string action;
+    bool disabled = false;
+    // Optional SVG markup in the vector_image subset, shown before the label; empty shows none.
+    std::string icon;
+    CommandArguments arguments; // What the item requests its command with; empty for none.
+    // Muted text at the row's end, such as the keys that run the command. It is no part of the item's accessible name,
+    // and the host handles the keys. Empty composes none.
+    std::string shortcut;
+    // Makes the entry a line that groups the commands around it and takes no input; the other fields say nothing. One
+    // shows only between two commands, however many separators are there.
+    bool separator = false;
+};
+// One command of a MenuBar menu, with `items` a submenu item that opens a nested menu beside it, or a separator.
 struct MenuBarItem {
     std::string key;       // Unique and nonempty within its menu; forms <menu>-item-<key>.
     std::string label;     // The row's text, which also names its submenu.
@@ -609,6 +624,8 @@ struct MenuBarItem {
     CommandArguments arguments;     // What a command row requests its command with; empty for none.
     // Optional SVG markup in the vector_image subset, shown before the label; empty shows none.
     std::string icon;
+    std::string shortcut;   // As MenuItem::shortcut; a submenu item, whose row ends in its arrow, shows none.
+    bool separator = false; // As MenuItem::separator.
 };
 // One menu of a MenuBar: its trigger and its commands and submenu items.
 struct MenuBarMenu {

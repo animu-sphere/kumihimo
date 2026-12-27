@@ -2546,7 +2546,7 @@ void schema() {
     };
     check(names(view_menu_properties()) == std::vector<std::string>{"key", "label", "on activate", "?disabled"} &&
               names(view_menu_item_properties()) ==
-                  std::vector<std::string>{"key", "label", "on activate", "?icon", "?disabled"},
+                  std::vector<std::string>{"key", "label", "on activate", "?icon", "?shortcut", "?disabled"},
           "A menu and its items must need their key, label and command");
     check(view_section_properties().size() == 4 &&
               std::all_of(view_section_properties().begin(), view_section_properties().begin() + 3,
@@ -6518,7 +6518,9 @@ void menu_parity() {
                            {StyleSelector::of_class("Bar::trigger_label"), {.color = red}, {}},
                            {StyleSelector::of_class("Bar::menu"), {.min_width = 150.f}, {}},
                            {StyleSelector::of_class("Bar::item"), {.min_height = 26.f}, {}},
-                           {StyleSelector::of_class("Bar::marker"), {.color = red}, {}}}};
+                           {StyleSelector::of_class("Bar::marker"), {.color = red}, {}},
+                           {StyleSelector::of_class("Bar::shortcut"), {.color = red}, {}},
+                           {StyleSelector::of_class("Bar::separator"), {.margin = Edges{6, 0, 6, 0}}, {}}}};
     struct Run {
         Runtime app;
         Signal<std::string> menu = app.state("menu", std::string());
@@ -6585,7 +6587,12 @@ void menu_parity() {
                         .items = {{.key = "a", .label = "a.usd", .action = "file.open", .arguments = open("a.usd")},
                                   {.key = "b", .label = "b.usd", .action = "file.open", .arguments = open("b.usd")}}},
                        {.key = "none", .label = "Templates", .action = "menu.recent", .disabled = true},
-                       {.key = "quit", .label = "Quit", .action = "file.quit", .icon = std::string(tree_icon)}}},
+                       {.separator = true},
+                       {.key = "quit",
+                        .label = "Quit",
+                        .action = "file.quit",
+                        .icon = std::string(tree_icon),
+                        .shortcut = "Ctrl+Q"}}},
                      {"view", "View", "menu.view", {{.key = "reset", .label = "Reset", .action = "view.reset"}}},
                      {"help", "Help", "menu.view", {{.key = "about", .label = "About", .action = "view.reset"}}, true}},
                     {.node = {.id = "menus", .classes = {"Bar"}},
@@ -6600,7 +6607,8 @@ void menu_parity() {
                                 Button("More", "more.toggle").id("more")},
                                {.id = "tools"}));
         root.push_back(std::move(unit.list));
-        const std::vector<MenuItem> items{{.key = "hide", .label = "Hide", .action = "prim.hide"},
+        const std::vector<MenuItem> items{{.key = "hide", .label = "Hide", .action = "prim.hide", .shortcut = "H"},
+                                          {.separator = true},
                                           {.key = "gone", .label = "Gone", .action = "prim.hide", .disabled = true}};
         root.push_back(Menu("More", "more", items,
                             {.node = {.id = "more-menu"}, .open = cpp.more.read(), .side = PopupSide::right, .gap = 6},
@@ -6620,6 +6628,8 @@ style Bar {
     part menu { min_width: 150 }
     part item { min_height: 26 }
     part marker { color: #FF0000 }
+    part shortcut { color: #FF0000 }
+    part separator { margin: 6 0 }
 }
 view Window {
     input menu: string
@@ -6667,7 +6677,8 @@ view Window {
                     on activate: menu.recent
                     for file in templates { MenuItem { key: file  label: file  on activate: file.quit } }
                 }
-                MenuItem { key: quit  label: "Quit"  icon: quit_icon  on activate: file.quit }
+                if true { MenuSeparator { } }
+                MenuItem { key: quit  label: "Quit"  icon: quit_icon  shortcut: "Ctrl+Q"  on activate: file.quit }
             }
             MenuBarMenu {
                 key: view
@@ -6705,7 +6716,8 @@ view Window {
             distance: 6
             open: more
             on close: more.close
-            MenuItem { key: hide  label: "Hide"  on activate: prim.hide }
+            MenuItem { key: hide  label: "Hide"  shortcut: "H"  on activate: prim.hide }
+            MenuSeparator { }
             MenuItem { key: gone  label: "Gone"  disabled: true  on activate: prim.hide }
         }
         Column { id: prim  width: 120  height: 60  Text { text: "Prim" } }
@@ -6717,7 +6729,8 @@ view Window {
             open: context
             on close: context.close
             on open: context.open
-            MenuItem { key: hide  label: "Hide"  on activate: prim.hide }
+            MenuItem { key: hide  label: "Hide"  shortcut: "H"  on activate: prim.hide }
+            MenuSeparator { }
             MenuItem { key: gone  label: "Gone"  disabled: true  on activate: prim.hide }
         }
     }
@@ -6792,6 +6805,7 @@ view Window {
     const std::string bar = "MenuBar { id: m label: \"M\" ";
     expect(item, "view_kind", item);
     expect("MenuBarMenu { }", "view_kind", "MenuBarMenu { }");
+    expect("MenuSeparator { }", "view_kind", "MenuSeparator { }");
     expect(bar + item + " }", "view_kind", item);
     expect(bar + "MenuBarMenu { key: a label: \"A\" " + item + " } }", "view_property",
            "MenuBarMenu { key: a label: \"A\" " + item + " }");
@@ -6800,6 +6814,8 @@ view Window {
     const std::string menu = "Menu { id: m label: \"M\" anchor: root open: true on close: app.add ";
     expect(menu + "MenuItem { key: a label: \"A\" on activate: app.add " + item + " } }", "view_property", item);
     expect(menu + "on open: app.add " + item + " }", "view_property", "on open: app.add");
+    expect(menu + item + " MenuSeparator { key: b } }", "view_property", "key: b");
+    expect(menu + item + " MenuSeparator { " + item + " } }", "view_property", item);
     const auto rooted = menu + item + " }";
     const auto alone = "view V { " + rooted + " }";
     check(reports(load(alone, scope), "view_property", alone, rooted), "A Menu must not be a view's root");

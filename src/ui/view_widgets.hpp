@@ -198,6 +198,11 @@ inline constexpr P menu_item_properties[] = {
      .type = string,
      .fallback = "\"\"",
      .accepts = "SVG markup shown before the label, or a name or expression that reads it; empty shows none"},
+    {.name = "shortcut",
+     .type = string,
+     .fallback = "\"\"",
+     .accepts = "a string, such as the keys that run the command, shown muted at the end of the row; empty shows none, "
+                "and so does an item with a submenu"},
     {.name = "disabled",
      .type = boolean,
      .fallback = "false",
@@ -692,9 +697,9 @@ inline constexpr std::string_view progress_bar_parts[] = {"header", "label", "va
 inline constexpr std::string_view notice_parts[] = {"mark", "body", "message", "action", "dismiss"};
 inline constexpr std::string_view vector_input_parts[] = {
     "label", "fields", "component", "component::label", "component::field", "component::value"};
-inline constexpr std::string_view menu_bar_parts[] = {"trigger", "trigger_label", "menu",  "item",
-                                                      "icon",    "label",         "marker"};
-inline constexpr std::string_view menu_parts[] = {"item", "icon", "label"};
+inline constexpr std::string_view menu_bar_parts[] = {"trigger", "trigger_label", "menu",   "item",     "icon",
+                                                      "label",   "shortcut",      "marker", "separator"};
+inline constexpr std::string_view menu_parts[] = {"item", "icon", "label", "shortcut", "separator"};
 inline constexpr std::string_view line_plot_parts[] = {"label",  "body",  "axis", "maximum",     "minimum", "area",
                                                        "legend", "entry", "mark", "entry_label", "summary"};
 

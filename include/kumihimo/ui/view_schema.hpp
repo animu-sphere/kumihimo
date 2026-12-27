@@ -74,7 +74,7 @@ enum class ViewChildren {
     sections,   // Section entries, whose children are the section's content.
     columns,    // TableColumn entries.
     menus,      // MenuBarMenu entries, whose children are the menu's items.
-    menu_items, // MenuItem entries.
+    menu_items, // MenuItem entries, and a MenuSeparator, which has no properties, between them.
 };
 
 // A built-in element kind of a `.kumihimo` view: its properties beside those every element takes, of which a
@@ -108,7 +108,7 @@ std::span<const ViewPropertyDescriptor> view_column_properties() noexcept;
 // The properties of a MenuBar's MenuBarMenu entry.
 std::span<const ViewPropertyDescriptor> view_menu_properties() noexcept;
 // The properties of a MenuItem entry of a MenuBarMenu, a Menu or a ContextMenu. In a MenuBar, one that holds MenuItem
-// entries opens them as a submenu.
+// entries opens them as a submenu. A MenuSeparator beside them has no properties.
 std::span<const ViewPropertyDescriptor> view_menu_item_properties() noexcept;
 // Everything above as the JSON object `kumihimo_view schema` prints, ending with a newline.
 std::string save_view_schema();

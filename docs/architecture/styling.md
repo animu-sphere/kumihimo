@@ -167,8 +167,8 @@ Every widget is listed below: the view kinds `kumihimo_view schema` lists and th
 | [TreeTable](../guides/tree-table.md) | as a Table | as a Table, and `selection` and `focus` on rows |
 | [PropertyGrid](../guides/grid.md#compose-property-rows) | none | none; its captions and controls read their own |
 | [Toolbar](../guides/tabs-toolbar.md) | none | none; its Buttons read the Button's |
-| [MenuBar](../guides/menu-bar.md) | each `trigger`, whose alignment, padding and corner radius are widget defaults, and its `trigger_label`; each `menu` and submenu, and in it each `item` with its `icon`, `label` and, for a submenu, `marker` | `control_hover`, `control_pressed`, `text_disabled` and `focus` on each menu trigger; its menus read the Menu's |
-| [Menu and ContextMenu](../guides/menu-context.md) | each `item`, which carries its [look](#implemented-widget-looks), and in it `label` and `icon` | `surface`, `border`, `text`, `surface_radius`; `control_hover`, `control_pressed`, `control_radius` and `text_disabled` on items; `border` on separators |
+| [MenuBar](../guides/menu-bar.md) | each `trigger`, whose alignment, padding and corner radius are widget defaults, and its `trigger_label`; each `menu` and submenu, and in it each `item` with its `icon`, `label`, `shortcut` and, for a submenu, `marker`, and each `separator` | `control_hover`, `control_pressed`, `text_disabled` and `focus` on each menu trigger; its menus read the Menu's |
+| [Menu and ContextMenu](../guides/menu-context.md) | each `item`, which carries its [look](#implemented-widget-looks), and in it `label`, `icon` and `shortcut`, and each `separator` | `surface`, `border`, `text`, `surface_radius`; `control_hover`, `control_pressed`, `control_radius` and `text_disabled` on items; `text_muted` on shortcuts; `border` on separators |
 | [Popup](../guides/popup-tooltip.md) | none | `surface`, `border`, `text`, `surface_radius` |
 | [Tooltip](../guides/popup-tooltip.md) | none | `surface`, `border`, `text`, `control_radius`; the `caption` role |
 | [Modal](../guides/modal-dialog.md) | none | none |
