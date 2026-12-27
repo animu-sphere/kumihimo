@@ -1033,6 +1033,8 @@ Element rejected_element(std::vector<Diagnostic> errors);
 // This element, marked as one a later composition returns again only while everything it was composed from is
 // unchanged, so that lowering can reuse what it lowered to.
 Element reusable_element(Element element);
+// This element with the rules of the loaded view it is the root of, which Presentation::sheets gives.
+Element styled_element(Element element, StyleSheet sheet);
 } // namespace detail
 Element Text(Value<std::string>, Props = {});
 // A read-only paragraph whose text mixes styles, links and inline elements and wraps as one flow. Text breaks
@@ -1806,6 +1808,9 @@ struct Presentation {
     std::map<std::string, TooltipControl, std::less<>> tooltips;
     // Each VirtualGrid and collection with VirtualRows under its author ID, whose lines and scroll offset the runtime facade settles.
     std::map<std::string, VirtualControl, std::less<>> virtuals;
+    // The style rules of the loaded views whose compose() gave an element here, each once. The runtime facade resolves
+    // the presentation with them; a host that resolves styles itself adds them to its sheet.
+    std::vector<std::shared_ptr<const StyleSheet>> sheets;
     // The bar author ID of each MenuBar, whose triggers and menus the runtime facade routes.
     std::set<std::string, std::less<>> menu_bars;
     // The commands of each CommandPalette with actions, whose Modal and rows the runtime facade routes.

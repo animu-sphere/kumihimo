@@ -132,6 +132,7 @@ struct ElementData {
     std::shared_ptr<const VirtualControl> virtual_items; // A virtual collection's arrangement, under its author ID.
     std::optional<float> tooltip;                        // A routed Tooltip's delay, under its anchor's author ID.
     CommandArguments arguments; // What a Button's activation requests its command with, under its author ID.
+    std::shared_ptr<const StyleSheet> sheet; // The rules of the loaded view this is the root of.
     // The generated actions a bound control requests and what their commands do.
     std::vector<std::pair<std::string, BoundCommand>> bindings;
     // A bound control that takes its state as a plain value: lowering composes it from the state as the
@@ -212,6 +213,22 @@ struct Lowerer {
         data->reusable.value = true;
         return Element(std::move(data));
     }
+    // `element` with the rules of the loaded view it is the root of, or as it is without any.
+    static Element styled(Element element, std::shared_ptr<const StyleSheet> sheet) {
+        if (!sheet || !element.data_) return element;
+        auto data = std::make_shared<ElementData>(*element.data_);
+        // It is composed of the same, so modifiers and later lowerings take it as before.
+        data->again.value = element.data_->again.value;
+        data->reusable.value = element.data_->reusable.value;
+        // A view whose root is another view's element brings the rules of both.
+        if (data->sheet && *data->sheet != *sheet) {
+            auto both = std::make_shared<StyleSheet>(*data->sheet);
+            both->rules.insert(both->rules.end(), sheet->rules.begin(), sheet->rules.end());
+            sheet = std::move(both);
+        }
+        data->sheet = std::move(sheet);
+        return Element(std::move(data));
+    }
     // Gives this generated element the look its widget shares among every node of its kind.
     static Element looked(Element element, std::shared_ptr<const WidgetLook> look) {
         auto data = element.data_.use_count() == 1 ? std::const_pointer_cast<ElementData>(element.data_)
@@ -272,7 +289,7 @@ struct Lowerer {
         }
         auto props = again->props;
         change(props);
-        return again->compose(std::move(props));
+        return styled(again->compose(std::move(props)), element.data_->sheet);
     }
     static void add_number_input_parts(ElementData& owner, Value<std::string> label, const Value<TextEditState>& draft,
                                        std::optional<Overflow> overflow = {});
@@ -613,7 +630,7 @@ struct Lowerer {
                      presence_styles, edit_lines, action, events, properties, children, diagnostics, part, owns_parts,
                      part_classes, defaults, look, again, reusable, slider, scrollbar, split, combobox, searchable,
                      menu, menu_bar, palette, modal_close, color_picker, reorder, dock, virtual_items, tooltip,
-                     arguments, bindings, deferred, extensions, loaded] = a;
+                     arguments, sheet, bindings, deferred, extensions, loaded] = a;
         (void)children, (void)again, (void)reusable;
         return !deferred && !b.deferred && kind == b.kind && same(text, b.text) && action == b.action &&
                properties == b.properties && same(props, b.props) && same(checked, b.checked) &&
@@ -626,7 +643,7 @@ struct Lowerer {
                searchable == b.searchable && same(menu, b.menu) && menu_bar == b.menu_bar && same(palette, b.palette) &&
                modal_close == b.modal_close && color_picker == b.color_picker && same(reorder, b.reorder) &&
                same(dock, b.dock) && same(virtual_items, b.virtual_items) && tooltip == b.tooltip &&
-               arguments == b.arguments &&
+               arguments == b.arguments && same(sheet, b.sheet) &&
                std::ranges::equal(
                    bindings, b.bindings,
                    [](const auto& x, const auto& y) { return x.first == y.first && same(x.second, y.second); }) &&
@@ -811,7 +828,7 @@ struct Lowerer {
     // Records what the element registers beside its node: its bindings and the controls the runtime facade routes.
     // `path` gives the node's pointer, for an error.
     static bool registers(const ElementData& data) {
-        return !data.bindings.empty() || data.tooltip ||
+        return !data.bindings.empty() || data.tooltip || data.sheet ||
                (data.props.id &&
                 (data.slider || data.scrollbar || data.split || data.combobox || !data.searchable.empty() ||
                  data.menu || data.menu_bar || data.palette || !data.modal_close.empty() || data.color_picker ||
@@ -826,6 +843,8 @@ struct Lowerer {
                                       "' for different work, such as Sliders with different ranges or Dropdowns "
                                       "with different open states or IDs; bind them to separate state."});
         }
+        if (data.sheet && std::ranges::none_of(result.sheets, [&](const auto& held) { return same(held, data.sheet); }))
+            result.sheets.push_back(data.sheet);
         if (data.tooltip)
             result.tooltips.emplace(std::get<std::string>(data.properties.find(property_names::popup_anchor)->second),
                                     TooltipControl{index, *data.tooltip});
@@ -924,7 +943,8 @@ struct Lowerer {
             }
             if (late.empty() || late.back() != elements.size())
                 late.push_back(static_cast<std::uint32_t>(elements.size()));
-            return describe(element.data_->deferred(*presenting), node, path, depth, checked, owner, owner_index);
+            return describe(Lowerer::styled(element.data_->deferred(*presenting), element.data_->sheet), node, path,
+                            depth, checked, owner, owner_index);
         }
         const auto& data = *element.data_;
         for (auto error : data.diagnostics) {
@@ -3467,6 +3487,10 @@ Element Tabs(std::string label, Binding<std::string> selected, std::vector<TabOp
 }
 
 Element detail::reusable_element(Element element) { return Lowerer::reusable(std::move(element)); }
+Element detail::styled_element(Element element, StyleSheet sheet) {
+    if (sheet.rules.empty()) return element;
+    return Lowerer::styled(std::move(element), std::make_shared<const StyleSheet>(std::move(sheet)));
+}
 Element detail::rejected_element(std::vector<Diagnostic> errors) { return Lowerer::rejected(std::move(errors), {}); }
 
 Element Tabs(std::string label, Binding<std::string> selected, std::vector<TabPanel> tabs, CollectionProps props) {

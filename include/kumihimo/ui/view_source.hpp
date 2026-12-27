@@ -241,7 +241,7 @@ std::optional<std::string> import_path(std::string_view path, std::string_view f
 // supplies each imported file, at most max_view_files in all, and import problems are reported as view_import.
 // `style <Name> { <property>: <value> ... hover { ... } }` declares a style, whose rules LoadedView::sheet returns
 // and which `style: <Name>` gives an element of a file that declares it or imports
-// its file; load_view composes the element only.
+// its file; the element load_view composes brings them, as LoadedView::compose says.
 // `token <name>: <color | number | edges> = <value>` declares a theme token, which a style reads with `token(<name>)`
 // as a theme binding whose fallback is the token's default.
 // `theme <Name> [from light | dark] { <token>: <value | token(<name>)> ... }` declares a theme, which
@@ -357,7 +357,8 @@ public:
     const std::vector<std::string>& icon_files() const noexcept;
     // Composes the view as load_view does: each name resolves first to what this view binds, then to the
     // fallback's entry of that name, checked with its type. Reports view_kind, view_property, view_value and
-    // view_name.
+    // view_name. The element brings the view's styles, as sheet() gives them: the runtime resolves what it stands in
+    // with them, whether HostElement or a C++ composition places it, and Presentation::sheets gives them to other hosts.
     Result<Element> compose(const ViewScope& fallback = {}) const;
     // Composes the view as part of a C++ composition, inside this instance of it: the scope's path qualifies the
     // view's author IDs, and the scope holds the states its components declare, which a composition without one

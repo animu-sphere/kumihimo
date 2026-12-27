@@ -7244,6 +7244,92 @@ view Window {
               (std::string("Must be rejected where it stands: ") + written).c_str());
 }
 
+// The styles a view declares apply wherever its element is placed, for as long as it is and as it was loaded last.
+void placed_view_styles() {
+    PlaceholderTextShaper text;
+    const auto view = [](const std::string& source, const char* file) {
+        return take(Runtime::load_view(source, file));
+    };
+    const auto panel = [&](int height, const char* id, const char* file) {
+        return view("style Tall { height: " + std::to_string(height) +
+                        "  hover { background: #FF0000 } }\nview Panel { Row { id: " + id + "  style: Tall } }",
+                    file);
+    };
+    const auto outer_source =
+        "view Outer { input inner: element  Column { id: root  HostElement { element: inner } } }";
+    const auto element = [](const Runtime& app, std::string_view id) {
+        return app.inspection().elements[take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)})).index];
+    };
+    const auto height = [&](const Runtime& app, std::string_view id) {
+        return element(app, id).geometry->border_box.size.height;
+    };
+    const auto fill = [&](const Runtime& app, std::string_view id) {
+        return app.presentation()
+            .styles[take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)})).index]
+            .background;
+    };
+    const Color red{1, 0, 0, 1};
+
+    auto inner = panel(77, "box", "inner.kumihimo");
+    auto outer = view(outer_source, "outer.kumihimo");
+    outer.element("inner", [&] { return take(inner.compose()); });
+    Runtime app({.viewport = {300, 200}, .text = &text});
+    take(app.mount(outer));
+    check(height(app, "box") == 77, "A placed view must take its own styles");
+    take(app.dispatch({std::chrono::microseconds(1), PointerMove{{1}, {10, 10}}}, CommandSource::pointer));
+    check(fill(app, "box") == red, "A placed view must take the states of its styles");
+    // What the host loads again, or gives a sheet of its own, keeps applying.
+    inner = panel(55, "box", "inner.kumihimo");
+    take(app.update([](Change&) {}));
+    check(height(app, "box") == 55 && fill(app, "box") == red, "A placed view loaded again must take its new styles");
+    const StyleSheet padded{{StyleRule{StyleSelector::of_id("root"), {.padding = Edges{5, 5, 5, 5}}, {}}}};
+    take(app.update([&](Change& c) { c.sheet(padded); }));
+    check(height(app, "box") == 55 && element(app, "box").geometry->border_box.origin.y == 5,
+          "A placed view must keep its styles under a replaced host sheet");
+    take(app.reload(outer));
+    check(height(app, "box") == 55, "A placed view must keep its styles when the view around it is loaded again");
+    take(app.update([&](Change& c) { c.sheet(take(inner.sheet())); }));
+    check(height(app, "box") == 55, "A host that adds the rules itself must see the same");
+
+    // Two files may name one style, a view may be the root of the one around it, and an element may be modified.
+    const auto low = panel(20, "low", "low.kumihimo"), high = panel(60, "high", "high.kumihimo");
+    auto wrapper =
+        view("style Tall { height: 90 }\nview Wrapper { input inner: element  HostElement { element: inner } }",
+             "wrapper.kumihimo");
+    wrapper.element("inner", [&] { return take(high.compose()); });
+    const auto bound =
+        view("style Wide { width: 120 }\nview Bound { binding on: bool  Checkbox { id: check  label: \"C\""
+             "  checked: bind(on)  style: Wide } }",
+             "bound.kumihimo");
+    Runtime cpp({.viewport = {300, 300}, .text = &text});
+    const auto on = cpp.state("on", false);
+    const auto shown = cpp.state("shown", true);
+    take(cpp.mount([&] {
+        std::vector<Element> children{take(wrapper.compose()), take(bound.compose(ViewScope().state("on", on)))};
+        if (shown.read()) children.push_back(take(low.compose()).id("renamed"));
+        return Column(std::move(children), {.style = {.align = Align::start}});
+    }));
+    const auto stands = [&](const char* when) {
+        check(height(cpp, "high") == 60 && element(cpp, "check").geometry->border_box.size.width == 120,
+              (std::string("Views placed in a C++ composition must take their styles ") + when).c_str());
+    };
+    stands("at first");
+    check(height(cpp, "renamed") == 20, "A modified view must keep its styles");
+    take(cpp.update([&](Change& c) { c.set(on, true); }));
+    stands("after an update that lowers little");
+    check(height(cpp, "renamed") == 20, "An element that stands must keep its styles");
+    take(cpp.update([&](Change& c) { c.set(shown, false); }));
+    stands("when another leaves");
+    take(cpp.update([&](Change& c) { c.set(shown, true); }));
+    check(height(cpp, "renamed") == 20, "A view that returns must take its styles again");
+
+    // A host that resolves styles itself gets the rules, each once.
+    Session session;
+    const auto lowered = take(session.lower(Column({take(low.compose()), take(low.compose()).id("again")})));
+    check(lowered.sheets.size() == 1 && *lowered.sheets.front() == take(low.sheet()),
+          "Lowering must give the rules of the views it holds");
+}
+
 // A search box above a tree, written in a view, presents what the same C++ composition presents: typed, cleared,
 // scrolled, expanded and selected, with one selected row bound to a state and several given by the host's command.
 void tree_view_parity() {
@@ -8473,6 +8559,7 @@ int main() {
         external_texture_parity();
         viewport_input();
         host_elements();
+        placed_view_styles();
         tree_view_parity();
         color_picker_parity();
         grid_parity();
