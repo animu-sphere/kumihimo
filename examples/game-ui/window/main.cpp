@@ -1,4 +1,4 @@
-// The game UI in a Win32 window, drawn by the Vulkan backend: the same game, menus and HUD that main.cpp checks without
+// The game UI in a Win32 window, drawn by the Vulkan backend: the same game, menus and HUD that ../main.cpp checks without
 // a window, with the skills' cooldowns drawn by a shader of the game's own. The host owns the window, its input, the
 // device, the swapchain and time; the game draws no world. With --hot-reload it rebuilds an edited shader and replaces
 // it while the game runs, and a shader that is refused leaves the HUD as it is.
@@ -18,10 +18,10 @@
 #include <kumihimo/ui/document_reload.hpp>
 #include <kumihimo/vulkan/renderer.hpp>
 #include <kumihimo/vulkan/shader_reload.hpp>
-#include "game.hpp"
-#include "../settings-starter/native_win32.hpp"
-#include "../vulkan-menu/host/gamepad.hpp"
-#include "../vulkan-menu/host/shader_reload.hpp"
+#include "../game/game.hpp"
+#include "../../settings-starter/native_win32.hpp"
+#include "../../vulkan-menu/host/gamepad.hpp"
+#include "../../vulkan-menu/host/shader_reload.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -1198,7 +1198,7 @@ int wmain(int argc, wchar_t** argv) {
         app.smoke = smoke;
         app.hot_reload = smoke || edit;
         if (edit) {
-            const fs::path shaders = GAME_UI_SOURCE_DIR "/shaders";
+            const fs::path shaders = GAME_UI_SHADER_SOURCE_DIR;
             app.sources.emplace(
                 std::vector<fs::path>{shaders, KUMIHIMO_SHADER_SOURCE_DIR},
                 shader_reload::SourceBuild::Tree{KUMIHIMO_CMAKE_COMMAND, KUMIHIMO_BUILD_DIR, KUMIHIMO_BUILD_CONFIG},

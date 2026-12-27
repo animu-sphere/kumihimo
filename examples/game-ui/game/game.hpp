@@ -1,7 +1,7 @@
 #pragma once
 
 // The simulated game: its world, its settings, its HUD and its menus, each written as a view and in C++. It opens no
-// window and draws nothing. main.cpp plays and checks it by script, and vulkan_window.cpp presents it in a window.
+// window and draws nothing. main.cpp plays and checks it by script, and window/main.cpp presents it in a window.
 #include <kumihimo/style/shader_parameters.hpp>
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/ui/view_source.hpp>

@@ -150,16 +150,16 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
     endif()
     # The game UI in a window, whose skills' cooldowns are drawn by a shader of its own.
     get_filename_component(game_ui_dir ../../examples/game-ui ABSOLUTE)
-    add_executable(kumihimo_vulkan_game_ui ${game_ui_dir}/vulkan_window.cpp)
+    add_executable(kumihimo_vulkan_game_ui ${game_ui_dir}/window/main.cpp)
     target_link_libraries(kumihimo_vulkan_game_ui PRIVATE kumihimo::vulkan user32 gdi32 imm32 xinput)
     kumihimo_add_shader_set(kumihimo_vulkan_game_ui_shaders OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shaders"
-        FILLS ${game_ui_dir}/shaders/cooldown.slang IDENTITY_PREFIX game_ui.)
+        FILLS ${game_ui_dir}/ui/shaders/cooldown.slang IDENTITY_PREFIX game_ui.)
     add_dependencies(kumihimo_vulkan_game_ui kumihimo_vulkan_game_ui_shaders)
     target_compile_definitions(kumihimo_vulkan_game_ui PRIVATE
-        GAME_UI_VIEW="${game_ui_dir}/game-ui.kumihimo"
-        GAME_UI_HUD="${game_ui_dir}/hud.kumihimo"
-        GAME_UI_STYLES="${game_ui_dir}/game-ui.style.kumihimo"
-        GAME_UI_SOURCE_DIR="${game_ui_dir}"
+        GAME_UI_VIEW="${game_ui_dir}/ui/game-ui.kumihimo"
+        GAME_UI_HUD="${game_ui_dir}/ui/hud.kumihimo"
+        GAME_UI_STYLES="${game_ui_dir}/ui/game-ui.style.kumihimo"
+        GAME_UI_SHADER_SOURCE_DIR="${game_ui_dir}/ui/shaders"
         GAME_UI_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
         GAME_UI_SHADER_SET="kumihimo_vulkan_game_ui_shaders.json"
         GAME_UI_SMOKE_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders/game-ui-smoke"
@@ -199,7 +199,7 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
             --smoke --record-clock "${CMAKE_CURRENT_BINARY_DIR}/vulkan-menu-clock-$<CONFIG>.json")
         set_tests_properties(vulkan_menu_smoke PROPERTIES RESOURCE_LOCK native_menu)
         # Replaces the game's shader in a copy while the game runs, with a flat one and with ones it must refuse.
-        kumihimo_add_procedural_fill(kumihimo_vulkan_game_ui_smoke_shader ${game_ui_dir}/smoke/cooldown.slang
+        kumihimo_add_procedural_fill(kumihimo_vulkan_game_ui_smoke_shader ${game_ui_dir}/window/smoke/cooldown.slang
             "${CMAKE_CURRENT_BINARY_DIR}/shaders/game-ui-smoke/procedural.cooldown.spv")
         add_dependencies(kumihimo_vulkan_game_ui kumihimo_vulkan_game_ui_smoke_shader)
         kumihimo_add_check(vulkan_game_ui_hot_reload kumihimo_vulkan_game_ui native vulkan

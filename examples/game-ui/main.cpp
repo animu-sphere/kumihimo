@@ -19,7 +19,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
-#include "game.hpp"
+#include "game/game.hpp"
 #include "../../tools/benchmark/benchmark.hpp"
 #ifdef _WIN32
 #include "../settings-starter/native_win32.hpp"

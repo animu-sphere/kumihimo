@@ -554,7 +554,7 @@ cmake --build build-vulkan --config Release --target kumihimo_vulkan_game_ui
 & .\build-vulkan\backends\vulkan\Release\kumihimo_vulkan_game_ui.exe --hot-reload
 ```
 
-With `--hot-reload`, saving [cooldown.slang](../../examples/game-ui/shaders/cooldown.slang) builds `kumihimo_vulkan_game_ui_shaders` in the same tree and configuration and replaces the shader in the running game. A failed build or a refused shader is printed and leaves the HUD as it is; a parameter that the HUD gives and the shader lost is reported at its line in `hud.kumihimo`. As with the menu, leave other builds of that tree idle meanwhile. CTest registers `vulkan_game_ui_hot_reload`, which replaces the shader in a copy under `build-vulkan/backends/vulkan/game-ui-hot-reload-<config>`, needs an interactive desktop and the validation layer, and writes `vulkan-game-ui-{1,…,8}.ppm` beside the other captures.
+With `--hot-reload`, saving [cooldown.slang](../../examples/game-ui/ui/shaders/cooldown.slang) builds `kumihimo_vulkan_game_ui_shaders` in the same tree and configuration and replaces the shader in the running game. A failed build or a refused shader is printed and leaves the HUD as it is; a parameter that the HUD gives and the shader lost is reported at its line in `hud.kumihimo`. As with the menu, leave other builds of that tree idle meanwhile. CTest registers `vulkan_game_ui_hot_reload`, which replaces the shader in a copy under `build-vulkan/backends/vulkan/game-ui-hot-reload-<config>`, needs an interactive desktop and the validation layer, and writes `vulkan-game-ui-{1,…,8}.ppm` beside the other captures.
 
 A separate fresh directory reproduces the host slice's independence check:
 
