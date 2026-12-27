@@ -154,7 +154,8 @@ TextKey text_key(const InputEvent& event, const TextEditState& state) {
             break;
     }
     const bool character = key->key == Key::space || (key->key >= Key::a && key->key <= Key::z) ||
-                           (key->key >= Key::digit0 && key->key <= Key::digit9);
+                           (key->key >= Key::digit0 && key->key <= Key::digit9) ||
+                           (key->key >= Key::minus && key->key <= Key::right_bracket);
     return {character, {}};
 }
 

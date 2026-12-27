@@ -26,7 +26,10 @@ struct Modifiers {
     bool operator==(const Modifiers&) const = default;
 };
 
-// Logical (layout-mapped) keys for control and shortcuts. Characters arrive as TextInput.
+// Logical (layout-mapped) keys for control and shortcuts. Characters arrive as TextInput. A punctuation key is named by
+// the character it types without modifiers in the active layout: Shift with the = key of a US keyboard is `equal` with
+// Modifiers::shift, and the + key of a German one is `plus`. A numeric pad's keys are those of the main block. Keys that
+// type anything else have no value here.
 enum class Key : std::uint8_t {
     tab,
     enter,
@@ -91,6 +94,18 @@ enum class Key : std::uint8_t {
     f10,
     f11,
     f12,
+    minus,
+    equal,
+    plus,
+    comma,
+    period,
+    slash,
+    backslash,
+    semicolon,
+    apostrophe,
+    grave,
+    left_bracket,
+    right_bracket,
 };
 
 enum class Direction : std::uint8_t { up, down, left, right };

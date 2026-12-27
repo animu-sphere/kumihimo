@@ -19,6 +19,11 @@ void normalized_events() {
         {15us, kumihimo::Navigate{kumihimo::Direction::left, false}},
         {16us, kumihimo::Activate{}},
     };
+    for (auto key = kumihimo::Key::tab; key <= kumihimo::Key::right_bracket; key = kumihimo::Key(int(key) + 1))
+        check(kumihimo::validate({0us, kumihimo::KeyDown{key}}).empty(), "Declared key rejected");
+    check(has(kumihimo::validate({0us, kumihimo::KeyDown{kumihimo::Key(int(kumihimo::Key::right_bracket) + 1)}}),
+              "unknown_value", "/key"),
+          "The value after the last key accepted");
     for (const auto& event : valid) check(kumihimo::validate(event).empty(), "Valid event rejected");
 
     check(has(kumihimo::validate({-1us, kumihimo::Cancel{}}), "out_of_range", "/timestamp"),

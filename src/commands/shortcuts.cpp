@@ -31,7 +31,7 @@ unsigned chord_id(const GamepadShortcutChord& chord) {
     return static_cast<unsigned>(chord.button) * 65536 + chord.held;
 }
 void validate_chord(detail::Checker& check, const ShortcutChord& chord, const std::string& path) {
-    check.enumeration(chord.key, Key::f12, path + "/key");
+    check.enumeration(chord.key, Key::right_bracket, path + "/key");
 }
 void validate_chord(detail::Checker& check, const GamepadShortcutChord& chord, const std::string& path) {
     check.enumeration(chord.button, GamepadButton::start, path + "/button");

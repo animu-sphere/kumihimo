@@ -361,6 +361,37 @@ private:
             send(kumihimo::TextInput{std::move(utf8)});
         }
     }
+    // The punctuation key that types this character without modifiers in the active layout, numeric pad included.
+    static std::optional<kumihimo::Key> punctuation(WPARAM key) {
+        switch (MapVirtualKeyW(static_cast<UINT>(key), MAPVK_VK_TO_CHAR) & 0x7fffffffu) { // The top bit: a dead key.
+            case '-':
+                return kumihimo::Key::minus;
+            case '=':
+                return kumihimo::Key::equal;
+            case '+':
+                return kumihimo::Key::plus;
+            case ',':
+                return kumihimo::Key::comma;
+            case '.':
+                return kumihimo::Key::period;
+            case '/':
+                return kumihimo::Key::slash;
+            case '\\':
+                return kumihimo::Key::backslash;
+            case ';':
+                return kumihimo::Key::semicolon;
+            case '\'':
+                return kumihimo::Key::apostrophe;
+            case '`':
+                return kumihimo::Key::grave;
+            case '[':
+                return kumihimo::Key::left_bracket;
+            case ']':
+                return kumihimo::Key::right_bracket;
+            default:
+                return std::nullopt;
+        }
+    }
     bool keyboard(WPARAM key, LPARAM flags) {
         if (ime_session) return false; // The IME owns keys until its session ends.
         const auto mods = modifiers();
@@ -443,6 +474,9 @@ private:
                 break;
             case VK_F10:
                 mapped = kumihimo::Key::f10;
+                break;
+            default:
+                mapped = punctuation(key);
                 break;
         }
         if (!mapped) return false;
