@@ -217,6 +217,14 @@ void invalid() {
     auto leaf = prim("leaf", "Leaf", "Mesh");
     leaf.expanded = true;
     check(has(lower({leaf}), "tree_leaf", "/root"), "Reject an expanded leaf");
+    leaf.unloaded_children = true;
+    check(has(lower({leaf}), "tree_toggle", "/root"), "Unread children need a toggle action");
+    leaf.toggle_action = "toggle.world";
+    leaf.expanded = false;
+    TableView unread(ui::TreeTable("Stage", std::nullopt, columns, {leaf}, props));
+    const auto unread_snapshot = take(capture_semantics(unread.semantic(), 1));
+    check(entry(unread_snapshot, "stage-item-leaf")->expanded == false && unread.box("stage-toggle-leaf"),
+          "A row whose children are not read is a collapsed branch");
     check(has(lower({prim("a", "A", "Mesh"), prim("a", "B", "Mesh")}), "collection_keys", "/root"),
           "Reject repeated keys");
     check(has(lower(stage_rows({}), "missing"), "collection_selection", "/root"), "Reject an unknown selection");

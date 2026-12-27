@@ -325,6 +325,63 @@ void command_eligibility() {
     check(take(enabled.apply_eligibility(f.document, actions)) == f.document,
           "Reapplying eligibility from authored state must restore the whole item");
 }
+
+// A branch whose children the host has not read, with every row realized and with virtual rows.
+void unloaded_children() {
+    for (const bool virtual_rows : {false, true}) {
+        for (const bool expanded : {false, true}) {
+            std::vector<ui::TreeItem> tree{{.key = "group",
+                                            .label = "Group",
+                                            .action = "select",
+                                            .toggle_action = "toggle",
+                                            .expanded = expanded,
+                                            .unloaded_children = true},
+                                           {.key = "leaf", .label = "Leaf", .action = "select"}};
+            ui::CollectionProps props{.node = {.id = "tree", .style = {.height = Dimension::points(100)}}};
+            if (virtual_rows) props.virtual_rows = ui::VirtualRows{{.viewport = {200, 100}}, 24};
+            Fixture f;
+            auto authored =
+                take(f.session.lower(ui::Column({ui::TreeView("Scene", std::nullopt, tree, props)}), actions));
+            f.document = authored.document;
+            f.tree = take(UiTree::create(f.document, actions));
+            const StyleSheet sheet;
+            f.styles = take(resolve_styles({f.tree.get(), &sheet, {}, authored.styles}));
+            f.offsets.assign(f.tree->size(), {});
+            f.recompute();
+            const auto group = f.node("tree-item-group");
+            const auto semantics = take(build_semantic_tree(f.semantic()));
+            check(entry(semantics, "tree-item-group").expanded == expanded &&
+                      !entry(semantics, "tree-item-leaf").expanded,
+                  "Only the item that says so is a branch without children");
+            check(take(request_semantic_action(f.semantic(), group, expanded ? "collapse" : "expand")).action ==
+                      "toggle",
+                  "A branch without its children requests its toggle semantically");
+            FocusDispatcher focus;
+            (void)take(focus.focus(f.hit(), group));
+            const auto key =
+                take(focus.dispatch(f.hit(), {2us, Navigate{expanded ? Direction::left : Direction::right}}));
+            check(key.actions.size() == 1 && key.actions[0].action == "toggle" && key.focused == group,
+                  "The disclosure key requests the toggle");
+            const auto toggle = f.box("tree-toggle-group").border_box;
+            const Point center{toggle.origin.x + toggle.size.width / 2, toggle.origin.y + toggle.size.height / 2};
+            PointerDispatcher pointer;
+            (void)take(pointer.dispatch(f.hit(), {3us, PointerDown{{1}, center}}));
+            const auto click = take(pointer.dispatch(f.hit(), {4us, PointerUp{{1}, center}}));
+            check(click.actions.size() == 1 && click.actions[0].action == "toggle",
+                  "The disclosure requests the toggle");
+        }
+    }
+    ui::Session session;
+    const auto codes = [&](ui::TreeItem item) {
+        return session
+            .lower(ui::TreeView("Scene", std::nullopt, std::vector{std::move(item)}, {.node = {.id = "tree"}}), actions)
+            .diagnostics;
+    };
+    check(has(codes({.key = "a", .label = "A", .unloaded_children = true}), "tree_toggle", "/root"),
+          "A branch without its children still needs a toggle action");
+    check(has(codes({.key = "a", .label = "A", .toggle_action = "toggle"}), "tree_leaf", "/root"),
+          "A leaf that does not say so is still rejected");
+}
 } // namespace
 
 int main() {
@@ -334,6 +391,7 @@ int main() {
         pointer_scroll_and_resize();
         rejected_authoring();
         command_eligibility();
+        unloaded_children();
         std::cout << "Collection authoring, navigation, semantics, scroll and codec checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

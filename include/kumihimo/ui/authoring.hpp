@@ -633,7 +633,7 @@ struct TreeItem {
     std::string key;
     std::string label;
     std::string action;
-    std::string toggle_action; // Required for branches; both expand/collapse request this command.
+    std::string toggle_action; // Required for branches, which have children; both expand/collapse request this command.
     bool expanded = false;
     bool disabled = false;
     std::vector<TreeItem> children;
@@ -641,6 +641,9 @@ struct TreeItem {
     std::string icon;
     // What activating the row requests `action` with; the toggle action takes none. Empty for none.
     CommandArguments arguments;
+    // The item has children that `children` does not hold, such as ones the host reads when it is expanded. It is then
+    // a branch, with a disclosure and `toggle_action`, open or closed. Ignored once `children` holds any.
+    bool unloaded_children = false;
 };
 // A row drag in progress in a ListView or TreeView that the runtime facade routes: the dragged item's key, the
 // pointer for a drag preview and the insertion point a release would drop on, if any.
@@ -1211,11 +1214,12 @@ struct TreeTableRow {
     // text names the row.
     std::vector<DataGridCell> cells;
     std::string action;        // Requested by activating the row, for example to select it.
-    std::string toggle_action; // Required for branches; both expand/collapse request this command.
+    std::string toggle_action; // Required for branches, which have children; both expand/collapse request this command.
     bool expanded = false;
     bool disabled = false; // Also disables the row's logical descendants.
     std::vector<TreeTableRow> children;
-    CommandArguments arguments; // What the row requests `action` with; empty for none.
+    CommandArguments arguments;     // What the row requests `action` with; empty for none.
+    bool unloaded_children = false; // As in TreeItem.
 };
 struct TreeTableProps {
     Props node; // Stable ID required. Its width sizes all columns and its height constrains scrolling.
@@ -1423,8 +1427,9 @@ bool search_matches(std::string_view query, std::string_view text);
 // The items whose label matches `query`, in order, with their keys, actions and disabled state.
 // For a tree, an item stays when its label or a descendant's label matches, keeping only the
 // children that stay: a branch with remaining children is expanded so every match is visible, and
-// an item without remaining children becomes a leaf without expanded state or toggle action. An
-// empty query returns the items unchanged.
+// an item without remaining children becomes a leaf without expanded state or toggle action. An item
+// with unloaded_children stays as it is when its own label matches, since the children are not known.
+// An empty query returns the items unchanged.
 std::vector<ListItem> filter_items(std::vector<ListItem>, std::string_view query);
 std::vector<TreeItem> filter_items(std::vector<TreeItem>, std::string_view query);
 // Controlled single choice; nullopt means no option is checked. Each option is a radio

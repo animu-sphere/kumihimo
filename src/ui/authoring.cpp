@@ -2894,7 +2894,7 @@ detail::Lowerer::collection_row(const std::string& prefix, const std::optional<S
                                 const std::optional<std::string>& parent, bool selected, std::string_view role) {
     const bool menu = role == "menu_item";
     const bool tree = role == "tree_item";
-    const bool branch = !value.children.empty();
+    const bool branch = !value.children.empty() || value.unloaded_children;
     auto part = [&](std::string id) { return Props{.id = std::move(id), .source = source}; };
     auto entry = std::make_shared<ElementData>();
     entry->props = part(prefix + "-item-" + value.key);
@@ -3126,6 +3126,10 @@ std::string_view trimmed(std::string_view query) {
 void filter_level(std::vector<TreeItem>& level, std::string_view query, std::size_t depth) {
     std::vector<TreeItem> kept;
     for (auto& item : level) {
+        if (item.children.empty() && item.unloaded_children) {
+            if (search_matches(query, item.label)) kept.push_back(std::move(item));
+            continue;
+        }
         if (depth < max_document_depth)
             filter_level(item.children, query, depth + 1);
         else
@@ -3134,6 +3138,7 @@ void filter_level(std::vector<TreeItem>& level, std::string_view query, std::siz
             if (!search_matches(query, item.label)) continue;
             item.expanded = false;
             item.toggle_action.clear();
+            item.unloaded_children = false;
         } else {
             item.expanded = true;
         }
@@ -3980,7 +3985,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
         if (!value.action.empty()) row->action = value.action;
         row->arguments = value.arguments;
         row->disabled = disabled;
-        const bool branch = !value.children.empty();
+        const bool branch = !value.children.empty() || value.unloaded_children;
         if (branch) {
             row->properties["expanded"] = value.expanded;
             row->events["expand"] = value.toggle_action;
