@@ -119,6 +119,9 @@ public:
     // The option key a SearchableComboBox's Up/Down or hover requested to make active, one of its shown enabled
     // options; absent for other requests. Set it as the field's active option to accept it.
     const std::string* active() const noexcept { return active_ ? &*active_ : nullptr; }
+    // The key of the ComboBox option whose choice requested this command, by input or semantic activation; absent for
+    // other requests. Set it as the ComboBox's selected key to accept it.
+    const std::string* chosen() const noexcept { return chosen_ ? &*chosen_ : nullptr; }
     // The root-logical position a ContextMenu was asked to open at, by a secondary press on its target or Shift+F10
     // on a focused control within it; absent for other requests. Set it as the menu's position to accept it.
     std::optional<Point> position() const noexcept { return position_; }
@@ -231,6 +234,7 @@ private:
     std::optional<NumberAdjust> adjust_;
     std::optional<HsvColor> color_;
     std::optional<std::string> active_;
+    std::optional<std::string> chosen_;
     std::optional<Point> position_;
     std::optional<Diagnostic> failure_;
     const detail::StateRuleMap* rules_ = nullptr; // The runtime's state rules while its work runs.

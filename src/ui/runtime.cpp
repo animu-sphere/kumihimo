@@ -334,6 +334,15 @@ Command bound_work(const std::string& action, const BoundCommand& bound) {
         return Command(action, "Set " + name).run([state = *size](Change& change) {
             if (const auto requested = change.size()) change.set(state, *requested);
         });
+    // A ComboBox whose open list the runtime keeps names itself in the request's argument. Its dispatcher returns focus
+    // to the trigger once the list is closed.
+    if (bound.toggles)
+        return Command(action, "Open or close a list")
+            .parameter({.name = "key", .type = CommandParameterType::string})
+            .run([state = std::get<Signal<std::string>>(bound.state)](Change& change) {
+                auto key = std::get<std::string>(change.arguments().at("key"));
+                change.set(state, state.read() == key ? std::string() : std::move(key));
+            });
     // A selectable Table's rows name the key they set, which may be any text, in the request's argument.
     if (bound.key.empty())
         return Command(action, "Set " + name)
@@ -609,6 +618,21 @@ struct Runtime::View {
     bool available(std::string_view command) const {
         const auto info = commands.lookup(command);
         return info && info.value->state.enabled;
+    }
+    // The trigger's author ID and the key of a routed ComboBox's or SearchableComboBox's option, which has an ID.
+    std::optional<std::pair<std::string, std::string>> option(NodeHandle node) const {
+        const auto& id = *tree->get(node)->id;
+        std::optional<std::pair<std::string, std::string>> found;
+        const auto look = [&](const std::string& trigger) {
+            const auto prefix = trigger + "-option-";
+            if (found || !id.starts_with(prefix)) return;
+            const auto list = tree->find(trigger + "-list");
+            if (list && std::ranges::count(tree->children(*list), node))
+                found.emplace(trigger, id.substr(prefix.size()));
+        };
+        for (const auto& [trigger, routed] : comboboxes) look(trigger);
+        for (const auto& [trigger, command] : actives) look(trigger);
+        return found;
     }
     // Whether the semantic entry of this node takes input.
     bool enabled(NodeHandle node) const {
@@ -894,6 +918,9 @@ struct Runtime::Host final : CommandHost {
 Runtime::Runtime(RuntimeOptions options)
     : options_(options), sheet_(options.sheet ? options.sheet : &no_sheet), theme_(options.theme), host_sheet_(sheet_),
       shaders_(options.shaders), motion_(options.motion), viewport_(options.viewport) {
+    auto& reactive = session_.runtime_;
+    session_.open_list_ = reactive.signal(reactive.owner(reactive.root(), "runtime"), "open_list", std::string());
+    names_.state(std::string(detail::open_list_name), *session_.open_list_);
     names_.scroll_boxes([this](std::string_view author_id) { return scroll(author_id); });
     names_.virtual_layouts([this](std::string_view author_id) { return virtual_layout(author_id); });
     // A view's shaped fills are checked against the catalog the composition is prepared with, a change's replacement
@@ -1926,8 +1953,12 @@ Result<RuntimeUpdate> Runtime::execute(Result<CommandInvocation> invocation, Run
     if (!invocation) return fail<RuntimeUpdate>(invocation);
     change.rules_ = &rules_;
     change.modifiers_ = modifiers_;
+    std::string list; // The trigger's author ID of the ComboBox whose option requests the command.
     if (const auto& owner = invocation.value->record().owner)
-        if (const auto* node = accepted_->tree->get(owner->target); node && node->id) change.control_ = *node->id;
+        if (const auto* node = accepted_->tree->get(owner->target); node && node->id) {
+            change.control_ = *node->id;
+            if (auto option = accepted_->option(owner->target)) std::tie(list, change.chosen_) = std::move(*option);
+        }
     Host host(commands_, change);
     const auto current = accepted_->semantic();
     auto execution = [&] {
@@ -1939,6 +1970,8 @@ Result<RuntimeUpdate> Runtime::execute(Result<CommandInvocation> invocation, Run
     const bool succeeded = execution.value->outcome.status == CommandOutcomeStatus::success;
     update.executions.push_back(std::move(*execution.value));
     if (!succeeded) return {std::move(update), {}};
+    // A choice closes the list the runtime keeps open, with what the command changes.
+    if (!list.empty() && session_.open_list_->read() == list) change.set(*session_.open_list_, std::string());
     // A command that focuses a control scrolls it into view, even when its input keeps the offsets.
     const bool focuses = change.focus_.has_value();
     return stage(change, viewport_, std::move(update), reveal || focuses);
@@ -3226,6 +3259,16 @@ Result<RuntimeUpdate> Runtime::follow(Result<RuntimeUpdate> result) {
     if (!result) return result;
     result = follow(row_drags_, std::move(result));
     if (!result) return result;
+    // The list the runtime keeps open closes while its trigger takes no input, or is gone.
+    if (const auto open = session_.open_list_->read(); !open.empty()) {
+        const auto trigger = accepted_->tree->find(open);
+        if (!trigger || !accepted_->comboboxes.contains(open) || !accepted_->enabled(*trigger)) {
+            Change change;
+            change.set(*session_.open_list_, std::string());
+            result = stage(change, viewport_, std::move(*result.value), false);
+            if (!result) return result;
+        }
+    }
     // A menu or Modal open while its anchor or owner takes no input closes; each is asked once per call.
     const auto stranded = accepted_->stranded;
     for (const auto& [id, close] : stranded) {

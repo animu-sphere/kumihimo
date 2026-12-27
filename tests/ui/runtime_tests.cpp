@@ -3720,6 +3720,66 @@ void number_binding() {
     check(y_draft.read().text == "0.75", "Escape must restore the component's value text");
 }
 
+// ComboBoxes that show a key and request one command: an option's own action, a Modal over the open list, and what the
+// composition rejects. The view tests cover the lists' routing.
+void kept_lists() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {420, 320}, .text = &text});
+    const auto shown = app.state("shown", std::map<std::string, std::string>{{"a", "x"}, {"b", "y"}});
+    const auto asking = app.state("asking", false);
+    int own = 0;
+    const auto choose = take(app.command(Command("app.choose", "Choose")
+                                             .parameter({.name = "of", .type = CommandParameterType::string})
+                                             .run([&](Change& change) {
+                                                 if (!change.chosen())
+                                                     return change.fail("app_no_option", "Choose an option.");
+                                                 auto next = shown.read();
+                                                 next[std::get<std::string>(change.arguments().at("of"))] =
+                                                     *change.chosen();
+                                                 change.set(shown, next);
+                                             })));
+    const auto more = take(app.command(Command("app.more", "More").run([&](Change&) { ++own; })));
+    const auto close =
+        take(app.command(Command("app.close", "Close").run([&](Change& change) { change.set(asking, false); })));
+    take(app.mount([&] {
+        std::vector<Element> rows;
+        for (const auto& [name, key] : shown.read()) {
+            auto parts = ComboBox(name, key, {{"x", "X"}, {"y", "Y"}, {"more", "More", more.id()}},
+                                  choose.with({{"of", name}}), {.node = {.id = name}});
+            rows.push_back(std::move(parts.field));
+            rows.push_back(std::move(parts.list));
+        }
+        rows.push_back(Dialog("Ask", {Button("Close", close).id("close")},
+                              {.node = {.id = "ask"}, .open = asking.read(), .close = close.id()}));
+        return Column(std::move(rows)).id("root");
+    }));
+    const auto expanded = [&](const char* id) { return take(app.semantic(id)).expanded.value_or(false); };
+    (void)take(app.activate("a"));
+    check(expanded("a") && !expanded("b"), "The runtime must open the activated ComboBox's list");
+    (void)take(app.activate("a-option-y"));
+    check(shown.read().at("a") == "y" && !expanded("a") && app.focused() == "a", "A choice must close the list");
+    (void)take(app.activate("a"));
+    (void)take(app.activate("a-option-more"));
+    check(own == 1 && shown.read().at("a") == "y" && !expanded("a"), "An option's own action must run in its place");
+    (void)take(app.activate("b"));
+    (void)take(app.update([&](Change& change) { change.set(asking, true); }));
+    (void)take(app.activate("close"));
+    check(!expanded("b"), "A list whose trigger a Modal blocks must close");
+    const auto direct = take(app.invoke("app.choose", {{"of", std::string("b")}}));
+    check(direct.executions[0].outcome.status == CommandOutcomeStatus::error,
+          "A command requested by ID has no option");
+
+    const auto code = [](const Result<Presentation>& lowered) {
+        return lowered.diagnostics.empty() ? std::string() : lowered.diagnostics.front().code;
+    };
+    Session bare;
+    check(code(bare.lower(ComboBox("C", "x", {{"x", "X"}}, choose, {.node = {.id = "c"}}).field)) == "combobox_runtime",
+          "Without the runtime facade nothing keeps the list open");
+    check(code(bare.lower(ComboBox("C", "x", {{"x", "X"}}, choose, {.node = {.id = "c"}, .open = true}).field)) ==
+              "binding_expanded",
+          "The open state must be left to the runtime");
+}
+
 // A bound number input with apply_on_blur commits what was typed when focus leaves it by any way, and returns an
 // invalid draft to the value; an untouched draft requests nothing.
 void number_blur() {
@@ -6511,6 +6571,7 @@ int main() {
         number_adjust();
         number_binding();
         number_blur();
+        kept_lists();
         typed_drag_drop();
         equal_updates();
         recorded_clicks();

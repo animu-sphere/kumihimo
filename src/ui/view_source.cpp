@@ -4526,8 +4526,25 @@ struct detail::ViewLoader {
     }
     std::optional<Element> lower_choice(const Node& node, Props&& props, Arguments& arguments, bool) {
         auto options = entries(node, "Option");
-        if (!arguments.valid || !options) return std::nullopt;
+        const bool commands = node.kind == "ComboBox" && !arguments["selected"].property;
+        if ((node.kind == "ComboBox" && !chooses(node, arguments)) || !arguments.valid || !options) return std::nullopt;
         auto title = *arguments.get<std::string>("label");
+        const auto place = [&](ComboBoxParts parts) {
+            lists.push_back(std::move(parts.list));
+            if (!list_owner) list_owner = {{modules.back(), node.span}};
+            return std::move(parts.field);
+        };
+        if (commands) {
+            (void)scope(
+                open_list_name); // Which list the runtime keeps open is read when the field and list are lowered.
+            std::vector<ComboBoxOption> choices;
+            for (auto& option : *options)
+                choices.push_back(
+                    {.key = std::move(option.key), .label = std::move(option.label), .disabled = option.disabled});
+            return place(ComboBox(std::move(title), *arguments.get<std::string>("selection"), std::move(choices),
+                                  *arguments.get<CommandHandle>("select"),
+                                  {.node = std::move(props), .disabled = disabled(arguments)}));
+        }
         const auto key = bind(arguments.signal<std::string>("selected"));
         const auto open = bind(arguments.signal<bool>("open"));
         if (node.kind == "Dropdown") {
@@ -4542,11 +4559,30 @@ struct detail::ViewLoader {
         for (auto& option : *options)
             choices.push_back(
                 {.key = std::move(option.key), .label = std::move(option.label), .disabled = option.disabled});
-        auto parts = ComboBox(std::move(title), key, std::move(choices), open,
-                              {.node = std::move(props), .disabled = disabled(arguments)});
-        lists.push_back(std::move(parts.list));
-        if (!list_owner) list_owner = {{modules.back(), node.span}};
-        return std::move(parts.field);
+        return place(ComboBox(std::move(title), key, std::move(choices), open,
+                              {.node = std::move(props), .disabled = disabled(arguments)}));
+    }
+    // Whether a ComboBox binds its selected key and open state, or shows a key and requests a command with it.
+    bool chooses(const Node& node, const Arguments& arguments) {
+        const auto given = [&](std::string_view name) { return arguments[name].property; };
+        const auto refuse = [&](const Property* property, const char* message) {
+            report("view_property", property ? property->span : node.span, message);
+            return false;
+        };
+        if (given("selected")) {
+            for (const auto* other : {given("selection"), given("select")})
+                if (other)
+                    return refuse(other, "Give a ComboBox `selected` with `open`, which bind its states, or "
+                                         "`selection` with `on select`, which shows a key and requests a command.");
+            return given("open") || refuse(nullptr, "ComboBox needs `open` with `selected`.");
+        }
+        if (given("open"))
+            return refuse(given("open"), "`open` goes with `selected`; the runtime keeps the open list of a ComboBox "
+                                         "with `selection`.");
+        if (!given("selection") && !given("select"))
+            return refuse(nullptr, "ComboBox needs `selected` with `open`, or `selection` with `on select`.");
+        if (!given("select")) return refuse(nullptr, "ComboBox needs `on select` with `selection`.");
+        return given("selection") || refuse(nullptr, "ComboBox needs `selection` with `on select`.");
     }
     std::optional<Element> lower_color_picker(const Node& node, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;

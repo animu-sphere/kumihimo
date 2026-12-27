@@ -59,6 +59,44 @@ auto parts = ui::ComboBox("Purpose", ui::bind(purpose),
 
 The trigger requests `state.purpose_open`, which toggles the list and focuses the trigger when it closes, and each option requests `state.purpose.<key>`, which selects it, closes the list and focuses the trigger. Option actions stay empty, `ComboBoxProps::open` stays unset and keys are command segments; neither part takes modifiers.
 
+## One of many
+
+A form over host data, such as one ComboBox for each variant set of a scene, has no state for each of them. Give the ComboBox the key it shows and one command instead; the runtime facade then keeps which list is open:
+
+```cpp
+const auto choose = *app.command(ui::Command("variants.choose", "Choose variant")
+    .parameter({.name = "set", .type = CommandParameterType::string})
+    .run([&](ui::Change& change) {
+        const auto& set = std::get<std::string>(change.arguments().at("set"));
+        if (!change.chosen() || !scene.select(set, *change.chosen())) return change.fail("variant", "Not selected.");
+        change.set(sets, scene.variant_sets());
+    })).value;
+auto parts = ui::ComboBox(set.name, set.selected, options, choose.with({{"set", set.name}}),
+                          {.node = {.id = "variant-" + set.name}});
+```
+
+A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes it with `selection` and `on select`, in place of the bound `selected` and `open`:
+
+```kumihimo
+for set in sets {
+    ComboBox {
+        key: set.name
+        id: "variant-" + set.name
+        label: set.name
+        selection: set.selected
+        on select: variants.choose(set: set.name)
+        for variant in variants {
+            Option { key: variant  label: variant }
+        }
+    }
+}
+```
+
+- The command reads the option's key from `Change::chosen()` and tells the ComboBoxes apart by its arguments, or by `Change::control()`, the author ID of the option. A command requested in another way, such as by ID, finds no chosen key.
+- The presented key changes only when the data does. A command that fails leaves the list open; one that succeeds closes it, whether or not it changed the key.
+- At most one of these lists is open, also after another trigger is activated through semantics. Escape, a press outside and the other ways above close it, and so does a trigger that leaves or stops taking input.
+- In C++, an option with an `action` of its own requests that, with its `arguments`. Leave `ComboBoxProps::open` unset. Without the runtime facade nothing keeps the list, so lowering rejects this form with `combobox_runtime`.
+
 Replay plays normalized `Navigate`/`Activate` and semantic action steps through the same focus dispatcher; host-built replacement views carry the accepted selection and open state.
 
 ## Build and check

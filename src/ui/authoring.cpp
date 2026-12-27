@@ -79,6 +79,14 @@ public:
 private:
     std::shared_ptr<StyleDeclarations> style_;
 };
+// What a deferred element composes from: the presentation's values, and the trigger's author ID of the ComboBox whose
+// list the runtime facade keeps open, or null without the facade.
+struct Presenting {
+    const ReactiveRuntime& runtime;
+    const Signal<std::string>* open_list = nullptr;
+    Presenting(const ReactiveRuntime& values, const Signal<std::string>* open) : runtime(values), open_list(open) {}
+    operator const ReactiveRuntime&() const { return runtime; }
+};
 struct ElementData {
     NodeKind kind = NodeKind::box;
     Props props;
@@ -137,7 +145,7 @@ struct ElementData {
     std::vector<std::pair<std::string, BoundCommand>> bindings;
     // A bound control that takes its state as a plain value: lowering composes it from the state as the
     // presentation runtime reads it and describes that element in place of this one.
-    std::function<Element(const ReactiveRuntime&)> deferred;
+    std::function<Element(const Presenting&)> deferred;
     // A loaded document's node: its extensions and its authored source, located in the document's file.
     JsonValue::Object extensions;
     std::optional<NodeSource> loaded;
@@ -392,12 +400,12 @@ struct Lowerer {
         const auto again = detail::again(props, [=](P p) { return deferred(std::move(p), compose); });
         auto data = std::make_shared<ElementData>();
         data->props = props.node;
-        data->deferred = [compose, props](const ReactiveRuntime& runtime) { return compose(runtime, props); };
+        data->deferred = [compose, props](const Presenting& presenting) { return compose(presenting.runtime, props); };
         return attach(again, Element(std::move(data)));
     }
     // A bound part of a composition that cannot be composed again, such as a ComboBox's field or list. Lowering
     // composes it from the runtime; modifiers report modifier_unsupported.
-    static Element deferred_part(Props node, std::function<Element(const ReactiveRuntime&)> compose) {
+    static Element deferred_part(Props node, std::function<Element(const Presenting&)> compose) {
         auto data = std::make_shared<ElementData>();
         data->props = std::move(node);
         data->deferred = std::move(compose);
@@ -451,7 +459,7 @@ struct Lowerer {
             }
         };
         return a.state.index() == b.state.index() && a.range == b.range && a.decimal == b.decimal && a.key == b.key &&
-               a.focus == b.focus && a.apply_on_blur == b.apply_on_blur &&
+               a.focus == b.focus && a.apply_on_blur == b.apply_on_blur && a.toggles == b.toggles &&
                a.closes.has_value() == b.closes.has_value() && closes(a) == closes(b) &&
                a.value.has_value() == b.value.has_value() && value(a) == value(b);
     }
@@ -533,7 +541,7 @@ struct Lowerer {
     std::vector<std::uint8_t> depths;
     bool repeated = false; // Whether the whole document is the previous one, apart from its bound values.
     std::vector<Diagnostic> errors;
-    const ReactiveRuntime* presenting = nullptr; // The presentation runtime deferred bound controls read.
+    std::optional<Presenting> presenting; // What deferred bound controls read.
     const Lowered* previous = nullptr;
     // Where the previous lowering has each element that takes nothing from above it, hashed by address, once an element
     // is not at the index it is looked for at. An index past the last node marks an empty slot.
@@ -625,9 +633,10 @@ struct Lowerer {
         return same(rearrange, b.rearrange) && layout == b.layout && handle_size == b.handle_size;
     }
     static bool same(const BoundCommand& a, const BoundCommand& b) {
-        const auto& [state, range, decimal, key, closes, focus, value, apply_on_blur] = a;
+        const auto& [state, range, decimal, key, closes, focus, value, apply_on_blur, toggles] = a;
         return same(state, b.state) && range == b.range && decimal == b.decimal && key == b.key &&
-               same(closes, b.closes) && focus == b.focus && same(value, b.value) && apply_on_blur == b.apply_on_blur;
+               same(closes, b.closes) && focus == b.focus && same(value, b.value) && apply_on_blur == b.apply_on_blur &&
+               toggles == b.toggles;
     }
     // Whether this element, or one in it, requests an action or edits text.
     static bool interactive(const Element& element) {
@@ -4546,6 +4555,7 @@ ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<Comb
         entry->look = detail::menu_item_look();
         entry->part = "option";
         entry->action = option.action;
+        entry->arguments = option.arguments;
         entry->disabled = props.disabled || option.disabled;
         entry->properties["collection_role"] = std::string("option");
         entry->properties["selected"] = checked;
@@ -4636,6 +4646,39 @@ ComboBoxParts ComboBox(std::string label, Binding<std::string> selected, std::ve
     return {
         L::deferred_part(props.node, [compose](const ReactiveRuntime& runtime) { return compose(runtime, true); }),
         L::deferred_part(props.list, [compose](const ReactiveRuntime& runtime) { return compose(runtime, false); })};
+}
+
+ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<ComboBoxOption> options,
+                       const CommandHandle& select, ComboBoxProps props) {
+    using L = detail::Lowerer;
+    for (auto& option : options)
+        if (option.action.empty()) {
+            option.action = select.id();
+            option.arguments = select.arguments();
+        }
+    const auto compose = [label, selected, options, props](const detail::Presenting& presenting, bool field) {
+        std::vector<Diagnostic> errors;
+        const auto fail = [&](const char* code, const char* message) {
+            errors.push_back({code, Severity::error, {}, message});
+        };
+        if (props.open) fail("binding_expanded", "Leave ComboBoxProps::open unset; the runtime keeps the open list.");
+        if (!presenting.open_list)
+            fail("combobox_runtime", "Give the ComboBox a toggle action and an open state; only the runtime facade "
+                                     "keeps a list open.");
+        if (!errors.empty()) return field ? L::rejected(std::move(errors), props.node) : L::rejected({}, props.list);
+        const std::string action = "runtime.open_list";
+        auto p = props;
+        const auto trigger = p.node.id.value_or("");
+        p.open = !trigger.empty() && presenting.runtime.snapshot(*presenting.open_list) == trigger;
+        auto parts = ComboBox(label, selected, options, action, std::move(p));
+        if (!field) return parts.list;
+        auto data = std::make_shared<detail::ElementData>(*parts.field.data_);
+        data->arguments = {{"key", CommandValue(trigger)}};
+        return L::bound_to(Element(std::move(data)),
+                           {{action, BoundCommand{.state = *presenting.open_list, .toggles = true}}});
+    };
+    return {L::deferred_part(props.node, [compose](const detail::Presenting& shown) { return compose(shown, true); }),
+            L::deferred_part(props.list, [compose](const detail::Presenting& shown) { return compose(shown, false); })};
 }
 
 ColorPickerParts ColorPicker(std::string label, Binding<HsvColor> value, Binding<bool> open, ColorPickerProps props) {
@@ -6840,7 +6883,7 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
 Result<Presentation> Session::lower(const Element& element, const ValidationContext& context,
                                     const detail::Lowered* previous, detail::Lowered* lowered) {
     detail::Lowerer lowering;
-    lowering.presenting = &runtime_;
+    lowering.presenting.emplace(runtime_, open_list_ ? &*open_list_ : nullptr);
     if (previous) {
         lowering.reuse(*previous);
         lowering.match(element);
