@@ -13,7 +13,7 @@ auto position = ui::VectorInput("Position",
                                 {.node = {.id = "position"}});
 ```
 
-Supply two to four `VectorComponent` records. Each has a `key`, unique and nonempty within the vector, a `Value<std::string>` label, a `Value<TextEditState>` draft and an action. Register every component action in the validation context and command registry. `VectorInputProps` (the same type as `NumberInputProps`) supplies node props and a `Value<bool>` disabled flag that disables every component. Lowering validates each draft with the [logical editor](../architecture/input.md#implemented-logical-string-editing) and never advances its revision.
+Supply two to four `VectorComponent` records. Each has a `key`, unique and nonempty within the vector, a `Value<std::string>` label, a `Value<TextEditState>` draft and an action. Register every component action in the validation context and command registry. `VectorInputProps` (the same type as `NumberInputProps`) supplies node props, a `Value<bool>` disabled flag that disables every component and, for [bound components](#bind-the-components), `apply_on_blur`. Lowering validates each draft with the [logical editor](../architecture/input.md#implemented-logical-string-editing) and never advances its revision.
 
 The vector requires a stable nonempty ID. Lowering rejects a missing ID with `vector_input_id`, fewer than two or more than four components with `vector_input_components`, and empty or duplicate keys with `vector_input_keys`. A malformed draft fails at its component's generated value Text. Reserve the generated IDs:
 

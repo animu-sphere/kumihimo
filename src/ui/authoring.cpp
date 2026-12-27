@@ -451,7 +451,8 @@ struct Lowerer {
             }
         };
         return a.state.index() == b.state.index() && a.range == b.range && a.decimal == b.decimal && a.key == b.key &&
-               a.focus == b.focus && a.closes.has_value() == b.closes.has_value() && closes(a) == closes(b) &&
+               a.focus == b.focus && a.apply_on_blur == b.apply_on_blur &&
+               a.closes.has_value() == b.closes.has_value() && closes(a) == closes(b) &&
                a.value.has_value() == b.value.has_value() && value(a) == value(b);
     }
     // A VectorInput whose components are bound to their drafts and values: one binding per component.
@@ -459,6 +460,7 @@ struct Lowerer {
                           std::vector<Diagnostic> range_errors, VectorInputProps props) {
         const auto again = detail::again(
             props, [=](VectorInputProps p) { return vector(label, components, range, range_errors, std::move(p)); });
+        const bool applies = std::exchange(props.apply_on_blur, false);
         std::vector<VectorComponent> shown;
         for (const auto& component : components)
             shown.push_back({component.key, component.label, Value<TextEditState>(component.draft.state_),
@@ -472,9 +474,10 @@ struct Lowerer {
                 [&](const auto& value) {
                     if (value.error_) data->diagnostics.push_back(*value.error_);
                     if (!component.draft.error_ && !value.error_ && range_errors.empty())
-                        data->bindings.push_back(
-                            {component.draft.action_,
-                             BoundCommand{.state = component.draft.state_, .decimal = range, .value = value.state_}});
+                        data->bindings.push_back({component.draft.action_, BoundCommand{.state = component.draft.state_,
+                                                                                        .decimal = range,
+                                                                                        .value = value.state_,
+                                                                                        .apply_on_blur = applies}});
                 },
                 component.value);
         }
@@ -486,14 +489,17 @@ struct Lowerer {
                           std::vector<Diagnostic> range_errors, NumberInputProps props) {
         const auto again = detail::again(
             props, [=](NumberInputProps p) { return number(label, draft, value, range, range_errors, std::move(p)); });
+        const bool applies = std::exchange(props.apply_on_blur, false);
         auto element = NumberInput(label, Value<TextEditState>(draft.state_), draft.action_, std::move(props));
         auto data = std::make_shared<ElementData>(*element.data_);
         if (draft.error_) data->diagnostics.push_back(*draft.error_);
         if (value.error_) data->diagnostics.push_back(*value.error_);
         data->diagnostics.insert(data->diagnostics.end(), range_errors.begin(), range_errors.end());
         if (!draft.error_ && !value.error_ && range_errors.empty())
-            data->bindings.push_back(
-                {draft.action_, BoundCommand{.state = draft.state_, .decimal = range, .value = value.state_}});
+            data->bindings.push_back({draft.action_, BoundCommand{.state = draft.state_,
+                                                                  .decimal = range,
+                                                                  .value = value.state_,
+                                                                  .apply_on_blur = applies}});
         return attach(again, Element(std::move(data)));
     }
     // The loaded node at preorder `index` of its document and its subtree, with their sources from `sources`.
@@ -619,9 +625,9 @@ struct Lowerer {
         return same(rearrange, b.rearrange) && layout == b.layout && handle_size == b.handle_size;
     }
     static bool same(const BoundCommand& a, const BoundCommand& b) {
-        const auto& [state, range, decimal, key, closes, focus, value] = a;
+        const auto& [state, range, decimal, key, closes, focus, value, apply_on_blur] = a;
         return same(state, b.state) && range == b.range && decimal == b.decimal && key == b.key &&
-               same(closes, b.closes) && focus == b.focus && same(value, b.value);
+               same(closes, b.closes) && focus == b.focus && same(value, b.value) && apply_on_blur == b.apply_on_blur;
     }
     // Whether this element, or one in it, requests an action or edits text.
     static bool interactive(const Element& element) {
@@ -2503,11 +2509,24 @@ Element TextEditor(Value<std::string> label, Value<TextEditState> value, std::st
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
+namespace {
+// Only the generated command of an input bound to its value applies its draft when focus leaves it.
+void check_apply_on_blur(const NumberInputProps& props, std::vector<Diagnostic>& diagnostics) {
+    if (props.apply_on_blur)
+        diagnostics.push_back({"number_apply_on_blur",
+                               Severity::error,
+                               {},
+                               "Bind the input to its value to apply its draft when focus leaves it; a host that "
+                               "writes the command also decides when to apply the draft."});
+}
+} // namespace
+
 Element NumberInput(Value<std::string> label, Value<TextEditState> draft, std::string action, NumberInputProps props) {
     const auto again =
         detail::again(props, [=](NumberInputProps p) { return NumberInput(label, draft, action, std::move(p)); });
     auto data = edit_owner("number_input", "NumberInput", draft, std::move(action), std::move(props.node),
                            std::move(props.disabled));
+    check_apply_on_blur(props, data->diagnostics);
     auto& style = data->props.style;
     style.direction = FlexDirection::row;
     if (!style.align) style.align = Align::center;
@@ -2674,6 +2693,7 @@ Element VectorInput(Value<std::string> label, std::vector<VectorComponent> compo
     auto error = [&](const char* code, const char* message) {
         data->diagnostics.push_back({code, Severity::error, {}, message});
     };
+    check_apply_on_blur(props, data->diagnostics);
     if (prefix.empty()) error("vector_input_id", "Give the VectorInput a stable nonempty author ID.");
     if (components.size() < 2 || components.size() > 4)
         error("vector_input_components", "Supply two to four VectorInput components.");

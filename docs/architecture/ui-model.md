@@ -341,7 +341,7 @@ An element is a kind and a braced body of properties (`<name>: <value>`, optiona
 | Switch | `label`, `on: bind(<bool>)`; `accessible_name` | — |
 | TextInput | `label`, `value: bind(<text edit>)` | — |
 | [SearchBox](../guides/search-box.md#in-a-kumihimo-view) | `label`, `value: bind(<text edit>)`; `placeholder` (a string, a name or an expression that reads one) | — |
-| NumberInput | `label`, `draft: bind(<text edit>)`, `value: bind(<float or double>)`; `min`, `max` and `step`, default 0, 100 and 1 | — |
+| NumberInput | `label`, `draft: bind(<text edit>)`, `value: bind(<float or double>)`; `min`, `max` and `step`, default 0, 100 and 1; [`apply_on_blur`](../guides/text-number-input.md#apply-when-focus-leaves) | — |
 | VectorInput | `label`; `min`, `max` and `step`, shared by its components, default 0, 100 and 1 | Two to four `Component { key label draft: bind(<text edit>) value: bind(<float or double>) }` entries |
 | Slider | `label`, `value: bind(<int, float or double>)`; `min`, `max` and `step`, whole numbers for an int state, default 0, 100 and 1; `continuous: true` for a float or double state shows a value between its stops; `accessible_name`, which it needs where a style does not display its `caption` | — |
 | Tabs | `label`, `selected: bind(<string>)` | `Tab { key label }` entries, whose children are the tab's panel, shown while it is selected |

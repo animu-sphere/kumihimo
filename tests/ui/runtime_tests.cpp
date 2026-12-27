@@ -3720,6 +3720,139 @@ void number_binding() {
     check(y_draft.read().text == "0.75", "Escape must restore the component's value text");
 }
 
+// A bound number input with apply_on_blur commits what was typed when focus leaves it by any way, and returns an
+// invalid draft to the value; an untouched draft requests nothing.
+void number_blur() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 260}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto state = [&](const char* name, const char* shown) {
+        return app.state(name, take(app.text_edit_state(shown)));
+    };
+    const auto draft = state("draft", "5"), x_draft = state("x_draft", "0.10"), y_draft = state("y_draft", "1"),
+               plain_draft = state("plain_draft", "5");
+    const auto frame = app.state("frame", 5.f), x = app.state("x", 0.1f), plain = app.state("plain", 5.f);
+    const auto y = app.state("y", 1.0);
+    const auto off = app.state("off", false), open = app.state("open", false), shown = app.state("shown", true);
+    const auto close =
+        take(app.command(Command("app.close", "Close").run([&](Change& change) { change.set(open, false); })));
+    int pressed = 0;
+    const auto go = take(app.command(Command("app.go", "Go").run([&](Change&) { pressed = int(frame.read()); })));
+    take(app.mount([&] {
+        std::vector<Element> rows;
+        if (shown.read())
+            rows.push_back(NumberInput("Frame", bind(draft), bind(frame), NumberRange{0, 100, 1},
+                                       {.node = {.id = "frame"}, .disabled = off, .apply_on_blur = true}));
+        rows.push_back(VectorInput("At", {{"x", "X", bind(x_draft), bind(x)}, {"y", "Y", bind(y_draft), bind(y)}},
+                                   NumberRange{0, 9, 0.1}, {.node = {.id = "at"}, .apply_on_blur = true}));
+        rows.push_back(NumberInput("Plain", bind(plain_draft), bind(plain), NumberRange{}, {.node = {.id = "plain"}}));
+        rows.push_back(Button("Go", go).id("go"));
+        if (open.read())
+            rows.push_back(Dialog("Ask", {Button("Close", close).id("close")},
+                                  {.node = {.id = "ask"}, .open = true, .close = close.id()}));
+        return Column(std::move(rows)).id("root");
+    }));
+    check(app.record().empty(), "The fixture must record");
+    const auto send = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto focus = [&](const char* id) { return take(app.update([&](Change& change) { change.focus(id); })); };
+    const auto type = [&](const char* id, const char* written) {
+        (void)focus(id);
+        (void)send(KeyDown{Key::a, {.control = true}});
+        (void)send(kumihimo::TextInput{written});
+    };
+    const auto value = [&](const char* expected, float number, const char* what) {
+        check(draft.read().text == expected && frame.read() == number, what);
+    };
+
+    type("frame", "7");
+    value("7", 5, "Typing must change only the draft");
+    check(send(FocusNext{}).executions.size() == 1 && app.focused() == "at-x", "Tab must run the input's command once");
+    value("7", 7, "Tab must apply the draft");
+    type("frame", "8.0");
+    const auto down = send(PointerDown{{1}, center(app, "go")}, CommandSource::pointer);
+    check(down.executions.size() == 1, "A press elsewhere must run the input's command");
+    value("8", 8, "A press elsewhere must apply the draft, in the value's text");
+    (void)send(PointerUp{{1}, center(app, "go")}, CommandSource::pointer);
+    check(pressed == 8, "The control pressed instead must see the applied value");
+    type("frame", "9");
+    check(focus("go").executions.size() == 1, "A host's focus change must run the input's command");
+    value("9", 9, "A host's focus change must apply the draft");
+
+    for (const auto* invalid : {"", "abc", "101"}) {
+        type("frame", "1");
+        (void)send(KeyDown{Key::a, {.control = true}});
+        if (*invalid)
+            (void)send(kumihimo::TextInput{invalid});
+        else
+            (void)send(KeyDown{Key::backspace});
+        const auto left = send(FocusNext{});
+        check(left.executions.size() == 1 && left.executions[0].outcome.status == CommandOutcomeStatus::success,
+              "Leaving an invalid draft must request a revert");
+        value("9", 9, "An invalid draft must return to the value");
+    }
+
+    type("frame", "3");
+    (void)send(KeyDown{Key::escape});
+    check(send(FocusNext{}).executions.empty(), "A reverted draft must request nothing");
+    value("9", 9, "Escape must still revert");
+    type("frame", "4");
+    (void)send(KeyDown{Key::enter});
+    check(send(FocusNext{}).executions.empty(), "An applied draft must request nothing more");
+    value("4", 4, "Enter must still apply");
+    (void)focus("frame");
+    check(send(FocusNext{}).executions.empty(), "An untouched draft must request nothing");
+    // The host moves only the value, such as while a timeline plays: the draft nobody edited must not undo it.
+    (void)focus("frame");
+    (void)take(app.update([&](Change& change) { change.set(frame, 6.f); }));
+    check(send(FocusNext{}).executions.empty() && frame.read() == 6,
+          "An untouched draft must keep a value the host moved");
+
+    // A preedit is dropped with its focus, and what was typed before it is applied.
+    type("frame", "2");
+    (void)take(app.ime({ImeStep::Kind::start}));
+    (void)take(app.ime({ImeStep::Kind::update, "3", 1}));
+    (void)focus("go");
+    value("2", 2, "Leaving a composition must apply the committed text");
+
+    // A Modal that takes focus blocks the input, whose draft still applies.
+    type("frame", "12");
+    (void)take(app.update([&](Change& change) { change.set(open, true); }));
+    value("12", 12, "A Modal that opens must apply the draft it takes focus from");
+    (void)take(app.activate("close"));
+
+    // One that is disabled or gone leaves its draft as typed.
+    type("frame", "13");
+    (void)take(app.update([&](Change& change) { change.set(off, true); }));
+    value("13", 12, "A disabled input must request nothing");
+    (void)take(app.update([&](Change& change) { change.set(off, false); }));
+    type("frame", "14");
+    (void)take(app.update([&](Change& change) { change.set(shown, false); }));
+    value("14", 12, "An input that leaves the presentation must request nothing");
+
+    (void)focus("at-x");
+    check(send(FocusNext{}).executions.empty() && x_draft.read().text == "0.10",
+          "A draft that writes its value otherwise must stay");
+    type("at-x", "2.5");
+    (void)send(FocusNext{});
+    check(app.focused() == "at-y" && x.read() == 2.5f && y.read() == 1, "A component must apply its own draft");
+    type("at-y", "x");
+    (void)send(FocusNext{});
+    check(y.read() == 1 && y_draft.read().text == "1", "A component must return an invalid draft to its value");
+    type("plain", "7");
+    check(send(FocusNext{}).executions.empty() && plain.read() == 5 && plain_draft.read().text == "7",
+          "Without the option, a draft must stay pending");
+    check(bool(app.recording()), "Recording must follow drafts applied by focus");
+
+    Runtime wrong({.viewport = {320, 120}, .text = &text});
+    const auto alone = wrong.state("alone", take(wrong.text_edit_state("0")));
+    check(has(wrong.mount(NumberInput("Bad", bind(alone), {.node = {.id = "bad"}, .apply_on_blur = true})).diagnostics,
+              "number_apply_on_blur", "/root"),
+          "An input without a bound value must reject the option");
+}
+
 // Up, Down, Enter and Escape on a focused NumberInput or VectorInput component, and a press on a NumberInput's step
 // part, request the field's command with Change::adjust() instead of an edit.
 void number_adjust() {
@@ -6377,6 +6510,7 @@ int main() {
         number_scrub();
         number_adjust();
         number_binding();
+        number_blur();
         typed_drag_drop();
         equal_updates();
         recorded_clicks();
