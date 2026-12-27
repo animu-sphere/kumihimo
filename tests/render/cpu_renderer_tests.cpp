@@ -87,8 +87,9 @@ void strokes() {
     check(pixel(capture(frames, {{thin}}, {16, 16}), 7, 3)[3] == 64,
           "Quarter-pixel strokes must retain measurable coverage");
     thin.width = .5f;
-    check(pixel(capture(frames, {{thin}}, {16, 16}, 1.5f), 6, 5)[3] == 128,
-          "Subsample positions must transform directly so exact inner boundaries exclude their samples");
+    check(pixel(capture(frames, {{thin}}, {16, 16}, 1.5f), 11, 4)[3] == 32 &&
+              pixel(capture(frames, {{thin}}, {16, 16}, 1.5f), 11, 5)[3] == 159,
+          "A stroke across a pixel edge must cover its exact share of both pixels");
     DrawStroke dashed{{{2, 2}, {20, 12}}, {0, 0, 1, 1}, 1, 0, 3, 2};
     image = capture(frames, {{dashed}}, {24, 16});
     check(pixel(image, 4, 2)[3] == 255 && pixel(image, 6, 2)[3] == 0 && pixel(image, 21, 5)[3] == 255 &&
@@ -150,44 +151,124 @@ void strokes() {
     check(capture(frames, {{thin}}, {16, 16}) == capture(frames, {}, {16, 16}), "Zero-area strokes must paint nothing");
 }
 
-// Skipping the hole of a stroke must change no pixel: each has the share of its 4x4 samples in the stroke, upright,
-// scaled, skewed and turned, for widths from a hairline to one that fills the box.
-void stroke_holes() {
-    CpuFrameCapture frames;
-    constexpr unsigned size = 48;
-    const std::array<Affine2D, 5> transforms{Affine2D{1, 0, 0, 1, 3.37f, 4.21f},
+// Transforms that place, mirror, scale, turn and skew a box in a 48-pixel target.
+constexpr std::array<Affine2D, 5> placements{Affine2D{1, 0, 0, 1, 3.37f, 4.21f},
                                              Affine2D{-1.3f, 0, 0, .6f, 44.3f, 3.1f},
                                              Affine2D{.8f, .6f, -.6f, .8f, 17.3f, 1.7f},
-                                             Affine2D{1, 0, .7f, 1, 2.3f, 3.7f}, Affine2D{.2f, 0, 0, 1.2f, 9.1f, 2.3f}};
+                                             Affine2D{1, 0, .7f, 1, 2.3f, 3.7f}, Affine2D{.5f, 0, 0, 1.2f, 9.1f, 2.3f}};
+// The share of `grid` by `grid` samples of the device pixel (x, y) whose local position `contains` holds.
+template<class Contains>
+double sampled(const Affine2D& t, float scale, unsigned x, unsigned y, unsigned grid, const Contains& contains) {
+    const double det = double(t.a) * t.d - double(t.b) * t.c;
+    unsigned covered = 0;
+    for (unsigned s = 0; s < grid * grid; ++s) {
+        const double px = (x + (s % grid + .5) / grid) / scale - t.tx, py = (y + (s / grid + .5) / grid) / scale - t.ty;
+        covered += contains((t.d * px - t.c * py) / det, (t.a * py - t.b * px) / det);
+    }
+    return double(covered) / (grid * grid);
+}
+// Dashes take the share of their 4x4 samples in every pixel, whatever pixels in the hole of the stroke are skipped.
+void dash_samples() {
+    CpuFrameCapture frames;
+    constexpr unsigned size = 48;
     unsigned holes = 0;
     for (const float scale : {1.f, 1.5f})
-        for (const auto& t : transforms)
+        for (const auto& t : placements)
             for (const Size box : {Size{31.3f, 26.7f}, Size{9.1f, 5.3f}})
                 for (const float radius : {0.f, 2.3f, 100.f})
-                    for (const float width : {.25f, 1.f, 2.7f, 9.f})
-                        for (const float gap : {0.f, 1.3f}) {
-                            const DrawStroke stroke{{{}, box}, {1, 1, 1, 1}, width, radius, gap > 0 ? 2.1f : 0.f, gap};
-                            const float logical = size / scale;
-                            const auto image = capture(frames, {{PushTransform{t}, stroke, PopTransform{}}},
-                                                       {logical, logical}, scale);
-                            const double det = double(t.a) * t.d - double(t.b) * t.c;
-                            for (unsigned y = 0; y < size; ++y)
-                                for (unsigned x = 0; x < size; ++x) {
-                                    unsigned covered = 0;
-                                    for (unsigned s = 0; s < 16; ++s) {
-                                        const double px = (x + (s % 4 + .5) / 4) / scale - t.tx,
-                                                     py = (y + (s / 4 + .5) / 4) / scale - t.ty;
-                                        covered += detail::stroke_contains(
-                                            (t.d * px - t.c * py) / det, (t.a * py - t.b * px) / det, box.width,
-                                            box.height, radius, width, stroke.dash_length, gap, 0);
-                                    }
-                                    const auto shown = pixel(image, x, y)[3];
-                                    check(std::abs(int(shown) - int(std::lround(covered * 255 / 16.))) <= 1,
-                                          "A stroke must cover the share of its samples in every pixel");
-                                    holes += covered == 0;
-                                }
-                        }
+                    for (const float width : {.25f, 1.f, 2.7f, 9.f}) {
+                        const DrawStroke stroke{{{}, box}, {1, 1, 1, 1}, width, radius, 2.1f, 1.3f};
+                        const float logical = size / scale;
+                        const auto image =
+                            capture(frames, {{PushTransform{t}, stroke, PopTransform{}}}, {logical, logical}, scale);
+                        for (unsigned y = 0; y < size; ++y)
+                            for (unsigned x = 0; x < size; ++x) {
+                                const double covered = sampled(t, scale, x, y, 4, [&](double lx, double ly) {
+                                    return detail::stroke_contains(lx, ly, box.width, box.height, radius, width, 2.1f,
+                                                                   1.3f, 0);
+                                });
+                                check(std::abs(int(pixel(image, x, y)[3]) - int(std::lround(covered * 255))) <= 1,
+                                      "A dashed stroke must cover the share of its samples in every pixel");
+                                holes += covered == 0;
+                            }
+                    }
     check(holes > 0, "The strokes must leave holes");
+}
+// Boxes, borders, solid strokes and rounded clips take the share of each pixel they cover, close to a dense sample grid
+// wherever and however they are placed, down to widths far below a pixel.
+void exact_coverage() {
+    CpuFrameCapture frames;
+    constexpr unsigned size = 48;
+    const Color white{1, 1, 1, 1};
+    const Size box{29.3f, 24.7f};
+    struct Shape {
+        std::string name;
+        DrawCommand command;
+        Edges hole; // The widths around the hole.
+        double radius;
+        bool clip = false;
+    };
+    std::vector<Shape> shapes;
+    for (const float radius : {0.f, .4f, 5.3f, 100.f}) {
+        DrawRect fill{{{}, box}, white, radius};
+        fill.antialias = true;
+        shapes.push_back({"fill", fill, {}, radius});
+        shapes.push_back({"clip", DrawRect{{{-1, -1}, {40, 40}}, white}, {}, radius, true});
+        const Edges widths{1.3f, 4.1f, 2.2f, .6f};
+        shapes.push_back({"border", DrawBorder{{{}, box}, widths, white, radius, true}, widths, radius});
+        for (const float w : {.35f, 1.f, 3.1f})
+            shapes.push_back(
+                {"stroke", DrawStroke{{{}, box}, white, w, radius}, {w, w, w, w}, std::min(radius, box.height / 2)});
+    }
+    for (const auto& placed : placements)
+        for (const auto& [name, command, hole, radius, clip] : shapes) {
+            auto t = placed;
+            if (t.b == 0 && t.c == 0 && name != "stroke") t.b = 1e-7f; // Keeps the box off whole pixels.
+            UiDrawList list{{PushTransform{t}}};
+            if (clip) list.commands.push_back(PushLayer{1, std::nullopt, LayerClip{{{}, box}, float(radius)}});
+            list.commands.push_back(command);
+            if (clip) list.commands.push_back(PopLayer{});
+            list.commands.push_back(PopTransform{});
+            const auto image = capture(frames, list, {size, size});
+            const auto inside = [](double x, double y, double w, double h, double r) {
+                r = std::min(r, std::min(w, h) / 2);
+                const double qx = std::max(0.0, std::abs(x - w / 2) - (w / 2 - r)),
+                             qy = std::max(0.0, std::abs(y - h / 2) - (h / 2 - r));
+                return x >= 0 && y >= 0 && x < w && y < h && qx * qx + qy * qy <= r * r;
+            };
+            const bool ring = name == "border" || name == "stroke";
+            const double most = std::max({hole.top, hole.right, hole.bottom, hole.left});
+            double squares = 0, worst = 0, ink = 0, expected_ink = 0;
+            unsigned edges = 0;
+            for (unsigned y = 0; y < size; ++y)
+                for (unsigned x = 0; x < size; ++x) {
+                    const auto contains = [&](double lx, double ly) {
+                        return inside(lx, ly, box.width, box.height, radius) &&
+                               !(ring && inside(lx - hole.left, ly - hole.top, box.width - hole.left - hole.right,
+                                                box.height - hole.top - hole.bottom, std::max(0.0, radius - most)));
+                    };
+                    // Most pixels lie wholly in or out, which fewer samples tell.
+                    double expected = sampled(t, 1, x, y, 8, contains);
+                    const double shown = pixel(image, x, y)[3] / 255.0;
+                    if (expected != shown) expected = sampled(t, 1, x, y, 32, contains);
+                    ink += shown;
+                    expected_ink += expected;
+                    if (expected == 0 && shown == 0) continue;
+                    if (expected == 1) {
+                        check(shown > .995, "A pixel wholly inside " + name + " must be opaque");
+                        continue;
+                    }
+                    squares += (shown - expected) * (shown - expected);
+                    worst = std::max(worst, std::abs(shown - expected));
+                    ++edges;
+                }
+            const auto measured = name + " radius " + std::to_string(radius) + ": rms " +
+                                  std::to_string(std::sqrt(squares / edges)) + ", worst " + std::to_string(worst) +
+                                  ", ink " + std::to_string(ink / expected_ink);
+            check(edges > 20 && std::sqrt(squares / edges) < .03 && worst < .15 &&
+                      std::abs(ink / expected_ink - 1) < .03,
+                  "Coverage differs from dense samples: " + measured);
+        }
 }
 void analytic_fills() {
     CpuFrameCapture frames;
@@ -208,7 +289,10 @@ void analytic_fills() {
           "Smooth fill bounds must include both half-pixel coverage fringes");
     DrawRect rounded{{{1, 1}, {4, 4}}, {1, 1, 1, 1}, 100, {}, FillShape::rectangle, true};
     circle.antialias = true;
-    check(capture(frames, {{rounded}}) == image, "Clamped rounded rectangle must match its inscribed circle");
+    const auto dot = capture(frames, {{rounded}});
+    for (std::size_t i = 3; i < dot.pixels.size(); i += 4)
+        check(std::abs(int(dot.pixels[i]) - int(image.pixels[i])) <= 20,
+              "A clamped rounded rectangle must match its inscribed circle within the sampling error");
     for (auto size : {Size{4, 4}, Size{6, 2}, Size{2, 6}})
         for (float scale : {1.f, 1.25f, 1.5f, 2.f}) {
             DrawRect ellipse{{{1.25f, 1.25f}, size}, {0, 0, 1, .5f}, 0, {}, FillShape::ellipse, true};
@@ -866,16 +950,16 @@ void layer_clips() {
     };
     const DrawRect white{{{0, 0}, {16, 16}}, {1, 1, 1, 1}};
     const DrawRect red{{{0, 0}, {16, 16}}, {1, 0, 0, 1}}, blue{{{8, 0}, {8, 16}}, {0, 0, 1, 1}};
-    // Content clipped to a shape matches the same shape filled directly with 4x4 coverage.
+    // Content clipped to a shape matches the same shape filled directly.
     for (const float scale : {1.f, 1.25f, 1.5f, 2.f})
         for (const auto shape : {FillShape::rectangle, FillShape::ellipse}) {
-            // Edges off the 4x4 sample grid keep the mirrored comparison free of half-open edge ties.
+            // Edges off an ellipse's 4x4 samples keep the mirrored comparison free of half-open edge ties.
             const LayerClip clip{{{1.33f, 2.2f}, {12.51f, 10.73f}}, 4, shape};
             auto filled = DrawRect{clip.rect, {1, 0, 0, 1}, clip.corner_radius, {}, shape, true};
             const auto masked =
                 capture(frames, {{white, PushLayer{1, std::nullopt, clip}, red, PopLayer{}}}, {16, 16}, scale);
             check(difference(masked, capture(frames, {{white, filled}}, {16, 16}, scale)) <= 1,
-                  "A clipped layer composes like its shape filled with 4x4 coverage");
+                  "A clipped layer composes like its shape filled directly");
             // Opacity and the mask apply once, after the layer's own drawing: blue hides red inside the group.
             const auto grouped =
                 capture(frames, {{white, PushLayer{.5f, std::nullopt, clip}, red, blue, PopLayer{}}}, {16, 16}, scale);
@@ -977,7 +1061,7 @@ void snapped_borders() {
         capture(frames, {{PushTransform{{.8f, .6f, -.6f, .8f, 6, 0}}, border, PopTransform{}}}, {16, 16}, 1.25f);
     unsigned partial = 0;
     for (std::size_t i = 3; i < turned.pixels.size(); i += 4) partial += turned.pixels[i] > 0 && turned.pixels[i] < 255;
-    check(partial > 20, "A turned antialiased border must take its coverage from samples");
+    check(partial > 20, "A turned antialiased border must cover pixels in part");
 }
 // An outline keeps one whole distance and width to the box it surrounds, wherever that box lies.
 void snapped_outlines() {
@@ -1421,7 +1505,8 @@ int main() {
         layer_clips();
         pixels_and_geometry();
         strokes();
-        stroke_holes();
+        dash_samples();
+        exact_coverage();
         analytic_fills();
         procedural_fallbacks();
         custom_shape_fallbacks();

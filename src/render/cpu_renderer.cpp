@@ -1,5 +1,6 @@
 #include <kumihimo/render/cpu_renderer.hpp>
 #include "../detail/checks.hpp"
+#include "../detail/edge_coverage.hpp"
 #include "../detail/path_geometry.hpp"
 #include "../detail/pixel_snap.hpp"
 #include "../detail/shadow.hpp"
@@ -150,6 +151,12 @@ double shadow_coverage(double x, double y, double w, double h, double radius, do
     const double t = std::clamp((inset ? -distance : distance) / softness, 0.0, 1.0);
     return 1 - t * t * (3 - 2 * t);
 }
+// The share of a pixel inside a hard shadow's caster, or an inset one's cutout, grown by `spread`.
+double caster_share(double x, double y, double w, double h, double radius, double spread,
+                    const detail::PixelSteps& steps) {
+    if (spread != 0) radius = std::max(0.0, std::min(radius, std::min(w, h) * .5) + spread);
+    return detail::box_share(x + spread, y + spread, w + 2 * spread, h + 2 * spread, radius, steps);
+}
 bool outer_contains(double x, double y, double w, double h, Transform t) {
     if (x < 0 || y < 0 || x > w || y > h) return false;
     const double det = t.a * t.d - t.b * t.c;
@@ -230,8 +237,8 @@ struct BackdropWork {
     int radius;
     Mask mask;
 };
-// A layer clip and the pixels its 4x4 samples can reach. Samples map to local coordinates with the arithmetic of
-// a DrawRect's 4x4 coverage and use its half-open edges, so a clip covers exactly what that fill would.
+// A layer clip and the pixels it can reach. Its coverage is computed as a DrawRect's, so a clip covers exactly what that
+// fill would.
 struct ClipWork {
     PixelRect output;
     Transform t; // Logical mask coordinates to logical target coordinates.
@@ -252,12 +259,16 @@ Transform mask_transform(Transform outer, BoxTransform local) {
 // Device pixels a mask's coverage samples can reach: its bounds grown by half a pixel, inside `clip`.
 PixelRect mask_pixels(Rect rect, Transform t, Bounds clip, CaptureExtent extent, double scale) {
     auto region = bounds(rect, t, scale);
-    // Four-by-four coverage tests pixel centers displaced by up to 3/8 of a pixel.
+    // A pixel is partly covered while its square reaches the mask.
     region.left -= .5;
     region.top -= .5;
     region.right += .5;
     region.bottom += .5;
     return pixels_in(intersection(clip, region), extent);
+}
+detail::PixelSteps pixel_steps(Transform t, double scale) {
+    const double k = 1 / ((t.a * t.d - t.b * t.c) * scale);
+    return {{t.d * k, -t.c * k}, {-t.b * k, t.a * k}};
 }
 Mask mask_of(Rect rect, double corner_radius, FillShape shape, Transform t, double scale) {
     const double det = t.a * t.d - t.b * t.c;
@@ -291,6 +302,9 @@ std::optional<BackdropWork> backdrop_work(const LayerBackdropBlur& blur, Transfo
 double mask_coverage(const Mask& mask, double x, double y) {
     const auto& t = mask.to_mask;
     const auto w = mask.size.width, h = mask.size.height;
+    if (mask.shape == FillShape::rectangle)
+        return detail::box_share(t.a * x + t.c * y + t.tx, t.b * x + t.d * y + t.ty, w, h, mask.corner_radius,
+                                 {{t.a, t.c}, {t.b, t.d}});
     const auto contains = [&](double dx, double dy) {
         return fill_contains(t.a * (x + dx) + t.c * (y + dy) + t.tx, t.b * (x + dx) + t.d * (y + dy) + t.ty, w, h,
                              mask.corner_radius, mask.shape);
@@ -307,6 +321,11 @@ double clip_coverage(const ClipWork& work, std::uint32_t x, std::uint32_t y) {
     const auto& t = work.t;
     const auto& r = work.clip.rect;
     const double det = t.a * t.d - t.b * t.c, w = r.size.width, h = r.size.height;
+    if (work.clip.shape == FillShape::rectangle) {
+        const double px = (x + .5) / work.scale - t.tx, py = (y + .5) / work.scale - t.ty;
+        return detail::box_share((t.d * px - t.c * py) / det - r.origin.x, (-t.b * px + t.a * py) / det - r.origin.y, w,
+                                 h, work.clip.corner_radius, pixel_steps(t, work.scale));
+    }
     unsigned covered = 0;
     for (double sy : {-.375, -.125, .125, .375})
         for (double sx : {-.375, -.125, .125, .375}) {
@@ -678,10 +697,11 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                y1 = pixel_edge(box.bottom, target_.extent.height);
                     const auto& t = s.transform;
                     const double det = t.a * t.d - t.b * t.c;
-                    // The farthest a sample lies from its pixel's center, in local units, and a little more.
-                    const double reach = .376 *
+                    // The farthest a pixel's corner lies from its center, in local units, and a little more.
+                    const double reach = .501 *
                                          std::max(std::hypot(t.d - t.c, t.a - t.b), std::hypot(t.d + t.c, t.a + t.b)) /
                                          (std::abs(det) * frame.device_scale);
+                    const auto steps = pixel_steps(t, frame.device_scale);
                     std::vector<std::pair<double, Pixel>> gradient_stops;
                     std::array<double, 4> projection{};
                     enum class GradientKind { linear, radial, conic } gradient_kind = GradientKind::linear;
@@ -759,14 +779,12 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                             };
                             const double box_width = cmd.rect.size.width, box_height = cmd.rect.size.height;
                             // Coverage of the box, less what a border drawn over it later takes.
-                            [[maybe_unused]] const auto beneath = [&](double box, const auto& inside) {
+                            [[maybe_unused]] const auto beneath = [&](double box) {
                                 if constexpr (std::is_same_v<T, DrawRect> || std::is_same_v<T, DrawShadow>)
                                     if (cmd.border && box > 0 && box < 1) {
-                                        const double ring = coverage([&](double sx, double sy) {
-                                            return inside(sx, sy) &&
-                                                   border_contains(sx, sy, box_width, box_height, cmd.corner_radius,
-                                                                   cmd.border->widths);
-                                        });
+                                        const double ring =
+                                            detail::border_share(lx, ly, box_width, box_height, cmd.corner_radius,
+                                                                 cmd.border->widths, steps);
                                         return detail::coverage_beneath(box, ring, cmd.border->alpha);
                                     }
                                 return box;
@@ -778,38 +796,37 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                                   {cmd.width, cmd.width, cmd.width, cmd.width}, reach))
                                     continue;
                                 color = linear(cmd.color);
-                                color[3] *= coverage([&](double sx, double sy) {
-                                    return detail::stroke_contains(sx, sy, cmd.rect.size.width, cmd.rect.size.height,
-                                                                   cmd.corner_radius, cmd.width, cmd.dash_length,
-                                                                   cmd.gap_length, cmd.dash_offset);
-                                });
+                                if (cmd.gap_length == 0) {
+                                    const float width =
+                                        std::min(cmd.width, std::min(cmd.rect.size.width, cmd.rect.size.height) * .5f);
+                                    const double radius =
+                                        std::min(double(cmd.corner_radius), std::min(box_width, box_height) * .5);
+                                    color[3] *= width > 0 ? detail::border_share(lx, ly, box_width, box_height, radius,
+                                                                                 {width, width, width, width}, steps)
+                                                          : 0;
+                                } else
+                                    color[3] *= coverage([&](double sx, double sy) {
+                                        return detail::stroke_contains(
+                                            sx, sy, cmd.rect.size.width, cmd.rect.size.height, cmd.corner_radius,
+                                            cmd.width, cmd.dash_length, cmd.gap_length, cmd.dash_offset);
+                                    });
                             } else if constexpr (std::is_same_v<T, DrawShadow>) {
-                                const auto shade = [&](double sx, double sy) {
-                                    return shadow_coverage(sx - cmd.offset.x, sy - cmd.offset.y, box_width, box_height,
-                                                           cmd.corner_radius, cmd.softness, cmd.blur, cmd.spread,
-                                                           cmd.inset);
-                                };
                                 double covered = 0;
-                                if (!smooth) {
-                                    covered = shade(lx, ly);
-                                } else if (!cmd.inset) {
-                                    covered = coverage([&](double sx, double sy) { return shade(sx, sy) > 0; });
-                                } else {
-                                    const auto inside = [&](double sx, double sy) {
-                                        return sx >= 0 && sy >= 0 && sx < box_width && sy < box_height &&
-                                               rounded(sx, sy, box_width, box_height, cmd.corner_radius);
-                                    };
+                                if (!hard_shadow || !smooth)
+                                    covered = shadow_coverage(lx - cmd.offset.x, ly - cmd.offset.y, box_width,
+                                                              box_height, cmd.corner_radius, cmd.softness, cmd.blur,
+                                                              cmd.spread, cmd.inset);
+                                else
+                                    covered =
+                                        caster_share(lx - cmd.offset.x, ly - cmd.offset.y, box_width, box_height,
+                                                     cmd.corner_radius, cmd.inset ? -cmd.spread : cmd.spread, steps);
+                                if (smooth && cmd.inset) {
                                     const double share =
-                                        border_clears(lx, ly, box_width, box_height, cmd.corner_radius, {}, reach)
-                                            ? 1
-                                            : coverage(inside);
+                                        detail::box_share(lx, ly, box_width, box_height, cmd.corner_radius, steps);
                                     if (share == 0) continue;
-                                    // The share of the box in shadow, or the shadow's strength at the center.
-                                    covered = hard_shadow ? coverage([&](double sx, double sy) {
-                                                                return inside(sx, sy) && shade(sx, sy) > 0;
-                                                            }) / share
-                                                          : shade(lx, ly);
-                                    covered *= beneath(share, inside);
+                                    // The part of the box in shadow, or the shadow's strength at the center.
+                                    if (hard_shadow) covered = std::max(0.0, share - covered) / share;
+                                    covered *= beneath(share);
                                 }
                                 if (covered == 0) continue;
                                 color = linear(cmd.color);
@@ -828,14 +845,18 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                             } else {
                                 double fill_coverage = 1;
                                 if constexpr (std::is_same_v<T, DrawRect>) {
-                                    if (smooth) {
+                                    if (smooth && cmd.shape == FillShape::rectangle) {
+                                        fill_coverage = beneath(
+                                            detail::box_share(lx, ly, box_width, box_height, cmd.corner_radius, steps));
+                                        if (fill_coverage == 0) continue;
+                                    } else if (smooth) {
                                         const auto inside = [&](double sx, double sy) {
                                             return sx >= 0 && sy >= 0 && sx < cmd.rect.size.width &&
                                                    sy < cmd.rect.size.height &&
                                                    fill_contains(sx, sy, cmd.rect.size.width, cmd.rect.size.height,
                                                                  cmd.corner_radius, cmd.shape);
                                         };
-                                        // Both shapes are convex, so the four outer samples decide a whole pixel.
+                                        // An ellipse is convex, so the four outer samples decide a whole pixel.
                                         const auto outer = [&](double dx, double dy) {
                                             const double ox = (x + .5 + dx) / frame.device_scale - t.tx;
                                             const double oy = (y + .5 + dy) / frame.device_scale - t.ty;
@@ -844,7 +865,7 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                         };
                                         const bool whole = outer(-.375, -.375) && outer(.375, -.375) &&
                                                            outer(-.375, .375) && outer(.375, .375);
-                                        if (!whole) fill_coverage = beneath(coverage(inside), inside);
+                                        if (!whole) fill_coverage = coverage(inside);
                                         if (fill_coverage == 0) continue;
                                     } else if (!fill_contains(lx, ly, cmd.rect.size.width, cmd.rect.size.height,
                                                               cmd.corner_radius, cmd.shape))
@@ -859,11 +880,8 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                         if (border_clears(lx, ly, box_width, box_height, cmd.corner_radius, cmd.widths,
                                                           reach))
                                             continue;
-                                        fill_coverage = coverage([&](double sx, double sy) {
-                                            return sx >= 0 && sy >= 0 && sx < box_width && sy < box_height &&
-                                                   border_contains(sx, sy, box_width, box_height, cmd.corner_radius,
-                                                                   cmd.widths);
-                                        });
+                                        fill_coverage = detail::border_share(lx, ly, box_width, box_height,
+                                                                             cmd.corner_radius, cmd.widths, steps);
                                         if (fill_coverage == 0) continue;
                                     }
                                 }
