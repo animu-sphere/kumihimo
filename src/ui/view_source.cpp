@@ -438,7 +438,7 @@ struct detail::ViewLoader {
     }
 
     // How a view uses a name it reaches, which its interface, if it declares one, must allow.
-    enum class Reach { read, bind, list, data, command };
+    enum class Reach { read, bind, list, data, command, element };
     // Whether the view may reach this name in this way: always when it declares no interface, otherwise when its
     // interface declares the name for it. Reports a use the interface does not declare.
     bool reaches(std::string_view name, SourceSpan span, Reach reach) {
@@ -457,7 +457,7 @@ struct detail::ViewLoader {
                 case Reach::read:
                     allowed = found->kind == K::binding ||
                               (found->kind == K::input && !list(found->type) && found->type != T::data &&
-                               found->type != T::image && found->type != T::font);
+                               found->type != T::image && found->type != T::font && found->type != T::element);
                     break;
                 case Reach::bind:
                     allowed = found->kind == K::binding;
@@ -471,14 +471,17 @@ struct detail::ViewLoader {
                 case Reach::command:
                     allowed = found->kind == K::command;
                     break;
+                case Reach::element:
+                    allowed = found->kind == K::input && found->type == T::element;
+                    break;
             }
         if (allowed) return true;
         const std::string text(name);
         const char* const examples[] = {"input <name>: string", "binding <name>: <type>", "input <name>: list<record>",
-                                        "input <name>: data", "command <name>"};
+                                        "input <name>: data",   "command <name>",         "input <name>: element"};
         auto example = std::string(examples[static_cast<int>(reach)]);
         example.replace(example.find("<name>"), 6, text);
-        const char* const uses[] = {"reads", "binds", "repeats over", "reads as host data", "requests"};
+        const char* const uses[] = {"reads", "binds", "repeats over", "reads as host data", "requests", "places"};
         report("view_name", span,
                found ? "The view " + std::string(uses[static_cast<int>(reach)]) + " '" + text +
                            "', which its interface declares otherwise; declare it as `" + example + "`."
@@ -543,6 +546,8 @@ struct detail::ViewLoader {
                 supplied = found != names.data_.end() && found->second.type == std::type_index(typeid(ImageHandle));
             } else if (requirement.type == T::font)
                 supplied = bound.fonts_.contains(requirement.name) || fallback.fonts_.contains(requirement.name);
+            else if (requirement.type == T::element)
+                supplied = names.elements_.contains(requirement.name);
             else
                 supplied = is(requirement.type);
             if (supplied) continue;
@@ -558,14 +563,15 @@ struct detail::ViewLoader {
                                          "host data",
                                          "an ImageHandle given as host data",
                                          "a font registered under the name",
+                                         "an element the host composes",
                                          ""};
             const std::string type = types[static_cast<int>(requirement.type)];
-            const auto need =
-                requirement.kind == K::command   ? std::string("a registered command")
-                : requirement.kind == K::binding ? type + " state to bind"
-                : requirement.type == T::data || requirement.type == T::image || requirement.type == T::font
-                    ? type
-                    : type + " to read";
+            const auto need = requirement.kind == K::command   ? std::string("a registered command")
+                              : requirement.kind == K::binding ? type + " state to bind"
+                              : requirement.type == T::data || requirement.type == T::image ||
+                                      requirement.type == T::font || requirement.type == T::element
+                                  ? type
+                                  : type + " to read";
             report("view_interface", requirement.span,
                    names.contains(requirement.name)
                        ? "'" + requirement.name + "' is not " + need + ", which the view's interface declares."
@@ -990,6 +996,23 @@ struct detail::ViewLoader {
                names.contains(written.text) ? "'" + written.text + "' is not host data; `" + property.name +
                                                   "` reads a " + std::string(type) + "."
                                             : "No host data the view reaches is named '" + written.text + "'.");
+        return nullptr;
+    }
+    // What composes the host element a property names.
+    const std::function<Element()>* host_element(const Property& property) {
+        const auto& written = property.value;
+        if (written.form != Written::Form::name || local(written.text)) {
+            report("view_value", written.span, "Name the element the host composes for `" + property.name + "`.");
+            return nullptr;
+        }
+        if (!reaches(written.text, written.span, Reach::element)) return nullptr;
+        const auto& names = scope(written.text);
+        if (const auto found = names.elements_.find(written.text); found != names.elements_.end())
+            return &found->second;
+        report("view_name", written.span,
+               names.contains(written.text)
+                   ? "'" + written.text + "' is not an element the host composes; `" + property.name + "` places one."
+                   : "The host composes no element named '" + written.text + "'.");
         return nullptr;
     }
     // The command an event requests: a command name, a command prop, or a prop, item or expression that makes
@@ -3662,7 +3685,7 @@ struct detail::ViewLoader {
         const Property* property = nullptr;
         std::variant<std::monostate, Value<std::string>, std::string, float, int, bool, Color, PlotRange,
                      const ViewScope::State*, CommandHandle, const ViewScope::Data*, std::vector<GridTrack>, GridTrack,
-                     std::shared_ptr<const std::vector<ViewRecord>>>
+                     std::shared_ptr<const std::vector<ViewRecord>>, const std::function<Element()>*>
             value;
     };
     // An element's widget properties in its descriptor's order, and whether every one is present where required
@@ -3740,6 +3763,9 @@ struct detail::ViewLoader {
                 break;
             case ViewValueType::data:
                 if (const auto* found = data(property, descriptor.accepts)) out = found;
+                break;
+            case ViewValueType::element:
+                if (const auto* found = host_element(property)) out = found;
                 break;
             default:
                 report("view_property", property.span,
@@ -3953,6 +3979,39 @@ struct detail::ViewLoader {
                          [](const Property& property) { return property.name == "id"; }))
             report("view_property", node.span, node.kind + " needs `id`.");
         return false;
+    }
+    // The element as the host composed it: the view gives it nothing, so its IDs, styles and commands are the host's.
+    std::optional<Element> lower_host_element(const Node& node, Props&& props, Arguments& arguments, bool) {
+        for (const auto& property : node.properties)
+            if (property.event || (property.name != "element" && property.name != "key"))
+                report("view_property", property.span,
+                       "A HostElement takes only `element` and, in a `for`, `key`; put it in a Box to give it `" +
+                           property.name + "`.");
+        for (const auto& child : node.children)
+            if (is_width_layout(child))
+                report("view_property", child.span,
+                       "A HostElement takes no `width_layout`; put it in a Box to give it one.");
+        if (props.id && std::ranges::none_of(node.properties, [](const auto& given) { return given.name == "id"; }))
+            report("view_property", node.span,
+                   "A HostElement keeps the IDs its host gives; put it in a Box to give its component an `id`.");
+        if (!arguments.valid) return std::nullopt;
+        // What the host's function reads can change unseen.
+        ask_host();
+        const auto& name = arguments["element"].property->value;
+        const auto& composes = **arguments.get<const std::function<Element()>*>("element");
+        if (!composes) {
+            report("view_name", name.span, "The host's function for '" + name.text + "' is empty.");
+            return std::nullopt;
+        }
+        try {
+            return composes();
+        } catch (const ReactiveError& error) {
+            auto diagnostic = error.diagnostic();
+            diagnostic.byte_offset = name.span.begin;
+            diagnostic.source = DiagnosticSource{{file(), name.span}, DiagnosticOrigin::value};
+            errors.push_back(std::move(diagnostic));
+            return std::nullopt;
+        }
     }
     std::optional<Element> lower_progress_bar(const Node& node, Props&& props, Arguments& arguments, bool) {
         if (!identified(node, props) || !arguments.valid) return std::nullopt;
@@ -4527,6 +4586,7 @@ constexpr Lowering lowerings[] = {
     {"Table", &Loader::lower_table},
     {"VirtualGrid", &Loader::lower_virtual_grid},
     {"ExternalTextureView", &Loader::lower_external_texture},
+    {"HostElement", &Loader::lower_host_element},
     {"ProgressBar", &Loader::lower_progress_bar},
     {"Notice", &Loader::lower_notice},
     {"LinePlot", &Loader::lower_line_plot},
@@ -5289,6 +5349,9 @@ std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& sh
                     break;
                 case T::font:
                     scope.font(name, FontId{});
+                    break;
+                case T::element:
+                    scope.element(name, [] { return Box({}); });
                     break;
             }
         } catch (const ReactiveError& error) {

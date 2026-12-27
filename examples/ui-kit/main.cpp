@@ -130,6 +130,7 @@ public:
                                                                   {{"name", "theme.kumihimo"s}, {"kind", "View"s}},
                                                                   {{"name", "aurora.slang"s}, {"kind", "Shader"s}}}));
         names_.data("drag_at", ui::Value<std::optional<Point>>(drag_));
+        names_.element("host_panel", [] { return ui::Text("Composed in C++").id("host-element"); });
         std::vector<std::string> assets;
         for (int i = 1; i <= 60; ++i) assets.push_back("Asset " + std::to_string(i));
         names_.list("virtual_assets", ui::Value<std::vector<std::string>>(std::move(assets)));

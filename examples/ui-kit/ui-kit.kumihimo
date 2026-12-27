@@ -89,6 +89,7 @@ view UiKit {
     input dialog_open: bool
     input tooltip_open: bool
     input drag_at: data
+    input host_panel: element
     binding notify: bool
     binding beta: bool
     binding wifi: bool
@@ -343,6 +344,7 @@ view UiKit {
                         height: 48
                         Text { text: "Unbound texture"  style: Note  stack_horizontal: center  stack_vertical: center }
                     }
+                    HostElement { element: host_panel }
                 }
             }
 

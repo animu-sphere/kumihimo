@@ -992,7 +992,7 @@ Result<RuntimeUpdate> Runtime::mount(const LoadedView& view) {
             merged_sheet_.reset();
             sheet_ = host_sheet_;
         } else {
-            reads_only_state_ = true;
+            reads_only_state_ = view.scope_.elements_.empty() || options_.composes_from_state;
         }
         return mounted;
     });
@@ -1038,7 +1038,7 @@ Result<RuntimeUpdate> Runtime::reload(const LoadedView& view) {
         Change change;
         auto staged = stage(change, viewport_, {}, offsets.value->empty());
         composing.kept = styling.kept = static_cast<bool>(staged);
-        if (staged) reads_only_state_ = true;
+        if (staged) reads_only_state_ = view.scope_.elements_.empty() || options_.composes_from_state;
         return recorded(settle(std::move(staged), CommandSource::agent));
     });
 }

@@ -31,6 +31,7 @@ enum class ViewValueType {
     shape,      // An imported shape shader's custom shape: `<Alias> { <parameter>: <value> ... }`.
     shadow,     // `shadow(<x> <y>, <softness>, <color>)`, or `none`.
     timings,    // A block of fields, `<name> { <field>: <time> [<easing>] [delay <time>] ... }`.
+    element,    // An element the host composes in C++, which the view names, such as an `input <name>: element`.
 };
 
 // The state types a `bind(<state>)` property accepts.
@@ -73,7 +74,8 @@ enum class ViewChildren {
     columns,    // TableColumn entries.
 };
 
-// A built-in element kind of a `.kumihimo` view: its properties beside those every element takes, what it holds and
+// A built-in element kind of a `.kumihimo` view: its properties beside those every element takes, of which a
+// HostElement, whose element is the host's, takes only `key`, what it holds and
 // the public parts it composes, which a style's `part <name> { }` block styles, such as a Checkbox's "marker".
 // A part inside a part is named by its path, such as a VectorInput's "component::field", which
 // `part component { part field { } }` styles.
