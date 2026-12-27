@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -2260,6 +2261,72 @@ void procedural_fixtures(Host& host) {
         wrong.procedural->shader = "bad id";
         check(has(gpu.submit({frame, {32, 32}, 1}, {{wrong}}), "invalid_identifier", "/commands/0/procedural/shader"),
               "Draw-list validation must reject malformed identities");
+        // Preparation runs beside frames and changes nothing until its result is registered.
+        {
+            const kumihimo::CompiledShader compiled{"", "test.solid", {solid.begin(), solid.end()}, {}, solid_kinds};
+            auto preparing = std::async(std::launch::async, [&gpu, &compiled] {
+                std::vector<kumihimo::VulkanPreparedShader> shaders;
+                for (int i = 0; i < 4; ++i) shaders.push_back(std::move(*gpu.prepare_shader(compiled).value));
+                return shaders;
+            });
+            kumihimo::DrawRect drawn{{{0, 0}, {8, 8}}, red};
+            drawn.procedural = kumihimo::ProceduralFill{"test.solid", {blue}};
+            for (int i = 0; i < 4; ++i) {
+                if (i) host.begin(gpu);
+                check(gpu.submit({frame, {32, 32}, 1}, {{drawn}}).empty() &&
+                          gpu.submission_stats().procedural_fills == 1,
+                      "Frames draw the registered fill while another thread prepares");
+                host.finish("procedural-prepare.ppm");
+                if (i < 3) gpu.retire(frame++);
+            }
+            auto prepared = preparing.get();
+            check(gpu.retiring_shaders() == 0, "Preparing must not replace the registered fill");
+            check(gpu.register_prepared(std::move(prepared[0])).empty() && !prepared[0] &&
+                      gpu.retiring_shaders() == 1 && gpu.procedural_fill_parameters("test.solid") == solid_kinds,
+                  "A prepared fill replaces one that a frame in flight uses");
+            check(has(gpu.register_prepared(std::move(prepared[0])), "invalid_handle", "/shader"),
+                  "A prepared shader registers once");
+            gpu.retire(frame++);
+            check(gpu.retiring_shaders() == 0, "Retiring the frame must release the replaced pipelines");
+            host.begin(gpu);
+            check(gpu.submit({frame, {32, 32}, 1}, {{drawn}}).empty() && gpu.submission_stats().procedural_fills == 1,
+                  "The prepared fill draws");
+            pixel(host.finish("procedural-prepared.ppm"), 32, 4, 4, {26, 102, 204, 255}, "Prepared fill pixels");
+            gpu.retire(frame++);
+            // Every rejection of registration but capacity comes from preparation, without a shader.
+            auto broken = compiled;
+            broken.fill_declaration = manifest_file("procedural.probe.parameters.json");
+            const auto refused = gpu.prepare_shader(broken);
+            check(!refused && has(refused.diagnostics, "shader_artifact_mismatch", "/declaration/artifact/sha256") &&
+                      gpu.procedural_fill_parameters("test.solid") == solid_kinds,
+                  "A refused candidate must keep the registered fill");
+            // Capacity and the renderer are checked at registration, and a refused shader stays prepared.
+            auto added = compiled;
+            added.fill = "test.added";
+            auto waiting = gpu.prepare_shader(added);
+            check(bool(waiting), "Preparation of a new identity");
+            kumihimo::VulkanRenderer other(context);
+            check(has(other.register_prepared(std::move(*waiting.value)), "invalid_handle", "/shader") &&
+                      *waiting.value,
+                  "Another renderer must refuse a prepared fill");
+            std::vector<std::string> fillers;
+            for (std::size_t i = 0; i <= kumihimo::max_vulkan_procedural_fills; ++i) {
+                fillers.push_back("test.filler" + std::to_string(i));
+                if (!gpu.register_procedural_fill({fillers.back(), solid, solid_kinds}).empty()) {
+                    fillers.pop_back();
+                    break;
+                }
+            }
+            check(has(gpu.register_prepared(std::move(*waiting.value)), "procedural_fill_limit", "/shader") &&
+                      *waiting.value && !gpu.procedural_fill_parameters("test.added"),
+                  "A full renderer refuses a prepared fill, which stays prepared");
+            for (const auto& filler : fillers) check(gpu.unregister_procedural_fill(filler).empty(), "Filler removal");
+            check(gpu.register_prepared(std::move(*waiting.value)).empty() && !*waiting.value &&
+                      gpu.procedural_fill_parameters("test.added") == solid_kinds &&
+                      gpu.unregister_procedural_fill("test.added").empty(),
+                  "A prepared fill registers once there is room");
+            host.begin(gpu);
+        }
         // Retirement: an in-flight fill is replaced at once and its pipelines stay until the frame retires.
         wrong.procedural = kumihimo::ProceduralFill{"test.solid", {blue}};
         const kumihimo::UiDrawList adjacent{{wrong, wrong, wrong}};
