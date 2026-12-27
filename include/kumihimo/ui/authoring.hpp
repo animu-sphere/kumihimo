@@ -328,6 +328,10 @@ struct SliderProps {
     // may end between steps, the maximum then being the last stop, and may hold up to 1000000 stops. An integer
     // Slider rejects it with slider_continuous.
     bool continuous = false;
+    // As ButtonProps::accessible_name. Semantics then report the presented value apart from the name, so a Slider
+    // whose `caption` part a style does not display keeps both. The runtime facade rejects one that displays no caption
+    // and has no name.
+    std::optional<Value<std::string>> accessible_name;
 };
 struct ProgressBarProps {
     Props node;             // Required stable ID; generated parts use it as a prefix.

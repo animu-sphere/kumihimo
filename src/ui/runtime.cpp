@@ -1233,6 +1233,18 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         return followed;
     }();
     if (!styles) return reject(styles);
+    // Styles decide whether a Slider's caption, its first child, still names it.
+    for (const auto& [id, control] : authored.value->sliders) {
+        const auto node = tree->find(id);
+        const auto children = tree->children(*node);
+        if (tree->get(*node)->properties.contains(property_names::labelled_by)) continue;
+        const auto displayed = [&](NodeHandle at) { return (*styles.value)[at.index]->display != Display::none; };
+        if (displayed(children.front()) && std::ranges::any_of(tree->children(children.front()), displayed)) continue;
+        Result<bool> nameless{std::nullopt,
+                              {{"accessible_name", Severity::error, "/nodes/" + std::to_string(node->index),
+                                "Give '" + id + "', a Slider that displays no caption, an accessible_name."}}};
+        return reject(nameless);
+    }
     const bool added = grown.has_value();
     view = std::make_unique<View>(View{.commands = std::move(*commands.value),
                                        .bound = std::move(bound),

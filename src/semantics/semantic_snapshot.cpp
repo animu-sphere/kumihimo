@@ -268,11 +268,12 @@ std::vector<Diagnostic> validate(const SemanticSnapshot& snapshot) {
         // Comboboxes and color pickers are value-carrying triggers of an expandable popup.
         const bool combobox = entry.role == SemanticRole::combobox || entry.role == SemanticRole::color_picker;
         const bool cell = entry.role == SemanticRole::cell || entry.role == SemanticRole::grid_cell;
-        // A progress bar carries its percentage only while determinate.
-        if (entry.role != SemanticRole::progress_bar && (edit || combobox || cell) != entry.value.has_value())
+        // A progress bar carries its percentage only while determinate, and a button only the value it presents, if any.
+        if (entry.role != SemanticRole::progress_bar && entry.role != SemanticRole::button &&
+            (edit || combobox || cell) != entry.value.has_value())
             check.error("invalid_state", at + "/value",
                         "Text inputs and editors, number and search inputs, comboboxes, color pickers and table "
-                        "cells carry a value, as do determinate progress bars.");
+                        "cells carry a value, as do determinate progress bars and buttons that present one.");
         if (combobox && !entry.expanded)
             check.error("invalid_state", at + "/expanded",
                         "A combobox or color picker reports whether its popup is expanded.");

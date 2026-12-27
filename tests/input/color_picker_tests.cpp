@@ -534,7 +534,10 @@ void rejection() {
     check(!validate(snapshot).empty(), "Semantic validation requires color picker expansion state");
     snapshot = copy;
     at("color-area")->value = "#000000";
-    check(!validate(snapshot).empty(), "Semantic validation rejects a value on the area button");
+    check(validate(snapshot).empty(), "Semantic validation accepts a value that a button presents");
+    snapshot = copy;
+    at("color-panel")->value = "#000000";
+    check(!validate(snapshot).empty(), "Semantic validation rejects a value on the panel group");
 
     Fixture g;
     g.build();

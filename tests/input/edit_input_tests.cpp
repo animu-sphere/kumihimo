@@ -320,8 +320,10 @@ void rejection() {
           "Inputs require a presented value");
     malformed = f.document;
     malformed.root.children[2].properties.erase("edit_role");
+    check(validate(malformed, actions).empty(), "A control without another role can present a value");
+    malformed.root.children[2].events.clear();
     check(has(validate(malformed, actions), "edit_value", at("/properties/edit_value")),
-          "Values belong only to inputs");
+          "Values belong only to inputs and controls");
     malformed = f.document;
     malformed.root.children[2].events.clear();
     check(has(validate(malformed, actions), "edit_action", at("/events/activate")), "Inputs require a command");
@@ -336,10 +338,12 @@ void rejection() {
 
     auto snapshot = take(capture_semantics(f.semantic(), 1));
     auto button = snapshot;
-    std::find_if(button.nodes.begin(), button.nodes.end(), [](const auto& node) {
-        return node.id == "before";
-    })->value = "1";
-    check(has(validate(button), "invalid_state", "/nodes/1/value"), "A button cannot carry a value");
+    const auto valued =
+        std::find_if(button.nodes.begin(), button.nodes.end(), [](const auto& node) { return node.id == "before"; });
+    valued->value = "1";
+    check(validate(button).empty(), "A button can present a value");
+    valued->role = SemanticRole::text;
+    check(has(validate(button), "invalid_state", "/nodes/1/value"), "Text cannot carry a value");
     auto missing = snapshot;
     std::find_if(missing.nodes.begin(), missing.nodes.end(), [](const auto& node) {
         return node.id == "scale";

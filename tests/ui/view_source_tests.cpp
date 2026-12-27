@@ -5028,9 +5028,12 @@ view Tools {
 void accessible_names() {
     PlaceholderTextShaper text;
     const auto loaded = take(Runtime::load_view(R"view(
+style Bare { part caption { display: none } }
 view Slots {
     input place: string
     binding on: bool
+    binding frame: int
+    binding time: float
     command app.press
     Column {
         id: root
@@ -5038,17 +5041,25 @@ view Slots {
         Button { id: blank  label: ""  accessible_name: place  on activate: app.press }
         Checkbox { id: mute  label: "Mute"  checked: bind(on)  accessible_name: "Mute the lamp" }
         Switch { id: dim  label: ""  on: bind(on)  accessible_name: "Dim the lamp" }
+        Slider { id: frame  label: "Frame"  value: bind(frame)  accessible_name: "Frame of " + place  style: Bare }
+        Slider { id: time  label: ""  value: bind(time)  accessible_name: "Time" }
     }
 }
 )view",
                                                 "test.kumihimo"));
-    Runtime cpp({.viewport = {320, 240}, .text = &text}), view({.viewport = {320, 240}, .text = &text});
+    const StyleSheet sheet{{{StyleSelector::of_class("Bare::caption"), {.display = Display::none}, {}}}};
+    Runtime cpp({.viewport = {320, 240}, .text = &text, .sheet = &sheet});
+    Runtime view({.viewport = {320, 240}, .text = &text});
     std::vector<Signal<std::string>> places;
     std::vector<Signal<bool>> toggles;
+    std::vector<Signal<int>> frames;
+    std::vector<Signal<float>> times;
     for (auto* app : {&cpp, &view}) {
         take(app->command(Command("app.press", "Press").run([](Change&) {})));
         places.push_back(app->state("place", std::string("slot 1")));
         toggles.push_back(app->state("on", false));
+        frames.push_back(app->state("frame", 5));
+        times.push_back(app->state("time", 2.f));
     }
     take(view.mount(loaded));
     take(cpp.mount([&] {
@@ -5056,7 +5067,10 @@ view Slots {
         return Column({Button("Empty", "app.press", {.node = {.id = "slot"}, .accessible_name = "Empty " + place}),
                        Button("", "app.press", {.node = {.id = "blank"}, .accessible_name = place}),
                        Checkbox("Mute", bind(toggles[0]), {.node = {.id = "mute"}, .accessible_name = "Mute the lamp"}),
-                       Switch("", bind(toggles[0]), {.node = {.id = "dim"}, .accessible_name = "Dim the lamp"})})
+                       Switch("", bind(toggles[0]), {.node = {.id = "dim"}, .accessible_name = "Dim the lamp"}),
+                       Slider("Frame", bind(frames[0]), {},
+                              {.node = {.id = "frame", .classes = {"Bare"}}, .accessible_name = "Frame of " + place}),
+                       Slider("", bind(times[0]), {}, {.node = {.id = "time"}, .accessible_name = "Time"})})
             .id("root");
     }));
     same(cpp, view, "A view's names must be the C++ ones");
@@ -5065,12 +5079,15 @@ view Slots {
     same(cpp, view, "Both must follow the value they read");
     check(take(view.semantic("slot")).name == "Empty slot 2" && take(view.semantic("blank")).name == "slot 2",
           "A view's control must take the name it states");
+    const auto frame = take(view.semantic("frame"));
+    check(frame.name == "Frame of slot 2" && frame.value == "5", "A view's Slider must report its name and value");
 
     const auto expect = [&](const std::string& body, std::string_view covered) {
-        const auto source = "view V { command app.press Column { id: root " + body + " } }";
+        const auto source = "view V { command app.press binding n: int Column { id: root " + body + " } }";
         const Result<bool> checked{std::nullopt, check_view(take(LoadedView::parse(source, "test.kumihimo")))};
         check(reports(checked, "accessible_name", source, covered), "The view check must report: " + body);
     };
+    expect("Slider { id: a label: \"\" value: bind(n) }", "\"\"");
     expect("Button { id: a label: \"\" on activate: app.press }", "\"\"");
     expect("Button { id: a label: \"A\" accessible_name: \"\" on activate: app.press }", "\"\"");
 }
