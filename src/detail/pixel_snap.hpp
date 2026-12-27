@@ -232,6 +232,17 @@ std::optional<DrawStroke> snapped(const DrawStroke& command, const Transform& t,
     result.around = around;
     return result;
 }
+// An image's edges follow the pixel-center rule as they are, so it moves only to meet a border, and all of its source
+// still covers it.
+template<class Transform>
+std::optional<DrawImage> snapped(const DrawImage& command, const Transform& t, double scale,
+                                 std::span<const InnerBox> around = {}) {
+    if (!command.joins_border || around.empty()) return {};
+    auto result = command;
+    const auto snap = snap_of(t, scale, around);
+    if (!snap || !snap->rect(result.rect, true)) return {};
+    return result;
+}
 // A clip follows the pixel-center rule once every clip around it is known, so it moves only to meet a border.
 template<class Transform>
 std::optional<PushClip> snapped(const PushClip& command, const Transform& t, double scale,

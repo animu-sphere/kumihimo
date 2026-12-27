@@ -66,6 +66,9 @@ struct DrawImage {
     ImageHandle image;
     Rect source{{0, 0}, {1, 1}}; // Normalized image coordinates.
     Color tint{1, 1, 1, 1};
+    // Edges that meet a border around the image start at its pixel (PushBorderBox), which stretches the image by up to a
+    // pixel. Otherwise it stays in place, as a glyph's does.
+    bool joins_border = false;
     bool operator==(const DrawImage&) const = default;
 };
 struct DrawGlyphRun {
@@ -175,8 +178,8 @@ struct PopLayer {
 
 // The box whose border surrounds the commands up to the matching PopBorderBox, in the transform at the push. On device
 // pixels a border is a whole number of pixels wide, so its inner edge can lie up to a pixel from where the widths put
-// it. Edges of rectangles, borders, shadows, outlined boxes, clips and layer masks inside that lie on that inner edge
-// then start at the same pixel, which leaves neither a gap nor an overlap. It draws nothing by itself.
+// it. Edges of rectangles, borders, shadows, outlined boxes, images that ask for it, clips and layer masks inside that
+// lie on that inner edge then start at the same pixel, which leaves neither a gap nor an overlap. It draws nothing by itself.
 struct PushBorderBox {
     Rect rect;
     Edges widths;

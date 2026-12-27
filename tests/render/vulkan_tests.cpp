@@ -1748,6 +1748,29 @@ void cpu_reference_fixtures(Host& host) {
         out.push_back(PopTransform{});
         return list;
     }();
+    // Images that meet a border, upright and mirrored, and one that does not ask to.
+    const auto bordered_image = [] {
+        using namespace kumihimo;
+        UiDrawList list{{DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}}}};
+        auto& out = list.commands;
+        const auto framed = [&](Point at, bool joins) {
+            const Rect box{at, {11.71f, 10.43f}};
+            const Edges widths{1, 1, 1, 1};
+            out.insert(out.end(), {DrawBorder{box, widths, {.8f, .85f, .95f, 1}}, PushBorderBox{box, widths},
+                                   DrawImage{{{at.x + 1, at.y + 1}, {box.size.width - 2, box.size.height - 2}},
+                                             {1},
+                                             {{.125f, 0}, {.75f, 1}},
+                                             {.8f, 1, 1, .5f},
+                                             joins},
+                                   PopBorderBox{}});
+        };
+        framed({2.37f, 2.21f}, true);
+        framed({17.13f, 2.37f}, false);
+        out.push_back(PushTransform{{-1, 0, 0, 1, 32, 0}});
+        framed({2.21f, 17.13f}, true);
+        out.push_back(PopTransform{});
+        return list;
+    }();
     const kumihimo::UiDrawList stroke_grid{
         {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
          kumihimo::DrawStroke{{{3.25f, 3.25f}, {25.5f, 9.5f}}, {.1f, .4f, .8f, 1}, .5f},
@@ -1950,7 +1973,7 @@ void cpu_reference_fixtures(Host& host) {
             compare(actual, expected.value->pixels, {extent.width, extent.height}, batched ? "batch" : "reference",
                     scale);
             gpu.retire(frame++);
-            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 23> gradient_scenes{
+            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 24> gradient_scenes{
                 {{"gradient", &gradients},
                  {"multi-gradient", &multi_gradients},
                  {"hard-gradient", &hard_gradients},
@@ -1971,6 +1994,7 @@ void cpu_reference_fixtures(Host& host) {
                  {"stroke-grid", &stroke_grid},
                  {"outline", &outlined_boxes},
                  {"bordered-content", &bordered_content},
+                 {"bordered-image", &bordered_image},
                  {"analytic-fill", &analytic_fills},
                  {"fill-grid", &fill_grid},
                  {"analytic-multi", &analytic_multi}}};
@@ -1982,8 +2006,8 @@ void cpu_reference_fixtures(Host& host) {
                     batched || (scene != &gradients && scene != &radial_gradients && scene != &radial_transform &&
                                 scene != &conic_gradients && scene != &conic_transform && scene != &shadows &&
                                 scene != &inset_shadows && scene != &blurred_shadows && scene != &strokes &&
-                                scene != &stroke_grid && scene != &outlined_boxes && scene != &analytic_fills &&
-                                scene != &fill_grid);
+                                scene != &stroke_grid && scene != &outlined_boxes && scene != &bordered_image &&
+                                scene != &analytic_fills && scene != &fill_grid);
                 for (int repeat = 0; repeat < 2; ++repeat) {
                     host.begin(gpu);
                     const auto pending = gpu.pending_uploads();

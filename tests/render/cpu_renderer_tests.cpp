@@ -1024,11 +1024,13 @@ void content_inside_borders() {
     const auto inset = [](const Rect& r, float by) {
         return Rect{{r.origin.x + by, r.origin.y + by}, {r.size.width - 2 * by, r.size.height - 2 * by}};
     };
-    enum class Content { hard, smooth, clip, mask };
+    enum class Content { hard, smooth, clip, mask, image };
+    const std::array<std::uint8_t, 4> red_texel{255, 0, 0, 255};
+    check(frames.bind_image({1}, {{1, 1}, red_texel}).empty(), "Bind failed");
     bool moved = false;
     for (const float scale : {.5f, 1.f, 1.25f, 1.5f, 1.75f, 2.f, 2.5f})
         for (const float width : {1.f, 1.5f})
-            for (const auto content : {Content::hard, Content::smooth, Content::clip, Content::mask})
+            for (const auto content : {Content::hard, Content::smooth, Content::clip, Content::mask, Content::image})
                 for (int step = 0; step < 8; ++step) {
                     const float at = 2 + step * .125f;
                     const Rect outer{{at, at}, {25.3f, 24.7f}}, inner = inset(outer, width);
@@ -1048,6 +1050,8 @@ void content_inside_borders() {
                         if (content == Content::clip) out.insert(out.end(), {PushClip{filled}, over, PopClip{}});
                         if (content == Content::mask)
                             out.insert(out.end(), {PushLayer{1, std::nullopt, LayerClip{filled, 2}}, over, PopLayer{}});
+                        if (content == Content::image)
+                            out.push_back(DrawImage{filled, {1}, {{0, 0}, {1, 1}}, white, true});
                         if (boxes) out.insert(out.end(), {PopBorderBox{}, PopBorderBox{}});
                         return list;
                     };
@@ -1104,6 +1108,15 @@ void content_inside_borders() {
     const auto apart = framed(outer, inset(outer, 1.4f));
     check(capture(frames, apart, {16, 16}, 1.25f) == capture(frames, without(apart), {16, 16}, 1.25f),
           "Content apart from the border must keep its own pixels");
+    const Rect shifted{{2.72f, 2.72f}, {10.3f, 10.3f}}; // Its inner edge and its border round apart.
+    const auto pictured = [&](bool joins) {
+        return UiDrawList{{DrawBorder{shifted, widths, white}, PushBorderBox{shifted, widths},
+                           DrawImage{inset(shifted, 1), {1}, {{0, 0}, {1, 1}}, white, joins}, PopBorderBox{}}};
+    };
+    check(capture(frames, pictured(false), {16, 16}, 1.25f) ==
+                  capture(frames, without(pictured(false)), {16, 16}, 1.25f) &&
+              capture(frames, pictured(true), {16, 16}, 1.25f) != capture(frames, pictured(false), {16, 16}, 1.25f),
+          "Only an image that asks for it may move to its border");
 }
 // The fill, inset shadow and border of a box share its edge: behind them, the backdrop keeps the uncovered share.
 void shared_edges() {

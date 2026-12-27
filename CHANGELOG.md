@@ -2,6 +2,10 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
+## Unreleased
+
+- An [external texture](docs/guides/external-texture.md) that fills a bordered box, its own or one around it, starts where the [border ends](docs/architecture/rendering.md#implemented-edge-snapping) at any device scale, with the host's paint over it: at fractional scales a line of the box's background could show between them. A host that draws its own images gets the same with the new `DrawImage::joins_border` inside a `PushBorderBox`; other images and glyphs stay in place.
+
 ## v0.11.4 — 2026-12-28
 
 - Views over a host's data: a `.kumihimo` view can write a [TreeTable](docs/guides/tree-table.md#in-a-kumihimo-view), a [ComboBox for each record](docs/guides/combobox.md#one-of-many) and [check and radio menu items](docs/guides/menu-context.md#check-and-radio-items). Number controls keep `double` precision and can [apply a draft when focus leaves](docs/guides/text-number-input.md#apply-when-focus-leaves). The entries marked **Behavior change** and **Breaking** are what a host may need to adjust, as are the new draw commands around bordered content.
