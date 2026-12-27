@@ -71,7 +71,7 @@ Table {
 
 Each TableColumn shows its `key` field of every record: a string as written and a number in its shortest decimal form. `row_key` names the field that tells rows apart, so a row keeps its IDs as the records change each frame. A record without a column's field is reported at `rows`. A column's `width` is points or an fr share, `1fr` by default; `auto` is rejected because every row shares the tracks. `striped: true` fills every second row, as `TableProps::striped` does. `virtual_rows: true` composes only the [rows near the viewport](virtual-list.md#virtual-rows), and `virtual_columns: true` with it only the [columns](virtual-list.md#virtual-columns) there.
 
-New records are all turned into rows again. Where a host changes one value of thousands many times a second, it can give `rows` the [shared rows](virtual-list.md#share-the-rows) a C++ Table takes, as host data of the type `SharedRows<TableRow>`. An update then costs about what it does in C++:
+New records are all turned into rows again. Where a host changes one value of thousands many times a second, it can give `rows` the [shared rows](virtual-list.md#share-the-rows) a C++ Table takes, as host data of the type `SharedRows<TableRow>`, and make each new version of them with [`edit_rows`](virtual-list.md#change-some-rows). An update then costs about what it does in C++:
 
 ```text
 view Properties {

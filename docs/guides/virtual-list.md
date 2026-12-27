@@ -187,7 +187,40 @@ ui::ListView("Event log", selected_event, rows.read(),
      .virtual_rows = ui::VirtualRows{app.virtual_layout("log")}});
 ```
 
-`share_rows` takes the rows of a ListView, TreeView, Table, DataGrid, TreeTable or VirtualGrid, which never change after that. The computed value above makes new ones when `events` changes; a host can also keep them in a state. The first composition with new rows checks and indexes all of them. Later ones look up only the realized rows, the selection and the leading row, however many rows there are. `SharedRows` equal only their own copies, and `*rows` is the vector.
+`share_rows` takes the rows of a ListView, TreeView, Table, DataGrid, TreeTable or VirtualGrid, which never change after that. The computed value above makes new ones when `events` changes, and [`edit_rows`](#change-some-rows) makes them from the former ones when only some change; a host can also keep them in a state. The first composition with new rows checks and indexes all of them. Later ones look up only the realized rows, the selection and the leading row, however many rows there are. `SharedRows` equal only their own copies, and `*rows` is the vector.
+
+### Change some rows
+
+When some rows of many change, make the new `SharedRows` from the ones shown with `edit_rows`:
+
+```cpp
+// const auto prims = app.state("prims", ui::share_rows(read_stage()));
+ui::RowEdits<ui::TreeTableRow> edits;
+edits.set("/World/Cube", {.key = "/World/Cube", .cells = {{"Cube (inactive)"}, {"Mesh"}}});
+edits.append_to("/World", new_prim);
+edits.remove("/World/Old");
+auto next = ui::edit_rows(prims.read(), std::move(edits));
+if (next) take(app.update([&](ui::Change& change) { change.set(prims, *next.value); }));
+```
+
+| Edit | Effect |
+| --- | --- |
+| `set(key, row)` | Replaces the row alone and keeps the rows below it, such as for another text, another key or a branch that opens. `row` has no children. |
+| `replace(key, row)` | Replaces the row and all rows below it with `row` and its children. |
+| `insert_before(key, row)`, `insert_after(key, row)` | Add a row and its children beside another, at its level. |
+| `append(row)`, `append_to(parent, row)` | Add a row and its children behind all others, or as the last child of a TreeItem or TreeTableRow. |
+| `remove(key)` | Removes the row and all rows below it. |
+
+The edits are made in order, and each names a row by the key it has by then. The collection shows what it would show given all rows anew: selection, focus, open branches, measured heights and the scroll position are kept by key. If one edit cannot be made, there is no result, and the diagnostics locate it at `/edits/<index>`: an unknown key (`row_unknown`), an empty or repeated one (`row_key`), a `set` with children (`row_children`) or too many levels (`tree_depth`). A branch without its last child is a leaf, so `set` it as one if it was open or names a `toggle_action`.
+
+The new rows share all others with the former ones, which stay valid. Both the edit and the update after it therefore cost what the edits and the rows in view do, with a small part for every few hundred rows. These are milliseconds with 100,000 rows of which one gets another text, measured in Release on a Ryzen 9 7950X without a window:
+
+| | All rows again | `edit_rows` |
+| --- | --- | --- |
+| Make the rows | 106 | 0.03 |
+| Update | 27 | 0.22, as another text beside the table takes |
+
+Opening, closing or disabling a branch also looks at every row below it. Rows added or removed before measured ones move their heights, which costs a lookup for each row that was in view since. `*rows` lists the rows of an edit when it is first read, which copies all of them; `selectable_keys` takes `SharedRows` without that. A replaced row stays in memory as long as rows shared with it by one `share_rows` do, so share all rows anew where nearly all of them change.
 
 Keep the rows and their selection apart: a computed value that reads the selection makes the rows again when it changes.
 
@@ -206,6 +239,8 @@ ctest --test-dir build -C Debug -R '^virtual_collection$' --output-on-failure --
 ```
 
 The [owner fixture](../../tests/input/virtual_collection_tests.cpp) covers lowering without the runtime facade: a bounded realized set of 10,000 rows, tree parents, collapse recovery, codecs, replay and rejection.
+
+The [shared rows tests](../../tests/ui/shared_rows_tests.cpp) compare rows after random edits, one and many at a time in trees of up to about 2,400 rows, with the same rows shared anew: every row's place, parent, visibility and neighbors, and the rows listed from them. Two runtimes, one given edited rows and one all of them, show equal frames, focus, selection and scroll offsets.
 
 The [runtime collection tests](../../tests/ui/runtime_collection_tests.cpp) cover VirtualGrid against a Grid of every item in geometry and CPU pixels, in one column and several; places held across insertion, removal and resize; following the end; revealed items; and keyboard movement and focus beyond the viewport. They compare a ListView and a TreeView of 280 rows of different heights, with and without virtual rows, in the rows shown, pixels and focus: scrolled, by arrows, Tab, Home and End, after the focused row is removed out of view and after a branch collapses. A row drag scrolls to a row that was not realized. Tables of 160 rows, some with wrapped cells, are compared the same way for a Table, a selectable Table, a DataGrid and a TreeTable, and a row of a 20,000-row Table is revealed. Every collection is compared with shared rows and with a vector of the same ones, scrolled, with rows revealed and removed, and with branches collapsed. In a view, Tables and VirtualGrids that keep their rows are compared with the same view composed from nothing each time, as their records, strings and keys change and after a list is refused. The [view tests](../../tests/ui/view_source_tests.cpp) compare the `.kumihimo` forms with the C++ ones, and the [game UI](../../examples/game-ui/main.cpp) moves items across its pack by gamepad and by a drag that a wheel scrolls under.
 

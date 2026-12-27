@@ -67,7 +67,7 @@ view Prims {
 }
 ```
 
-`rows` is host data of the type `SharedRows<TreeTableRow>`, which `share_rows` makes from a vector. The cells of a row stand under the TableColumns in order, whatever the column keys are; a cell can name a command or hold a C++ editor, as in C++. For several selected rows, write `selection: chosen_prims`, a list of strings, with `on select` in place of `selected`. `virtual_rows` and the properties that go with it, `virtual_columns` included, are [as on a Table](table.md#write-a-table-in-a-view), and so are the parts a style restyles.
+`rows` is host data of the type `SharedRows<TreeTableRow>`, which `share_rows` makes from a vector and [`edit_rows`](virtual-list.md#change-some-rows) from other rows of which some change. The cells of a row stand under the TableColumns in order, whatever the column keys are; a cell can name a command or hold a C++ editor, as in C++. For several selected rows, write `selection: chosen_prims`, a list of strings, with `on select` in place of `selected`. `virtual_rows` and the properties that go with it, `virtual_columns` included, are [as on a Table](table.md#write-a-table-in-a-view), and so are the parts a style restyles.
 
 ## Input and editing
 

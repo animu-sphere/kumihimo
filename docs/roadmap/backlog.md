@@ -297,7 +297,7 @@ Select by concrete authoring friction in a representative consumer. Extend the e
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
 | Projected bindings | Typed member and keyed-item projections of host structs through the existing change path | The Inspector edits a structured model without shadow state; rejected edits keep the earlier value and stale projections are diagnosed |
-| Collection authoring | Observable and derived (filtered, sorted, mapped) keyed collections, with host-owned data and selection semantics | Insert, remove, reorder and filter preserve valid identity and selection without redundant state |
+| Collection authoring | Keyed collections derived from host data (filtered, sorted, mapped) that follow its changes as [`edit_rows`](../guides/virtual-list.md#change-some-rows) follows a host's edits, moving a row with those below it, and edits of the records a `.kumihimo` view lists | Filtering, sorting and moving rows preserve valid identity and selection without redundant state, at a cost that follows the change |
 | Unified diagnostics | Stage, node identity and revision on the shared `Diagnostic` record for construction, change, reload and shader preparation failures | A C++ consumer or tool attributes a failure to its stage and node from the record alone |
 | Facade simplification | Remove unnecessary wrappers and inconsistent entry points; keep public headers lean | A representative app uses the ordinary facade without internal headers; existing contracts and compile-cost checks pass |
 

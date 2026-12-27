@@ -1,11 +1,17 @@
 #pragma once
 
 #include <kumihimo/ui/authoring.hpp>
+#include <atomic>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace kumihimo::authoring::detail {
 
@@ -18,43 +24,104 @@ inline constexpr auto no_row = std::numeric_limits<std::size_t>::max();
 // A collection's row in preorder, collapsed ones included.
 struct LogicalRow {
     const std::string* key;
-    const void* item;            // Of the type the rows were shared as.
-    std::size_t parent = no_row; // Its logical parent in the same order.
+    const void* item; // Of the type the rows were shared as. Its children are those of the index, not the item's.
     std::size_t depth = 1;
     bool shown = true;     // Not under a collapsed branch.
     bool disabled = false; // By itself or an ancestor; for a DataGrid's row, without anything that takes focus.
+    bool branch = false;   // Has children, or some the host did not load.
 };
 
 // What lowering needs to know of every row of a collection, found once for each SharedRows. An `item` below is a
-// shown row, counted without the hidden ones.
-struct RowIndex {
-    std::shared_ptr<const void> items; // Keeps what the rows point to.
-    std::vector<LogicalRow> rows;
-    std::vector<std::size_t> shown;   // The row of each item.
-    std::vector<std::size_t> lines;   // The item of each row, or no_row.
-    std::vector<std::size_t> parents; // The item of each item's logical parent, or its own.
-    std::vector<bool> stops;          // Whether each item can take focus.
-    std::size_t first_stop = no_row, last_stop = no_row;
-    std::unordered_map<std::string_view, std::size_t> by_key; // The row of each key.
-    bool navigable = true; // Rows that focus moves along, unlike a VirtualGrid's items.
+// shown row, counted without the hidden ones. The rows are kept in chunks, and their keys in shards, that do not change:
+// rows edited from others share all but the ones an edit touches.
+class RowIndex {
+public:
+    std::size_t size() const { return first_rows_.back(); }
+    bool empty() const { return size() == 0; }
+    LogicalRow row(std::size_t row) const;
+    // The row of its logical parent, or no_row.
+    std::size_t parent(std::size_t row) const;
+    std::optional<std::size_t> find_row(std::string_view key) const;
+
+    std::size_t items() const { return first_items_.back(); }
+    std::size_t row_of(std::size_t item) const;
+    std::size_t item_of(std::size_t row) const; // Or no_row for a hidden one.
+    // The item of an item's logical parent, or its own.
+    std::size_t parent_item(std::size_t item) const;
+    const std::string& key(std::size_t item) const;
+    // The item with this key, unless it is hidden.
+    std::optional<std::size_t> find(std::string_view key) const;
+    // The nearest item before or after this one that takes focus, or no_row.
+    std::size_t stop_before(std::size_t item) const;
+    std::size_t stop_after(std::size_t item) const;
+
+    bool cells_match(std::size_t columns) const {
+        return empty() || (fewest_cells == columns && most_cells == columns);
+    }
+    // Whether both show the same items at the same levels and let the same take focus.
+    bool same_items(const RowIndex&) const;
+    // Whether that is known without comparing the items: one was edited from the other without a change to it, or
+    // same_items found it before.
+    bool same_order(const RowIndex& other) const { return *order_ == *other.order_; }
+    // How many leading items both share without comparing them.
+    std::size_t shared_items(const RowIndex&) const;
+
+    std::size_t first_stop = no_row, last_stop = no_row; // Items.
+    bool navigable = true;                               // Rows that focus moves along, unlike a VirtualGrid's items.
     // Problems, which each widget reports in its own words.
     bool bad_keys = false, missing_toggle = false, bad_leaf = false, missing_action = false, edited_action = false;
-    const std::string* too_deep = nullptr; // The first key below max_tree_depth, whose subtree is left out.
+    std::optional<std::string> too_deep; // The first key below max_tree_depth, whose subtree is left out.
     std::size_t fewest_cells = no_row, most_cells = 0;
     // Whether a table row's cell takes focus; null for rows whose cells do not.
     bool (*interactive)(const void* item, std::size_t cell) = nullptr;
 
-    const std::string& key(std::size_t item) const { return *rows[shown[item]].key; }
-    // The item with this key, unless it is hidden.
-    std::optional<std::size_t> find(std::string_view key) const {
-        const auto found = by_key.find(key);
-        if (found == by_key.end() || lines[found->second] == no_row) return std::nullopt;
-        return lines[found->second];
-    }
-    bool cells_match(std::size_t columns) const {
-        return rows.empty() || (fewest_cells == columns && most_cells == columns);
-    }
-    bool same_items(const RowIndex&) const;
+private:
+    friend class RowEditor;
+    struct Row {
+        std::shared_ptr<const void> item;
+        const std::string* key = nullptr;
+        std::uint32_t cells = 0;
+        std::uint16_t depth = 1;
+        bool shown = true, disabled = false;
+        // Of the item itself: whether it is disabled, expanded, names a toggle action and an action, holds children it
+        // did not load, and has a cell with both an editor and an action.
+        bool off = false, expanded = false, toggles = false, acts = true, unloaded = false, edited_action = false;
+        bool parent = false; // Whether rows below it are its children.
+    };
+    struct Chunk {
+        std::uint32_t id = 0; // Where the shards say its keys are.
+        std::vector<std::size_t> hashes;
+        std::vector<Row> rows;
+        // Found once the rows are final.
+        std::vector<std::uint16_t> shown; // The place of each shown row.
+        std::vector<std::uint16_t> ranks; // How many are shown before each row.
+        std::uint16_t least_depth = 0;    // Never more than the least while rows change.
+        std::size_t stops = 0;
+        bool missing_toggle = false, bad_leaf = false, missing_action = false, edited_action = false;
+        std::uint32_t fewest_cells = 0, most_cells = 0;
+    };
+    // The hash of each key with the chunk that holds it.
+    using Shard = std::vector<std::pair<std::size_t, std::uint32_t>>;
+    struct Place {
+        std::size_t chunk = 0, at = 0;
+    };
+    static constexpr std::uint32_t no_chunk = std::numeric_limits<std::uint32_t>::max();
+
+    const Row& at(Place place) const { return chunks_[place.chunk]->rows[place.at]; }
+    Place place_of_row(std::size_t row) const;
+    Place place_of_item(std::size_t item) const;
+    std::optional<Place> place(std::string_view key) const;
+    std::optional<Place> parent(Place) const;
+
+    std::vector<std::shared_ptr<const Chunk>> chunks_;
+    std::vector<std::size_t> first_rows_{0}, first_items_{0}; // Of each chunk, then how many there are.
+    std::vector<std::uint32_t> chunk_of_id_;                  // Or no_chunk for an ID that is free.
+    std::vector<std::shared_ptr<const Shard>> shards_;        // A power of two, chosen by the hash's low bits.
+    // A number for the order of the items, shared by the rows edited without a change to it. Equal numbers mean equal
+    // items; same_items gives rows it found equal one number.
+    using Order = std::atomic<std::uint64_t>;
+    static std::shared_ptr<Order> new_order();
+    std::shared_ptr<Order> order_ = new_order();
 };
 
 // The columns of a table with virtual columns, whose widths are known without measuring.
