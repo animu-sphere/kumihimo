@@ -348,6 +348,31 @@ void divided_rows() {
               fill("stage-item-cube") == Color{} && fill("stage-item-sphere") == canvas &&
               fill("stage-item-lights") == Color{} && fill("stage-item-key") == Color{},
           "Striping alternates over the rows expansion shows, skipping collapsed ones");
+
+    const std::vector<ui::TreeItem> items{{.key = "world",
+                                           .label = "World",
+                                           .action = "select",
+                                           .toggle_action = "toggle.world",
+                                           .expanded = true,
+                                           .children = {{.key = "geo", .label = "Geo", .action = "select"}}},
+                                          {.key = "lights",
+                                           .label = "Lights",
+                                           .action = "select",
+                                           .toggle_action = "toggle.lights",
+                                           .children = {{.key = "key", .label = "Key", .action = "select"}}},
+                                          {.key = "camera", .label = "Camera", .action = "select"},
+                                          {.key = "looks", .label = "Looks", .action = "select"}};
+    TableView tree(ui::TreeView("Prims", "looks", items, {.node = {.id = "prims"}, .striped = true}));
+    const auto rows = resolve(tree);
+    const auto row = [&](std::string_view key) {
+        return rows[tree.node("prims-item-" + std::string(key)).index].background;
+    };
+    check(row("world") == Color{} && row("geo") == canvas && row("lights") == Color{} && row("key") == Color{} &&
+              row("camera") == canvas && row("looks") == light(WidgetToken::selection),
+          "A striped TreeView alternates as a striped TreeTable does, under the selection");
+    TableView quiet(ui::TreeView("Prims", "looks", items, {.node = {.id = "prims"}}));
+    check(resolve(quiet)[quiet.node("prims-item-camera").index].background == Color{},
+          "A TreeView has no stripes by default");
 }
 
 int main() {

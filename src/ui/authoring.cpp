@@ -2970,7 +2970,8 @@ Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, const 
     data->owns_parts = !menu;
     auto title = Props{.id = prefix + "-title", .source = source};
     data->children.push_back(Text(std::move(label), std::move(title)));
-    const auto lower = [&](std::size_t at) {
+    // `position` counts the rows expansion shows, for striping.
+    const auto lower = [&](std::size_t at, std::size_t position) {
         const auto& row = rows[at];
         TreeItem made;
         std::optional<std::string> parent;
@@ -2992,14 +2993,17 @@ Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, const 
                                     : tree ? "tree_item"
                                            : "list_item");
         if (!row.shown) entry->props.style.display = Display::none;
+        if (props.striped && !menu && row.shown && position % 2 == 1) entry->look = row_look(true, !tree, true);
         return entry;
     };
     if (!props.virtual_rows) {
-        for (std::size_t at = 0; fits && at < rows.size(); ++at) data->children.push_back(Element(lower(at)));
+        std::size_t position = 0;
+        for (std::size_t at = 0; fits && at < rows.size(); ++at)
+            data->children.push_back(Element(lower(at, rows[at].shown ? position++ : 0)));
     } else if (data->diagnostics.empty()) {
         for (const auto& place : realize_rows(*data, std::move(*props.virtual_rows), index, prefix + "-title",
                                               prefix + "-item-", props.disabled)) {
-            auto entry = lower(place.row);
+            auto entry = lower(place.row, place.position ? place.position - 1 : 0);
             place_row(*entry, place);
             data->children.push_back(Element(std::move(entry)));
         }

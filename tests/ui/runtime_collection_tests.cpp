@@ -315,7 +315,8 @@ void virtual_rows() {
                                                          .border = Edges{1, 1, 1, 1},
                                                          .padding = Edges{9, 5, 13, 5},
                                                          .gap = 3.f}},
-                                      .reorder = CollectionReorder{drag, "app.move"}};
+                                      .reorder = CollectionReorder{drag, "app.move"},
+                                      .striped = true};
                 if (!every) props.virtual_rows = VirtualRows{app.virtual_layout("rows"), 20};
                 const auto selected = now.selected.empty() ? std::nullopt : std::optional(now.selected);
                 std::vector<ListItem> flat;

@@ -4759,6 +4759,7 @@ struct detail::ViewLoader {
             realize_near(tree.virtual_rows.emplace(), tree.node.id, arguments);
         if (select) tree.select = *select;
         if (toggle) tree.toggle = *toggle;
+        if (const auto* striped = arguments.get<bool>("striped")) tree.striped = *striped;
         const auto& label = *arguments.get<std::string>("label");
         if (selected) return TreeView(label, bind(arguments.signal<std::string>("selected")), *rows, std::move(tree));
         if (const auto* keys = arguments.get<std::vector<std::string>>("selection"))

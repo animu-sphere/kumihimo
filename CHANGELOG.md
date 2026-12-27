@@ -4,6 +4,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- A TreeView or ListView takes [`striped`](docs/guides/tree-list.md#compose-controlled-collections), in C++ and on a TreeView in a view, which fills every second row that expansion shows, as on a Table and a TreeTable ([#675](https://github.com/animu-sphere/kumihimo/issues/675)).
 - What fills a bordered box starts where its border ends at any device scale, also through nested borders: at fractional scales such as 1.25 and 1.5, a line of the box's background could show between them, and below scale 1 the content covered the border. [Both renderers](docs/architecture/rendering.md#implemented-edge-snapping) apply it to boxes, clips and layer masks; images and text stay where layout places them. Paint lists hold the new `PushBorderBox` and `PopBorderBox` commands around such content, so a host that visits every `DrawCommand` kind needs to handle or skip them.
 
 ## v0.11.3 — 2026-12-27
