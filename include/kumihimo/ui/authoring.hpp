@@ -607,6 +607,8 @@ struct MenuBarItem {
     bool disabled = false; // Disables the row and, for a submenu item, every nested item.
     std::vector<MenuBarItem> items; // Nonempty makes a submenu item; its submenu is <menu>-item-<key>-menu.
     CommandArguments arguments;     // What a command row requests its command with; empty for none.
+    // Optional SVG markup in the vector_image subset, shown before the label; empty shows none.
+    std::string icon;
 };
 // One menu of a MenuBar: its trigger and its commands and submenu items.
 struct MenuBarMenu {
@@ -1327,7 +1329,8 @@ Element ContextMenu(std::string label, std::string target, Point position, std::
 // The host owns the open key and the submenu path: a trigger's action opens its menu, closing any other
 // menu and every submenu, and closes it while it is open; a submenu item's action opens its submenu,
 // closing any other at its level and every deeper one, and closes it and every deeper one while it is open;
-// an accepted command closes the menu. Route input through MenuBarDispatcher. Rejects an empty menu list, an
+// an accepted command closes the menu. The triggers and menus take their parts' classes from the bar's classes, as
+// `<class>::trigger` and `<class>::menu`. Route input through MenuBarDispatcher. Rejects an empty menu list, an
 // empty menu, duplicate or empty keys and labels, a missing action, an open key that names no enabled menu,
 // submenus nested more than 8 levels and a submenu path that does not follow enabled submenu items of the
 // open menu.

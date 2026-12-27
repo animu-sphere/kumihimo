@@ -15,6 +15,12 @@ std::span<const ViewPropertyDescriptor> view_component_properties() noexcept {
 }
 std::span<const ViewPropertyDescriptor> view_section_properties() noexcept { return widget_table::section_properties; }
 std::span<const ViewPropertyDescriptor> view_column_properties() noexcept { return widget_table::column_properties; }
+std::span<const ViewPropertyDescriptor> view_menu_properties() noexcept {
+    return widget_table::menu_bar_menu_properties;
+}
+std::span<const ViewPropertyDescriptor> view_menu_item_properties() noexcept {
+    return widget_table::menu_item_properties;
+}
 
 std::string save_view_schema() {
     const auto json = [](std::string_view text) {
@@ -24,8 +30,8 @@ std::string save_view_schema() {
     const char* const types[] = {"text",    "string",  "identifier", "number", "whole",  "boolean", "color",   "size",
                                  "keyword", "numbers", "strings",    "range",  "state",  "command", "data",    "tracks",
                                  "track",   "records", "fill",       "shape",  "shadow", "timings", "element", "names"};
-    const char* const children[] = {"none", "elements",   "two_panes", "options",
-                                    "tabs", "components", "sections",  "columns"};
+    const char* const children[] = {"none",       "elements", "two_panes", "options", "tabs",
+                                    "components", "sections", "columns",   "menus",   "menu_items"};
     const std::pair<ViewStateTypes, const char*> states[] = {
         {ViewStateTypes::boolean, "bool"},  {ViewStateTypes::text_edit, "text_edit"}, {ViewStateTypes::integer, "int"},
         {ViewStateTypes::decimal, "float"}, {ViewStateTypes::string, "string"},       {ViewStateTypes::color, "color"}};
@@ -67,7 +73,9 @@ std::string save_view_schema() {
            << ",\n  \"entry_properties\": " << properties(view_entry_properties(), "    ")
            << ",\n  \"component_properties\": " << properties(view_component_properties(), "    ")
            << ",\n  \"section_properties\": " << properties(view_section_properties(), "    ")
-           << ",\n  \"column_properties\": " << properties(view_column_properties(), "    ") << "\n}\n";
+           << ",\n  \"column_properties\": " << properties(view_column_properties(), "    ")
+           << ",\n  \"menu_properties\": " << properties(view_menu_properties(), "    ")
+           << ",\n  \"menu_item_properties\": " << properties(view_menu_item_properties(), "    ") << "\n}\n";
     return std::move(result).str();
 }
 

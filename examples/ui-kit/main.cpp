@@ -78,23 +78,23 @@ constexpr CppWidget cpp_widgets[] = {
     {"DataGrid", {}},
     {"TreeTable", {}},
     {"PropertyGrid", {}},
-    {"Toolbar", {}},
-    {"MenuBar", {}},
     {"Breadcrumb", {}},
     {"StatusBar", {}},
     {"Spinner", {}},
     {"ToastStack", {}},
     {"DockSpace", {}},
     {"Popup", "overlays"},
-    {"Menu", "overlays"},
-    {"ContextMenu", "overlays"},
     {"Portal", "overlays"},
     {"Modal", "modal"},
     {"CommandPalette", "palette"},
 };
 
 // The view widget kinds that lie over the screen, shown on the screen of the scenario that opens them.
-constexpr CppWidget view_overlays[] = {{"Dialog", "dialog"}, {"Tooltip", "overlays"}, {"DragPreview", "overlays"}};
+constexpr CppWidget view_overlays[] = {{"Dialog", "dialog"},
+                                       {"Tooltip", "overlays"},
+                                       {"DragPreview", "overlays"},
+                                       {"Menu", "overlays"},
+                                       {"ContextMenu", "overlays"}};
 
 constexpr Size viewport{1360, 1500};
 
@@ -128,6 +128,7 @@ public:
                                                                   {{"name", "theme.kumihimo"s}, {"kind", "View"s}},
                                                                   {{"name", "aurora.slang"s}, {"kind", "Shader"s}}}));
         names_.data("drag_at", ui::Value<std::optional<Point>>(drag_));
+        names_.data("context_at", ui::Value<Point>(context_));
         names_.element("host_panel", [] { return ui::Text("Composed in C++").id("host-element"); });
         names_.data("scene", ui::Value<ui::SharedRows<ui::TreeItem>>(ui::share_rows(scene_rows())));
         std::vector<std::string> assets;
@@ -153,6 +154,8 @@ public:
             change.set(density_open_, choices);
             change.set(dialog_open_, overlays == "dialog");
             change.set(tooltip_open_, overlays == "overlays");
+            change.set(open_menu_, choices || overlays == "overlays" ? "file"s : ""s);
+            change.set(open_submenus_, choices ? std::vector{"recent"s} : std::vector<std::string>{});
             change.set(overlay_, std::move(overlays));
             change.set(context_, context);
             change.set(drag_, drag);
@@ -197,6 +200,9 @@ private:
         density_open_ = state("density_open", false);
         dialog_open_ = state("dialog_open", false);
         tooltip_open_ = state("tooltip_open", false);
+        open_menu_ = state("open_menu", std::string());
+        open_submenus_ = app_.state("open_submenus", std::vector<std::string>{});
+        names_.list("open_submenus", ui::Value<std::vector<std::string>>(open_submenus_));
         state("quality", std::string("final"));
         state("tint", HsvColor{245, .6, .85});
         state("tint_open", false);
@@ -226,23 +232,6 @@ private:
         const auto shown = overlay_.read();
         auto view = take(view_.compose(names_));
         const bool choices = shown == "choices";
-        auto menus =
-            ui::MenuBar("Application",
-                        {{"file",
-                          "File",
-                          act,
-                          {{"new", "New", act},
-                           {"open", "Open", act},
-                           {"recent",
-                            "Open Recent",
-                            act,
-                            false,
-                            {{"scene", "scene.kumihimo", act}, {"kit", "ui-kit.kumihimo", act}}}}},
-                         {"edit", "Edit", act, {{"undo", "Undo", act}}},
-                         {"view", "View", act, {{"tokens", "Tokens", act}}}},
-                        {.node = {.id = "menu-bar"},
-                         .open = shown == "overlays" || choices ? std::optional<std::string>("file") : std::nullopt,
-                         .submenus = choices ? std::vector<std::string>{"recent"} : std::vector<std::string>{}});
         auto searchable = ui::SearchableComboBox(
             "Font", take(app_.text_edit_state("Inter")), "inter",
             {{"inter", "Inter", act}, {"noto", "Noto Sans CJK", act}, {"mono", "JetBrains Mono", act}}, {act, act},
@@ -321,11 +310,7 @@ private:
                                                .resize_action = act})})}),
                     lane("lane-chrome",
                          {card("card-chrome", "Application chrome",
-                               {ui::Toolbar("Tools",
-                                            {ui::Button("Add", act).id("toolbar-add"),
-                                             ui::Button("Play", act).id("toolbar-play")},
-                                            {.id = "toolbar"}),
-                                ui::Button("Disabled", act, {.node = {.id = "button-disabled"}, .disabled = true}),
+                               {ui::Button("Disabled", act, {.node = {.id = "button-disabled"}, .disabled = true}),
                                 ui::Breadcrumb("Location",
                                                {{"scene", "Scene", act}, {"cube", "Cube", act}, {"mesh", "Mesh"}},
                                                {.node = {.id = "breadcrumb"}})}),
@@ -334,8 +319,7 @@ private:
                 .classes({style("Lanes")}),
         };
 
-        std::vector<ui::Element> root{std::move(menus.bar),
-                                      ui::Text("Kumihimo UI Kit: the default look").classes({style("Heading")}),
+        std::vector<ui::Element> root{ui::Text("Kumihimo UI Kit: the default look").classes({style("Heading")}),
                                       std::move(view)};
         for (auto& element : cpp) root.push_back(std::move(element));
         root.push_back(ui::StatusBar("Status",
@@ -344,7 +328,6 @@ private:
         // Inset past the status bar it would otherwise cover.
         root.push_back(ui::ToastStack({{"saved", "Project saved", ui::ToastSeverity::success, {}, {}, act}},
                                       {.node = {.id = "toast-stack"}, .inset = 40}));
-        for (auto& menu : menus.menus) root.push_back(std::move(menu));
         root.push_back(std::move(searchable.list));
         for (auto& overlay : overlays(shown)) root.push_back(std::move(overlay));
         return ui::Column(std::move(root)).id("ui-kit").classes({style("Kit")});
@@ -359,14 +342,6 @@ private:
             layers.push_back(
                 ui::Popup("spinner", {ui::Text("Popup: anchored content"), ui::Button("Apply", act).id("popup-apply")},
                           {.node = {.id = "popup"}, .open = true}));
-            layers.push_back(
-                ui::Menu("Layer", "list-view",
-                         {{"rename", "Rename", act}, {"duplicate", "Duplicate", act}, {"delete", "Delete", act, true}},
-                         {.node = {.id = "menu"}, .open = true, .side = ui::PopupSide::right}));
-            layers.push_back(
-                ui::ContextMenu("Prim", "tree-table", context_.read(),
-                                {{"focus", "Focus", act}, {"hide", "Hide", act}, {"isolate", "Isolate", act}},
-                                {.node = {.id = "context-menu"}, .open = true}));
             layers.push_back(
                 ui::Portal({ui::Text("Portal: content in the overlay layer")},
                            {.id = "portal",
@@ -402,6 +377,8 @@ private:
     Signal<TextEditState> notes_;
     Signal<std::string> overlay_;
     Signal<bool> theme_open_, density_open_, dialog_open_, tooltip_open_;
+    Signal<std::string> open_menu_;
+    Signal<std::vector<std::string>> open_submenus_;
     Signal<Point> context_;
     Signal<std::optional<Point>> drag_;
 };

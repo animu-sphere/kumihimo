@@ -1452,9 +1452,12 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
                                 .label = item.label,
                                 .action = item.action,
                                 .disabled = item.disabled || disabled,
+                                .icon = item.icon,
                                 .arguments = item.arguments});
             auto menu_props = props.menu;
             menu_props.id = id;
+            // A menu is composed apart from the bar, so it and its items name the bar's classes explicitly.
+            for (const auto& owner : props.node.classes) menu_props.classes.push_back(owner + "::menu");
             if (!menu_props.source) menu_props.source = source;
             auto popup = Menu(name, std::move(anchor), std::move(rows),
                               {.node = std::move(menu_props),
@@ -1466,6 +1469,12 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
             data->children.front() =
                 Text(std::move(name), {.id = id + "-title", .style = {.display = Display::none}, .source = source});
             data->disabled = disabled;
+            if (!props.node.classes.empty()) {
+                auto owners = props.menu.classes;
+                owners.insert(owners.end(), props.node.classes.begin(), props.node.classes.end());
+                data->owns_parts = false;
+                data->part_classes = std::move(owners);
+            }
             if (depth == 0) data->properties["popup_match_width"] = true;
             std::vector<bool> shown(items.size());
             for (std::size_t i = 0; i < items.size(); ++i) {
@@ -1482,8 +1491,8 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
                     auto text = std::make_shared<detail::ElementData>(*row->children.back().data_);
                     if (!text->props.style.grow) text->props.style.grow = 1.f;
                     row->children.back() = Element(std::move(text));
-                    row->children.push_back(
-                        detail::Lowerer::chevron(detail::Chevron::right, id + "-arrow-" + item.key, source));
+                    row->children.push_back(detail::Lowerer::part(
+                        detail::Lowerer::chevron(detail::Chevron::right, id + "-arrow-" + item.key, source), "marker"));
                     child = Element(std::move(row));
                 }
             }
@@ -1512,9 +1521,9 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
         trigger->props.id = id;
         if (!trigger->props.source) trigger->props.source = source;
         auto& generated = trigger->props.style;
-        if (!generated.align) generated.align = Align::center;
-        if (!generated.padding) generated.padding = Edges{4, 10, 4, 10};
-        if (!generated.corner_radius) generated.corner_radius = 4.f;
+        // Widget defaults, so that a rule for the trigger replaces them.
+        trigger->defaults =
+            StyleDeclarations{.align = Align::center, .padding = Edges{4, 10, 4, 10}, .corner_radius = 4.f};
         if (open) {
             auto style = props.open_style;
             if (!style.direction) style.direction = generated.direction;
@@ -1524,10 +1533,12 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
             generated = std::move(style);
         }
         trigger->look = menu_trigger_look(open);
+        trigger->part = "trigger";
         trigger->action = menu.action;
         trigger->disabled = menu.disabled;
         trigger->properties["expanded"] = open;
-        trigger->children.push_back(Text(menu.label, {.source = trigger->props.source}));
+        trigger->children.push_back(
+            detail::Lowerer::part(Text(menu.label, {.source = trigger->props.source}), "trigger_label"));
         bar->children.push_back(Element(std::move(trigger)));
         lower(id + "-menu", std::move(menu.label), id, std::move(menu.items), open, menu.disabled, 0);
     }
@@ -1540,6 +1551,7 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
     bar->properties["collection_role"] = std::string("menu_bar");
     bar->properties["labelled_by"] = NodeReference{prefix + "-title"};
     bar->menu_bar = true;
+    bar->owns_parts = true;
     return {Element(std::move(bar)), std::move(layers)};
 }
 Element DragPreview(Point pointer, std::vector<Element> children, DragPreviewProps props) {

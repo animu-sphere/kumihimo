@@ -41,6 +41,35 @@ ui::ContextMenu("Asset actions", "asset", context_position, items,
 
 The close command clears the open state. The open command opens the ContextMenu at `Change::position()`, which a secondary press on the target or Shift+F10 sets; without one, such as from an agent, it has nowhere to open. The runtime focuses the first item on opening and the anchor on closing, runs the close command for Escape, `Cancel`, Tab, a press outside and an anchor that leaves while the menu is open, and leaves item activation on the ordinary command path. A Menu has no open action: its anchor's own command opens it. A host without the runtime wires the menus as below.
 
+### In a .kumihimo view
+
+A view writes the same menus with their items as `MenuItem` entries, which `if` and `for` can choose and repeat. `at` names a `Point` the host keeps, which the interface declares as `data`; `open` reads a bool:
+
+```text
+Button { id: actions  label: "Actions"  on activate: menu.toggle }
+Menu {
+    id: "actions-menu"
+    label: "Asset actions"
+    anchor: actions
+    open: actions_open
+    on close: menu.close
+    MenuItem { key: rename  label: "Rename"  on activate: asset.rename }
+    MenuItem { key: delete  label: "Delete"  disabled: locked  on activate: asset.delete }
+}
+ContextMenu {
+    id: "asset-menu"
+    label: "Asset actions"
+    target: asset
+    at: context_at
+    open: context_open
+    on open: menu.context
+    on close: context.close
+    MenuItem { key: rename  label: "Rename"  on activate: asset.rename }
+}
+```
+
+An anchor or target written in a component's body names an element its body writes. The runtime requests `on open` and `on close` without arguments; an item's command can have its own, such as `on activate: asset.open(path: item.path)`. A menu is a layer, so it cannot be the view's root, and its items hold no submenus; a [MenuBar's](menu-bar.md#in-a-kumihimo-view) do.
+
 ## Wire the host
 
 Include [popup.hpp](../../include/kumihimo/input/popup.hpp) and retain a `MenuDispatcher` for each menu's stable ID, plus ordinary `PointerDispatcher`/`FocusDispatcher` instances.

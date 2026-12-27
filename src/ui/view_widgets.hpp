@@ -170,6 +170,40 @@ inline constexpr P column_properties[] = {
     {.name = "width", .type = track, .fallback = "1fr", .accepts = "points or an fr share"},
 };
 
+inline constexpr P menu_bar_menu_properties[] = {
+    {.name = "key", .type = identifier, .required = true, .accepts = "a name or a string, distinct among the menus"},
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "activate",
+     .type = command,
+     .required = true,
+     .event = true,
+     .accepts = "a registered command without arguments, which opens the menu or closes it while it is open"},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the menu and its items"},
+};
+inline constexpr P menu_item_properties[] = {
+    {.name = "key",
+     .type = identifier,
+     .required = true,
+     .accepts = "a name or a string, distinct among the menu's items"},
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "activate",
+     .type = command,
+     .required = true,
+     .event = true,
+     .accepts = "a registered command; of an item with a submenu, one that opens it or closes it while it is open"},
+    {.name = "icon",
+     .type = string,
+     .fallback = "\"\"",
+     .accepts = "SVG markup shown before the label, or a name or expression that reads it; empty shows none"},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the item and its submenu"},
+};
+
 inline constexpr P text_properties[] = {
     {.name = "text", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     pointer_through,
@@ -217,6 +251,53 @@ inline constexpr P drag_preview_properties[] = {
      .accepts = "state of a drag the runtime routes, a std::optional of TypedDrag, CollectionDrag or DockDrag, or a "
                 "std::optional<Point>"},
     {.name = "offset", .type = number, .fallback = "14", .accepts = "points between the pointer and the preview"},
+};
+inline constexpr P toolbar_properties[] = {
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+};
+inline constexpr P menu_bar_properties[] = {
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "open",
+     .type = string,
+     .fallback = "\"\"",
+     .accepts = "the key of the open menu, or a name or expression that reads it; empty while every menu is closed"},
+    {.name = "submenus",
+     .type = names,
+     .accepts = "a list of strings the view names: the keys of the open submenu items, outermost first"},
+};
+inline constexpr P menu_properties[] = {
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "anchor", .type = identifier, .required = true, .accepts = "the author ID of the control that opens it"},
+    {.name = "open",
+     .type = boolean,
+     .required = true,
+     .accepts = "a bool, or a name or expression that reads one; true shows the menu"},
+    {.name = "close",
+     .type = command,
+     .required = true,
+     .event = true,
+     .accepts = "a registered command without arguments, which clears what `open` reads"},
+    {.name = "side", .type = keyword, .fallback = "bottom", .accepts = "bottom, top, left or right of the anchor"},
+    {.name = "distance", .type = number, .fallback = "4", .accepts = "points between the anchor and the menu"},
+};
+// `open` comes before the event of its name, which `on open` gives.
+inline constexpr P context_menu_properties[] = {
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "target", .type = identifier, .required = true, .accepts = "the author ID of the element it is for"},
+    {.name = "at", .type = data, .required = true, .accepts = "Point"},
+    {.name = "open",
+     .type = boolean,
+     .required = true,
+     .accepts = "a bool, or a name or expression that reads one; true shows the menu"},
+    {.name = "close",
+     .type = command,
+     .required = true,
+     .event = true,
+     .accepts = "a registered command without arguments, which clears what `open` reads"},
+    {.name = "open",
+     .type = command,
+     .event = true,
+     .accepts = "a registered command without arguments, which a secondary press on the target or Shift+F10 requests"},
 };
 inline constexpr P button_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
@@ -608,6 +689,9 @@ inline constexpr std::string_view progress_bar_parts[] = {"header", "label", "va
 inline constexpr std::string_view notice_parts[] = {"mark", "body", "message", "action", "dismiss"};
 inline constexpr std::string_view vector_input_parts[] = {
     "label", "fields", "component", "component::label", "component::field", "component::value"};
+inline constexpr std::string_view menu_bar_parts[] = {"trigger", "trigger_label", "menu",  "item",
+                                                      "icon",    "label",         "marker"};
+inline constexpr std::string_view menu_parts[] = {"item", "icon", "label"};
 inline constexpr std::string_view line_plot_parts[] = {"label",  "body",  "axis", "maximum",     "minimum", "area",
                                                        "legend", "entry", "mark", "entry_label", "summary"};
 
@@ -626,6 +710,10 @@ inline constexpr W widgets[] = {
     {"Dialog", dialog_properties, elements, dialog_parts},
     {"Tooltip", tooltip_properties, elements},
     {"DragPreview", drag_preview_properties, elements},
+    {"Toolbar", toolbar_properties, elements},
+    {"MenuBar", menu_bar_properties, menus, menu_bar_parts},
+    {"Menu", menu_properties, menu_items, menu_parts},
+    {"ContextMenu", context_menu_properties, menu_items, menu_parts},
     {"Text", text_properties, none},
     {"Button", button_properties, none, button_parts},
     {"Checkbox", checkbox_properties, none, checkbox_parts},
