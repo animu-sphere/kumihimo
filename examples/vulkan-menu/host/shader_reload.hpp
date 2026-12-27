@@ -1,8 +1,8 @@
 #pragma once
 
-// Development-only hot reload for the menu host: file observations and the shader build it starts. Reading shader
-// artifacts and the UI document, checking candidates and publishing them stay in the host, which decides when a
-// frame may change.
+// Development-only hot reload for the menu host: observations of its shader sources and view, and the shader build it
+// starts. kumihimo::VulkanShaderReloader replaces the artifacts that build writes; reading and publishing the view
+// stay in the host, which decides when a frame may change.
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -53,7 +53,7 @@ inline std::optional<std::string> read(const std::filesystem::path& path) {
 }
 
 // Observed stamps of a set of files. A change is reported only after the set has looked the same for `settle`, so
-// that a reader does not take a compiled artifact while a writer is still between it and its manifest.
+// that a reader does not take files while a writer is still between two of them.
 class Settling {
 public:
     explicit Settling(Clock::duration settle) : settle_(settle) {}
@@ -84,7 +84,7 @@ private:
     bool pending_ = false;
 };
 
-// A fixed list of files, such as one compiled artifact and its parameter manifests.
+// A fixed list of files, such as the menu's view.
 class FileSet {
 public:
     FileSet(std::vector<std::filesystem::path> files, Clock::duration settle)

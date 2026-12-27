@@ -1,4 +1,5 @@
 #include <kumihimo/vulkan/renderer.hpp>
+#include <kumihimo/vulkan/shader_reload.hpp>
 #include <kumihimo/inspection/offscreen_runner.hpp>
 #include <kumihimo/render/glyph_atlas.hpp>
 #include <kumihimo/render/paint.hpp>
@@ -34,6 +35,7 @@
 #include <memory>
 #include <span>
 #include <stdexcept>
+#include <thread>
 
 using kumihimo::test::check;
 using kumihimo::test::has;
@@ -2349,6 +2351,145 @@ void procedural_fixtures(Host& host) {
         gpu.retire(frame++);
     }
 }
+// VulkanShaderReloader: a set's files register at load, and later changes are read once they settle, prepared on a
+// worker thread and registered only when the renderer and the host accept them. The clock is the test's own.
+void shader_reload_fixtures(Host& host) {
+    using namespace kumihimo;
+    using Outcome = VulkanShaderOutcome;
+    const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
+               image = shader("primitive.image.spv");
+    VulkanRenderer gpu({host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB, vertex, fragment, image, 1});
+    const std::filesystem::path built = KUMIHIMO_SHADER_DIR;
+    const auto directory = artifact_directory() / "shader-reload";
+    std::filesystem::create_directories(directory);
+    // Later copies get their own write time, however coarse the file system's clock is.
+    int written = 0;
+    const auto touch = [&](const std::string& name) {
+        std::filesystem::last_write_time(directory / name, std::filesystem::file_time_type::clock::now() +
+                                                               std::chrono::seconds(++written));
+    };
+    const auto put = [&](const std::string& from, const std::string& to) {
+        std::filesystem::copy_file(built / from, directory / to, std::filesystem::copy_options::overwrite_existing);
+        touch(to);
+    };
+    const auto put_fill = [&](const std::string& stem) {
+        put("procedural." + stem + ".spv", "fill.spv");
+        put("procedural." + stem + ".parameters.json", "fill.json");
+    };
+    put_fill("solid");
+    put("shape.ellipse.spv", "shape.spv");
+    put("shape.ellipse.parameters.json", "shape.json");
+    const auto solid = manifest_file("procedural.solid.parameters.json"),
+               probe = manifest_file("procedural.probe.parameters.json");
+    const ShaderSetEntry fill{"", "test.fill", "fill.spv", "", "fill.json"},
+        shape{"test.shape", "", "shape.spv", "shape.json", ""};
+
+    auto now = std::chrono::steady_clock::time_point{} + std::chrono::hours(1);
+    VulkanShaderReloader reloader(gpu, {{fill, shape}}, directory);
+    const auto loaded = reloader.load();
+    check(loaded.size() == 2 && loaded[0].shader == fill && loaded[0].outcome == Outcome::registered &&
+              loaded[1].shader == shape && loaded[1].outcome == Outcome::registered &&
+              gpu.procedural_fill_parameters("test.fill") == solid && gpu.custom_shape_parameters("test.shape") &&
+              reloader.declarations().fills.at("test.fill") == solid &&
+              reloader.declarations().shapes.contains("test.shape"),
+          "Loading registers and declares every shader of the set");
+
+    std::vector<Diagnostic> answer; // The host's.
+    std::vector<ShaderCatalog> asked;
+    const VulkanShaderReloader::Accept accept = [&](const ShaderCatalog& next) {
+        asked.push_back(next);
+        return answer;
+    };
+    // Polls past the settle interval and the worker; returns what was decided.
+    const auto settle = [&] {
+        std::vector<VulkanShaderReport> reports;
+        const auto poll = [&] {
+            for (auto& report : reloader.poll(now += std::chrono::milliseconds(200), accept))
+                reports.push_back(std::move(report));
+        };
+        for (int i = 0; i < 4; ++i) poll();
+        for (int i = 0; reloader.preparing(); ++i) {
+            check(i < 6000, "A candidate must be prepared within a minute");
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            poll();
+        }
+        return reports;
+    };
+    check(settle().empty() && asked.empty(), "Unchanged files offer nothing");
+    touch("fill.spv");
+    check(settle().empty() && asked.empty(), "Identical bytes offer nothing");
+
+    // A frame in flight uses the fill that the first reload replaces.
+    host.resize({32, 32});
+    host.begin(gpu);
+    DrawRect drawn{{{0, 0}, {8, 8}}, {1, 0, 0, 1}};
+    drawn.procedural = ProceduralFill{"test.fill", {Color{.1f, .4f, .8f, 1}}};
+    check(gpu.submit({1, {32, 32}, 1}, {{drawn}}).empty() && gpu.submission_stats().procedural_fills == 1,
+          "The loaded fill draws");
+    host.finish("shader-reload.ppm");
+
+    put_fill("probe");
+    check(reloader.poll(now += std::chrono::milliseconds(200), accept).empty() && !reloader.preparing() &&
+              reloader.poll(now += std::chrono::milliseconds(200), accept).empty() && !reloader.preparing(),
+          "Files that may still be written are not read");
+    auto reports = settle();
+    check(reports.size() == 1 && reports[0].shader == fill && reports[0].outcome == Outcome::registered &&
+              reports[0].diagnostics.empty() && asked.size() == 1 && asked[0] == reloader.declarations() &&
+              asked[0].fills.at("test.fill") == probe && asked[0].shapes.contains("test.shape") &&
+              gpu.procedural_fill_parameters("test.fill") == probe && gpu.retiring_shaders() == 1,
+          "A changed shader is offered with the others' declarations and replaces the one in flight");
+    gpu.retire(1);
+    check(gpu.retiring_shaders() == 0, "The replaced fill retires with its frame");
+
+    const auto accepted = reloader.declarations();
+    const auto kept = [&] {
+        return reloader.declarations() == accepted && gpu.procedural_fill_parameters("test.fill") == probe;
+    };
+    // The renderer refuses a half-written pair, and the host never sees it.
+    asked.clear();
+    put("procedural.solid.spv", "fill.spv");
+    reports = settle();
+    check(reports.size() == 1 && reports[0].outcome == Outcome::refused_by_renderer &&
+              has(reports[0].diagnostics, "shader_artifact_mismatch", "/declaration/artifact/sha256") &&
+              asked.empty() && kept(),
+          "A manifest of another artifact must keep the accepted shader");
+    // The host refuses the finished pair.
+    answer = {{"view_property", Severity::error, "/parameters/offset", "Refused.", {}}};
+    put("procedural.solid.parameters.json", "fill.json");
+    reports = settle();
+    check(reports.size() == 1 && reports[0].outcome == Outcome::refused_by_host && reports[0].diagnostics == answer &&
+              asked.size() == 1 && asked[0].fills.at("test.fill") == solid && kept(),
+          "A shader that the host refuses must keep the accepted one");
+    answer.clear();
+    check(settle().empty() && asked.size() == 1, "A rejected shader is offered again only after a change");
+    // A missing file and a malformed manifest do not load.
+    std::filesystem::remove(directory / "fill.json");
+    reports = settle();
+    check(reports.size() == 1 && reports[0].outcome == Outcome::invalid &&
+              has(reports[0].diagnostics, "missing_shader_file", "/fill_parameters") && kept(),
+          "A missing manifest must keep the accepted shader");
+    put("procedural.solid.spv", "fill.json");
+    reports = settle();
+    check(reports.size() == 1 && reports[0].outcome == Outcome::invalid && !reports[0].diagnostics.empty() && kept(),
+          "A malformed manifest must keep the accepted shader");
+
+    // A full renderer: the host takes the candidate and then its previous declarations back.
+    check(gpu.unregister_procedural_fill("test.fill").empty(), "Reloaded fill removal");
+    const auto code = shader("procedural.solid.spv");
+    for (std::size_t i = 0; i < max_vulkan_procedural_fills; ++i)
+        check(gpu.register_procedural_fill({"test.filler" + std::to_string(i), code, solid}).empty(), "Filler");
+    asked.clear();
+    put_fill("solid");
+    reports = settle();
+    check(reports.size() == 1 && reports[0].outcome == Outcome::refused_by_renderer &&
+              has(reports[0].diagnostics, "procedural_fill_limit", "/shader") && asked.size() == 2 &&
+              asked[0].fills.at("test.fill") == solid && asked[1] == accepted && reloader.declarations() == accepted,
+          "The host takes its declarations back when the renderer has no room");
+    // Destroying the reloader waits for a preparation, whose pipelines are then freed.
+    put_fill("probe");
+    for (int i = 0; i < 4 && !reloader.preparing(); ++i) reloader.poll(now += std::chrono::milliseconds(200), accept);
+    check(reloader.preparing(), "A candidate is prepared when the reloader goes");
+}
 // Textured procedural fills (fill-texture-v1): sampling a bound image must reproduce DrawImage pixels for straight
 // and premultiplied images, under clips, transforms and layers; a numeric probe checks two textures, the host
 // sampler's addressing, tint, straight alpha and size(). Lifetime, batching, registration and rejection are explicit.
@@ -4577,6 +4718,7 @@ int main(int argc, char** argv) {
                 cpu_reference_fixtures(host);
                 procedural_fixtures(host);
                 texture_fill_fixtures(host);
+                shader_reload_fixtures(host);
                 custom_shape_fixtures(host);
                 shaped_fill_fixtures(host);
                 layer_fixtures(host);
