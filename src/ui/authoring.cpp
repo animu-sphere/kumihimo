@@ -15,6 +15,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <ranges>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -166,7 +167,7 @@ public:
     SelectionCheck(const ChosenKeys& chosen, const RowIndex& rows) : multiple_(chosen.multiple) {
         for (const auto& key : chosen.keys) {
             if (!keys_.insert(key).second) duplicate_ = true;
-            if (!rows.by_key.contains(key)) unknown_ = true;
+            if (!rows.find_row(key)) unknown_ = true;
         }
     }
     bool selected(std::string_view key) const { return keys_.contains(key); }
@@ -363,7 +364,8 @@ struct Lowerer {
     static std::shared_ptr<ElementData>
     collection_row(const std::string& prefix, const std::optional<SourceLocation>& source, const TreeItem& value,
                    std::string action, CommandArguments arguments, const std::string& toggle_action, std::size_t depth,
-                   bool disabled, const std::optional<std::string>& parent, bool selected, std::string_view role);
+                   bool disabled, bool branch, const std::optional<std::string>& parent, bool selected,
+                   std::string_view role);
     static Element icon_box(std::string svg, std::optional<std::string> id, const std::optional<SourceLocation>&);
     // A 16-unit chevron icon in the disclosure look, pointing the way the shown content opens.
     static Element chevron(Chevron, std::optional<std::string> id, const std::optional<SourceLocation>&);
@@ -2926,9 +2928,8 @@ std::vector<RealizedRow> realize_rows(detail::ElementData& owner, VirtualRows pr
     if (props.follow_end && props.loading.after)
         return error("virtual_load", "Rows loaded at an end that the collection follows would never stop; give only "
                                      "VirtualLoading::before with follow_end.");
-    const auto& rows = index->rows;
     const auto displayed = [&](std::size_t row) {
-        while (!rows[row].shown) row = rows[row].parent;
+        while (!index->row(row).shown) row = index->parent(row);
         return row;
     };
     auto control = std::make_shared<VirtualControl>();
@@ -2936,15 +2937,14 @@ std::vector<RealizedRow> realize_rows(detail::ElementData& owner, VirtualRows pr
     // logical parent. A leading row that is hidden leaves its place to the branch that hides it.
     std::set<std::size_t> hidden;
     for (const auto& key : props.layout.pinned) {
-        const auto found = index->by_key.find(key);
-        if (found == index->by_key.end() || rows[found->second].shown) continue;
-        for (auto at = found->second; !rows[at].shown; at = rows[at].parent) hidden.insert(at);
-        control->kept.push_back(index->lines[displayed(found->second)]);
+        const auto found = index->find_row(key);
+        if (!found || index->row(*found).shown) continue;
+        for (auto at = *found; !index->row(at).shown; at = index->parent(at)) hidden.insert(at);
+        control->kept.push_back(index->item_of(displayed(*found)));
     }
     if (props.layout.anchor)
-        if (const auto found = index->by_key.find(props.layout.anchor->key);
-            found != index->by_key.end() && !rows[found->second].shown)
-            props.layout.anchor = VirtualAnchor{*rows[displayed(found->second)].key, 0};
+        if (const auto found = index->find_row(props.layout.anchor->key); found && !index->row(*found).shown)
+            props.layout.anchor = VirtualAnchor{*index->row(displayed(*found)).key, 0};
     control->rows = index;
     control->disabled = disabled;
     control->table = std::move(columns);
@@ -2959,8 +2959,8 @@ std::vector<RealizedRow> realize_rows(detail::ElementData& owner, VirtualRows pr
     control->prefix = std::move(prefix);
     detail::arrange_virtual(*control, std::move(props.layout));
     const auto top = [&](std::size_t line) { return detail::virtual_top(*control, line); };
-    const auto& shown = index->shown;
-    if (top(shown.size()) > max_virtual_extent)
+    const auto count = index->items();
+    if (top(count) > max_virtual_extent)
         return error("virtual_extent", "Keep the rows and their gaps within 2^24 logical units.");
     if (control->lines.size() + hidden.size() > max_virtual_realized)
         return error("collection_limit", "Keep the realized rows within 1024; reduce the viewport or overscan, or "
@@ -2969,16 +2969,17 @@ std::vector<RealizedRow> realize_rows(detail::ElementData& owner, VirtualRows pr
         return error("collection_limit",
                      "Keep the realized columns within 256; reduce the viewport or overscan, or widen "
                      "the columns.");
-    owner.properties["item_count"] = static_cast<double>(shown.size());
+    owner.properties["item_count"] = static_cast<double>(count);
     // Unrealized rows are the margins of the realized ones beside them, so the scroll extent and every position are
     // those of the whole collection, and nothing splits a logical subtree.
     std::vector<RealizedRow> realized;
     std::size_t next = 0;
     auto concealed = hidden.begin();
     for (const auto line : control->lines) {
-        for (; concealed != hidden.end() && *concealed < shown[line]; ++concealed) realized.push_back({*concealed});
-        realized.push_back({shown[line], static_cast<float>(top(line) - top(next)),
-                            line == control->lines.back() ? static_cast<float>(top(shown.size()) - top(line + 1)) : 0.f,
+        const auto row = index->row_of(line);
+        for (; concealed != hidden.end() && *concealed < row; ++concealed) realized.push_back({*concealed});
+        realized.push_back({row, static_cast<float>(top(line) - top(next)),
+                            line == control->lines.back() ? static_cast<float>(top(count) - top(line + 1)) : 0.f,
                             line + 1});
         next = line + 1;
     }
@@ -3009,15 +3010,15 @@ Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, const 
     };
     if (prefix.empty()) error("collection_id", "Give the collection a stable nonempty author ID.");
     if (label.empty()) error("collection_label", "Give the collection a nonempty label.");
-    const auto& rows = index->rows;
+    const auto rows = std::views::iota(std::size_t{0}, index->size());
     if (index->bad_keys) error("collection_keys", "Supply unique nonempty item keys across the collection.");
-    if (menu && std::ranges::any_of(rows, [&](const LogicalRow& row) {
+    if (menu && std::ranges::any_of(rows, [&](std::size_t row) {
             TreeItem made;
-            return read(row.item, made).label.empty();
+            return read(index->row(row).item, made).label.empty();
         }))
         error("menu_label", "Give each menu command a nonempty label.");
     // Only a virtual collection holds more than a document does.
-    const bool fits = !index->too_deep && (props.virtual_rows || rows.size() <= max_document_nodes);
+    const bool fits = !index->too_deep && (props.virtual_rows || index->size() <= max_document_nodes);
     if (index->too_deep)
         error("collection_limit", tree_depth_message(*index).c_str());
     else if (!fits)
@@ -3044,10 +3045,10 @@ Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, const 
     data->children.push_back(Text(std::move(label), std::move(title)));
     // `position` counts the rows expansion shows, for striping.
     const auto lower = [&](std::size_t at, std::size_t position) {
-        const auto& row = rows[at];
+        const auto row = index->row(at);
         TreeItem made;
         std::optional<std::string> parent;
-        if (row.parent != no_row) parent = prefix + "-item-" + *rows[row.parent].key;
+        if (const auto above = index->parent(at); above != no_row) parent = prefix + "-item-" + *index->row(above).key;
         const auto& value = read(row.item, made);
         auto action = value.action;
         auto arguments = value.arguments;
@@ -3060,7 +3061,7 @@ Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, const 
         }
         const auto& toggle = value.toggle_action.empty() && props.toggle ? props.toggle->id() : value.toggle_action;
         auto entry = collection_row(prefix, source, value, std::move(action), std::move(arguments), toggle, row.depth,
-                                    row.disabled, parent, selection.selected(*row.key),
+                                    row.disabled, row.branch, parent, selection.selected(*row.key),
                                     menu   ? "menu_item"
                                     : tree ? "tree_item"
                                            : "list_item");
@@ -3070,8 +3071,8 @@ Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, const 
     };
     if (!props.virtual_rows) {
         std::size_t position = 0;
-        for (std::size_t at = 0; fits && at < rows.size(); ++at)
-            data->children.push_back(Element(lower(at, rows[at].shown ? position++ : 0)));
+        for (std::size_t at = 0; fits && at < index->size(); ++at)
+            data->children.push_back(Element(lower(at, index->row(at).shown ? position++ : 0)));
     } else if (data->diagnostics.empty()) {
         for (const auto& place : realize_rows(*data, std::move(*props.virtual_rows), index, prefix + "-title",
                                               prefix + "-item-", props.disabled)) {
@@ -3086,11 +3087,10 @@ Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, const 
 std::shared_ptr<detail::ElementData>
 detail::Lowerer::collection_row(const std::string& prefix, const std::optional<SourceLocation>& source,
                                 const TreeItem& value, std::string action, CommandArguments arguments,
-                                const std::string& toggle_action, std::size_t depth, bool disabled,
+                                const std::string& toggle_action, std::size_t depth, bool disabled, bool branch,
                                 const std::optional<std::string>& parent, bool selected, std::string_view role) {
     const bool menu = role == "menu_item";
     const bool tree = role == "tree_item";
-    const bool branch = !value.children.empty() || value.unloaded_children;
     auto part = [&](std::string id) { return Props{.id = std::move(id), .source = source}; };
     auto entry = std::make_shared<ElementData>();
     entry->props = part(prefix + "-item-" + value.key);
@@ -3185,7 +3185,7 @@ Element TreeView(std::string label, Binding<std::string> selected, SharedRows<Tr
         const auto index = L::index(items);
         // The rows are the host's and may leave with their key still in the state.
         std::optional<std::string> chosen;
-        if (!key->empty() && index->by_key.contains(*key)) chosen = *key;
+        if (!key->empty() && index->find_row(*key)) chosen = *key;
         return L::bound_to(
             L::collection(label, std::move(chosen), index, L::read_row<TreeItem>, std::move(p), "tree", action),
             {{action, BoundCommand{.state = L::state(selected)}}});
@@ -3265,8 +3265,8 @@ Element VirtualGrid(std::string label, SharedRows<VirtualItem> items, std::funct
                                ? static_cast<float>(top(control->layout.heights->lines()) - top(line + 1))
                                : 0.f;
         next = line + 1;
-        for (auto i = line * control->across; i < std::min(items->size(), next * control->across); ++i) {
-            const auto& value = (*items)[i];
+        for (auto i = line * control->across; i < std::min(rows->items(), next * control->across); ++i) {
+            const auto& value = *static_cast<const VirtualItem*>(rows->row(i).item);
             auto entry = std::make_shared<detail::ElementData>();
             const auto id = prefix + "-item-" + value.key;
             entry->props = {.id = id, .style = {.margin = Edges{before, 0, after, 0}}, .source = source};
@@ -3293,7 +3293,7 @@ Element VirtualGrid(std::string label, SharedRows<VirtualItem> items, std::funct
     style.padding = Edges{};
     data->properties["collection_role"] = std::string("list");
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
-    data->properties["item_count"] = static_cast<double>(items->size());
+    data->properties["item_count"] = static_cast<double>(rows->items());
     data->virtual_items = std::move(control);
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
@@ -4023,8 +4023,7 @@ Element detail::Lowerer::table(std::string label, const std::vector<TableColumn>
     if (!owner->diagnostics.empty()) return Element(std::move(owner));
     // Count the owner, title and every row with its cell Boxes and Text nodes. The document
     // limit also covers the surrounding tree and any extra descendants supplied as editors.
-    const auto& rows = index->rows;
-    if (!props.virtual_rows && rows.size() >= (max_document_nodes - 2) / (1 + 2 * columns.size())) {
+    if (!props.virtual_rows && index->size() >= (max_document_nodes - 2) / (1 + 2 * columns.size())) {
         error("table_limit", "Keep the table within document node limits.");
         return Element(std::move(owner));
     }
@@ -4044,7 +4043,7 @@ Element detail::Lowerer::table(std::string label, const std::vector<TableColumn>
     table_frame(*owner, std::move(label), editable ? "data_grid" : "table", columns, tracks, std::move(props.header));
     const auto lower = [&](std::size_t at) {
         DataGridRow made;
-        const auto& record = read(rows[at].item, made);
+        const auto& record = read(index->row(at).item, made);
         auto row = table_row(prefix + "-row-" + record.key, {}, tracks, source);
         row->part = "row";
         row->look = row_look(false, true, props.striped && at % 2 == 1);
@@ -4059,7 +4058,7 @@ Element detail::Lowerer::table(std::string label, const std::vector<TableColumn>
         return row;
     };
     if (!props.virtual_rows)
-        for (std::size_t at = 0; at < rows.size(); ++at) owner->children.push_back(Element(lower(at)));
+        for (std::size_t at = 0; at < index->size(); ++at) owner->children.push_back(Element(lower(at)));
     else
         for (const auto& place : realized) {
             auto row = lower(place.row);
@@ -4103,7 +4102,7 @@ Element Table(std::string label, Binding<std::string> selected, std::vector<Tabl
             const auto index = L::index(rows);
             // The rows are the host's and may leave with their key still in the state.
             std::optional<std::string> chosen;
-            if (!key->empty() && index->by_key.contains(*key)) chosen = *key;
+            if (!key->empty() && index->find_row(*key)) chosen = *key;
             const auto read = [&](const void* item, TreeTableRow& made) -> const TreeTableRow& {
                 const auto& row = *static_cast<const TableRow*>(item);
                 made.key = row.key;
@@ -4155,9 +4154,8 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
     // disclosure Box with its icon and display-none name, and a Box and Text per cell; the limit also covers
     // the owner, title and header, and the document limit covers the surrounding tree and any editors.
     const std::size_t limit = (max_document_nodes - 3 - 2 * columns.size()) / (5 + 2 * columns.size());
-    const auto& rows = index->rows;
     if (index->too_deep) error("collection_limit", tree_depth_message(*index).c_str());
-    if (rows.size() > limit && !props.virtual_rows)
+    if (index->size() > limit && !props.virtual_rows)
         error("table_limit", "Keep the tree table within document node limits.");
     if (!owner->diagnostics.empty()) return Element(std::move(owner));
 
@@ -4192,7 +4190,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
     };
     // `position` counts the rows expansion shows, for striping.
     const auto lower = [&](std::size_t at, std::size_t position) {
-        const auto& [key, item, parent, depth, shown, disabled] = rows[at];
+        const auto [key, item, depth, shown, disabled, branch] = index->row(at);
         TreeTableRow made;
         const auto& value = read(item, made);
         const bool selected = selection.selected(value.key);
@@ -4205,7 +4203,8 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
         row->properties["collection_role"] = std::string("tree_item");
         row->properties["selected"] = selected;
         row->properties["labelled_by"] = NodeReference{prefix + "-label-" + value.key};
-        if (parent != no_row) row->properties["tree_parent"] = NodeReference{prefix + "-item-" + *rows[parent].key};
+        if (const auto parent = index->parent(at); parent != no_row)
+            row->properties["tree_parent"] = NodeReference{prefix + "-item-" + *index->row(parent).key};
         if (!value.action.empty()) {
             row->action = value.action;
             row->arguments = value.arguments;
@@ -4217,7 +4216,6 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
             row->arguments = props.select->arguments();
         }
         row->disabled = disabled;
-        const bool branch = !value.children.empty() || value.unloaded_children;
         const auto& toggle = value.toggle_action.empty() && props.toggle ? props.toggle->id() : value.toggle_action;
         if (branch) {
             row->properties["expanded"] = value.expanded;
@@ -4267,8 +4265,8 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
     };
     if (!props.virtual_rows) {
         std::size_t position = 0;
-        for (std::size_t at = 0; at < rows.size(); ++at)
-            owner->children.push_back(Element(lower(at, rows[at].shown ? position++ : 0)));
+        for (std::size_t at = 0; at < index->size(); ++at)
+            owner->children.push_back(Element(lower(at, index->row(at).shown ? position++ : 0)));
     } else {
         for (const auto& place : realized) {
             auto row = lower(place.row, place.position ? place.position - 1 : 0);
@@ -4331,7 +4329,7 @@ Element TreeTable(std::string label, Binding<std::string> selected, std::vector<
                            const auto index = L::index(rows);
                            // The rows are the host's and may leave with their key still in the state.
                            std::optional<std::string> chosen;
-                           if (!key->empty() && index->by_key.contains(*key)) chosen = *key;
+                           if (!key->empty() && index->find_row(*key)) chosen = *key;
                            return L::bound_to(L::tree_table(label, std::move(chosen), columns, index,
                                                             L::read_row<TreeTableRow>, std::move(p), false, action),
                                               {{action, BoundCommand{.state = L::state(selected)}}});

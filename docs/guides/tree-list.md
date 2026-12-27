@@ -57,7 +57,7 @@ view Prims {
 }
 ```
 
-`rows` is host data of the type `SharedRows<TreeItem>`, which `share_rows` makes from a vector: `names.data("prims", ui::Value<ui::SharedRows<ui::TreeItem>>(rows))`. The rows stay C++ data because a view's records do not nest. For [several selected rows](#select-several-items), write `selection: chosen_prims`, a list of strings, with `on select` in place of `selected`. `virtual_rows` and the properties that go with it are [as on a Table](table.md#write-a-table-in-a-view).
+`rows` is host data of the type `SharedRows<TreeItem>`, which `share_rows` makes from a vector, and [`edit_rows`](virtual-list.md#change-some-rows) from other rows of which some change: `names.data("prims", ui::Value<ui::SharedRows<ui::TreeItem>>(rows))`. The rows stay C++ data because a view's records do not nest. For [several selected rows](#select-several-items), write `selection: chosen_prims`, a list of strings, with `on select` in place of `selected`. `virtual_rows` and the properties that go with it are [as on a Table](table.md#write-a-table-in-a-view).
 
 ## Load children on demand
 

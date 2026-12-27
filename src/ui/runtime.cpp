@@ -1593,7 +1593,7 @@ void Runtime::pin(const View& view, const std::string& id, const VirtualControl&
     };
     const auto& rows = *control.rows;
     for (const auto line : control.lines)
-        for (auto i = line * control.across; i < std::min(rows.shown.size(), (line + 1) * control.across); ++i) {
+        for (auto i = line * control.across; i < std::min(rows.items(), (line + 1) * control.across); ++i) {
             if (!(source && *source == rows.key(i)) && !holds(control.prefix + rows.key(i))) continue;
             layout.pinned.push_back(rows.key(i));
             for (const auto column : control.realized_columns)
@@ -1650,7 +1650,7 @@ std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts)
         std::vector<std::pair<std::size_t, float>> measured;
         const auto& rows = *control.rows;
         for (const auto line : control.lines)
-            for (auto i = line * control.across; i < std::min(rows.shown.size(), (line + 1) * control.across); ++i) {
+            for (auto i = line * control.across; i < std::min(rows.items(), (line + 1) * control.across); ++i) {
                 const auto item = *view.tree->find(control.prefix + rows.key(i));
                 if (const auto* realized = box_of(item)) {
                     const float height = realized->border_box.size.height;
@@ -3612,7 +3612,7 @@ Result<RuntimeUpdate> Runtime::load(Result<RuntimeUpdate> result, CommandSource 
             if (box == view.layout.boxes.end() || !box->scroll) continue; // Not displayed.
             const float viewport = box->padding_box().size.height, offset = box->scroll->offset.y;
             if (viewport <= 0) continue;
-            const auto& rows = control.rows->rows;
+            const auto& rows = *control.rows;
             for (const bool trailing : {true, false}) {
                 const auto& command = trailing ? after : before;
                 if (!command || (rows.empty() && !trailing && after)) continue;
@@ -3623,7 +3623,7 @@ Result<RuntimeUpdate> Runtime::load(Result<RuntimeUpdate> result, CommandSource 
                     continue;
                 }
                 // The last logical row, which a collapsed branch may hide.
-                const auto end = rows.empty() ? std::string() : *(trailing ? rows.back() : rows.front()).key;
+                const auto end = rows.empty() ? std::string() : *rows.row(trailing ? rows.size() - 1 : 0).key;
                 if (!wanted && (stands == loads_.end() || stands->second.end != end))
                     wanted = Wanted{{id, trailing}, end, *command};
             }

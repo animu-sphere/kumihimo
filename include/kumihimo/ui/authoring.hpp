@@ -26,9 +26,11 @@ namespace detail {
 struct ElementData;
 struct Lowerer;
 struct Lowered;
-struct RowIndex;
+class RowIndex;
 struct TableColumns;
-struct LazyRowIndex;
+class RowEditor;
+template<class Item> struct RowEdit;
+template<class Item> struct RowStore;
 class RowHeights;
 struct ViewLoader;
 } // namespace detail
@@ -713,32 +715,78 @@ struct MultipleSelection {
     bool operator==(const MultipleSelection&) const = default;
 };
 template<class Item> class SharedRows;
+template<class Item> class RowEdits;
 template<class Item> SharedRows<Item> share_rows(std::vector<Item> rows);
+// These rows after the edits, which are made in order. The result shares every row an edit does not touch, so both this
+// and composing a collection with it cost what the edits and the realized rows do rather than all rows, apart from a
+// small part for every few hundred. A collection shows what it would show given all rows anew. Diagnostics name
+// the first edit that cannot be made, at /edits/<index>: an unknown key (`row_unknown`), an empty key or one another row
+// has (`row_key`), a RowEdits::set with children (`row_children`) or more than 256 levels (`tree_depth`).
+template<class Item> Result<SharedRows<Item>> edit_rows(const SharedRows<Item>&, RowEdits<Item>);
 // The rows of a collection, which never change once shared, with what composing the collection needs to know of all of
 // them. Copies share both. A collection given the same SharedRows again looks only at the rows it realizes, so with
-// virtual rows an update costs the same for any number of them. A host makes one with share_rows when its rows change,
-// such as in a state or a computed value, and passes it to every composition; it equals only its own copies. Rows given
-// as a vector are shared by each composition anew. Item is a ListItem, TreeItem, TableRow, DataGridRow, TreeTableRow or
-// VirtualItem.
+// virtual rows an update costs the same for any number of them. A host makes one with share_rows, and others from it
+// with edit_rows when some rows change, such as in a state or a computed value, and passes it to every composition; it
+// equals only its own copies. Rows given as a vector are shared by each composition anew. Item is a ListItem, TreeItem,
+// TableRow, DataGridRow, TreeTableRow or VirtualItem.
 template<class Item> class SharedRows {
 public:
-    const std::vector<Item>& operator*() const { return *items_; }
-    const std::vector<Item>* operator->() const { return items_.get(); }
-    bool operator==(const SharedRows& other) const { return items_ == other.items_; }
+    // All rows. Those of edit_rows are listed when this is first called, which copies every one.
+    const std::vector<Item>& operator*() const;
+    const std::vector<Item>* operator->() const { return &**this; }
+    bool operator==(const SharedRows& other) const { return store_ == other.store_; }
 
 private:
     friend SharedRows share_rows<Item>(std::vector<Item>);
+    friend Result<SharedRows> edit_rows<Item>(const SharedRows&, RowEdits<Item>);
+    template<class Row> friend std::vector<std::string> selectable_keys(const SharedRows<Row>&);
     friend struct detail::Lowerer;
     enum class Made { made };
     // No braced list converts to a deduced parameter, so one of rows always means the vector.
     template<class Tag>
         requires std::same_as<Tag, Made>
-    SharedRows(Tag, std::shared_ptr<const std::vector<Item>> items, std::shared_ptr<detail::LazyRowIndex> index)
-        : items_(std::move(items)), index_(std::move(index)) {}
+    SharedRows(Tag, std::shared_ptr<detail::RowStore<Item>> store) : store_(std::move(store)) {}
     std::shared_ptr<const detail::RowIndex> index() const;
 
-    std::shared_ptr<const std::vector<Item>> items_;
-    std::shared_ptr<detail::LazyRowIndex> index_;
+    std::shared_ptr<detail::RowStore<Item>> store_;
+};
+template<class Item> struct detail::RowEdit {
+    enum class Kind { set, replace, insert_before, insert_after, append, append_to, remove };
+    Kind kind;
+    std::string key;
+    std::optional<Item> row;
+};
+// Changes of some rows for edit_rows. Each names a row by the key it has after the edits before it.
+template<class Item> class RowEdits {
+    using Kind = typename detail::RowEdit<Item>::Kind;
+
+public:
+    // Puts `row`, without children, in the place of the row with the key and keeps the rows below that one, such as for
+    // another text, another key or a branch that expands. Collapsing or disabling a branch costs a look at each row
+    // below it.
+    void set(std::string key, Item row) { add(Kind::set, std::move(key), std::move(row)); }
+    // Puts `row` and its children in the place of the row with the key and all rows below that one.
+    void replace(std::string key, Item row) { add(Kind::replace, std::move(key), std::move(row)); }
+    // Add a row with its children beside the row with the key, at the same level.
+    void insert_before(std::string key, Item row) { add(Kind::insert_before, std::move(key), std::move(row)); }
+    void insert_after(std::string key, Item row) { add(Kind::insert_after, std::move(key), std::move(row)); }
+    // Adds a row with its children behind all others, at the first level.
+    void append(Item row) { add(Kind::append, {}, std::move(row)); }
+    // Adds a row with its children as the last child of the row with the key.
+    void append_to(std::string parent, Item row)
+        requires requires { row.children; }
+    {
+        add(Kind::append_to, std::move(parent), std::move(row));
+    }
+    // Removes the row with the key and those below it. A branch without its last child is a leaf, so `set` it where it is
+    // expanded or names a toggle action.
+    void remove(std::string key) { list_.push_back({Kind::remove, std::move(key), std::nullopt}); }
+    bool empty() const { return list_.empty(); }
+
+private:
+    friend Result<SharedRows<Item>> edit_rows<Item>(const SharedRows<Item>&, RowEdits);
+    void add(Kind kind, std::string key, Item row) { list_.push_back({kind, std::move(key), std::move(row)}); }
+    std::vector<detail::RowEdit<Item>> list_;
 };
 // A scroll position as the logical row at the viewport's leading edge plus the offset within it.
 struct VirtualAnchor {
@@ -1479,6 +1527,8 @@ std::vector<std::string> virtual_keys(const std::vector<TreeItem>&);
 // disabled branch. Pass them to select_items as the selection order.
 std::vector<std::string> selectable_keys(const std::vector<ListItem>&);
 std::vector<std::string> selectable_keys(const std::vector<TreeItem>&);
+// The same of shared rows, without listing them: ListItem, TreeItem or TreeTableRow.
+template<class Item> std::vector<std::string> selectable_keys(const SharedRows<Item>&);
 // Diagnoses chooser options a host cannot present: a filter without a label (`file_dialog_filter`), an
 // empty extension or one holding a dot, a path separator, a wildcard or a control byte
 // (`file_dialog_extension`), and filters on a folder chooser (`file_dialog_folder_filters`).
