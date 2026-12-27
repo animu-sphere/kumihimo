@@ -127,9 +127,7 @@ void random_edits() {
                 std::vector<Found> found;
                 collect(model, 1, found);
                 // Now and then more rows than a chunk holds, while the tree is small enough to look at in Debug.
-                const auto fresh = [&] {
-                    return grown(found.size() < 1500 && below(20) == 0 ? 900 : 1 + below(6));
-                };
+                const auto fresh = [&] { return grown(found.size() < 1500 && below(20) == 0 ? 900 : 1 + below(6)); };
                 if (found.empty()) {
                     model.push_back(fresh());
                     edits.append(model.back());
