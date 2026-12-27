@@ -191,7 +191,7 @@ ui::ListView("Event log", selected_event, rows.read(),
 
 Keep the rows and their selection apart: a computed value that reads the selection makes the rows again when it changes.
 
-In a mounted `.kumihimo` view there is nothing to do: a Table and a VirtualGrid keep the rows they made from a list until the list changes, or a name that a `key` reads. A VirtualGrid whose `key` reads a prop, an item of a `for` around it or a state of its component makes them again in every composition, as does a view the host composes itself with `LoadedView::compose`; its updates visit every record.
+In a mounted `.kumihimo` view there is nothing to do: a Table and a VirtualGrid keep the rows they made from a list until the list changes, or a name that a `key` reads. When a long list changes often, a Table also takes [`SharedRows` from the host](table.md#write-a-table-in-a-view), so that each change costs less. A VirtualGrid whose `key` reads a prop, an item of a `for` around it or a state of its component makes them again in every composition, as does a view the host composes itself with `LoadedView::compose`; its updates visit every record.
 
 ## Observe and operate
 

@@ -990,6 +990,12 @@ struct detail::ViewLoader {
                    : "No state the view reaches is named '" + *name + "'.");
         return nullptr;
     }
+    // Whether a property that reads a list or host data names host data.
+    bool names_data(const Property& property) {
+        const auto& written = property.value;
+        return written.form == Written::Form::name && !local(written.text) &&
+               scope(written.text).data_.contains(written.text);
+    }
     // The host data a property names, of any type; the widget that reads it checks its type.
     const ViewScope::Data* data(const Property& property, std::string_view type) {
         const auto& written = property.value;
@@ -3183,8 +3189,9 @@ struct detail::ViewLoader {
         if (!list) {
             report("view_name", written.span,
                    found != names.lists_.end() || names.contains(name)
-                       ? "'" + name + "' is not a list of records; `" + property.name + "` reads one."
-                       : "No list the view reaches is named '" + name + "'.");
+                       ? "'" + name + "' is neither a list of records nor host data; `" + property.name +
+                             "` reads one of them."
+                       : "No list or host data the view reaches is named '" + name + "'.");
             return std::nullopt;
         }
         try {
@@ -3794,7 +3801,10 @@ struct detail::ViewLoader {
                 if (auto value = tracks(property)) out = std::move(*value);
                 break;
             case ViewValueType::records:
-                if (auto value = records(property)) out = std::move(*value);
+                if (names_data(property)) {
+                    if (const auto* value = data(property, descriptor.accepts)) out = value;
+                } else if (auto value = records(property))
+                    out = std::move(*value);
                 break;
             case ViewValueType::track:
                 if (auto value = tracks(property)) {
@@ -3839,7 +3849,7 @@ struct detail::ViewLoader {
         return out.index() != 0;
     }
     // The host data a present property names, of the C++ type it reads, read now.
-    template<class T> std::optional<T> data(Arguments& arguments, std::string_view name) {
+    template<class T> std::optional<T> data(Arguments& arguments, std::string_view name, std::string_view type = {}) {
         const auto& argument = arguments[name];
         const auto* found = std::get_if<const ViewScope::Data*>(&argument.value);
         if (!found) return std::nullopt;
@@ -3850,7 +3860,8 @@ struct detail::ViewLoader {
                 return std::nullopt;
             }
             report("view_name", written.span,
-                   "'" + written.text + "' is not a " + std::string(argument.descriptor->accepts) + "; `" +
+                   "'" + written.text + "' is not a " +
+                       std::string(type.empty() ? argument.descriptor->accepts : type) + "; `" +
                        argument.property->name + "` reads one.");
             arguments.valid = false;
             return std::nullopt;
@@ -4632,10 +4643,36 @@ struct detail::ViewLoader {
     std::optional<Element> lower_table(const Node& node, Props&& props, Arguments& arguments, bool) {
         auto columns = entries(node, "TableColumn", widget_table::column_properties);
         const auto* rows = arguments.get<std::shared_ptr<const std::vector<ViewRecord>>>("rows");
-        if (!arguments.valid || !columns || !rows) return std::nullopt;
+        const auto* row_key = arguments["row_key"].property;
+        const bool hosted = arguments.get<const ViewScope::Data*>("rows") != nullptr;
+        if (hosted && row_key) {
+            report("view_property", row_key->span,
+                   "The rows of `" + arguments["rows"].property->value.text +
+                       "` have their keys; `row_key` names the field of a list of records.");
+            arguments.valid = false;
+        } else if (rows && !row_key) {
+            report("view_property", node.span, "Table needs `row_key` to tell the records of `rows` apart.");
+            arguments.valid = false;
+        }
+        // The host's rows are shared between compositions, so only those near the viewport are looked at again.
+        const auto host_rows = data<SharedRows<TableRow>>(arguments, "rows", "SharedRows<TableRow>");
+        if (!arguments.valid || !columns || (!rows && !host_rows)) return std::nullopt;
         std::vector<TableColumn> made_columns;
         for (auto& column : *columns)
             made_columns.push_back({std::move(column.key), std::move(column.label), column.width});
+        const auto* striped = arguments.get<bool>("striped");
+        const auto& label = *arguments.get<std::string>("label");
+        TableProps table{.node = std::move(props), .striped = striped && *striped};
+        if (const auto* near = arguments.get<bool>("virtual_rows"); near && *near)
+            realize_near(table.virtual_rows.emplace(), table.node.id, arguments);
+        if (const auto* columns_near = arguments.get<bool>("virtual_columns")) table.virtual_columns = *columns_near;
+        const auto compose = [&](SharedRows<TableRow> shown_rows) {
+            if (arguments["selected"].property)
+                return Table(label, bind(arguments.signal<std::string>("selected")), std::move(made_columns),
+                             std::move(shown_rows), std::move(table));
+            return Table(label, std::move(made_columns), std::move(shown_rows), std::move(table));
+        };
+        if (host_rows) return compose(*host_rows);
         const auto& key = *arguments.get<std::string>("row_key");
         const auto span = arguments["rows"].property->value.span;
         // A field a record lacks is located at `rows`; a host-free check, whose records are stand-ins, shows it empty.
@@ -4662,20 +4699,11 @@ struct detail::ViewLoader {
             }
             return made_rows;
         };
-        const auto* striped = arguments.get<bool>("striped");
-        const auto& label = *arguments.get<std::string>("label");
-        TableProps table{.node = std::move(props), .striped = striped && *striped};
-        if (const auto* near = arguments.get<bool>("virtual_rows"); near && *near)
-            realize_near(table.virtual_rows.emplace(), table.node.id, arguments);
-        if (const auto* columns_near = arguments.get<bool>("virtual_columns")) table.virtual_columns = *columns_near;
         std::vector<std::string> fields{key};
         for (const auto& column : made_columns) fields.push_back(column.key);
         auto made_rows = rows_from<TableRow>(node, std::move(fields), make);
         if (!made_rows) return std::nullopt;
-        if (arguments["selected"].property)
-            return Table(label, bind(arguments.signal<std::string>("selected")), std::move(made_columns),
-                         std::move(*made_rows), std::move(table));
-        return Table(label, std::move(made_columns), std::move(*made_rows), std::move(table));
+        return compose(std::move(*made_rows));
     }
     // The rows are the host's, shared between compositions, so only those near the viewport are looked at again.
     std::optional<Element> lower_tree_view(const Node&, Props&& props, Arguments& arguments, bool) {
