@@ -96,12 +96,12 @@ jobs:
         timeout-minutes: 22
         env:
           CI_SUITE: ${{ steps.scope.outputs.suite }}
-        run: ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration Debug -Suite $env:CI_SUITE -TestParallelism 4 -TimeLimitMinutes 20
+        run: ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration Debug -Suite $env:CI_SUITE -Generator ninja -BuildParallelism 4 -TestParallelism 4 -TimeLimitMinutes 20
       - name: Core import compatibility (examples OFF)
         if: steps.scope.outputs.run_import == 'true'
         # No copied applications: this host links only kumihimo::core.
         timeout-minutes: 14
-        run: ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration Debug -Suite consumer -TestParallelism 4 -TimeLimitMinutes 12
+        run: ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration Debug -Suite consumer -Generator ninja -BuildParallelism 4 -TestParallelism 4 -TimeLimitMinutes 12
       - name: Summarize phases
         if: always() && steps.scope.outputs.run_core == 'true'
         env:
