@@ -173,6 +173,20 @@ void routing() {
         event.event = data;
         check(!shortcuts.dispatch(s, panel.ui(), event).value->consumed, "Other normalized events fall through");
     }
+    // Zoom in, by the ways to type Ctrl++ and Ctrl+=.
+    const Modifiers control{.control = true}, both{.shift = true, .control = true};
+    const auto zoom = map(s, panel,
+                          {{std::nullopt,
+                            {{{Key::equal, control}, "app.global"},
+                             {{Key::equal, both}, "app.global"},
+                             {{Key::plus, control}, "app.global"}}}});
+    const auto zooms = [&](Key key, Modifiers modifiers) {
+        event.event.data = KeyDown{key, modifiers};
+        return zoom.dispatch(s, panel.ui(), event).value->consumed;
+    };
+    check(zooms(Key::equal, control) && zooms(Key::equal, both) && zooms(Key::plus, control) &&
+              !zooms(Key::minus, control) && !zooms(Key::plus, both),
+          "Punctuation keys route as chords of their own");
     event = request(s);
     event.consumed = true;
     auto blocked = shortcuts.dispatch(s, panel.ui(panel.node("inner")), event);

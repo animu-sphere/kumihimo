@@ -312,6 +312,10 @@ void text_editing() {
     const auto character = send(KeyDown{Key::g});
     check(character.consumed && character.executions.empty() && !character.replaced,
           "A character key must be taken without an edit");
+    for (const auto key : {Key::minus, Key::equal, Key::slash, Key::right_bracket})
+        check(send(KeyDown{key}).consumed && !send(KeyDown{key, {.control = true}}).consumed &&
+                  name.read().text == "Grace ",
+              "A punctuation key must be taken as a letter is, and left to shortcuts with Control");
     for (const auto& key : {KeyDown{Key::enter}, KeyDown{Key::tab}, KeyDown{Key::escape}, KeyDown{Key::up},
                             KeyDown{Key::s, {.control = true}}, KeyDown{Key::left, {.alt = true}}})
         check(!send(key).consumed && name.read().text == "Grace ", "Keys a text field does not take must not edit");

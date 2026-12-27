@@ -22,7 +22,7 @@ std::vector<Diagnostic> validate(const InputEvent& event) {
             } else if constexpr (std::is_same_v<T, Scroll>) {
                 check.point(data.delta, "/delta");
             } else if constexpr (std::is_same_v<T, KeyDown> || std::is_same_v<T, KeyUp>) {
-                check.enumeration(data.key, Key::f12, "/key");
+                check.enumeration(data.key, Key::right_bracket, "/key");
             } else if constexpr (std::is_same_v<T, TextInput>) {
                 if (data.text.empty())
                     check.error("empty_text", "/text", "Send TextInput only for committed text.");
