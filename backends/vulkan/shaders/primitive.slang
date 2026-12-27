@@ -130,6 +130,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
         return float4(input.color.rgb, input.color.a * covered);
     }
     if (input.params.y == 11) {
+        if (borderMisses(input, input.widths.xxxx)) discard; // Dashed or not, nothing lies inside the stroke.
         // Reconstruct from pixel centers, not raster-quantized quad interpolation.
         float covered = 0;
         for (int y = 0; y < 4; ++y)
@@ -196,11 +197,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
         return input.color;
     }
     if (input.params.y == 1 && (uint(input.transform1.w) & 2u) != 0) {
-        // Most of a border's box is its hole: skip pixels no sample of which can leave it.
-        float4 t0 = input.transform0, t1 = input.transform1;
-        float reach = .377 * max(length(float2(t1.y - t0.y, t0.x - t1.x)), length(float2(t1.y + t0.y, t0.x + t1.x))) /
-                      (abs(t0.x * t1.y - t0.y * t1.x) * t0.w);
-        if (borderClears(pixelLocal(input, float2(0,0)), input.rect.zw, input.params.x, input.widths, reach)) discard;
+        if (borderMisses(input, input.widths)) discard;
         float covered = borderCoverage(input, input.widths);
         if (covered == 0) discard;
         return float4(input.color.rgb, input.color.a * covered);

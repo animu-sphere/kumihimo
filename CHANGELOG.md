@@ -5,6 +5,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 ## Unreleased
 
 - An [external texture](docs/guides/external-texture.md) that fills a bordered box, its own or one around it, starts where the [border ends](docs/architecture/rendering.md#implemented-edge-snapping) at any device scale, with the host's paint over it: at fractional scales a line of the box's background could show between them. A host that draws its own images gets the same with the new `DrawImage::joins_border` inside a `PushBorderBox`; other images and glyphs stay in place.
+- Outlines and other strokes cost less to draw: both renderers skip the [area inside a stroke](docs/architecture/rendering.md#implemented-outlines-and-dashed-strokes) without sampling it, with unchanged pixels. On an RTX A5000 a ring around 1300 by 1400 pixels takes 0.06 ms of GPU time instead of 0.29 ms, and 180 rings of 200 by 40 take 0.14 ms instead of 0.26 ms.
 
 ## v0.11.4 — 2026-12-28
 

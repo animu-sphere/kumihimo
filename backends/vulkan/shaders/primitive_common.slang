@@ -118,6 +118,13 @@ bool borderClears(float2 p, float2 size, float radius, float4 widths, float reac
     inner -= 2 * reach;
     return all(inner > 0) && all(p >= 0) && all(p < inner) && roundedContains(p, inner, r);
 }
+// Whether no sample of the pixel can leave the hole of its border: most of a border's box is that hole.
+bool borderMisses(VertexOutput input, float4 widths) {
+    float4 t0 = input.transform0, t1 = input.transform1;
+    float reach = .377 * max(length(float2(t1.y - t0.y, t0.x - t1.x)), length(float2(t1.y + t0.y, t0.x + t1.x))) /
+                  (abs(t0.x * t1.y - t0.y * t1.x) * t0.w);
+    return borderClears(pixelLocal(input, float2(0,0)), input.rect.zw, input.params.x, widths, reach);
+}
 // The share of the pixel inside both the box and its border.
 float borderCoverage(VertexOutput input, float4 widths) {
     float covered = 0;
