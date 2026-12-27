@@ -85,10 +85,14 @@ std::size_t append_vector_image(const VectorImage& image, Rect viewport, Color c
 
 bool has_border(const Edges& edges) { return edges.top > 0 || edges.right > 0 || edges.bottom > 0 || edges.left > 0; }
 
-// Whether the box's own paint has straight edges of its own.
-bool paints_edges(const LayoutBox& box, const ResolvedStyle& style) {
-    return style.background.a > 0 || style.background_gradient || style.background_procedural || style.box_shadow ||
-           !style.extra_shadows.empty() || style.outline || style.backdrop_blur > 0 || has_border(box.border);
+bool has_texture_slot(const UiNode& node) { return node.properties.contains(property_names::external_texture); }
+
+// Whether the box's own paint has straight edges of its own. A texture slot counts whether or not the host bound it, so
+// that a list differs from one without the binding by the image alone.
+bool paints_edges(const LayoutBox& box, const ResolvedStyle& style, const UiNode& node) {
+    return has_texture_slot(node) || style.background.a > 0 || style.background_gradient ||
+           style.background_procedural || style.box_shadow || !style.extra_shadows.empty() || style.outline ||
+           style.backdrop_blur > 0 || has_border(box.border);
 }
 // Whether a side of `inner` lies on the same side of `outer`, up to the rounding of sums.
 bool shares_edge(const Rect& inner, const Rect& outer) {
@@ -432,7 +436,8 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
             const auto around = bordered[index] = direct ? box.parent : bordered[box.parent];
             if (direct && input.styles[parent.node.index].overflow != Overflow::visible) met[around] = true;
             if (around != no_layout_parent && !met[around] && box.visible && box.transform == boxes[around].transform &&
-                paints_edges(box, style) && shares_edge(box.border_box, boxes[around].padding_box()))
+                paints_edges(box, style, *input.tree->get(box.node)) &&
+                shares_edge(box.border_box, boxes[around].padding_box()))
                 met[around] = true;
         }
         isolated[index] = style.composition == Composition::layer || blurs_backdrop(box, style);
@@ -671,6 +676,10 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         const auto& node = *input.tree->get(box.node);
         if (const auto slot = node.properties.find(property_names::external_texture);
             slot != node.properties.end() && opacity > 0) {
+            // The box's own border surrounds the image too.
+            const bool framed =
+                bordered && box.transform.upright() && shares_edge(box.content_box(), box.padding_box());
+            if (framed) commands.push_back(PushBorderBox{box.border_box, box.border});
             const auto& name = std::get<std::string>(slot->second);
             const auto binding = std::find_if(input.external_textures.begin(), input.external_textures.end(),
                                               [&](const ExternalTexture& texture) { return texture.name == name; });
@@ -678,7 +687,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                 if (const auto placed =
                         place_external_texture(box.content_box(), external_texture_fit(node), *binding)) {
                     commands.push_back(
-                        DrawImage{placed->destination, binding->image, placed->source, Color{1, 1, 1, opacity}});
+                        DrawImage{placed->destination, binding->image, placed->source, Color{1, 1, 1, opacity}, true});
                     const auto groups = detail::append_texture_overlay(*binding, box.content_box().origin,
                                                                        placed->destination, opacity, commands);
                     if (frames.size() - 1 + groups > max_draw_layer_depth)
@@ -688,6 +697,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                                                "Layer nesting exceeds the limit (8).",
                                                {}});
                 }
+            if (framed) commands.push_back(PopBorderBox{});
         }
         if (const auto svg = node.properties.find(property_names::vector_image);
             svg != node.properties.end() && opacity > 0) {

@@ -3,6 +3,7 @@
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/semantics/semantic_snapshot.hpp>
 #include <kumihimo/ui/authoring.hpp>
+#include "../../src/detail/paint_pass.hpp"
 #include "../check.hpp"
 #include <algorithm>
 #include <cmath>
@@ -389,6 +390,71 @@ void overlay() {
           "The overlay must cover the image and nothing beside it");
 }
 
+// An image that fills a bordered box, its own or one around it, starts where the border ends at any scale, and so does
+// the host's paint over it. The binding changes nothing else in the list.
+void inside_borders() {
+    const std::array<std::uint8_t, 4> texel{255, 0, 0, 255};
+    const Color white{1, 1, 1, 1};
+    ExternalTexture scene{"scene", ImageHandle{7}, {1, 1}};
+    for (const bool own : {true, false})
+        for (const bool marked : {false, true}) {
+            scene.overlay.commands.clear();
+            if (marked) scene.overlay.commands.push_back(DrawRect{{{-9, -9}, {200, 200}}, {0, 1, 0, 1}});
+            auto view = viewport("scene");
+            if (!own) {
+                UiNode frame;
+                frame.children.push_back(std::move(view));
+                view = std::move(frame);
+            }
+            Fixture f(std::move(view));
+            auto& bordered = f.styles[1];
+            bordered.padding = {};
+            bordered.border = {1, 1, 1, 1};
+            bordered.border_color = white;
+            if (!own) f.styles[2].grow = 1;
+            for (int step = 0; step < 8; ++step) {
+                f.styles[0].padding = {20 + step * .125f, 0, 0, 10 + step * .125f};
+                f.relayout();
+                const auto list = take(build_paint_list(f.paint({&scene, 1})));
+                check(images(list).size() == 1 && images(list)[0].joins_border && validate(list).empty(),
+                      "The image must join the border");
+                auto unbound = list;
+                kumihimo::detail::erase_external_textures(unbound, {&scene, 1});
+                check(unbound == take(build_paint_list(f.paint({}))),
+                      "Without its image the list must equal the paint of an unbound slot");
+                for (const float scale : {.75f, 1.f, 1.25f, 1.5f, 1.75f, 2.5f}) {
+                    CpuRenderer renderer;
+                    check(renderer.bind_image(ImageHandle{7}, {{1, 1}, texel}).empty(), "The host frame binds");
+                    const auto width = unsigned(100 * scale), height = unsigned(80 * scale);
+                    std::vector<std::uint8_t> target(std::size_t(width) * height * 4);
+                    renderer.set_target({{width, height}, target});
+                    check(renderer.submit({1, {100, 80}, scale}, list).empty(), "The frame submits");
+                    unsigned gaps = 0, shown = 0;
+                    for (std::size_t p = 0; p < target.size(); p += 4) {
+                        gaps += target[p] == 0 && target[p + 1] == 0 && target[p + 2] == 255; // The background.
+                        shown += target[p + 2] == 0 && target[p + (marked ? 1 : 0)] == 255;
+                    }
+                    check(gaps == 0 && shown > 0, "No background may show between a border and the image");
+                }
+            }
+        }
+    // Padding keeps the image off the border, and a border that does not show has no pixels to meet.
+    Fixture f(viewport("scene"));
+    const auto pushes = [&] {
+        return std::ranges::count_if(take(build_paint_list(f.paint({&scene, 1}))).commands,
+                                     [](const DrawCommand& c) { return std::holds_alternative<PushBorderBox>(c); });
+    };
+    f.styles[1].border = {1, 1, 1, 1};
+    f.styles[1].border_color = white;
+    f.relayout();
+    check(pushes() == 0, "An image apart from the border needs no border box");
+    f.styles[1].padding = {};
+    f.relayout();
+    check(pushes() == 1, "An image that meets the border needs its border box");
+    f.styles[1].border_color = {};
+    check(pushes() == 0, "A border that does not show needs no border box");
+}
+
 } // namespace
 
 int main() {
@@ -400,9 +466,9 @@ int main() {
         authoring_and_semantics();
         cpu_frame();
         overlay();
-        std::cout
-            << "External texture vocabulary, binding, placement, requests, texels, semantics, CPU frame and overlay "
-               "checks passed.\n";
+        inside_borders();
+        std::cout << "External texture vocabulary, binding, placement, requests, texels, semantics, CPU frame, overlay "
+                     "and border checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
