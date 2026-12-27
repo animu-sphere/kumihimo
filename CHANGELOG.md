@@ -5,6 +5,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 ## Unreleased
 
 - An outline, such as a widget's focus ring, is equally wide and equally far from its box on every side at any device scale: both renderers place its straight edges on [whole device pixels](docs/architecture/rendering.md#implemented-edge-snapping) with the box's, where they were partly covered at fractional scales. A host that draws its own strokes gets the same by naming the box in the new `DrawStroke::around`; other strokes stay continuous. The dashes at a square stroke's corners no longer depend on rounding, so the CPU and Vulkan renderers agree on them.
+- With several [MenuBars](docs/guides/menu-bar.md#on-the-runtime-facade), F10 enters the first in document order that has an enabled trigger, and a second F10 returns to the control focused before, also after Tab moved between the bars. The bar whose ID sorted last took it, and the bars could send the focus back and forth ([#659](https://github.com/animu-sphere/kumihimo/issues/659)).
 
 ## v0.11.2 — 2026-12-27
 

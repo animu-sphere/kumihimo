@@ -565,7 +565,8 @@ public:
     // command is disabled the Modal takes them and stays open. A Modal left open after its owner stopped taking input
     // is closed through that command before the call returns. A presentation whose close command is not registered is
     // rejected with runtime_modal.
-    // Each MenuBar comes next, as MenuBarDispatcher routes it. F10 enters and leaves the bar; arrows,
+    // Each MenuBar comes next, as MenuBarDispatcher routes it. F10 enters and leaves the bar,
+    // with several the first in document order that has an enabled trigger; arrows,
     // Home, End and Tab move between its triggers; Left and Right switch the open menu and open or close submenus;
     // hovering or pressing another trigger switches to its menu. Opening or switching to a menu, or opening or
     // closing a submenu, requests the trigger's or submenu item's command, which must toggle that state; closing the
