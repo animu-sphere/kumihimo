@@ -790,7 +790,12 @@ ReplayStep step(const JsonValue& value, const std::string& path, const Validatio
     }
     if (type == "focus_next") return InputEvent{timestamp(fields({"type", "timestamp"}), path), FocusNext{}};
     if (type == "focus_previous") return InputEvent{timestamp(fields({"type", "timestamp"}), path), FocusPrevious{}};
-    if (type == "activate") return InputEvent{timestamp(fields({"type", "timestamp"}), path), Activate{}};
+    if (type == "activate") {
+        const auto& o = object(value, path, {"type", "timestamp"}, {"modifiers"});
+        return InputEvent{
+            timestamp(o, path),
+            Activate{o.contains("modifiers") ? modifiers(o.at("modifiers"), path + "/modifiers") : Modifiers{}}};
+    }
     if (type == "cancel") return InputEvent{timestamp(fields({"type", "timestamp"}), path), Cancel{}};
     if (type == "resize") return ReplayResize{size(fields({"type", "viewport"}).at("viewport"), path + "/viewport")};
     if (type == "scale") return ReplayScale{real(fields({"type", "scale"}).at("scale"), path + "/scale")};
@@ -1426,9 +1431,11 @@ JsonValue event_json(const InputEvent& event) {
                 result["type"] = text("focus_next");
             else if constexpr (std::is_same_v<T, FocusPrevious>)
                 result["type"] = text("focus_previous");
-            else if constexpr (std::is_same_v<T, Activate>)
+            else if constexpr (std::is_same_v<T, Activate>) {
                 result["type"] = text("activate");
-            else if constexpr (std::is_same_v<T, Cancel>)
+                // Absent means none, so recordings without them keep their bytes.
+                if (data.modifiers != Modifiers{}) result["modifiers"] = modifiers_json(data.modifiers);
+            } else if constexpr (std::is_same_v<T, Cancel>)
                 result["type"] = text("cancel");
             // check_values rejects keys and text before writing.
         },

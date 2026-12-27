@@ -1902,6 +1902,7 @@ Result<RuntimeUpdate> Runtime::execute(Result<CommandInvocation> invocation, Run
                                        bool reveal) {
     if (!invocation) return fail<RuntimeUpdate>(invocation);
     change.rules_ = &rules_;
+    change.modifiers_ = modifiers_;
     if (const auto& owner = invocation.value->record().owner)
         if (const auto* node = accepted_->tree->get(owner->target); node && node->id) change.control_ = *node->id;
     Host host(commands_, change);
@@ -2194,8 +2195,23 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& input, CommandSource s
         const auto* key = std::get_if<KeyDown>(&event.data);
         tip.suppress = std::holds_alternative<PointerDown>(event.data) || std::holds_alternative<Cancel>(event.data) ||
                        (key && key->key == Key::escape);
+        const bool chosen = chooses_row(event);
+        if (chosen) event.data = Activate{key->modifiers};
         const auto claim = claim_before(event);
-        auto result = settle(route(event, source), source);
+        auto routed = [&] {
+            struct Held {
+                Modifiers& modifiers;
+                ~Held() { modifiers = {}; }
+            } held{modifiers_};
+            std::visit(
+                [&](const auto& data) {
+                    if constexpr (requires { data.modifiers; }) modifiers_ = data.modifiers;
+                },
+                event.data);
+            return route(event, source);
+        }();
+        if (chosen && routed) routed.value->consumed = true;
+        auto result = settle(std::move(routed), source);
         const bool claimed = claim_after(event, claim, result ? &*result.value : nullptr);
         if (result) result.value->claimed = claimed;
         if (replay_ && result && !std::holds_alternative<KeyDown>(event.data) &&
@@ -2203,6 +2219,17 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& input, CommandSource s
             mirror(event);
         return recorded(std::move(result));
     });
+}
+
+// Whether the key is Shift or Control+Space on a focused collection row. Hosts translate plain Space to Activate and
+// leave these as keys.
+bool Runtime::chooses_row(const InputEvent& event) const {
+    const auto* key = std::get_if<KeyDown>(&event.data);
+    if (!key || key->key != Key::space || key->repeat || key->modifiers.alt || key->modifiers.super ||
+        !(key->modifiers.shift || key->modifiers.control) || !accepted_->focused)
+        return false;
+    const auto role = kumihimo::detail::collection_role(*accepted_->tree->get(*accepted_->focused));
+    return role == "list_item" || role == "tree_item";
 }
 
 // What the input meets before it is routed, which can close, move or replace it.

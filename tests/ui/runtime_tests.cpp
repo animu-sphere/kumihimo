@@ -1,4 +1,5 @@
 #include <kumihimo/ui/runtime.hpp>
+#include <kumihimo/input/collection_selection.hpp>
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/replay/replay_serialization.hpp>
 #include <kumihimo/style/widget_tokens.hpp>
@@ -4435,6 +4436,75 @@ void stacked_modal_routing(bool kept) {
     check(output.generations.back().paint == app.frame(), "Playback must end at the same stacked frame");
 }
 
+// A command reads the modifiers of the input that requested it, so a list's rows select several without the host
+// watching its events; no other request has any.
+void requested_modifiers() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {400, 300}, .text = &text});
+    const std::vector<ListItem> items{
+        {.key = "a", .label = "A"}, {.key = "b", .label = "B"}, {.key = "c", .label = "C"}, {.key = "d", .label = "D"}};
+    const auto chosen = app.state("chosen", CollectionSelection{});
+    std::vector<Modifiers> seen;
+    const auto select = take(app.command(Command("rows.select", "Select").run([&](Change& c) {
+        seen.push_back(c.modifiers());
+        if (c.control().empty()) return;
+        const auto next = select_items(selectable_keys(items), chosen.read(), c.control().substr(10),
+                                       selection_gesture(c.modifiers()));
+        if (next) c.set(chosen, *next);
+    })));
+    take(app.mount([&] {
+        return Column({ListView("Rows", MultipleSelection{chosen.read().keys}, items,
+                                {.node = {.id = "rows"}, .select = select})})
+            .id("root");
+    }));
+    check(app.record().empty(), "Recording must start");
+    std::int64_t tick = 0;
+    const auto send = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        return take(app.dispatch({std::chrono::microseconds{++tick}, data}, source));
+    };
+    const auto click = [&](std::string_view row, Modifiers held) {
+        // The release tells, as for the press it ends.
+        send(PointerDown{{1}, center(app, row)}, CommandSource::pointer);
+        send(PointerUp{{1}, center(app, row), PointerButton::primary, held}, CommandSource::pointer);
+    };
+    const auto shows = [&](std::vector<std::string> keys, const char* when) {
+        check(chosen.read().keys == keys, (std::string("The selection must follow ") + when).c_str());
+    };
+    const Modifiers shift{.shift = true}, control{.control = true}, both{.shift = true, .control = true};
+    click("rows-item-b", {});
+    shows({"b"}, "a click");
+    click("rows-item-d", shift);
+    shows({"b", "c", "d"}, "Shift+click");
+    click("rows-item-c", control);
+    shows({"b", "d"}, "Control+click");
+    check(seen == std::vector<Modifiers>{{}, shift, control}, "Each request must have its own release's modifiers");
+    // From the keyboard: the runtime takes the modified Space, and a host may translate it.
+    send(Navigate{Direction::up});
+    const auto space = send(KeyDown{Key::space, control});
+    check(space.consumed && space.claimed && space.executions.size() == 1, "Control+Space must activate the row");
+    shows({"d"}, "Control+Space");
+    check(!send(KeyDown{Key::space, control, true}).consumed && !send(KeyDown{Key::space, {.alt = true}}).consumed &&
+              !send(KeyDown{Key::space}).consumed && !send(KeyDown{Key::enter, control}).consumed,
+          "Other keys must be the host's");
+    send(Navigate{Direction::up});
+    send(Activate{shift});
+    shows({"a", "b"}, "a translated Shift+Space");
+    send(Navigate{Direction::down});
+    send(Navigate{Direction::down});
+    send(KeyDown{Key::space, both});
+    shows({"a", "b", "c"}, "Control+Shift+Space");
+    // Requests that no event made have none, whatever was held last.
+    take(app.activate("rows-item-d"));
+    shows({"d"}, "an agent's request");
+    check(seen.back() == Modifiers{}, "An agent's request must have no modifiers");
+    take(app.invoke("rows.select"));
+    check(seen.back() == Modifiers{}, "An invoked command must have no modifiers");
+    // The recording holds what each Activate carried.
+    const auto json = take(save_replay(take(app.recording())));
+    check(json.find("\"shift\":true") != std::string::npos && take(load_replay(json)) == take(app.recording()),
+          "A recording must keep an Activate's modifiers");
+}
+
 // Directions alone reach every control of a gamepad screen both ways: a group is left where nothing of it lies in
 // the direction, while keyboard arrows keep wrapping and stopping.
 // What a host that shares its input with a world keeps from it: a toolbar over a world, with a Dialog above both.
@@ -6037,6 +6107,7 @@ int main() {
         command_palette_routing();
         modal_routing();
         claimed_input();
+        requested_modifiers();
         gamepad_leaves_groups();
         tooltips();
         dialog_popups();
