@@ -118,39 +118,67 @@ bool borderClears(float2 p, float2 size, float radius, float4 widths, float reac
     inner -= 2 * reach;
     return all(inner > 0) && all(p >= 0) && all(p < inner) && roundedContains(p, inner, r);
 }
-// Whether no sample of the pixel can leave the hole of its border: most of a border's box is that hole.
+// Whether the pixel lies wholly in the hole of its border: most of a border's box is that hole.
 bool borderMisses(VertexOutput input, float4 widths) {
     float4 t0 = input.transform0, t1 = input.transform1;
-    float reach = .377 * max(length(float2(t1.y - t0.y, t0.x - t1.x)), length(float2(t1.y + t0.y, t0.x + t1.x))) /
+    float reach = .501 * max(length(float2(t1.y - t0.y, t0.x - t1.x)), length(float2(t1.y + t0.y, t0.x + t1.x))) /
                   (abs(t0.x * t1.y - t0.y * t1.x) * t0.w);
     return borderClears(pixelLocal(input, float2(0,0)), input.rect.zw, input.params.x, widths, reach);
 }
-// The share of the pixel inside both the box and its border.
-float borderCoverage(VertexOutput input, float4 widths) {
-    float covered = 0;
-    for (int y = 0; y < 4; ++y)
-        for (int x = 0; x < 4; ++x) {
-            float2 offset = (float2(x,y) + .5) / 4 - .5;
-            covered += fillSample(input, offset, false) &&
-                       !borderClears(pixelLocal(input, offset), input.rect.zw, input.params.x, widths, 0) ? 1 : 0;
-        }
-    return covered / 16;
+// How a local x (`x`) and a local y (`y`) change with one device pixel to the right and down.
+struct PixelSteps { float2 x, y; };
+PixelSteps pixelSteps(VertexOutput input) {
+    float4 t0 = input.transform0, t1 = input.transform1;
+    float k = 1 / ((t0.x * t1.y - t0.y * t1.x) * t0.w);
+    PixelSteps steps;
+    steps.x = float2(t1.y, -t0.y) * k;
+    steps.y = float2(-t1.x, t0.x) * k;
+    return steps;
 }
-// Background fill coverage shared by built-in and procedural fills: hard or 4x4 sampled
-// rectangle/ellipse membership. Discards uncovered pixels and leaves input.local at the pixel center.
+// The shares of a pixel that edges and boxes cover, without samples: detail::edge_share and detail::box_share, which
+// the CPU reference uses, say what each is exact for.
+float edgeShare(float distance, float2 change) {
+    float2 m = abs(change);
+    float a = max(m.x, m.y), b = min(m.x, m.y), away = abs(distance), beyond = 0;
+    if (away <= (a - b) * .5) beyond = .5 - away / a;
+    else {
+        float corner = (a + b) * .5 - away;
+        // Dividing before multiplying keeps small steps out of the subnormal range.
+        if (corner > 0) beyond = b > 0 ? saturate(corner / a * (corner / b) * .5) : 0;
+    }
+    return distance < 0 ? 1 - beyond : beyond;
+}
+float boxShare(float2 p, float2 size, float radius, PixelSteps steps) {
+    if (any(size <= 0)) return 0;
+    float share = max(0, edgeShare(-p.x, steps.x) + edgeShare(p.x - size.x, steps.x) - 1) *
+                  max(0, edgeShare(-p.y, steps.y) + edgeShare(p.y - size.y, steps.y) - 1);
+    float r = min(radius, min(size.x, size.y) * .5);
+    float2 center = p - size * .5, q = abs(center) - (size * .5 - r);
+    if (share == 0 || r == 0 || any(q <= 0)) return share;
+    float distance = length(q);
+    float2 normal = q / distance * select(center < 0, -1, 1);
+    float2 change = normal.x * steps.x + normal.y * steps.y;
+    return lerp(share, min(share, edgeShare(distance - r, change)), saturate(r / length(change)));
+}
+// The share of the pixel inside the box and outside the hole its border leaves.
+float borderCoverage(VertexOutput input, float4 widths) {
+    float2 p = pixelLocal(input, float2(0,0)), size = input.rect.zw;
+    PixelSteps steps = pixelSteps(input);
+    float box = boxShare(p, size, input.params.x, steps);
+    if (box == 0) return 0;
+    float inner = max(0, input.params.x - max(max(widths.x, widths.y), max(widths.z, widths.w)));
+    return max(0, box - boxShare(p - widths.wx, size - widths.wx - widths.yz, inner, steps));
+}
+// Background fill coverage shared by built-in and procedural fills: hard membership at the pixel center, a rounded
+// box's share of the pixel, or an ellipse's 4x4 samples. Discards uncovered pixels and leaves input.local at the pixel center.
 float fillCoverage(inout VertexOutput input) {
     float coverage = 1;
     bool ellipse = (uint(input.transform1.w) & 1u) != 0;
     if (ellipse) input.local = pixelLocal(input, float2(0,0));
     if ((uint(input.transform1.w) & 2u) != 0) {
-        // Both shapes are convex, so the four outer samples decide a whole pixel.
-        if (!(fillSample(input, float2(-.375, -.375), ellipse) && fillSample(input, float2(.375, -.375), ellipse) &&
-              fillSample(input, float2(-.375, .375), ellipse) && fillSample(input, float2(.375, .375), ellipse))) {
-            coverage = 0;
-            for (int y = 0; y < 4; ++y)
-                for (int x = 0; x < 4; ++x)
-                    coverage += fillSample(input, (float2(x,y) + .5) / 4 - .5, ellipse) ? 1 : 0;
-            coverage /= 16;
+        if (!ellipse) {
+            input.local = pixelLocal(input, float2(0,0));
+            coverage = boxShare(input.local, input.rect.zw, input.params.x, pixelSteps(input));
             // A border drawn over this command later takes its share of the edge first, so that source-over leaves
             // what lies behind the box its uncovered share; see detail::coverage_beneath.
             uint border = uint(input.transform1.w) >> 2;
@@ -159,6 +187,17 @@ float fillCoverage(inout VertexOutput input) {
                              kumihimoFillData[2 * (border - 1) + 1].x;
                 coverage = max(0, (coverage - ring) / (1 - ring));
             }
+            if (coverage == 0) discard;
+            return coverage;
+        }
+        // An ellipse is convex, so the four outer samples decide a whole pixel.
+        if (!(fillSample(input, float2(-.375, -.375), ellipse) && fillSample(input, float2(.375, -.375), ellipse) &&
+              fillSample(input, float2(-.375, .375), ellipse) && fillSample(input, float2(.375, .375), ellipse))) {
+            coverage = 0;
+            for (int y = 0; y < 4; ++y)
+                for (int x = 0; x < 4; ++x)
+                    coverage += fillSample(input, (float2(x,y) + .5) / 4 - .5, ellipse) ? 1 : 0;
+            coverage /= 16;
             if (coverage == 0) discard;
         }
         input.local = pixelLocal(input, float2(0,0));

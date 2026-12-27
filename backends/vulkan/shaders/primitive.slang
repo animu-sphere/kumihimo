@@ -59,14 +59,10 @@ bool strokeContains(float2 p, float2 size, float radius, float4 stroke) {
     float at = fmod(fmod(position, period) + stroke.w, period);
     return at < stroke.y;
 }
-// Whether a hard shadow paints the point `p` of its caster or box; `spread` grows the caster or shrinks the cutout.
-bool hardShadowContains(float2 p, float2 size, float radius, float spread, bool inset) {
-    float s = inset ? -spread : spread;
-    float r = max(0, min(radius, min(size.x, size.y) * .5) + s);
-    if (spread == 0) r = radius;
-    size += 2 * s;
-    if (any(size <= 0)) return inset;
-    return roundedContains(p + s, size, r) != inset;
+// The share of a pixel inside a hard shadow's caster, or an inset one's cutout, grown by `spread`.
+float casterShare(float2 p, float2 size, float radius, float spread, PixelSteps steps) {
+    if (spread != 0) radius = max(0, min(radius, min(size.x, size.y) * .5) + spread);
+    return boxShare(p + spread, size + 2 * spread, radius, steps);
 }
 // Vector path tile: widths.x addresses widths.y edge slots (x0, y0, x1, y1) relative to the tile's top left pixel
 // source.xy, and widths.z selects even-odd over nonzero. A sample is inside when the crossings at or left of it on
@@ -131,6 +127,13 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
     }
     if (input.params.y == 11) {
         if (borderMisses(input, input.widths.xxxx)) discard; // Dashed or not, nothing lies inside the stroke.
+        if (input.widths.z == 0) {
+            float smaller = min(input.rect.z, input.rect.w) * .5;
+            input.params.x = min(input.params.x, smaller);
+            float share = input.widths.x > 0 ? borderCoverage(input, min(input.widths.x, smaller).xxxx) : 0;
+            if (share == 0) discard;
+            return float4(input.color.rgb, input.color.a * share);
+        }
         // Reconstruct from pixel centers, not raster-quantized quad interpolation.
         float covered = 0;
         for (int y = 0; y < 4; ++y)
@@ -142,20 +145,19 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
     }
     if (input.params.y == 9 || input.params.y == 10) {
         bool inset = input.params.y == 10, smooth = (uint(input.transform1.w) & 2u) != 0;
-        // The share of the pixel in the box that bounds an inset shadow.
+        // What the shadow takes of the pixel in the box that bounds an inset one, less a border's share.
         float share = inset ? fillCoverage(input) : 1;
         if (smooth && input.widths.x == 0 && input.source.x == 0) {
-            float box = 0, covered = 0;
-            for (int y = 0; y < 4; ++y)
-                for (int x = 0; x < 4; ++x) {
-                    float2 offset = (float2(x,y) + .5) / 4 - .5;
-                    bool inside = !inset || fillSample(input, offset, false);
-                    box += inside ? 1 : 0;
-                    covered += inside && hardShadowContains(pixelLocal(input, offset) - input.source.zw, input.rect.zw,
-                                                            input.params.x, input.widths.y, inset) ? 1 : 0;
-                }
+            PixelSteps steps = pixelSteps(input);
+            float2 p = pixelLocal(input, float2(0,0));
+            float covered = casterShare(p - input.source.zw, input.rect.zw, input.params.x,
+                                        inset ? -input.widths.y : input.widths.y, steps);
+            if (inset) {
+                float box = boxShare(p, input.rect.zw, input.params.x, steps);
+                covered = box > 0 ? max(0, box - covered) / box : 0;
+            }
             if (covered == 0) discard;
-            return float4(input.color.rgb, input.color.a * share * covered / box);
+            return float4(input.color.rgb, input.color.a * share * covered);
         }
         float2 local = input.local - input.source.zw;
         // widths: Gaussian standard deviation, spread. Spread grows the caster or shrinks the cutout.
@@ -223,17 +225,12 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
 [[vk::binding(0, 2)]] Texture2D<float4> backdropFiltered;
 [[vk::binding(0, 3)]] Texture2D<float4> backdropSource;
 bool backdropInside(int2 p, float4 rect) { return all(p >= int2(rect.xy)) && all(p < int2(rect.zw)); }
-float backdropCoverage(float2 center, uint base) {
+float maskShare(float2 center, uint base, float radius) {
     float4 m = kumihimoFillData[base], t = kumihimoFillData[base + 1];
-    float radius = kumihimoFillData[base + 2].x;
-    float covered = 0;
-    for (int y = 0; y < 4; ++y)
-        for (int x = 0; x < 4; ++x) {
-            float2 p = center + (float2(x, y) + .5) / 4 - .5;
-            float2 local = float2(m.x * p.x + m.z * p.y + t.x, m.y * p.x + m.w * p.y + t.y);
-            covered += roundedContains(local, t.zw, radius) ? 1 : 0;
-        }
-    return covered / 16;
+    PixelSteps steps;
+    steps.x = m.xz;
+    steps.y = m.yw;
+    return boxShare(float2(dot(m.xz, center) + t.x, dot(m.yw, center) + t.y), t.zw, radius, steps);
 }
 [shader("fragment")]
 float4 backdropMain(VertexOutput input) : SV_Target {
@@ -252,7 +249,7 @@ float4 backdropMain(VertexOutput input) : SV_Target {
         return sum * weight;
     }
     float4 foreground = backdropInside(p, kumihimoFillData[base + 5]) ? image.Load(int3(p, 0)) : float4(0, 0, 0, 0);
-    float coverage = backdropCoverage(input.position.xy, base);
+    float coverage = maskShare(input.position.xy, base, settings.x);
     if (coverage == 0 && all(foreground == 0)) discard;
     float4 original = backdropInside(p, copied) ? backdropSource.Load(int3(p, 0)) : float4(0, 0, 0, 0);
     // Covered pixels lie inside the horizontal pass's columns; elsewhere only the foreground composes.
@@ -270,12 +267,13 @@ float4 backdropMain(VertexOutput input) : SV_Target {
 // mapping (a, b, c, d), its translation and the mask size, then the corner radius and the ellipse flag.
 float layerClipCoverage(float2 center, uint base) {
     float4 m = kumihimoFillData[base], t = kumihimoFillData[base + 1], shape = kumihimoFillData[base + 2];
+    if (shape.y == 0) return maskShare(center, base, shape.x);
     float covered = 0;
     for (int y = 0; y < 4; ++y)
         for (int x = 0; x < 4; ++x) {
             float2 p = center + (float2(x, y) + .5) / 4 - .5;
             float2 local = float2(m.x * p.x + m.z * p.y + t.x, m.y * p.x + m.w * p.y + t.y);
-            if (all(local >= 0) && all(local < t.zw)) covered += fillContains(local, t.zw, shape.x, shape.y != 0) ? 1 : 0;
+            if (all(local >= 0) && all(local < t.zw)) covered += fillContains(local, t.zw, 0, true) ? 1 : 0;
         }
     return covered / 16;
 }

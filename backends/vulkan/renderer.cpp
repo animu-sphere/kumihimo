@@ -1335,7 +1335,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         std::size_t source_surface = 0, filtered_surface = 0;
     };
     std::vector<Backdrop> backdrops;
-    // A clipped layer composes through its clip's 4x4 coverage, only over the pixels its samples reach.
+    // A clipped layer composes through its clip's coverage, only over the pixels it can reach.
     struct LayerMask {
         std::array<float, 4> mask{}, mask_offset{}; // Device pixels to mask-local coordinates; offset and size.
         float corner_radius = 0, ellipse = 0;

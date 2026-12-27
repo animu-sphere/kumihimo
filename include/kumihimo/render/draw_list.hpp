@@ -39,7 +39,7 @@ struct DrawRect {
     float corner_radius = 0;
     std::optional<Gradient> gradient; // Replaces color when present.
     FillShape shape = FillShape::rectangle;
-    bool antialias = false; // 4x4 pixel coverage on every edge; otherwise the pixel center decides.
+    bool antialias = false; // Smooth edges; otherwise the pixel center decides.
     // Runs a backend-registered shader inside the same shape instead of color/gradient. When the
     // backend lacks that shader, color/gradient is the declared fallback (alpha 0 omits the fill).
     std::optional<ProceduralFill> procedural;
@@ -58,7 +58,7 @@ struct DrawBorder {
     Edges widths;
     Color color;
     float corner_radius = 0;
-    bool antialias = false; // 4x4 pixel coverage on both edges; otherwise the pixel center decides.
+    bool antialias = false; // Smooth edges; otherwise the pixel center decides.
     bool operator==(const DrawBorder&) const = default;
 };
 struct DrawImage {
@@ -99,10 +99,10 @@ struct DrawShadow {
     float corner_radius = 0;
     float softness = 0;
     bool inset = false;
-    Point offset{};         // Inset cutout translation; must be zero for outer shadows.
-    float blur = 0;         // Gaussian standard deviation blur / 2; zero, or softness zero.
-    float spread = 0;       // Grows the outer caster or shrinks the inset cutout, with its corner radius.
-    bool antialias = false; // 4x4 pixel coverage on an inset shadow's box and on edges without softness and blur.
+    Point offset{};                   // Inset cutout translation; must be zero for outer shadows.
+    float blur = 0;                   // Gaussian standard deviation blur / 2; zero, or softness zero.
+    float spread = 0;                 // Grows the outer caster or shrinks the inset cutout, with its corner radius.
+    bool antialias = false;           // Smooths an inset shadow's box and edges without softness and blur.
     std::optional<BorderOver> border; // Applies to an antialiased inset shadow.
     bool operator==(const DrawShadow&) const = default;
 };
@@ -113,7 +113,7 @@ struct StrokeAround {
     float offset = 0;        // From the box to the stroke's inner edge.
     bool operator==(const StrokeAround&) const = default;
 };
-// Uniform inside stroke with 4x4 pixel coverage. Its edges stay continuous, unless it surrounds a box: on device
+// Uniform inside stroke with smooth edges. Its edges stay continuous, unless it surrounds a box: on device
 // pixels it then keeps one whole width and distance to that box on every side.
 struct DrawStroke {
     Rect rect;
@@ -165,7 +165,7 @@ struct LayerClip {
 // effect at PushLayer limits the surface and its composition. Nested layers compose into their parent layer.
 // A backdrop effect filters earlier pixels of the immediate parent surface within its rounded mask. The
 // layer's foreground paints over the filtered backdrop, and opacity interpolates the whole result with the parent.
-// A clip multiplies every composed pixel by its shape's 4x4 coverage; a layer takes a clip or a backdrop blur.
+// A clip multiplies every composed pixel by its shape's smooth coverage; a layer takes a clip or a backdrop blur.
 struct PushLayer {
     float opacity = 1; // In [0, 1].
     std::optional<LayerBackdropBlur> backdrop_blur;

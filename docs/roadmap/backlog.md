@@ -354,7 +354,7 @@ From process launch to the first completed operation, under the [startup proposa
 | Retained render packets | Partial buffer uploads and stable batch reuse when resolved paint permits |
 | Parameter-only updates | For [parameter animation](../architecture/rendering.md#implemented-procedural-parameter-animation) and procedural effects, without reevaluating unrelated stages |
 | Culling and caching | Subtree visibility culling, descriptor/binding reuse and bounded layer raster caching |
-| Coverage early-outs | Exact early-outs that keep the 4x4 coverage for strokes and custom shapes |
+| Coverage early-outs | Exact early-outs that keep the 4x4 coverage of dashed strokes and custom shapes |
 | Rounded clips without a layer | [Shape clipping](../architecture/rendering.md#implemented-shape-clipping) that attenuates its content directly where the result equals the offscreen layer's, once measurements show the layer's cost |
 | GPU-driven submission | Only after CPU preparation, upload and batching measurements identify a remaining bottleneck |
 
