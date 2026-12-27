@@ -118,13 +118,24 @@ The [game UI](../integrations/game-ui.md#input-shared-with-the-world) is the con
 | `PointerMove`, `PointerDown`, `PointerUp` | `PointerId`, position in [layout](layout.md) logical coordinates, `primary`/`secondary`/`middle` button for down/up, `Modifiers` |
 | `PointerCancel` | The host abandoned the pointer (lost window focus, capture loss, device removal) |
 | `Scroll` | Position and delta in logical units; positive values reveal content further right/down |
-| `KeyDown`, `KeyUp` | Logical (layout-mapped) `Key`: navigation/editing keys, `a`-`z`, digits, F1-F12; `repeat` on key down; modifiers |
+| `KeyDown`, `KeyUp` | Logical (layout-mapped) `Key`: navigation/editing keys, `a`-`z`, digits, F1-F12 and [punctuation](#punctuation-keys); `repeat` on key down; modifiers |
 | `TextInput` | Nonempty committed UTF-8 text; never carries composition/IME state |
 | `Navigate` | `up`/`down`/`left`/`right` after the host applied dead zones and repeat policy; `repeat` flag; `leave_groups`, off by default, for [input without Tab](#leaving-a-group-by-direction) |
 | `Activate` | Logical command; the `Modifiers` held with the key it came from, none by default, which routing ignores and the [command it requests](../guides/tree-list.md#select-several-items) reads |
 | `FocusNext`, `FocusPrevious`, `Cancel` | Logical commands without payload |
 
 A `PointerId` is host-assigned and stable from press until release or cancel. `Modifiers` holds shift, control, alt, and super flags. Characters never arrive as `Key` values. The host owns gamepad mapping, dead zones, and repeat timing. `validate(InputEvent)` reports non-finite positions/deltas (`invalid_number`), negative timestamps (`out_of_range`), undeclared enumeration values (`unknown_value`), and empty or invalid text (`empty_text`, `invalid_utf8`). Ordering across events is not validated.
+
+### Punctuation keys
+
+`Key` has `minus`, `equal`, `plus`, `comma`, `period`, `slash`, `backslash`, `semicolon`, `apostrophe`, `grave`, `left_bracket` and `right_bracket`.
+
+- **The key, not the character.** A punctuation key is named by the character it types without modifiers in the active layout, and the modifiers held stay in `Modifiers`. Typing + on a US keyboard is `equal` with `shift`; the + key of a German keyboard is `plus`.
+- **Bind each way to type a shortcut's character.** Shortcuts match all four modifiers exactly, so an application that offers Ctrl+= and Ctrl++ binds `equal` with `control`, `equal` with `control` and `shift`, and `plus` with `control`. The last also serves the numeric pad.
+- **Numeric pad.** Its minus, plus, period or comma, slash, Enter and digit keys send the same values as those of the main block, and nothing tells them apart. With Num Lock off, its digit keys send the navigation keys they stand for.
+- **Other keys** that type punctuation, such as the pad's * or a layout's #, have no value, and a host leaves them out. Their characters still arrive as `TextInput`.
+
+A focused text field takes these keys without Control, Alt or Super, as it takes letters. On Windows, `MapVirtualKeyW(key, MAPVK_VK_TO_CHAR)` gives the character without modifiers, for the numeric pad too, as the [sample host](../../examples/settings-starter/native_win32.hpp) translates it.
 
 Proposed baseline: a host delivers a given key press either as a logical command or as `KeyDown`/`KeyUp`, not both.
 
