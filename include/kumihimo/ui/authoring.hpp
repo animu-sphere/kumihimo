@@ -798,6 +798,9 @@ struct CollectionProps {
     // names no `toggle_action`, so rows that all request one command need not each name it. Each is requested alike
     // for every row, `toggle` without arguments; the command reads which row it was from Change::control().
     std::optional<CommandHandle> select, toggle;
+    // ListView and TreeView only. Fills every second shown row with the canvas token, counted over the rows expansion
+    // shows; off by default.
+    bool striped = false;
 };
 using ComboBoxOption = ListItem;
 struct ExternalTextureProps {

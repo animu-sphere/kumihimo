@@ -7810,7 +7810,8 @@ void tree_view_parity() {
             VirtualRows near{cpp.app.virtual_layout("prims"), 20, 3};
             CollectionProps props{.node = {.id = "prims", .style = {.height = Dimension::points(180)}},
                                   .virtual_rows = std::move(near),
-                                  .toggle = cpp.toggle};
+                                  .toggle = cpp.toggle,
+                                  .striped = true};
             if (several) props.select = cpp.select;
             return Column({SearchBox("Search", bind(cpp.search), {.node = {.id = "search"}, .placeholder = "Filter"}),
                            several ? TreeView("Prims", MultipleSelection{cpp.chosen_keys.read()}, cpp.prims.read(),
@@ -7836,6 +7837,7 @@ view Prims {
             )view") + (several ? "selection: chosen_keys  on select: prims.select" : "selected: bind(chosen)") +
                                    R"view(
             on toggle: prims.toggle
+            striped: true
             virtual_rows: true
             estimate: 20
             overscan: 3

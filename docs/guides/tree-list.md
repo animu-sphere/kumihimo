@@ -26,6 +26,8 @@ Generated IDs are `<id>-title`, `<id>-item-<key>`, `<id>-label-<key>` and, for b
 
 Each row carries the selectable row [look](../architecture/styling.md#implemented-widget-looks): selection shows as the row's `selection` fill alone, with no mark beside the label, so selecting moves nothing. Other rows have no fill, and fill with `control` under the pointer. ListView rows draw a thin `border` divider along their bottom; TreeView rows draw none, and show the hierarchy by indentation and the disclosure. A ListView and a TreeView name `row`, and in each row `toggle`, `icon` and `label`, as [parts](../architecture/styling.md#implemented-widget-parts), so `of_class("Outline::row", {.selected = true})` restyles the selected rows of every collection with the class `Outline`, and theme and sheet rules replace the look as for any widget default.
 
+`CollectionProps::striped` fills every second shown row with `canvas`, as on a [Table](table.md) and a [TreeTable](tree-table.md): it counts the rows that expansion shows, also with virtual rows, and hover, selection and rules go over it. It is off by default. A view writes `striped: true` on its TreeView.
+
 ### One command for every row
 
 A tree built from application data usually requests the same thing for every row. Leave `TreeItem::action` empty and bind the selected key instead, and leave `toggle_action` empty and give one command for every branch:
