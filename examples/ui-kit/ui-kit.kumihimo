@@ -94,6 +94,7 @@ view UiKit {
     input drag_at: data
     input host_panel: element
     input scene: data
+    input prim_rows: data
     binding notify: bool
     binding beta: bool
     binding wifi: bool
@@ -241,6 +242,14 @@ view UiKit {
                     style: Card
                     Text { text: "Tree"  style: Heading }
                     TreeView { id: "tree-view"  label: "Scene"  rows: scene  selected: bind(prim) }
+                    TreeTable {
+                        id: "tree-table"
+                        label: "Prims"
+                        rows: prim_rows
+                        selected: bind(prim)
+                        TableColumn { key: name  label: "Name" }
+                        TableColumn { key: kind  label: "Kind" }
+                    }
                 }
                 Column {
                     id: "card-numbers"

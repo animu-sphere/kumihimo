@@ -930,6 +930,7 @@ struct detail::ViewLoader {
             {"Accordion", nullptr, "accordion_label"},
             {"Table", "table_label", "table_column_label"},
             {"TreeView", "collection_label", nullptr},
+            {"TreeTable", "table_label", "table_column_label"},
             {"ColorPicker", "color_picker_label", nullptr},
             {"ExternalTextureView", "external_texture_label", nullptr},
             {"ProgressBar", "progress_bar_label", nullptr},
@@ -4543,7 +4544,7 @@ struct detail::ViewLoader {
     }
     // What a VirtualGrid's and a Table's virtual rows share: how they were last laid out, and what they realize next.
     template<class Virtual>
-    void realize_near(Virtual& made, const std::optional<std::string>& id, Arguments& arguments) {
+    void realize_near(Virtual& made, const std::optional<std::string>& id, const Arguments& arguments) {
         ask_host();
         const auto& find = bound.virtual_layouts_ ? bound.virtual_layouts_ : fallback.virtual_layouts_;
         if (find && id) made.layout = find(*id);
@@ -4732,39 +4733,64 @@ struct detail::ViewLoader {
         if (!made_rows) return std::nullopt;
         return compose(std::move(*made_rows));
     }
-    // The rows are the host's, shared between compositions, so only those near the viewport are looked at again.
-    std::optional<Element> lower_tree_view(const Node&, Props&& props, Arguments& arguments, bool) {
-        const auto rows = data<SharedRows<TreeItem>>(arguments, "rows");
+    // Whether a TreeView's or TreeTable's selection and commands go together.
+    bool selects(const Node& node, const Arguments& arguments) {
         const auto *selected = arguments["selected"].property, *selection = arguments["selection"].property;
         if (selected && selection) {
-            report("view_property", selection->span, "Give a TreeView `selected` or `selection`, not both.");
-            return std::nullopt;
+            report("view_property", selection->span, "Give a " + node.kind + " `selected` or `selection`, not both.");
+            return false;
         }
-        const auto* select = arguments.get<CommandHandle>("select");
-        if (selected && select) {
+        if (selected && arguments.get<CommandHandle>("select")) {
             report("view_property", arguments["select"].property->span,
                    "`selected` already gives the rows what they request; read the key with `selection` to request a "
                    "command instead.");
-            return std::nullopt;
+            return false;
         }
-        const auto* toggle = arguments.get<CommandHandle>("toggle");
-        if (toggle && !toggle->arguments().empty()) {
+        if (const auto* toggle = arguments.get<CommandHandle>("toggle"); toggle && !toggle->arguments().empty()) {
             report("view_property", arguments["toggle"].property->span,
                    "Expanding a row passes no arguments; give `on toggle` a command without them.");
-            return std::nullopt;
+            return false;
         }
-        if (!arguments.valid || !rows) return std::nullopt;
-        CollectionProps tree{.node = std::move(props), .disabled = disabled(arguments)};
+        return true;
+    }
+    // Reads what a TreeView's and a TreeTable's properties share, then composes `make` with their selection.
+    template<class TreeProps, class Make>
+    Element lower_tree(TreeProps tree, const Arguments& arguments, const Make& make) {
         if (const auto* near = arguments.get<bool>("virtual_rows"); near && *near)
             realize_near(tree.virtual_rows.emplace(), tree.node.id, arguments);
-        if (select) tree.select = *select;
-        if (toggle) tree.toggle = *toggle;
+        if (const auto* select = arguments.get<CommandHandle>("select")) tree.select = *select;
+        if (const auto* toggle = arguments.get<CommandHandle>("toggle")) tree.toggle = *toggle;
         if (const auto* striped = arguments.get<bool>("striped")) tree.striped = *striped;
-        const auto& label = *arguments.get<std::string>("label");
-        if (selected) return TreeView(label, bind(arguments.signal<std::string>("selected")), *rows, std::move(tree));
+        if (arguments["selected"].property)
+            return make(bind(arguments.signal<std::string>("selected")), std::move(tree));
         if (const auto* keys = arguments.get<std::vector<std::string>>("selection"))
-            return TreeView(label, MultipleSelection{*keys}, *rows, std::move(tree));
-        return TreeView(label, std::optional<std::string>(), *rows, std::move(tree));
+            return make(MultipleSelection{*keys}, std::move(tree));
+        return make(std::optional<std::string>(), std::move(tree));
+    }
+    // The rows are the host's, shared between compositions, so only those near the viewport are looked at again.
+    std::optional<Element> lower_tree_view(const Node& node, Props&& props, Arguments& arguments, bool) {
+        const auto rows = data<SharedRows<TreeItem>>(arguments, "rows");
+        if (!selects(node, arguments) || !arguments.valid || !rows) return std::nullopt;
+        return lower_tree(CollectionProps{.node = std::move(props), .disabled = disabled(arguments)}, arguments,
+                          [&](auto selection, CollectionProps tree) {
+                              return TreeView(*arguments.get<std::string>("label"), std::move(selection), *rows,
+                                              std::move(tree));
+                          });
+    }
+    std::optional<Element> lower_tree_table(const Node& node, Props&& props, Arguments& arguments, bool) {
+        auto columns = entries(node, "TableColumn", widget_table::column_properties);
+        const auto rows = data<SharedRows<TreeTableRow>>(arguments, "rows");
+        if (!selects(node, arguments) || !arguments.valid || !columns || !rows) return std::nullopt;
+        std::vector<TableColumn> made_columns;
+        for (auto& column : *columns)
+            made_columns.push_back({std::move(column.key), std::move(column.label), column.width});
+        TreeTableProps table{.node = std::move(props), .disabled = disabled(arguments)};
+        if (const auto* indent = arguments.get<float>("indent")) table.indent = *indent;
+        if (const auto* near = arguments.get<bool>("virtual_columns")) table.virtual_columns = *near;
+        return lower_tree(std::move(table), arguments, [&](auto selection, TreeTableProps tree) {
+            return TreeTable(*arguments.get<std::string>("label"), std::move(selection), std::move(made_columns), *rows,
+                             std::move(tree));
+        });
     }
     std::optional<Element> lower_external_texture(const Node& node, Props&& props, Arguments& arguments, bool) {
         std::vector<Element> overlay;
@@ -4848,6 +4874,7 @@ constexpr Lowering lowerings[] = {
     {"HorizontalScrollbar", &Loader::lower_scrollbar},
     {"Table", &Loader::lower_table},
     {"TreeView", &Loader::lower_tree_view},
+    {"TreeTable", &Loader::lower_tree_table},
     {"VirtualGrid", &Loader::lower_virtual_grid},
     {"ExternalTextureView", &Loader::lower_external_texture},
     {"HostElement", &Loader::lower_host_element},

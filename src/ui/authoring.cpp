@@ -323,7 +323,7 @@ struct Lowerer {
     // `flat` rows have no branches, so their names start at the cell's edge instead of after a disclosure's space.
     static Element tree_table(std::string, ChosenKeys, const std::vector<TableColumn>&,
                               const std::shared_ptr<const RowIndex>&, const ReadRow<TreeTableRow>&, TreeTableProps,
-                              bool flat = false);
+                              bool flat = false, const std::string& bound = {});
     // The columns a table's rows hold, in order, on their tracks. A column's track also spans the unrealized ones
     // before it, which its cells leave as a margin.
     struct TableTracks {
@@ -4064,7 +4064,7 @@ Element DataGrid(std::string label, std::vector<TableColumn> columns, SharedRows
 
 Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const std::vector<TableColumn>& columns,
                                     const std::shared_ptr<const RowIndex>& index, const ReadRow<TreeTableRow>& read,
-                                    TreeTableProps props, bool flat) {
+                                    TreeTableProps props, bool flat, const std::string& bound) {
     auto owner = std::make_shared<ElementData>();
     owner->props = std::move(props.node);
     const auto prefix = owner->props.id.value_or("");
@@ -4092,8 +4092,11 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
     owner->disabled = props.disabled;
     if (chosen.multiple) owner->properties["multiselectable"] = true;
     if (index->bad_keys) error("collection_keys", "Supply unique nonempty item keys across the collection.");
-    if (index->missing_action) error("tree_table_action", "Give each tree table row a host action.");
-    if (index->missing_toggle) error("tree_toggle", "Give each tree branch a host toggle action.");
+    if (index->missing_action && bound.empty() && !props.select)
+        error("tree_table_action", "Give each tree table row a host action.");
+    if (index->missing_toggle && !props.toggle) error("tree_toggle", "Give each tree branch a host toggle action.");
+    if (props.toggle && !props.toggle->arguments().empty())
+        error("tree_toggle_arguments", "Give TreeTableProps::toggle a command without arguments.");
     if (index->bad_leaf) error("tree_leaf", "Leaves cannot be expanded or declare a toggle action.");
     if (!index->cells_match(columns.size()))
         error("table_cell_count", "Supply one cell for every table column, in column order.");
@@ -4131,14 +4134,23 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
         row->properties["selected"] = selected;
         row->properties["labelled_by"] = NodeReference{prefix + "-label-" + value.key};
         if (parent != no_row) row->properties["tree_parent"] = NodeReference{prefix + "-item-" + *rows[parent].key};
-        if (!value.action.empty()) row->action = value.action;
-        row->arguments = value.arguments;
+        if (!value.action.empty()) {
+            row->action = value.action;
+            row->arguments = value.arguments;
+        } else if (!bound.empty()) {
+            row->action = bound;
+            row->arguments = {{"key", CommandValue(value.key)}};
+        } else if (props.select) {
+            row->action = props.select->id();
+            row->arguments = props.select->arguments();
+        }
         row->disabled = disabled;
         const bool branch = !value.children.empty() || value.unloaded_children;
+        const auto& toggle = value.toggle_action.empty() && props.toggle ? props.toggle->id() : value.toggle_action;
         if (branch) {
             row->properties["expanded"] = value.expanded;
-            row->events["expand"] = value.toggle_action;
-            row->events["collapse"] = value.toggle_action;
+            row->events["expand"] = toggle;
+            row->events["collapse"] = toggle;
         }
         if (value.cells.size() == columns.size())
             for (const auto& [i, before] : tracks.columns) {
@@ -4163,7 +4175,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
                     .justify = Justify::center, .align = Align::center, .width = Dimension::points(16), .shrink = 0.f};
                 if (branch) {
                     line->children.push_back(
-                        Element(disclosure_toggle(prefix, value.key, value.expanded, value.toggle_action, source)));
+                        Element(disclosure_toggle(prefix, value.key, value.expanded, toggle, source)));
                 } else if (!flat) {
                     line->children.push_back(Element(line_part(marker)));
                 }
@@ -4227,6 +4239,31 @@ Element TreeTable(std::string label, MultipleSelection selected, std::vector<Tab
 Element TreeTable(std::string label, MultipleSelection selected, std::vector<TableColumn> columns,
                   SharedRows<TreeTableRow> rows, TreeTableProps props) {
     return tree_table(std::move(label), std::move(selected), std::move(columns), std::move(rows), std::move(props));
+}
+
+Element TreeTable(std::string label, Binding<std::string> selected, std::vector<TableColumn> columns,
+                  std::vector<TreeTableRow> rows, TreeTableProps props) {
+    return TreeTable(std::move(label), std::move(selected), std::move(columns), share_rows(std::move(rows)),
+                     std::move(props));
+}
+
+Element TreeTable(std::string label, Binding<std::string> selected, std::vector<TableColumn> columns,
+                  SharedRows<TreeTableRow> rows, TreeTableProps props) {
+    using L = detail::Lowerer;
+    return L::deferred(std::move(props),
+                       [label, selected, columns, rows](const ReactiveRuntime& runtime, TreeTableProps p) {
+                           std::vector<Diagnostic> errors;
+                           const auto key = L::read(selected, runtime, errors);
+                           if (!errors.empty()) return L::rejected(std::move(errors), p.node);
+                           const auto action = L::action(selected);
+                           const auto index = L::index(rows);
+                           // The rows are the host's and may leave with their key still in the state.
+                           std::optional<std::string> chosen;
+                           if (!key->empty() && index->by_key.contains(*key)) chosen = *key;
+                           return L::bound_to(L::tree_table(label, std::move(chosen), columns, index,
+                                                            L::read_row<TreeTableRow>, std::move(p), false, action),
+                                              {{action, BoundCommand{.state = L::state(selected)}}});
+                       });
 }
 
 std::vector<std::string> selectable_keys(const std::vector<TreeTableRow>& rows) {

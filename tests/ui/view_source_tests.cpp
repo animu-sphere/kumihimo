@@ -2455,6 +2455,11 @@ struct SchemaRun {
                                                                    .toggle_action = "app.press",
                                                                    .icon = tree_icon,
                                                                    .unloaded_children = true}}));
+        (void)app.state("stage", share_rows(std::vector<TreeTableRow>{{.key = "a",
+                                                                       .cells = {{"A"}},
+                                                                       .action = "app.press",
+                                                                       .toggle_action = "app.press",
+                                                                       .unloaded_children = true}}));
         (void)app.state("frames", std::vector<PlotSeries>{{.key = "cpu", .label = "CPU", .values = {4, 6, 5}}});
         (void)app.state("uploads", std::vector<ViewRecord>{{{"kind", std::string("mesh")}, {"count", 2.0}}});
         (void)take(app.command(Command("app.press", "Press")));
@@ -2487,6 +2492,7 @@ std::string smallest(std::string_view kind) {
         {"TextInput", "id: w label: \"T\" value: bind(draft)"},
         {"SearchBox", "id: w label: \"S\" value: bind(draft)"},
         {"TreeView", "id: w label: \"T\" rows: scene height: 80"},
+        {"TreeTable", "id: w label: \"T\" rows: stage height: 80 TableColumn { key: name label: \"Name\" }"},
         {"NumberInput", "id: w label: \"N\" draft: bind(draft) value: bind(scale)"},
         {"VectorInput", "id: w label: \"V\" Component { key: x label: \"X\" draft: bind(draft) value: bind(scale) } "
                         "Component { key: y label: \"Y\" draft: bind(draft) value: bind(scale) }"},
@@ -2527,9 +2533,9 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 43 && find_view_widget("Box") == &view_widgets().front() &&
-              find_view_widget("LinePlot") == &view_widgets().back() && !find_view_widget("TreeTable") &&
-              !find_view_widget("slider"),
+    check(view_widgets().size() == 44 && find_view_widget("Box") == &view_widgets().front() &&
+              find_view_widget("LinePlot") == &view_widgets().back() && find_view_widget("TreeTable") &&
+              !find_view_widget("DataGrid") && !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
     check(view_entry_properties().size() == 3 && view_entry_properties()[0].required &&
               view_entry_properties()[1].required && view_entry_properties()[2].name == "disabled" &&
@@ -7918,6 +7924,136 @@ view Prims {
     }
 }
 
+// A TreeTable written in a view presents what the same C++ TreeTable presents, with a bound key and with several keys
+// and a command: striped virtual rows whose branches and rows request the commands the table names.
+void tree_tables() {
+    PlaceholderTextShaper text;
+    struct Stage {
+        Runtime app;
+        Signal<std::string> chosen = app.state("chosen", std::string("p2"));
+        Signal<std::vector<std::string>> keys = app.state("keys", std::vector<std::string>{"p2", "p4"});
+        Signal<bool> open = app.state("open", false);
+        Computed<SharedRows<TreeTableRow>> prims = app.computed("prims", [this] {
+            std::vector<TreeTableRow> rows;
+            for (int i = 0; i < 300; ++i) {
+                TreeTableRow row{.key = "p" + std::to_string(i), .cells = {{"Prim " + std::to_string(i)}, {"Xform"}}};
+                if (i == 1) {
+                    row.expanded = open.read();
+                    row.children = {{.key = "child", .cells = {{"Child"}, {"Mesh"}}}};
+                }
+                rows.push_back(std::move(row));
+            }
+            return share_rows(std::move(rows));
+        });
+        CommandHandle select, toggle;
+        std::int64_t time = 0;
+        explicit Stage(TextShaper& text)
+            : app({.viewport = {320, 220}, .text = &text}),
+              select(take(app.command(Command("prims.select", "Select").run([this](Change& change) {
+                  change.set(keys, std::vector{change.control().substr(std::string("prims-item-").size())});
+              })))),
+              toggle(take(app.command(
+                  Command("prims.toggle", "Toggle").run([this](Change& change) { change.set(open, !open.read()); })))) {
+        }
+        void click(std::string_view id) {
+            const auto target = take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}));
+            const auto box = app.inspection().elements[target.index].geometry->border_box;
+            const Point at{box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
+            (void)take(app.dispatch({std::chrono::microseconds(++time), PointerDown{{1}, at}}, CommandSource::pointer));
+            (void)take(app.dispatch({std::chrono::microseconds(++time), PointerUp{{1}, at}}, CommandSource::pointer));
+        }
+        void end() {
+            (void)take(app.dispatch({std::chrono::microseconds(++time), KeyDown{Key::end}}, CommandSource::keyboard));
+        }
+    };
+    for (const bool several : {false, true}) {
+        Stage cpp(text), view(text);
+        take(cpp.app.mount([&] {
+            const std::vector<TableColumn> columns{{"name", "Prim Name", GridTrack::fraction(3)},
+                                                   {"type", "Type", GridTrack::fraction(1)}};
+            TreeTableProps props{.node = {.id = "prims", .style = {.height = Dimension::points(180)}},
+                                 .indent = 12,
+                                 .striped = true,
+                                 .virtual_rows = VirtualRows{cpp.app.virtual_layout("prims"), 20, 3},
+                                 .toggle = cpp.toggle};
+            if (several) props.select = cpp.select;
+            return Column({several ? TreeTable("Prims", MultipleSelection{cpp.keys.read()}, columns, cpp.prims.read(),
+                                               std::move(props))
+                                   : TreeTable("Prims", bind(cpp.chosen), columns, cpp.prims.read(), std::move(props))})
+                .id("root");
+        }));
+        const std::string source = std::string(R"view(
+view Prims {
+    input prims: data
+    input keys: list<string>
+    binding chosen: string
+    command prims.select
+    command prims.toggle
+    Column {
+        id: root
+        TreeTable {
+            id: prims
+            label: "Prims"
+            rows: prims
+            )view") + (several ? "selection: keys  on select: prims.select" : "selected: bind(chosen)") +
+                                   R"view(
+            on toggle: prims.toggle
+            striped: true
+            indent: 12
+            virtual_rows: true
+            estimate: 20
+            overscan: 3
+            height: 180
+            TableColumn { key: name  label: "Prim Name"  width: 3fr }
+            TableColumn { key: type  label: "Type"  width: 1fr }
+        }
+    }
+}
+)view";
+        const auto loaded = take(Runtime::load_view(source, "test.kumihimo"));
+        check(check_view(loaded).empty(), "A view's TreeTable must pass the check without a host");
+        take(view.app.mount(loaded));
+        const auto both = [&](const auto& act, const char* message) {
+            for (auto* run : {&cpp, &view}) act(*run);
+            same(cpp.app, view.app, message);
+        };
+        both([](Stage&) {}, "A view's TreeTable must present what the C++ one presents");
+        both([](Stage& run) { run.click("prims-toggle-p1"); }, "A view's TreeTable must expand alike");
+        check(view.open.read() && take(view.app.semantic("prims-item-child")).labelled_by,
+              "The disclosure must request `on toggle`, which shows the child");
+        both([](Stage& run) { run.click(table_cell_id("prims", "child", "type")); },
+             "A view's TreeTable must select alike");
+        check(several ? view.keys.read() == std::vector<std::string>{"child"} : view.chosen.read() == "child",
+              "A row must select through its binding or `on select`");
+        check(take(view.app.semantic("prims-item-child")).selected == true, "The pressed row must show as selected");
+        both([](Stage& run) { run.end(); }, "A view's TreeTable must scroll alike");
+        check(view.app.focused() == "prims-item-p299", "The table must reach rows beyond the viewport");
+    }
+
+    Stage host(text);
+    const auto scope = ViewScope()
+                           .state("chosen", host.chosen)
+                           .list("keys", Value<std::vector<std::string>>(std::vector<std::string>{"p2"}))
+                           .data("prims", Value<SharedRows<TreeTableRow>>(host.prims))
+                           .data("items", Value<SharedRows<TreeItem>>(share_rows(std::vector<TreeItem>{})))
+                           .command(host.select)
+                           .command(host.toggle);
+    const auto two = std::string("TableColumn { key: a label: \"A\" } TableColumn { key: b label: \"B\" }");
+    const std::pair<std::string, std::pair<const char*, const char*>> rejected[] = {
+        {"rows: items on select: prims.select " + two, {"view_name", "items"}},
+        {"rows: prims selected: bind(chosen) selection: keys " + two, {"view_property", "selection: keys"}},
+        {"rows: prims selected: bind(chosen) on select: prims.select " + two,
+         {"view_property", "on select: prims.select"}},
+        {"rows: prims on select: prims.select Text { text: \"A\" }", {"view_kind", "Text { text: \"A\" }"}},
+    };
+    for (const auto& [body, expected] : rejected) {
+        const auto written =
+            "view V { Column { TreeTable { id: t label: \"T\" on toggle: prims.toggle " + body + " } } }";
+        check(reports(load(written, scope), expected.first, written, expected.second),
+              ("Must be rejected where it stands: " + body).c_str());
+    }
+}
+
 // ExternalTextureViews written in a view present what the same C++ ExternalTextureViews present: one per record with
 // its slot named by an expression, and a scene whose overlay toolbar takes the pointer. Each requests its slot.
 // A viewport inside a split pane leaves the input over its image to the host, while its overlay controls, the handle and
@@ -8991,6 +9127,7 @@ int main() {
         host_elements();
         placed_view_styles();
         tree_view_parity();
+        tree_tables();
         color_picker_parity();
         grid_parity();
         stack_parity();

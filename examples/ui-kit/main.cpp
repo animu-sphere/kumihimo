@@ -76,7 +76,6 @@ constexpr CppWidget cpp_widgets[] = {
     {"SearchableComboBox", {}},
     {"ListView", {}},
     {"DataGrid", {}},
-    {"TreeTable", {}},
     {"PropertyGrid", {}},
     {"Breadcrumb", {}},
     {"StatusBar", {}},
@@ -131,6 +130,11 @@ public:
         names_.data("context_at", ui::Value<Point>(context_));
         names_.element("host_panel", [] { return ui::Text("Composed in C++").id("host-element"); });
         names_.data("scene", ui::Value<ui::SharedRows<ui::TreeItem>>(ui::share_rows(scene_rows())));
+        const auto act = activate_.id();
+        names_.data(
+            "prim_rows",
+            ui::Value<ui::SharedRows<ui::TreeTableRow>>(ui::share_rows(std::vector<ui::TreeTableRow>{
+                {"scene", {{"Scene"}, {"3 prims"}}, act, act, true, false, {{"cube", {{"Cube"}, {"Mesh"}}, act}}}})));
         std::vector<std::string> assets;
         for (int i = 1; i <= 60; ++i) assets.push_back("Asset " + std::to_string(i));
         names_.list("virtual_assets", ui::Value<std::vector<std::string>>(std::move(assets)));
@@ -286,16 +290,7 @@ private:
                          {card("card-grids", "Grids",
                                {ui::DataGrid("Materials", columns,
                                              {{"metal", {{"Metal"}, {"0.9", act}}}, {"wood", {{"Wood"}, {"0.1", act}}}},
-                                             {.node = {.id = "data-grid"}}),
-                                ui::TreeTable("Prims", std::string("cube"), columns,
-                                              {{"scene",
-                                                {{"Scene"}, {"3 prims"}},
-                                                act,
-                                                act,
-                                                true,
-                                                false,
-                                                {{"cube", {{"Cube"}, {"Mesh"}}, act}}}},
-                                              {.node = {.id = "tree-table"}})}),
+                                             {.node = {.id = "data-grid"}})}),
                           card("card-properties", "Properties",
                                {ui::PropertyGrid(
                                    {ui::InspectorRow("Name", "property-name", ui::Text("Cube").id("property-name")),
