@@ -455,6 +455,115 @@ void inside_borders() {
     check(pushes() == 0, "A border that does not show needs no border box");
 }
 
+// A frame of the requested extent shows one texel on each device pixel, unblended by the renderer's linear sampling,
+// wherever its box lies between pixels and with or without borders that meet it, and the texel functions agree.
+void whole_texels() {
+    const Color white{1, 1, 1, 1};
+    unsigned shorter = 0, whole = 0;
+    for (const std::string fit : {"fill", "cover"})
+        for (const int bordered : {0, 1, 2}) {       // None, its own, or its own in one around it.
+            if (bordered && fit != "fill") continue; // Cover keeps the aspect ratio of the box without the border.
+            auto view = viewport("scene", fit);
+            if (bordered == 2) {
+                UiNode frame;
+                frame.children.push_back(std::move(view));
+                view = std::move(frame);
+            }
+            Fixture f(std::move(view));
+            for (std::size_t i = 1; i < f.styles.size(); ++i) {
+                f.styles[i].padding = {};
+                f.styles[i].background = Color{0, 0, 1, 1};
+                if (!bordered) continue;
+                f.styles[i].border = {1, 1, 1, 1};
+                f.styles[i].border_color = white;
+            }
+            f.styles[1].width = Dimension::points(33.6f);
+            f.styles[1].height = Dimension::points(19.640625f);
+            if (bordered == 2) f.styles[2].grow = 1;
+            for (int step = 0; step < 9; ++step) {
+                f.styles[0].padding = {5 + step * .171875f, 0, 0, 10 + step * .109375f};
+                f.relayout();
+                for (const float scale : {1.f, 1.25f, 1.5f, 2.f, 2.25f}) {
+                    const auto request = take(external_texture_requests(f.requests(scale)))[0];
+                    const auto extent = request.extent;
+                    check(request.pixels.size.width <= extent.width && request.pixels.size.width + 1 >= extent.width &&
+                              request.pixels.size.height <= extent.height &&
+                              request.pixels.size.height + 1 >= extent.height,
+                          "The extent must hold every pixel the image can cover, with at most one to spare");
+                    if (!bordered)
+                        check(extent.width == std::ceil(double(request.content.size.width) * scale) &&
+                                  extent.height == std::ceil(double(request.content.size.height) * scale),
+                              "Without a border the extent is that of the content box");
+                    std::vector<std::uint8_t> frame;
+                    for (std::uint32_t y = 0; y < extent.height; ++y)
+                        for (std::uint32_t x = 0; x < extent.width; ++x)
+                            frame.insert(frame.end(), {std::uint8_t(x * 2 + 1), std::uint8_t(y * 4 + 1), 0, 255});
+                    const ExternalTexture texture{"scene", ImageHandle{7}, extent};
+                    CpuRenderer renderer;
+                    check(renderer.bind_image(ImageHandle{7}, {{extent.width, extent.height}, frame}).empty(),
+                          "The host frame binds");
+                    const auto width = unsigned(100 * scale), height = unsigned(80 * scale);
+                    std::vector<std::uint8_t> target(std::size_t(width) * height * 4);
+                    renderer.set_target({{width, height}, target});
+                    const auto list = take(build_paint_list(f.paint({&texture, 1})));
+                    check(renderer.submit({1, {100, 80}, scale}, list).empty(), "The frame submits");
+                    int first_x = -1, first_y = -1, last_x = -1, last_y = -1;
+                    for (unsigned y = 0; y < height; ++y)
+                        for (unsigned x = 0; x < width; ++x) {
+                            const auto* p = &target[(std::size_t(y) * width + x) * 4];
+                            const auto texel =
+                                external_texture_texel(request, texture, {(x + .5f) / scale, (y + .5f) / scale});
+                            const bool drawn = p[3] == 255 && p[2] == 0;
+                            check(drawn == texel.has_value(), "The texel functions must know every pixel drawn");
+                            if (!drawn) continue;
+                            const int u = int(std::floor(texel->x)), v = int(std::floor(texel->y));
+                            check(p[0] == u * 2 + 1 && p[1] == v * 4 + 1, "A pixel must show one texel, unblended");
+                            if (first_x < 0) first_x = u - int(x), first_y = v - int(y);
+                            check(u - int(x) == first_x && v - int(y) == first_y,
+                                  "No texel may be skipped or repeated");
+                            last_x = u, last_y = v;
+                            const auto at = external_texture_point(request, texture, {u + .5f, v + .5f});
+                            check(at && std::abs((at->x + request.content.origin.x) * scale - x - .5f) < 1e-2f &&
+                                      std::abs((at->y + request.content.origin.y) * scale - y - .5f) < 1e-2f,
+                                  "A texel must map back to the pixel that shows it");
+                        }
+                    check(last_x + 2 >= int(extent.width) && last_y + 2 >= int(extent.height),
+                          "At most one row or column of the frame may be left out");
+                    (last_x + 1 == int(extent.width) && last_y + 1 == int(extent.height) ? whole : shorter) += 1;
+                }
+            }
+        }
+    check(shorter > 0 && whole > 0, "The places must cover frames shown whole and with a line left out");
+}
+
+// The box of issue 688: 720 rows of texels over 719.640625 rows of pixels.
+void fractional_viewport() {
+    ExternalTextureRequest request;
+    request.content = {{408, 54.71875f}, {1280, 719.640625f}};
+    const auto rows = [&](const ExternalTexture& texture) {
+        std::vector<int> found;
+        for (int y = 0; y < 800; ++y)
+            if (const auto texel = external_texture_texel(request, texture, {500, y + .5f}))
+                found.push_back(int(texel->y));
+        return found;
+    };
+    ExternalTexture texture{"viewport", ImageHandle{1}, {1280, 720}};
+    auto shown = rows(texture);
+    check(shown.size() == 719 || shown.size() == 720, "Every pixel row must show a texel");
+    for (std::size_t i = 0; i < shown.size(); ++i) check(shown[i] == int(i), "The rows must follow one another");
+    // In a pooled image, and with the source a host cropped itself while images were stretched.
+    texture.size = {2048, 1024};
+    texture.source = {{.25f, .125f}, {1280.f / 2048, 720.f / 1024}};
+    check(rows(texture) == shown, "A pooled frame must show the same rows");
+    texture = {"viewport", ImageHandle{1}, {1280, 720}, {{0, 0}, {1, 719.640625f / 720}}};
+    check(rows(texture) == shown, "A cropped source must show the same rows");
+    // An image of another size is stretched as before.
+    texture = {"viewport", ImageHandle{1}, {640, 360}};
+    const auto placed = place_external_texture(request, texture);
+    check(placed && placed->destination == request.content && placed->source == texture.source,
+          "An image of another size fills the content box");
+}
+
 } // namespace
 
 int main() {
@@ -467,6 +576,8 @@ int main() {
         cpu_frame();
         overlay();
         inside_borders();
+        whole_texels();
+        fractional_viewport();
         std::cout << "External texture vocabulary, binding, placement, requests, texels, semantics, CPU frame, overlay "
                      "and border checks passed.\n";
     } catch (const std::exception& error) {

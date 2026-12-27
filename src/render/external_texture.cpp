@@ -2,6 +2,7 @@
 #include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/layout_snapshot.hpp"
+#include "../detail/pixel_snap.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <cmath>
@@ -10,10 +11,46 @@
 namespace kumihimo {
 namespace {
 
-std::optional<std::uint32_t> physical(float logical, float scale) {
-    const double value = std::ceil(double(logical) * double(scale));
+// One axis of a border around a content box: the border box and the widths before and after what is inside.
+struct Frame {
+    float origin, size, before, after;
+};
+// The most pixels that content fills. Where it meets a border, it also fills what the border leaves of its width by
+// being drawn in whole pixels; `frames` are the borders around it, innermost first.
+std::optional<std::uint32_t> physical(float origin, float size, float scale, std::span<const Frame> frames) {
+    constexpr double same = 1. / 64;
+    double low = double(origin) * scale, high = (double(origin) + size) * scale, left = 0;
+    for (const auto& frame : frames) {
+        const double before = double(frame.before) * scale, after = double(frame.after) * scale;
+        const double start = double(frame.origin) * scale, end = (double(frame.origin) + frame.size) * scale;
+        if (std::abs(start + before - low) <= same) {
+            left += before - detail::SnapAxis::whole(before);
+            low = start;
+        }
+        if (std::abs(end - after - high) <= same) {
+            left += after - detail::SnapAxis::whole(after);
+            high = end;
+        }
+    }
+    double value = double(size) * double(scale);
+    // The sums of a border's edges round, unlike the length alone.
+    value = left == 0 || value == 0 ? std::ceil(value) : std::max(std::ceil(value + left - 1e-3), 1.);
     if (!(value >= 0) || value > double(std::numeric_limits<std::uint32_t>::max())) return std::nullopt;
     return static_cast<std::uint32_t>(value);
+}
+// The borders painted around a box's content, its own first, that the box's transform leaves in place.
+std::vector<const LayoutBox*> borders_around(const ExternalTextureInput& input, std::uint32_t index) {
+    std::vector<const LayoutBox*> found;
+    const auto& transform = input.layout->boxes[index].transform;
+    if (!transform.upright()) return found;
+    for (auto at = index; at != no_layout_parent; at = input.layout->boxes[at].parent) {
+        const auto& box = input.layout->boxes[at];
+        const auto& border = box.border;
+        if (box.visible && box.transform == transform && input.styles[box.node.index].border_color.a > 0 &&
+            (border.top > 0 || border.right > 0 || border.bottom > 0 || border.left > 0))
+            found.push_back(&box);
+    }
+    return found;
 }
 
 } // namespace
@@ -81,6 +118,31 @@ std::optional<ExternalTexturePlacement> place_external_texture(Rect content, Ext
     return placement;
 }
 
+std::optional<ExternalTexturePlacement> place_external_texture(const ExternalTextureRequest& request,
+                                                               const ExternalTexture& texture) {
+    auto placement = place_external_texture(request.content, request.fit, texture);
+    if (!placement) return placement;
+    const double scale = request.device_scale;
+    const DrawImage image{
+        placement->destination, texture.image, placement->source,
+        {1, 1, 1, 1},           true,          {float(texture.size.width), float(texture.size.height)}};
+    // The borders that meet the content box, as the pixels they gave it. An edge that has its own pixel met none.
+    detail::InnerBox inner;
+    const auto edges = [&](float origin, float size, float pixel, float pixels) -> std::optional<detail::InnerEdges> {
+        const detail::InnerEdges at{origin * scale, (double(origin) + size) * scale, pixel, double(pixel) + pixels};
+        if (!(pixels > 0) || (at.first == std::ceil(at.low - .5) && at.last == std::ceil(at.high - .5))) return {};
+        return at;
+    };
+    const auto& [origin, size] = request.content;
+    inner.x = edges(origin.x, size.width, request.pixels.origin.x, request.pixels.size.width);
+    inner.y = edges(origin.y, size.height, request.pixels.origin.y, request.pixels.size.height);
+    if (const auto drawn = detail::snapped(image, Affine2D{}, scale, {&inner, 1})) {
+        placement->destination = drawn->rect;
+        placement->source = drawn->source;
+    }
+    return placement;
+}
+
 std::vector<Diagnostic> validate(const ExternalTextureInput& input) {
     auto errors = detail::validate_layout_snapshot(input.tree, input.styles, input.layout);
     detail::Checker(errors).positive(input.device_scale, "/device_scale");
@@ -101,17 +163,33 @@ Result<std::vector<ExternalTextureRequest>> external_texture_requests(const Exte
         const auto found = node.properties.find(property_names::external_texture);
         if (found == node.properties.end()) continue;
         const auto content = box.content_box();
-        const auto width = physical(content.size.width, input.device_scale);
-        const auto height = physical(content.size.height, input.device_scale);
+        const auto around = borders_around(input, std::uint32_t(i));
+        std::vector<Frame> across, down;
+        for (const auto* outer : around) {
+            const auto& [origin, size] = outer->border_box;
+            across.push_back({origin.x, size.width, outer->border.left, outer->border.right});
+            down.push_back({origin.y, size.height, outer->border.top, outer->border.bottom});
+        }
+        const auto width = physical(content.origin.x, content.size.width, input.device_scale, across);
+        const auto height = physical(content.origin.y, content.size.height, input.device_scale, down);
         if (!width || !height) {
             errors.push_back({"out_of_range",
                               Severity::error,
                               "/nodes/" + std::to_string(box.node.index) + "/extent",
-                              "The physical extent ceil(content size * scale) must fit 32 bits per axis.",
+                              "The physical extent of the content box must fit 32 bits per axis.",
                               {}});
             continue;
         }
         const bool area = content.size.width > 0 && content.size.height > 0;
+        detail::BorderBoxes borders;
+        for (auto outer = around.rbegin(); outer != around.rend(); ++outer)
+            borders.apply(PushBorderBox{(*outer)->border_box, (*outer)->border}, Affine2D{}, input.device_scale);
+        const auto snap = detail::snap_of(Affine2D{}, input.device_scale, borders);
+        const auto x = snap->x.pixels(content.origin.x, content.size.width);
+        const auto y = snap->y.pixels(content.origin.y, content.size.height);
+        Rect pixels;
+        if (area && x && y)
+            pixels = {{float(x->first), float(y->first)}, {float(x->last - x->first), float(y->last - y->first)}};
         const auto shown = box.clip ? intersect(content, *box.clip) : content;
         ExternalTextureRequest request{box.node,
                                        std::get<std::string>(found->second),
@@ -119,7 +197,9 @@ Result<std::vector<ExternalTextureRequest>> external_texture_requests(const Exte
                                        content,
                                        {*width, *height},
                                        box.visible && opacity[i] > 0 && area && shown.size.width > 0 &&
-                                           shown.size.height > 0};
+                                           shown.size.height > 0,
+                                       input.device_scale,
+                                       pixels};
         requests.push_back(std::move(request));
     }
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
@@ -128,7 +208,7 @@ Result<std::vector<ExternalTextureRequest>> external_texture_requests(const Exte
 
 std::optional<Point> external_texture_texel(const ExternalTextureRequest& request, const ExternalTexture& texture,
                                             Point point) {
-    const auto placement = place_external_texture(request.content, request.fit, texture);
+    const auto placement = place_external_texture(request, texture);
     if (!placement) return std::nullopt;
     const auto& to = placement->destination;
     if (!(point.x >= to.origin.x && point.x < double(to.origin.x) + to.size.width && point.y >= to.origin.y &&
@@ -143,7 +223,7 @@ std::optional<Point> external_texture_texel(const ExternalTextureRequest& reques
 
 std::optional<Point> external_texture_point(const ExternalTextureRequest& request, const ExternalTexture& texture,
                                             Point texel) {
-    const auto placement = place_external_texture(request.content, request.fit, texture);
+    const auto placement = place_external_texture(request, texture);
     if (!placement) return std::nullopt;
     const auto& to = placement->destination;
     const auto& from = placement->source;

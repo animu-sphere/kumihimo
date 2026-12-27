@@ -23,7 +23,7 @@ ui::ExternalTextureView(
 
 | Fit | Result |
 | --- | --- |
-| `fill` (default) | Stretched to the content box. With the producer sized from the request below, one texel lands on one physical pixel. |
+| `fill` (default) | Stretched to the content box. With the producer sized from the request below, [one texel lands on one physical pixel](#one-texel-on-one-pixel). |
 | `contain` | Whole image, aspect ratio kept and centered; the view's background shows around it. |
 | `cover` | Content box covered, aspect ratio kept and centered; the image is cropped through its source region, not clipped. |
 
@@ -66,9 +66,23 @@ for (const auto& request : requests) {
 }
 ```
 
-`extent` is `ceil(content size * device_scale)` per axis, the rule the backends use for their targets, so a producer sized from it renders exactly the pixels the view covers. It changes with window resizes, layout changes and DPI changes; there is no separate notification. `visible` is false when the view is hidden, at zero cumulative opacity, without area or clipped out, so the producer can skip work. Several views may show one slot; each gets its own request.
+`extent` is the most device pixels the view's content box covers per axis: `ceil(content size * device_scale)`, and at a fractional scale up to a pixel more on each side where a border meets the content, because a border is [drawn in whole pixels](../architecture/rendering.md#implemented-edge-snapping). It does not depend on where the box lies between pixels. It changes with window resizes, layout changes and DPI changes; there is no separate notification. `visible` is false when the view is hidden, at zero cumulative opacity, without area or clipped out, so the producer can skip work. Several views may show one slot; each gets its own request.
 
 Reallocate only when the extent changes. The old image stays referenced by frames in flight: unbind it from the backend after the host retires the last frame that drew it, as for any bound image.
+
+### One texel on one pixel
+
+A view below a menu bar or in a split pane rarely starts and ends on whole pixels: a content box 719.64 units high at scale 1 covers 720 rows of pixels in some places and 719 in others, and its `extent` is 720. A producer that renders at `extent` and binds the image with the default `source` and `fill` is drawn from the first pixel of the view on, one texel to a pixel, with any sampler. Nothing is stretched, skipped, repeated or blended. Where the view covers one pixel less, the last row or column of texels is left out.
+
+The renderer decides this for each axis, when the view is not rotated, skewed or mirrored and the binding's `source` holds as many texels as the view covers pixels, or up to one more. `request.pixels` tells which pixels those are, and `place_external_texture(request, binding)` which of them show which texels. Texels do not land on single pixels in these cases:
+
+| Case | What to do |
+| --- | --- |
+| The image has another size, such as a frame rendered at half the resolution or one from before a resize | It is stretched to the content box. Render at the new `extent`. |
+| `contain` or `cover` | They keep the image's aspect ratio, which scales it by less than a pixel in a box of fractional size. Use `fill` with a producer that renders at `extent` and takes its aspect ratio from it. |
+| The view or a box around it is scaled | Multiply `device_scale` by the scale when asking for the requests. |
+
+A `source` that crops the image to `content size * device_scale / extent`, as hosts did before v0.11.5, still shows the same texels.
 
 ## Bind the frame for paint
 
@@ -149,7 +163,7 @@ if (!take(app.dispatch({time, down}, CommandSource::pointer)).claimed)
 
 A host that routes input with dispatchers of its own keeps the view in pointer hits instead: when `hit_test` returns the view, the press belongs to the producer.
 
-`external_texture_texel` applies the same placement as paint, so it agrees with what is drawn: `contain` letterboxing maps to nothing, and `cover` maps through the cropped region. The view has no actions of its own; a host that wants a semantic operation on the scene adds an overlay control for it.
+`external_texture_texel` applies the same placement as paint at the request's device scale, so the center of a pixel gives the center of the texel it shows: `contain` letterboxing maps to nothing, and `cover` maps through the cropped region. The view has no actions of its own; a host that wants a semantic operation on the scene adds an overlay control for it.
 
 ## Limits
 

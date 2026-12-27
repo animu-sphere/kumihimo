@@ -4263,6 +4263,69 @@ void external_texture_fixtures(Host& host) {
             previous = actual;
         }
     }
+    // A view of fractional size and place, inside a border or not, shows the producer's texels one to a pixel. The CPU
+    // renderer samples linearly, so a stretched or shifted frame would blend at the object's edges.
+    const auto linear = [&] {
+        VkSamplerCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        info.magFilter = info.minFilter = VK_FILTER_LINEAR;
+        info.addressModeU = info.addressModeV = info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        VkSampler sampler;
+        require(vkCreateSampler(host.device, &info, nullptr, &sampler), "create linear producer sampler");
+        return sampler;
+    }();
+    struct SamplerOwner {
+        VkDevice device;
+        VkSampler sampler;
+        ~SamplerOwner() { vkDestroySampler(device, sampler, nullptr); }
+    } owner{host.device, linear};
+    styles[1].width = Dimension::points(31.6f);
+    styles[1].height = Dimension::points(15.640625f);
+    styles[1].border_color = {1, 1, 1, 1};
+    for (const float border : {0.f, 1.f})
+        for (const float scale : {1.f, 1.25f, 1.5f})
+            for (const VkSampler sampler : {host.sampler, linear}) {
+                styles[0].padding = {7.71875f, 8, 8, 8.3f};
+                styles[1].border = {border, border, border, border};
+                const auto moved = std::move(*compute_layout({tree.get(), styles, size, &text}).value);
+                const auto request = external_texture_requests({tree.get(), styles, &moved, scale}).value->front();
+                check(gpu.unbind_image({handle}).empty(), "Retired producer image unbinds");
+                producer.resize({request.extent.width, request.extent.height});
+                check(gpu.bind_image({++handle}, producer.image.view, sampler).empty(), "Producer image binds");
+                const ExternalTexture binding{"scene", {handle}, request.extent};
+                PaintInput input{tree.get(), styles, &moved, &text};
+                input.external_textures = {&binding, 1};
+                const auto list = std::move(*build_paint_list(input).value);
+                const auto extent = *capture_extent(size, scale).value;
+                const auto texels = producer.texels(1);
+                CpuFrameCapture cpu;
+                check(cpu.bind_image({handle}, {{request.extent.width, request.extent.height}, texels}).empty(),
+                      "CPU producer image binds");
+                const auto expected = cpu.capture({0, size, scale, extent, &list});
+                check(bool(expected), "CPU external texture capture rejected");
+                host.resize({extent.width, extent.height});
+                host.begin(gpu);
+                producer.record(host.layer_commands, 1);
+                check(gpu.submit({++frame, size, scale}, list).empty(), "GPU external texture submission rejected");
+                const auto actual = host.finish("external-texture-fractional.ppm");
+                gpu.retire(frame);
+                int error = 0;
+                for (std::size_t i = 0; i < actual.size(); ++i)
+                    error = std::max(error, std::abs(int(actual[i]) - int(expected.value->pixels[i])));
+                check(error <= 2, "A fractional GPU producer frame differs from the CPU reference");
+                unsigned wrong = 0;
+                for (unsigned y = 0; y < extent.height; ++y)
+                    for (unsigned x = 0; x < extent.width; ++x) {
+                        const Point center{(x + .5f) / scale, (y + .5f) / scale};
+                        const auto texel = external_texture_texel(request, binding, center);
+                        if (!texel || (center.x > 34 && center.y < 14)) continue; // Outside, or under the overlay.
+                        const auto* from =
+                            &texels[(std::size_t(texel->y) * request.extent.width + std::size_t(texel->x)) * 4];
+                        const auto* to = &actual[(std::size_t(y) * extent.width + x) * 4];
+                        for (int c = 0; c < 3; ++c) wrong += std::abs(int(from[c]) - int(to[c])) > 2;
+                    }
+                check(wrong == 0, "Each pixel must show the texel external_texture_texel names, unblended");
+            }
     check(gpu.unbind_image({handle}).empty(), "Final producer image unbinds");
     std::cout << "External texture producer frames passed at four scales (RGBA8 sRGB, tolerance 2/255).\n";
 }

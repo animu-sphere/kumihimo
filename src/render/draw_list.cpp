@@ -222,6 +222,7 @@ std::vector<Diagnostic> detail::validate_commands(std::span<const DrawCommand> c
                                     "Use an image handle issued by the host resource system.");
                     check.rect(command.source, path + "/source");
                     check.color(command.tint, path + "/tint");
+                    check.size(command.texels, path + "/texels");
                 } else if constexpr (std::is_same_v<T, DrawGlyphRun>) {
                     check.point(command.origin, path + "/origin");
                     check.positive(command.run.size, path + "/run/size");

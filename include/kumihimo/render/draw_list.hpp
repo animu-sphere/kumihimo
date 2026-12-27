@@ -69,6 +69,10 @@ struct DrawImage {
     // Edges that meet a border around the image start at its pixel (PushBorderBox), which stretches the image by up to a
     // pixel. Otherwise it stays in place, as a glyph's does.
     bool joins_border = false;
+    // The size of the whole image in texels, or zero. Along an axis where `source` holds as many texels as the image
+    // covers device pixels, or up to one more, given it, the image is drawn at one texel for each pixel instead of
+    // stretched by the fraction of a pixel that its place leaves.
+    Size texels{};
     bool operator==(const DrawImage&) const = default;
 };
 struct DrawGlyphRun {
