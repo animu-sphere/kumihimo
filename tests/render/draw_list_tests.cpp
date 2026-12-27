@@ -333,6 +333,15 @@ void strokes() {
               has(errors, "invalid_number", "/commands/0/dash_offset") &&
               has(errors, "invalid_dash", "/commands/0/dash_length"),
           "Stroke geometry and degenerate dash patterns must reject with exact locations");
+    kumihimo::DrawStroke outline{{{2, 2}, {20, 10}}, {1, 1, 1, 1}};
+    outline.around = kumihimo::StrokeAround{{{4, 4}, {16, 6}}, 2, 1};
+    check(kumihimo::validate(kumihimo::UiDrawList{{outline}}).empty(), "Valid outline of a box rejected");
+    outline.around = kumihimo::StrokeAround{{{NAN, 4}, {16, 6}}, -1, INFINITY};
+    const auto around = kumihimo::validate(kumihimo::UiDrawList{{outline}});
+    check(around.size() == 3 && has(around, "invalid_number", "/commands/0/around/box/origin/x") &&
+              has(around, "out_of_range", "/commands/0/around/corner_radius") &&
+              has(around, "invalid_number", "/commands/0/around/offset"),
+          "The box a stroke surrounds must reject with exact locations");
 }
 
 void frame_info() {

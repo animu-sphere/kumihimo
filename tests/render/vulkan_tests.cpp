@@ -1690,6 +1690,34 @@ void cpu_reference_fixtures(Host& host) {
          kumihimo::DrawStroke{{{26.137f, 27.137f}, {3.71f, 2.71f}}, {.1f, .4f, .8f, 1}, .3f, 0},
          kumihimo::DrawStroke{{{0, 0}, {0, 32}}, {1, 0, 0, 1}, 1, 4, 3, 2},
          kumihimo::DrawStroke{{{0, 0}, {32, 32}}, {1, 0, 0, 1}, 0}}};
+    // Outlines that follow their boxes to whole pixels: solid, dashed, square, a pill, mirrored and turned.
+    const auto outlined_boxes = [] {
+        using namespace kumihimo;
+        UiDrawList list{{DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}}}};
+        const auto ring = [&](Rect box, float radius, float offset, float width, float dash = 0, float gap = 0) {
+            const float grow = offset + width;
+            DrawStroke stroke{
+                {{box.origin.x - grow, box.origin.y - grow}, {box.size.width + 2 * grow, box.size.height + 2 * grow}},
+                {.1f, .4f, .8f, .8f},
+                width,
+                radius > 0 ? std::min(radius, std::min(box.size.width, box.size.height) / 2) + grow : 0,
+                dash,
+                gap};
+            stroke.around = StrokeAround{box, radius, offset};
+            list.commands.push_back(DrawRect{box, {.8f, .85f, .95f, 1}, radius, {}, FillShape::rectangle, true});
+            list.commands.push_back(stroke);
+        };
+        ring({{4.37f, 4.21f}, {9.71f, 5.43f}}, 2.3f, 1, 2);
+        ring({{20.13f, 4.37f}, {8.47f, 5.71f}}, 100, .7f, 1.3f);
+        list.commands.push_back(PushTransform{{-1, 0, 0, 1, 32, 0}});
+        // On whole pixels a round dash length can end exactly on a sample, which each precision takes its own way.
+        ring({{18.37f, 17.21f}, {9.3f, 3.43f}}, 0, 1.4f, .6f, 2.674f, 1.325f);
+        list.commands.push_back(PopTransform{});
+        list.commands.push_back(PushTransform{{.8f, .6f, -.6f, .8f, 23.137f, 16.137f}});
+        ring({{0, 0}, {5.71f, 4.43f}}, 1.3f, 1, 1);
+        list.commands.push_back(PopTransform{});
+        return list;
+    }();
     const kumihimo::UiDrawList stroke_grid{
         {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
          kumihimo::DrawStroke{{{3.25f, 3.25f}, {25.5f, 9.5f}}, {.1f, .4f, .8f, 1}, .5f},
@@ -1892,7 +1920,7 @@ void cpu_reference_fixtures(Host& host) {
             compare(actual, expected.value->pixels, {extent.width, extent.height}, batched ? "batch" : "reference",
                     scale);
             gpu.retire(frame++);
-            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 21> gradient_scenes{
+            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 22> gradient_scenes{
                 {{"gradient", &gradients},
                  {"multi-gradient", &multi_gradients},
                  {"hard-gradient", &hard_gradients},
@@ -1911,6 +1939,7 @@ void cpu_reference_fixtures(Host& host) {
                  {"bordered-shadow", &bordered_shadows},
                  {"stroke", &strokes},
                  {"stroke-grid", &stroke_grid},
+                 {"outline", &outlined_boxes},
                  {"analytic-fill", &analytic_fills},
                  {"fill-grid", &fill_grid},
                  {"analytic-multi", &analytic_multi}}};
@@ -1922,7 +1951,8 @@ void cpu_reference_fixtures(Host& host) {
                     batched || (scene != &gradients && scene != &radial_gradients && scene != &radial_transform &&
                                 scene != &conic_gradients && scene != &conic_transform && scene != &shadows &&
                                 scene != &inset_shadows && scene != &blurred_shadows && scene != &strokes &&
-                                scene != &stroke_grid && scene != &analytic_fills && scene != &fill_grid);
+                                scene != &stroke_grid && scene != &outlined_boxes && scene != &analytic_fills &&
+                                scene != &fill_grid);
                 for (int repeat = 0; repeat < 2; ++repeat) {
                     host.begin(gpu);
                     const auto pending = gpu.pending_uploads();

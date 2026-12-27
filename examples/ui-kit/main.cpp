@@ -609,6 +609,15 @@ private:
                     sample((radius == 0 ? "square-at-" : "rounded-at-") + std::to_string(25 * quarters),
                            {.border = all(1), .background = control, .border_color = text, .corner_radius = radius},
                            quarters * .25f));
+        const std::optional<Outline> ring = Outline{.width = 2, .offset = 1, .color = color(WidgetToken::focus)};
+        for (const int quarters : {1, 2})
+            positions.push_back(sample("ring-at-" + std::to_string(25 * quarters),
+                                       {.border = all(1),
+                                        .background = control,
+                                        .border_color = accent,
+                                        .corner_radius = 8.f,
+                                        .outline = ring},
+                                       quarters * .25f));
 
         std::vector<ui::Element> paint;
         paint.push_back(sample(
@@ -630,12 +639,9 @@ private:
                                                 .corner_radius = 12.f,
                                                 .box_shadow = std::optional<BoxShadow>{BoxShadow{
                                                     .offset = {4, 4}, .softness = 4, .color = edge, .inset = true}}}));
-        paint.push_back(sample("ring", {.border = all(1),
-                                        .background = control,
-                                        .border_color = accent,
-                                        .corner_radius = 8.f,
-                                        .outline = std::optional<Outline>{
-                                            Outline{.width = 2, .offset = 1, .color = color(WidgetToken::focus)}}}));
+        paint.push_back(sample(
+            "ring",
+            {.border = all(1), .background = control, .border_color = accent, .corner_radius = 8.f, .outline = ring}));
 
         // Boxes that share an edge: a clip filled by its child, a clip inside a clip of the same shape, and siblings.
         const StyleDeclarations clip{.overflow = Overflow::clip,

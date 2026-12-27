@@ -182,8 +182,14 @@ std::vector<Diagnostic> detail::validate_commands(std::span<const DrawCommand> c
                             check.custom_shape(*command.custom_shape, path + "/custom_shape", true);
                     }
                     if constexpr (std::is_same_v<T, DrawBorder>) check.edges(command.widths, path + "/widths");
-                    if constexpr (std::is_same_v<T, DrawStroke>)
+                    if constexpr (std::is_same_v<T, DrawStroke>) {
                         check.stroke(command.width, command.dash_length, command.gap_length, command.dash_offset, path);
+                        if (const auto& around = command.around) {
+                            check.rect(around->box, path + "/around/box");
+                            check.non_negative(around->corner_radius, path + "/around/corner_radius");
+                            check.non_negative(around->offset, path + "/around/offset");
+                        }
+                    }
                     if constexpr (std::is_same_v<T, DrawShadow>) {
                         check.non_negative(command.softness, path + "/softness");
                         border_over(command.border, path);

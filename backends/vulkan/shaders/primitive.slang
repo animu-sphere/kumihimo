@@ -46,14 +46,17 @@ bool strokeContains(float2 p, float2 size, float radius, float4 stroke) {
         position = 2 * a + 2 * arc + b + cr * atan2(cr - p.x, p.y - (size.y - cr));
     else {
         float4 distances = abs(float4(p.y, size.x - p.x, size.y - p.y, p.x));
-        float nearest = min(min(distances.x, distances.y), min(distances.z, distances.w));
-        if (nearest == distances.x) position = clamp(p.x - cr, 0, a);
-        else if (nearest == distances.y) position = a + arc + clamp(p.y - cr, 0, b);
-        else if (nearest == distances.z) position = a + 2 * arc + b + clamp(size.x - cr - p.x, 0, a);
-        else position = 2 * a + 3 * arc + b + clamp(size.y - cr - p.y, 0, b);
+        // The CPU reference's margin keeps the tie order for samples on a corner's diagonal.
+        float nearest = min(min(distances.x, distances.y), min(distances.z, distances.w)) + width / 1024;
+        if (distances.x <= nearest) position = clamp(p.x - cr, 0, a);
+        else if (distances.y <= nearest) position = a + arc + clamp(p.y - cr, 0, b);
+        else if (distances.z <= nearest) position = a + 2 * arc + b + clamp(size.x - cr - p.x, 0, a);
+        else position = perimeter - arc - clamp(p.y - cr, 0, b); // Exactly the start at the closing seam.
     }
     float period = stroke.y + stroke.z;
-    float at = fmod(fmod(fmod(position, perimeter), period) + stroke.w, period);
+    // A device's fmod(x, x) can return x, so the closing seam goes back to the start by comparison.
+    position = position < perimeter ? position : 0;
+    float at = fmod(fmod(position, period) + stroke.w, period);
     return at < stroke.y;
 }
 // Whether a hard shadow paints the point `p` of its caster or box; `spread` grows the caster or shrinks the cutout.

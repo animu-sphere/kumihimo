@@ -52,15 +52,17 @@ inline bool stroke_contains(double x, double y, double w, double h, double radiu
         position = 2 * a + 2 * arc + b + cr * std::atan2(cr - x, y - (h - cr));
     else {
         const double top = std::abs(y), right = std::abs(w - x), bottom = std::abs(h - y), left = std::abs(x);
-        const double nearest = std::min({top, right, bottom, left});
-        if (nearest == top)
+        // On a whole-pixel stroke, samples lie on a corner's diagonal: a small margin keeps the tie order there
+        // whatever each renderer's rounding.
+        const double nearest = std::min({top, right, bottom, left}) + width / 1024;
+        if (top <= nearest)
             position = std::clamp(x - cr, 0.0, a);
-        else if (nearest == right)
+        else if (right <= nearest)
             position = a + arc + std::clamp(y - cr, 0.0, b);
-        else if (nearest == bottom)
+        else if (bottom <= nearest)
             position = a + 2 * arc + b + std::clamp(w - cr - x, 0.0, a);
         else
-            position = 2 * a + 3 * arc + b + std::clamp(h - cr - y, 0.0, b);
+            position = perimeter - arc - std::clamp(y - cr, 0.0, b); // Exactly the start at the closing seam.
     }
     const double period = dash + gap;
     double at = std::fmod(std::fmod(position, perimeter), period) + std::fmod(phase, period);
