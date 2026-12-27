@@ -62,6 +62,7 @@ struct ExternalTexturePlacement {
     Rect source;
     bool operator==(const ExternalTexturePlacement&) const = default;
 };
+// Before the image meets device pixels, which the overload below knows.
 std::optional<ExternalTexturePlacement> place_external_texture(Rect content, ExternalTextureFit,
                                                                const ExternalTexture&);
 
@@ -78,11 +79,18 @@ struct ExternalTextureRequest {
     NodeHandle node;
     std::string name;
     ExternalTextureFit fit = ExternalTextureFit::fill;
-    Rect content;         // The Box's content box in root logical coordinates.
-    TextureExtent extent; // ceil(content size * device_scale) per axis, computed in double; zero for no area.
+    Rect content; // The Box's content box in root logical coordinates.
+    // The most device pixels an image that fills the content box covers per axis, wherever the box lies between pixels:
+    // ceil(content size * device_scale), computed in double, with what a border that meets it leaves by being drawn a
+    // whole number of pixels wide. Zero for no area.
+    TextureExtent extent;
     // Paint can show the image: the Box is visible, its cumulative opacity is nonzero and its content box has area
     // inside its recorded clip. A host may skip producing frames for invisible requests.
     bool visible = false;
+    float device_scale = 1; // Of the input.
+    // The device pixels such an image covers where the box is now, before the box's transform: at most `extent`, and one
+    // less at some fractional places. Empty for no area.
+    Rect pixels{};
     bool operator==(const ExternalTextureRequest&) const = default;
 };
 
@@ -92,6 +100,13 @@ std::vector<Diagnostic> validate(const ExternalTextureInput&);
 // slot; each gets its own request. Fails with validate() diagnostics, or `out_of_range` at /device_scale or
 // /nodes/<index>/extent when an extent does not fit 32 bits.
 Result<std::vector<ExternalTextureRequest>> external_texture_requests(const ExternalTextureInput&);
+
+// Where the image is drawn at the request's device scale. Along an axis where the binding's source holds as many texels
+// as the image covers device pixels, or up to one more, it is drawn at one texel for each pixel: `destination` is then
+// those pixels, in root logical units, and `source` whole texels. So a producer sized from the request is neither
+// stretched nor blended, and at places where its last row or column has no pixel, that one is left out. Along any other
+// axis this is place_external_texture() of the content box, up to the pixels of a border that meets the image.
+std::optional<ExternalTexturePlacement> place_external_texture(const ExternalTextureRequest&, const ExternalTexture&);
 
 // The image position under a root logical point in content texels: (0, 0) is the top left of the binding's
 // source region and (source.size * size) its bottom right. Empty outside the painted destination, so contain

@@ -83,6 +83,25 @@ struct SnapAxis {
         size = snapped_size;
         return true;
     }
+    // Draws an image over the pixels of its box at one texel for each, from the texel its source starts nearest to, when
+    // the source, of an image `texels` long, holds one for each pixel or up to one more. A box of fractional size covers
+    // one pixel more or less with its position, so a source sized for the most is not stretched over fewer.
+    bool whole_texels(float& origin, float& size, float& source, float& source_size, double texels) const {
+        const auto at = pixels(origin, size);
+        if (!at || !(texels > 0) || !(scale > 0) || !(at->high - at->low >= 1)) return false;
+        constexpr double rounding = 1. / 64;
+        const double count = at->last - at->first, held = source_size * texels;
+        if (!(held > count - 1 + rounding && held < count + 1 + rounding)) return false;
+        const double start = std::min(std::ceil(source * texels - .5), texels - count);
+        const float from = float((at->first - offset) / scale), length = float(count / scale);
+        if (!(start >= 0) || !std::isfinite(from) || !std::isnormal(length)) return false;
+        origin = from;
+        size = length;
+        source = float(start / texels);
+        source_size = float(count / texels);
+        while (double(source) + source_size > 1) source_size = std::nextafter(source_size, 0.f);
+        return true;
+    }
     // Device pixels of a line width: whole, rounded down but at least one, so every side of a box gets the same width.
     static double whole(double pixels) {
         if (pixels == 0 || !(pixels < 1 << 20)) return pixels;
@@ -232,15 +251,24 @@ std::optional<DrawStroke> snapped(const DrawStroke& command, const Transform& t,
     result.around = around;
     return result;
 }
-// An image's edges follow the pixel-center rule as they are, so it moves only to meet a border, and all of its source
-// still covers it.
+// An image's edges follow the pixel-center rule as they are, so it moves only to meet a border, which all of its source
+// still covers, or to put each texel on a pixel.
 template<class Transform>
 std::optional<DrawImage> snapped(const DrawImage& command, const Transform& t, double scale,
                                  std::span<const InnerBox> around = {}) {
-    if (!command.joins_border || around.empty()) return {};
+    const bool joins = command.joins_border && !around.empty();
+    if (!joins && command.texels == Size{}) return {};
+    const auto snap = snap_of(t, scale, command.joins_border ? around : std::span<const InnerBox>{});
+    if (!snap) return {};
     auto result = command;
-    const auto snap = snap_of(t, scale, around);
-    if (!snap || !snap->rect(result.rect, true)) return {};
+    auto& [origin, size] = result.rect;
+    auto& source = result.source;
+    const auto place = [&](const SnapAxis& axis, float& from, float& length, float& start, float& held, float texels) {
+        return axis.whole_texels(from, length, start, held, texels) || (joins && axis.edges(from, length, true));
+    };
+    const bool x = place(snap->x, origin.x, size.width, source.origin.x, source.size.width, command.texels.width);
+    const bool y = place(snap->y, origin.y, size.height, source.origin.y, source.size.height, command.texels.height);
+    if (!x && !y) return {};
     return result;
 }
 // A clip follows the pixel-center rule once every clip around it is known, so it moves only to meet a border.

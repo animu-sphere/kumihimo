@@ -686,8 +686,12 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
             if (binding != input.external_textures.end())
                 if (const auto placed =
                         place_external_texture(box.content_box(), external_texture_fit(node), *binding)) {
-                    commands.push_back(
-                        DrawImage{placed->destination, binding->image, placed->source, Color{1, 1, 1, opacity}, true});
+                    commands.push_back(DrawImage{placed->destination,
+                                                 binding->image,
+                                                 placed->source,
+                                                 Color{1, 1, 1, opacity},
+                                                 true,
+                                                 {float(binding->size.width), float(binding->size.height)}});
                     const auto groups = detail::append_texture_overlay(*binding, box.content_box().origin,
                                                                        placed->destination, opacity, commands);
                     if (frames.size() - 1 + groups > max_draw_layer_depth)
