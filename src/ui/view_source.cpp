@@ -4406,9 +4406,12 @@ struct detail::ViewLoader {
         return decimal_state(arguments, [&](const auto& value) {
             return NumberInput(*arguments.get<Value<std::string>>("label"),
                                bind(arguments.signal<TextEditState>("draft")), bind(value),
-                               limits(arguments, holds_double(value)),
-                               {.node = std::move(props), .disabled = disabled(arguments)});
+                               limits(arguments, holds_double(value)), number_props(std::move(props), arguments));
         });
+    }
+    static NumberInputProps number_props(Props&& props, Arguments& arguments) {
+        const auto* applies = arguments.get<bool>("apply_on_blur");
+        return {.node = std::move(props), .disabled = disabled(arguments), .apply_on_blur = applies && *applies};
     }
     // A VectorInput's Component entries, each converted by the published component descriptors.
     std::optional<std::vector<BoundVectorComponent>> components(const Node& node) {
@@ -4466,7 +4469,7 @@ struct detail::ViewLoader {
                                       return std::holds_alternative<Binding<double>>(part.value);
                                   }));
         return VectorInput(*arguments.get<Value<std::string>>("label"), std::move(*parts), range,
-                           {.node = std::move(props), .disabled = disabled(arguments)});
+                           number_props(std::move(props), arguments));
     }
     std::optional<Element> lower_slider(const Node&, Props&& props, Arguments& arguments, bool) {
         const auto* found = arguments.get<const ViewScope::State*>("value");

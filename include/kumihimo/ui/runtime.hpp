@@ -939,6 +939,9 @@ private:
     // Cancels the open composition when the call that produced this result left its field unfocused, unable to
     // take input or absent; keeps the composition when its command cannot run, to try again later.
     Result<RuntimeUpdate> settle(Result<RuntimeUpdate>, CommandSource);
+    Result<RuntimeUpdate> end_composition(Result<RuntimeUpdate>, CommandSource);
+    // Applies or reverts the changed draft of a bound number input that the call took focus from, when it asks for it.
+    Result<RuntimeUpdate> apply_on_blur(Result<RuntimeUpdate>, CommandSource);
     Result<RuntimeUpdate> reveal(RuntimeUpdate);
     // Requests the VirtualLoading commands of the virtual collections shown near an end that has more rows.
     Result<RuntimeUpdate> load(Result<RuntimeUpdate>, CommandSource);
@@ -1084,6 +1087,14 @@ private:
         TextEditState state;
     };
     std::optional<Composing> composing_;
+    // The focused number input that applies its draft when focus leaves it, with the draft it had when it took focus or
+    // last agreed with its value.
+    struct Entered {
+        std::string id;
+        std::uint64_t owner = 0;
+        std::string text;
+    };
+    std::optional<Entered> entered_;
     // The session the recording plays back to while recording, and the diagnostic that stopped it.
     std::optional<ReplaySession> replay_;
     std::optional<Diagnostic> replay_error_;

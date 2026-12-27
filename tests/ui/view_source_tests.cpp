@@ -6178,7 +6178,8 @@ component Field {
     prop v: number
     prop value: binding<number>
     prop draft: binding<text_edit>
-    NumberInput { id: input  label: "Frame"  draft: bind(draft)  value: bind(value)  min: 0  max: v }
+    state shown: bool = true
+    NumberInput { id: input  label: "Frame"  draft: bind(draft)  value: bind(value)  min: 0  max: v  apply_on_blur: shown }
 }
 component Own {
     state level: double = 0.1
@@ -6196,7 +6197,7 @@ view Timeline {
         id: root
         Slider { id: frames  label: "Frames"  value: bind(time)  min: 0  max: 16777219  step: 100  continuous: true }
         Field { id: field  v: shown  value: bind(time)  draft: bind(draft) }
-        VectorInput { id: at  label: "At"  max: 16777219  Component { key: x  label: "X"  draft: bind(x_draft)  value: bind(x) }  Component { key: y  label: "Y"  draft: bind(y_draft)  value: bind(y) } }
+        VectorInput { id: at  label: "At"  max: 16777219  apply_on_blur: true  Component { key: x  label: "X"  draft: bind(x_draft)  value: bind(x) }  Component { key: y  label: "Y"  draft: bind(y_draft)  value: bind(y) } }
         Own { id: own }
     }
 }
@@ -6227,6 +6228,16 @@ view Timeline {
           "A view's double must take what is typed up to an exact limit");
     check(!type("field/input", "16777220") && time.read() == 16777219., "A limit read from a double must be exact");
     check(type("at-x", "16777217") && x.read() == 16777217., "A view's component must keep a double");
+    const auto leave = [&](const char* id, const char* written) {
+        (void)take(app.update([&](Change& change) { change.focus(id); }));
+        (void)send(KeyDown{Key::a, {.control = true}});
+        (void)send(kumihimo::TextInput{written});
+        (void)send(FocusNext{});
+    };
+    leave("field/input", "16777217");
+    check(time.read() == 16777217., "A view's NumberInput must apply its draft when focus leaves it");
+    leave("at-x", "3");
+    check(x.read() == 3., "A view's component must apply its draft when focus leaves it");
     (void)take(app.activate("own/slider"));
     (void)take(app.activate("own/slider"));
     check(take(app.semantic("own/slider")).name == "Level: 0.3", "A component's own double must step exactly");

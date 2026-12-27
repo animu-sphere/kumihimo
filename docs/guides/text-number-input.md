@@ -54,6 +54,17 @@ auto field = ui::NumberInput("Shadow bias", ui::bind(bias_draft), ui::bind(bias)
 
 Seed every draft with `Runtime::text_edit_state`, which gives it an owner of its own, or with `make_text_edit_state` and an owner the host never reuses; a plain `TextEditState{}` has no owner, so `mount` rejects it as `text_edit_state` at its state. Reset a draft the same way. Its generated command `state.bias_draft` edits the draft. For Enter, Up/Down, the step parts and a scrub, it parses the draft (or the scrub's origin) with the range, applies or steps it, then sets the value and the draft's `format_number` text. Escape sets the draft to the value's shortest decimal text, such as `0.3` for `0.3f`. Bind a `double` where a float would round what a person types, such as a time code: `16777217` and `12.1` then arrive as typed, and in a view the limits keep their digits too. A draft that is not a number in the range fails the change and stays as typed. The value is not watched, so a host that sets the value sets the draft's text too. An invalid range fails with `number_range` where the control is lowered. A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes the same control as `NumberInput { label draft: bind(...) value: bind(...) min max step }`.
 
+### Apply when focus leaves
+
+`NumberInputProps::apply_on_blur`, or `apply_on_blur: true` in a view, also applies a typed draft when focus leaves the input: by Tab, by a press elsewhere, when a Modal opens or when a change focuses another control. A press on a Button applies the draft before the Button's command runs, and a command that Enter or a shortcut requests without moving focus does not see it.
+
+- A draft that is not a number in the range returns to the value, as with Escape.
+- A draft that already holds the value, or that nobody changed since focus arrived, requests nothing. A host that moves the value while the input has focus, such as a playing timeline, therefore keeps its value.
+- An open composition is dropped first; the text typed before it is applied.
+- A disabled input, or one that the same change removes, keeps its draft as typed.
+
+A VectorInput's option applies to each of its components, also between them. Without it, the draft stays pending after focus leaves. Only an input bound to its value takes the option; others are rejected with `number_apply_on_blur`, since their host writes the command and decides when to apply a draft.
+
 ## Wire input
 
 On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) the runtime routes a NumberInput's keys and step parts for you. Its command receives editing keys and text as `Change::edited()`, and unmodified Up/Down, Enter and Escape and a primary press on `<id>-decrease` or `<id>-increase` as `Change::adjust()`: a `NumberAdjust` that applies the draft, reverts it or steps it by `steps`. Parse the draft with the field's range, apply or step it with `step_number`, or take the accepted value for a revert, then set the value and its `format_number` text; fail the change for an invalid draft, which then stays as typed. The press focuses the input and its release activates nothing; Enter and Escape repeats are taken without a request. A host without the runtime routes input itself as below.

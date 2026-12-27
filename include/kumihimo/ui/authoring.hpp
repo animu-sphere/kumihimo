@@ -224,7 +224,14 @@ struct TextInputProps {
     // TextInput and TextEditor can omit the textual selection and composition details.
     bool show_selection_details = true;
 };
-using NumberInputProps = TextInputProps;
+struct NumberInputProps {
+    Props node;
+    Value<bool> disabled = false;
+    // Whether an input bound to its value applies a changed draft when focus leaves it, as Enter does; a draft that is
+    // not a number in the range then returns to the value. The runtime facade routes it, so an input whose command the
+    // host writes takes no such option.
+    bool apply_on_blur = false;
+};
 using TextEditorProps = TextInputProps;
 struct SearchBoxProps {
     Props node; // Required stable ID; generated parts use it as a prefix.
@@ -287,7 +294,7 @@ struct VectorComponent {
     Value<TextEditState> draft;
     std::string action;
 };
-using VectorInputProps = TextInputProps;
+using VectorInputProps = NumberInputProps; // For every component.
 // Inclusive decimal bounds and a positive adjustment step for NumberInput drafts.
 // Direct entry need not land on a step.
 struct NumberRange {
@@ -1803,6 +1810,7 @@ struct BoundCommand {
     std::string focus;
     // A NumberInput's accepted value, which its draft state commits to within `decimal`.
     std::optional<std::variant<Signal<float>, Signal<double>>> value;
+    bool apply_on_blur = false; // NumberInputProps::apply_on_blur, which the runtime facade routes.
 };
 
 // A VirtualGrid, or a collection with VirtualRows, as lowering presented it, for the runtime facade to settle: what it

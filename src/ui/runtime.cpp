@@ -471,6 +471,8 @@ struct Runtime::View {
     std::map<std::string, VirtualControl, std::less<>> virtuals;
     // What each Button given a CommandHandle with arguments requests its command with, by author ID.
     std::map<std::string, CommandArguments, std::less<>> arguments;
+    // The bound number inputs that apply their draft when focus leaves them, by their action.
+    std::map<std::string, BoundCommand, std::less<>> applied_on_blur;
     // The arguments an action of this view requests its command with: those its control's element gave for
     // activation, and none otherwise.
     CommandArguments arguments_for(const ActionRequest& action) const {
@@ -1340,6 +1342,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         if (!focus) return reject(focus);
         reveal = true;
     }
+    for (const auto& [action, command] : authored.value->bindings)
+        if (command.apply_on_blur) view->applied_on_blur.emplace(action, command);
     // A SearchableComboBox list keeps focus in its field: refreshing it moves focus only when the field closes it.
     view->actives = std::move(authored.value->searchable_comboboxes);
     for (const auto& [id, command] : view->actives) {
@@ -3602,7 +3606,76 @@ Result<RuntimeUpdate> Runtime::load(Result<RuntimeUpdate> result, CommandSource 
 }
 
 Result<RuntimeUpdate> Runtime::settle(Result<RuntimeUpdate> result, CommandSource source) {
-    result = explain(follow(load(std::move(result), source)));
+    return apply_on_blur(end_composition(explain(follow(load(std::move(result), source))), source), source);
+}
+
+Result<RuntimeUpdate> Runtime::apply_on_blur(Result<RuntimeUpdate> result, CommandSource source) {
+    if (!result || !accepted_ || (!entered_ && accepted_->applied_on_blur.empty())) return result;
+    struct Field {
+        std::string action;
+        const BoundCommand* command;
+        const TextEditState* draft;
+        bool enabled, focused;
+    };
+    const auto field_of = [&](const std::string& id) -> std::optional<Field> {
+        const auto& view = *accepted_;
+        const auto node = view.tree->find(id);
+        const auto draft = view.edits.find(id);
+        if (!node || draft == view.edits.end()) return std::nullopt;
+        const auto& made = *view.tree->get(*node);
+        const auto action = made.events.find("activate");
+        if (action == made.events.end()) return std::nullopt;
+        const auto found = view.applied_on_blur.find(action->second);
+        if (found == view.applied_on_blur.end()) return std::nullopt;
+        // Its own state: a Modal that took focus blocks the input's input, not its command.
+        const auto disabled = made.properties.find(property_names::disabled);
+        const bool enabled = disabled == made.properties.end() || disabled->second != Property{true};
+        return Field{action->second, &found->second, &draft->second, enabled, view.focused == node};
+    };
+    // The number the draft holds, and whether it is the value.
+    const auto parsed = [](const Field& field) { return parse_number(*field.command->decimal, field.draft->text); };
+    const auto agrees = [&](const Field& field) {
+        const auto number = parsed(field);
+        return std::visit(
+            [&]<class T>(const Signal<T>& value) {
+                const auto held = value.read();
+                return field.draft->text == shortest_text(held) || (number && static_cast<T>(*number.value) == held);
+            },
+            *field.command->value);
+    };
+    if (entered_) {
+        const auto field = field_of(entered_->id);
+        if (!field || !field->focused) {
+            const auto entered = std::move(*entered_);
+            entered_.reset();
+            // An untouched draft requests nothing, also when the host changed the value under it.
+            if (field && field->enabled && !field->draft->composition && field->draft->owner == entered.owner &&
+                field->draft->text != entered.text && !agrees(*field)) {
+                Change change;
+                change.adjust_ = NumberAdjust{parsed(*field) ? NumberAdjust::Kind::apply : NumberAdjust::Kind::revert};
+                auto info = accepted_->commands.lookup_action(field->action);
+                auto invocation =
+                    info ? accepted_->commands.resolve(
+                               {accepted_->commands.generation(), info.value->descriptor.id, {}, source, ++sequence_})
+                         : fail<CommandInvocation>(info);
+                auto applied = execute(std::move(invocation), *result.value, std::move(change), false);
+                // The call itself stands; the draft stays as typed.
+                if (!applied)
+                    std::ranges::move(applied.diagnostics, std::back_inserter(result.value->diagnostics));
+                else
+                    result = std::move(applied);
+            }
+        }
+    }
+    if (!accepted_->focused) return result;
+    if (const auto& id = accepted_->tree->get(*accepted_->focused)->id)
+        if (const auto field = field_of(*id))
+            if (!entered_ || entered_->owner != field->draft->owner || agrees(*field))
+                entered_ = Entered{*id, field->draft->owner, field->draft->text};
+    return result;
+}
+
+Result<RuntimeUpdate> Runtime::end_composition(Result<RuntimeUpdate> result, CommandSource source) {
     if (!composing_ || !accepted_) return result;
     const auto state = accepted_->edits.find(composing_->id);
     if (state != accepted_->edits.end()) {
