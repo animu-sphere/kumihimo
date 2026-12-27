@@ -150,9 +150,13 @@ public:
     void on_accept(std::function<void()> work) { accepted_.push_back(std::move(work)); }
     // Requests the offset of the scroll box with this author ID. Layout clamps it; the change fails with
     // runtime_scroll_target when the replacement has no scroll box with that ID. A change that requests an
-    // offset does not reveal focus. A scrollbar drag or key requests its target's offset before its command
+    // offset does not reveal focus. A virtual collection goes to that offset in the rows the change leaves it with,
+    // whichever of them it showed before. A scrollbar drag or key requests its target's offset before its command
     // runs, so the command accepts it by doing nothing.
-    void scroll(std::string author_id, Point offset) { scrolls_[std::move(author_id)] = offset; }
+    void scroll(std::string author_id, Point offset) {
+        placed_.insert(author_id);
+        scrolls_[std::move(author_id)] = offset;
+    }
     // Focuses the control with this author ID in the replacement, for example a Dropdown's trigger when its
     // choices close; a command replacement then scrolls it into view unless the change also requests an offset.
     // The change fails with runtime_focus_target
@@ -204,6 +208,7 @@ private:
     std::vector<Write> writes_;
     std::vector<std::function<void()>> accepted_;
     std::map<std::string, Point> scrolls_;
+    std::set<std::string> placed_; // Those scroll() moves; input moves the others from what they show.
     std::set<std::string> direct_; // Scroll boxes a wheel or a dragged thumb moves, which do not ease.
     std::optional<std::string> focus_;
     std::vector<std::string> reveal_;
@@ -773,6 +778,7 @@ private:
     struct VirtualTargets {
         std::map<std::string, std::optional<std::string>> items; // Change::items_.
         std::map<std::string, std::string> columns;              // Change::columns_.
+        std::map<std::string, Point> scrolls;                    // Those of Change::scrolls_ in Change::placed_.
     };
     template<class T, class U> static Result<T> located(const View&, Result<U>&);
     Result<NodeHandle> resolve(std::string_view author_id) const;

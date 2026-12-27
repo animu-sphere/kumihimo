@@ -1590,6 +1590,7 @@ std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts)
         if (const auto wanted = view.requested.find(id);
             wanted != view.requested.end() && wanted->second.y != control.offset) {
             next.reveal.reset();
+            next.requested.reset();
             next.following = false;
             next.anchor.reset();
             next.offset = shown;
@@ -1615,6 +1616,7 @@ std::optional<std::string> Runtime::arrange(View& view, VirtualLayouts& layouts)
             if (!unsettled) unsettled = id;
         } else {
             next.reveal.reset();
+            next.requested.reset();
             next.offset = shown;
             // An anchor still in force stays, so columns that change and change back lose nothing.
             if (const auto kept = next.anchor; !kept || std::abs(arranged.offset - shown) > 0 ||
@@ -1651,6 +1653,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     if (accepted_)
         for (const auto& [id, control] : accepted_->virtuals) {
             const auto offset = requested.find(id);
+            if (targets.scrolls.contains(id)) continue;
             auto& layout = layouts[id];
             if (offset != requested.end() && control.table) layout.offset_x = offset->second.x;
             if (offset == requested.end() || offset->second.y == layout.offset) continue;
@@ -1659,9 +1662,17 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
             layout.anchor = detail::virtual_anchor_at(control, clamped);
             layout.offset = clamped;
         }
+    // An offset the host requests counts in the rows of the replacement, which the accepted ones say nothing about.
+    for (const auto& [id, offset] : targets.scrolls) {
+        auto& layout = layouts[id];
+        layout.anchor.reset();
+        layout.requested = offset.y < 0 ? 0 : offset.y;
+        layout.offset_x = offset.x;
+    }
     for (const auto& [id, key] : targets.items) {
         layouts[id].reveal = key;
         layouts[id].following = !key;
+        if (!key) layouts[id].requested.reset();
     }
     for (const auto& [id, key] : targets.columns) layouts[id].reveal_column = key;
     // A scrollbar is composed from a scroll box that the same candidate lays out, so a replacement whose
@@ -1754,6 +1765,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     std::vector<NodeHandle> direct_boxes;
     // A virtual collection realizes the lines at its offset, so it goes there without showing the ones on the way.
     for (const auto& [id, control] : view->virtuals) direct_boxes.push_back(*view->tree->find(id));
+    for (const auto& [id, offset] : targets.scrolls) // Other scroll boxes have no such layout.
+        if (!view->virtuals.contains(id) && !virtuals_.contains(id)) layouts.erase(id);
     view->arranged = std::move(layouts);
     if (direct)
         for (const auto& id : *direct)
@@ -1816,8 +1829,10 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     if (change.motion_) motion_ = *change.motion_;
     auto requested = offsets_;
     for (const auto& [id, offset] : change.scrolls_) requested[id] = offset;
+    std::map<std::string, Point> placed;
+    for (const auto& id : change.placed_) placed.emplace(id, change.scrolls_.at(id));
     auto view = prepare(viewport, requested, reveal && change.scrolls_.empty(), change.focus_, change.reveal_,
-                        &change.direct_, {change.items_, change.columns_});
+                        &change.direct_, {change.items_, change.columns_, std::move(placed)});
     for (const auto& [id, offset] : change.scrolls_)
         if (view && !(*view.value)->scroll_box(id))
             view = fail<std::unique_ptr<View>>(

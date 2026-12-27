@@ -722,6 +722,7 @@ struct VirtualLayout {
     float covered = 0;                   // What a sticky header row covers at the top of the viewport.
     float offset = 0;                    // Its vertical scroll offset, used while no item anchors it.
     std::optional<VirtualAnchor> anchor; // The item at the leading edge and the offset within its line.
+    std::optional<float> requested;      // A scroll offset to go to in the rows it is composed with, over its anchor.
     bool following = true;               // Whether a grid that follows its end still does.
     std::optional<std::string> reveal;   // The key of an item to bring into view with the least movement.
     std::vector<std::string> pinned;     // Items kept realized with the lines beside them, such as the focused one.

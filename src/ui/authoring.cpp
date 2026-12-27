@@ -2717,7 +2717,8 @@ using detail::max_virtual_columns, detail::max_virtual_lines, detail::max_virtua
 bool valid_layout(const VirtualLayout& layout) {
     const auto length = [](float value) { return std::isfinite(value) && value >= 0; };
     return length(layout.viewport.width) && length(layout.viewport.height) && length(layout.header) &&
-           length(layout.covered) && std::isfinite(layout.offset) && layout.pinned.size() <= max_virtual_pinned;
+           length(layout.covered) && std::isfinite(layout.offset) &&
+           (!layout.requested || std::isfinite(*layout.requested)) && layout.pinned.size() <= max_virtual_pinned;
 }
 void visible_keys(const std::vector<TreeItem>& items, std::vector<std::string>& keys, std::size_t depth) {
     for (const auto& item : items) {
