@@ -105,6 +105,7 @@ struct Lexeme {
     Token token = Token::end;
     std::string text; // A name or a string's decoded bytes.
     float number = 0;
+    double exact = 0;      // The number before it is rounded to a float.
     bool percent = false;  // A number written with `%`.
     bool fraction = false; // A number written with `fr`, a share of a Grid's free space.
     bool seconds = false;  // A number written with `s` or `ms`, a keyframe's time, held in seconds.
@@ -165,6 +166,7 @@ struct Written {
     std::string text;                 // The first string, the name or the bound state's name.
     std::vector<std::string> strings; // Every string of a string value, such as `classes: "a" "b"`.
     std::vector<float> numbers;
+    double exact = 0;     // The last of the numbers, before it is rounded to a float.
     bool percent = false; // One number written with `%`, such as `width: 50%`.
     Color color;
     std::shared_ptr<const Expr> expression;
@@ -224,7 +226,7 @@ struct Prop {
 };
 // `state <name>: <type> = <value>` in a component: transient UI state each instance has of its own.
 struct LocalState {
-    enum class Type { boolean, integer, decimal, string, text_edit } type = Type::boolean;
+    enum class Type { boolean, integer, decimal, string, text_edit, real } type = Type::boolean;
     std::string name;
     Written initial; // Evaluated with the component's props when an instance first shows.
     SourceSpan span;
@@ -308,6 +310,7 @@ struct Requirement {
         image,   // `input <name>: image`: an ImageHandle the host supplies as data.
         font,    // `input <name>: font`: a font the host registered under the name.
         element, // `input <name>: element`: an element the host composes.
+        real,    // A double.
         command
     } type = Type::command;
     std::string name;    // The name, the command ID, or a family's prefix without `.*`.
@@ -779,9 +782,9 @@ private:
         made.span = {keyword.span.begin, type.span.end};
         using T = Requirement::Type;
         const std::pair<std::string_view, T> words[] = {
-            {"string", T::string}, {"bool", T::boolean},        {"int", T::integer},    {"float", T::decimal},
-            {"number", T::number}, {"text_edit", T::text_edit}, {"color", T::color},    {"data", T::data},
-            {"image", T::image},   {"font", T::font},           {"element", T::element}};
+            {"string", T::string}, {"bool", T::boolean},        {"int", T::integer},     {"float", T::decimal},
+            {"number", T::number}, {"text_edit", T::text_edit}, {"color", T::color},     {"data", T::data},
+            {"image", T::image},   {"font", T::font},           {"element", T::element}, {"double", T::real}};
         bool known = false;
         for (const auto& [word, value] : words)
             if (type.text == word) {
@@ -805,9 +808,10 @@ private:
         if (!known || (input && (made.type == T::text_edit || made.type == T::color)) ||
             (!input && (made.type == T::strings || made.type == T::records || made.type == T::data ||
                         made.type == T::image || made.type == T::font || made.type == T::element)))
-            fail(type.span, input ? "Give an input a type: string, bool, int, float, number, list<string>, "
-                                    "list<record>, data, image, font or element."
-                                  : "Give a binding a type: bool, int, float, number, string, text_edit or color.");
+            fail(type.span,
+                 input ? "Give an input a type: string, bool, int, float, double, number, list<string>, "
+                         "list<record>, data, image, font or element."
+                       : "Give a binding a type: bool, int, float, double, number, string, text_edit or color.");
         return made;
     }
 
@@ -823,7 +827,7 @@ private:
             fail(named.span, "Name a state with a lower-case letter followed by lower-case letters, digits or "
                              "underscores, at most 100 bytes.");
         take(Token::colon, "Write `:` and the state's type after its name.");
-        constexpr const char* which = "Give the state a type: bool, int, float, string or text_edit.";
+        constexpr const char* which = "Give the state a type: bool, int, float, double, string or text_edit.";
         const auto type = take(Token::name, which);
         using T = LocalState::Type;
         if (type.text == "bool")
@@ -832,6 +836,8 @@ private:
             made.type = T::integer;
         else if (type.text == "float")
             made.type = T::decimal;
+        else if (type.text == "double")
+            made.type = T::real;
         else if (type.text == "string")
             made.type = T::string;
         else if (type.text == "text_edit")
@@ -889,15 +895,16 @@ private:
         else if (type.text == "binding") {
             made.type = Prop::Type::binding;
             constexpr const char* which = "Give the binding a state type: `binding<bool>`, `binding<int>`, "
-                                          "`binding<float>`, `binding<number>`, `binding<string>`, "
-                                          "`binding<text_edit>` or `binding<color>`.";
+                                          "`binding<float>`, `binding<double>`, `binding<number>`, "
+                                          "`binding<string>`, `binding<text_edit>` or `binding<color>`.";
             take(Token::less, which);
             const auto state = take(Token::name, which);
             using S = ViewStateTypes;
-            const std::pair<std::string_view, S> words[] = {{"bool", S::boolean},  {"int", S::integer},
-                                                            {"float", S::decimal}, {"number", S::integer | S::decimal},
-                                                            {"string", S::string}, {"text_edit", S::text_edit},
-                                                            {"color", S::color}};
+            const std::pair<std::string_view, S> words[] = {
+                {"bool", S::boolean},  {"int", S::integer},
+                {"float", S::decimal}, {"number", S::integer | S::decimal | S::real},
+                {"string", S::string}, {"text_edit", S::text_edit},
+                {"color", S::color},   {"double", S::real}};
             for (const auto& [word, types] : words)
                 if (state.text == word) made.states = types;
             if (made.states == S::none) fail(state.span, which);
@@ -1208,6 +1215,7 @@ private:
                     if (current_.percent && !written.numbers.empty())
                         fail(current_.span, "Write a percentage as the property's only value.");
                     written.numbers.push_back(current_.number);
+                    written.exact = current_.exact;
                     written.span.end = current_.span.end;
                     advance();
                 }
@@ -1721,6 +1729,8 @@ private:
         }
         current_.token = Token::number;
         current_.number = value;
+        current_.exact = value;
+        if (!current_.seconds) (void)std::from_chars(text.data(), text.data() + text.size(), current_.exact);
         current_.span.end = at_;
     }
     void string() {

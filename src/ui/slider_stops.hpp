@@ -16,17 +16,18 @@ inline int nearest_stop(double units, double length, int last) {
     return static_cast<int>(std::clamp(std::floor(units + 0.5), 0., last - 1.));
 }
 
-// Where a decimal value lies among the stops of `range`: on `stop`, up to float precision, or between stops with
-// `stop` the nearest.
+// Where a decimal value lies among the stops of `range`: on `stop`, up to the precision of the state that holds it, or
+// between stops with `stop` the nearest.
 struct StopPosition {
     double units = 0;
     int stop = 0;
     bool on = false;
 };
-inline double stop_slack(NumberRange range, double value) {
-    return std::max(range.step * 1e-3, std::abs(value) * std::numeric_limits<float>::epsilon());
+template<class T> double stop_slack(NumberRange range, T value) {
+    return std::max(range.step * (std::is_same_v<T, float> ? 1e-3 : 1e-9),
+                    std::abs(static_cast<double>(value)) * std::numeric_limits<T>::epsilon());
 }
-inline StopPosition stop_position(NumberRange range, int last, double value) {
+template<class T> StopPosition stop_position(NumberRange range, int last, T value) {
     const auto units = (value - range.minimum) / range.step;
     const auto stop = nearest_stop(units, (range.maximum - range.minimum) / range.step, last);
     const auto at = stop == last ? range.maximum : range.minimum + stop * range.step;
@@ -37,6 +38,7 @@ inline int stop_above(const StopPosition& position, int last) {
     return std::min(last, position.on ? position.stop + 1 : static_cast<int>(std::floor(position.units)) + 1);
 }
 
+inline double shortest_decimal(double value) { return value; }
 // The double with the fewest digits that reads back as `value`, such as 0.3 for 0.3f.
 inline double shortest_decimal(float value) {
     std::array<char, 64> buffer{};
