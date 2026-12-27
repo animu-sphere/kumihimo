@@ -99,6 +99,10 @@ class Change final {
 public:
     const CommandArguments& arguments() const noexcept { return arguments_; } // Empty for host updates.
     CommandSource source() const noexcept { return source_; }
+    // The modifiers held with the pointer, wheel, key or Activate event whose dispatch requested this command, such as
+    // the release over a list's row; selection_gesture() turns them into what the row does to a multiple selection.
+    // None for other requests, such as an agent's or the host's activate() and invoke().
+    Modifiers modifiers() const noexcept { return modifiers_; }
     // The edited state of the text field whose key or text input requested this command, which the runtime made
     // with edit_text from the field's presented state; null for other requests, such as a press on the field.
     // Set it on the field's state to accept the edit.
@@ -205,6 +209,7 @@ private:
     }
     CommandArguments arguments_;
     CommandSource source_ = CommandSource::agent;
+    Modifiers modifiers_;
     std::vector<Write> writes_;
     std::vector<std::function<void()>> accepted_;
     std::map<std::string, Point> scrolls_;
@@ -518,7 +523,9 @@ public:
     // action runs its command after dispatch, then the change replaces the presentation. A primary press
     // focuses the control it presses. A focus move scrolls its control into view; a wheel moves the scroll
     // boxes under the pointer and leaves focus where it is. A command that pointer input requests keeps the
-    // offsets, so a click never moves its control out from under the pointer, unless the change focuses a control. KeyDown and TextInput edit the focused text field
+    // offsets, so a click never moves its control out from under the pointer, unless the change focuses a control.
+    // Shift or Control+Space on a focused ListView or TreeView row, or a table's selectable one, activates it, so that
+    // its command reads Change::modifiers(). Otherwise KeyDown and TextInput edit the focused text field
     // (TextInput, TextEditor, NumberInput, SearchBox): its command runs with Change::edited(), and a rejected
     // edit is a failed execution. Control+C copies the focused text field's selection to RuntimeOptions::clipboard,
     // Control+X copies it and erases it through the field's command, and Control+V inserts the clipboard's text
@@ -897,6 +904,7 @@ private:
     // Home or End without modifiers while focus is outside a text field, which moves focus to the first or last
     // item of a collection or control of a toolbar as FocusDispatcher does.
     bool collection_key(const InputEvent&) const;
+    bool chooses_row(const InputEvent&) const;
     // RuntimeUpdate::claimed of one dispatch, from what the accepted presentation says before and after routing it.
     struct Claim {
         bool valid = false;
@@ -1019,6 +1027,7 @@ private:
     // The number field a pointer scrubs, and its draft text when the scrub started.
     NumberDragDispatcher scrub_;
     std::map<std::uint32_t, Held> held_; // By pointer.
+    Modifiers modifiers_;                // Those of the event being routed, for the commands it requests.
     std::string scrub_origin_;
     // The x where Up or Down began in a multiple-line field, valid while the field keeps the owner and revision that
     // movement produced, so a short row does not lose the column.

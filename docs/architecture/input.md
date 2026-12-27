@@ -121,7 +121,8 @@ The [game UI](../integrations/game-ui.md#input-shared-with-the-world) is the con
 | `KeyDown`, `KeyUp` | Logical (layout-mapped) `Key`: navigation/editing keys, `a`-`z`, digits, F1-F12; `repeat` on key down; modifiers |
 | `TextInput` | Nonempty committed UTF-8 text; never carries composition/IME state |
 | `Navigate` | `up`/`down`/`left`/`right` after the host applied dead zones and repeat policy; `repeat` flag; `leave_groups`, off by default, for [input without Tab](#leaving-a-group-by-direction) |
-| `FocusNext`, `FocusPrevious`, `Activate`, `Cancel` | Logical commands without payload |
+| `Activate` | Logical command; the `Modifiers` held with the key it came from, none by default, which routing ignores and the [command it requests](../guides/tree-list.md#select-several-items) reads |
+| `FocusNext`, `FocusPrevious`, `Cancel` | Logical commands without payload |
 
 A `PointerId` is host-assigned and stable from press until release or cancel. `Modifiers` holds shift, control, alt, and super flags. Characters never arrive as `Key` values. The host owns gamepad mapping, dead zones, and repeat timing. `validate(InputEvent)` reports non-finite positions/deltas (`invalid_number`), negative timestamps (`out_of_range`), undeclared enumeration values (`unknown_value`), and empty or invalid text (`empty_text`, `invalid_utf8`). Ordering across events is not validated.
 

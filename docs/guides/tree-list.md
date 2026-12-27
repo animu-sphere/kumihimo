@@ -103,7 +103,22 @@ Include [collection_selection.hpp](../../include/kumihimo/input/collection_selec
 
 `selection_gesture(modifiers)` maps a click's modifiers to the first four rows. `order` is the rows a user can select now, in display order; `selectable_keys(items)` returns the visible rows without disabled items or descendants of a disabled branch. For a search, pass the [filtered items](search-box.md#filter-items) and only the selected keys that remain; selected keys that were filtered out are kept by toggles, added ranges and select all like collapsed rows. A key outside `order` returns nullopt. Without an anchor in `order`, the key starts the range. Toggles, ranges added with Control and select all keep selected keys outside `order`, such as rows under a collapsed branch; replace and extend drop them. Results list keys in `order` first.
 
-Pointer activation happens on release, so take the modifiers from the `PointerUp` that produced the request. For Shift+arrows, move focus as the plain key does, then extend to the newly focused row. The sample Windows host sends Control+Space and Shift+Space as `KeyDown{Key::space}` outside text editors. The [Inspector](inspector-hierarchy.md#multiple-selection) wires all of these and shows bulk commands over the selection.
+On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade), the command a row requests has all it needs: `Change::modifiers()` are those held with the click or key.
+
+```cpp
+auto chosen = app.state("chosen", CollectionSelection{});
+auto select = *app.command(ui::Command("asset.select", "Select asset").run([=](ui::Change& change) {
+        const auto key = change.control().substr(std::string_view("assets-item-").size());
+        if (auto next = select_items(selectable_keys(items), chosen.read(), key, selection_gesture(change.modifiers())))
+            change.set(chosen, *next);
+    })).value;
+// In the composition:
+ui::ListView("Assets", ui::MultipleSelection{chosen.read().keys}, items, {.node = {.id = "assets"}, .select = select});
+```
+
+An agent's request, `Runtime::activate` and `Runtime::invoke` have no modifiers, so they replace the selection whatever a person holds. The runtime takes Control+Space and Shift+Space on a focused row from their `KeyDown`; a host that translates them instead sends `Activate{modifiers}`. For Shift+arrows, dispatch the plain `Navigate`, then `Activate` with Shift, which extends to the newly focused row.
+
+A host with dispatchers of its own takes the modifiers from the `PointerUp` that produced the request, since pointer activation happens on release. The sample Windows host sends Control+Space and Shift+Space as `KeyDown{Key::space}` outside text editors. The [Inspector](inspector-hierarchy.md#multiple-selection) wires all of these and shows bulk commands over the selection.
 
 ## Drag items to reorder
 

@@ -364,6 +364,9 @@ void wrap_styles_round_trip() {
     source.steps.push_back(kumihimo::ReplayResize{{60, 100}});
     source.steps.push_back(kumihimo::InputEvent{1us, kumihimo::FocusNext{}});
     source.steps.push_back(kumihimo::InputEvent{2us, kumihimo::Activate{}});
+    check(save(source).find("{\"timestamp\":2,\"type\":\"activate\"}") != std::string::npos,
+          "An Activate without modifiers must keep its bytes");
+    source.steps.push_back(kumihimo::InputEvent{3us, kumihimo::Activate{{.shift = true}}});
     const auto json = save(source);
     check(load(json) == source && save(load(json)) == json, "Flex wrapping must round-trip in initial/reloaded views");
     check(kumihimo::compare_replay(play(source), play(load(json))).empty(),

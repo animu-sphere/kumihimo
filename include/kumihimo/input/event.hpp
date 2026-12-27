@@ -161,6 +161,8 @@ struct FocusPrevious {
     bool operator==(const FocusPrevious&) const = default;
 };
 struct Activate {
+    Modifiers
+        modifiers; // Those held with the key the host translated, for the command it requests; routing ignores them.
     bool operator==(const Activate&) const = default;
 };
 struct Cancel {
