@@ -2448,6 +2448,7 @@ struct SchemaRun {
         (void)app.state("draft", take(make_text_edit_state(1, "Ada")));
         (void)app.state("tint", HsvColor{120, 0.5, 0.5});
         (void)app.state("dragged", std::optional<Point>{});
+        (void)app.state("at", Point{4, 4});
         (void)app.state("scene", share_rows(std::vector<TreeItem>{{.key = "a",
                                                                    .label = "A",
                                                                    .action = "app.press",
@@ -2470,6 +2471,14 @@ std::string smallest(std::string_view kind) {
         {"Grid", "id: w grid_columns: auto grid_rows: auto"},
         {"Dialog", "id: w title: \"D\" open: on on close: app.press"},
         {"Tooltip", "id: w anchor: root text: \"T\""},
+        {"Toolbar", "id: w label: \"T\""},
+        {"MenuBar", "id: w label: \"M\" MenuBarMenu { key: a label: \"A\" on activate: app.press "
+                    "MenuItem { key: b label: \"B\" on activate: app.press MenuItem { key: c label: \"C\" "
+                    "on activate: app.press } } }"},
+        {"Menu", "id: w label: \"M\" anchor: root open: on on close: app.press "
+                 "MenuItem { key: a label: \"A\" on activate: app.press }"},
+        {"ContextMenu", "id: w label: \"M\" target: root at: at open: on on close: app.press "
+                        "MenuItem { key: a label: \"A\" on activate: app.press }"},
         {"DragPreview", "id: w drag: dragged"},
         {"VirtualGrid", "id: w label: \"V\" for upload in uploads { Text { key: upload.kind text: upload.kind } }"},
         {"Button", "id: w label: \"B\" on activate: app.press"},
@@ -2518,7 +2527,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 39 && find_view_widget("Box") == &view_widgets().front() &&
+    check(view_widgets().size() == 43 && find_view_widget("Box") == &view_widgets().front() &&
               find_view_widget("LinePlot") == &view_widgets().back() && !find_view_widget("TreeTable") &&
               !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
@@ -2528,6 +2537,17 @@ void schema() {
           "An entry must need its key and label, and be enabled unless `disabled` says otherwise");
     check(view_column_properties().size() == 3 && view_column_properties()[2].fallback == "1fr",
           "A TableColumn must default its width to one share");
+    const auto names = [](std::span<const ViewPropertyDescriptor> properties) {
+        std::vector<std::string> made;
+        for (const auto& property : properties)
+            made.push_back((property.required ? "" : "?") + std::string(property.event ? "on " : "") +
+                           std::string(property.name));
+        return made;
+    };
+    check(names(view_menu_properties()) == std::vector<std::string>{"key", "label", "on activate", "?disabled"} &&
+              names(view_menu_item_properties()) ==
+                  std::vector<std::string>{"key", "label", "on activate", "?icon", "?disabled"},
+          "A menu and its items must need their key, label and command");
     check(view_section_properties().size() == 4 &&
               std::all_of(view_section_properties().begin(), view_section_properties().begin() + 3,
                           [](const ViewPropertyDescriptor& property) { return property.required; }) &&
@@ -6489,6 +6509,316 @@ view Game {
           "A Dialog must reject a close command given arguments");
 }
 
+// A Toolbar, MenuBar, Menu and ContextMenu written in a view present and route input as their C++ forms do: the view
+// places the bar's menus itself, and the host binds the open menu and submenu path.
+void menu_parity() {
+    PlaceholderTextShaper text;
+    const Color red{1, 0, 0, 1};
+    const StyleSheet host{{{StyleSelector::of_class("Bar::trigger"), {.padding = Edges{2, 6, 2, 6}}, {}},
+                           {StyleSelector::of_class("Bar::trigger_label"), {.color = red}, {}},
+                           {StyleSelector::of_class("Bar::menu"), {.min_width = 150.f}, {}},
+                           {StyleSelector::of_class("Bar::item"), {.min_height = 26.f}, {}},
+                           {StyleSelector::of_class("Bar::marker"), {.color = red}, {}}}};
+    struct Run {
+        Runtime app;
+        Signal<std::string> menu = app.state("menu", std::string());
+        Signal<std::vector<std::string>> submenus = app.state("submenus", std::vector<std::string>{});
+        Signal<bool> more = app.state("more", false);
+        Signal<bool> context = app.state("context", false);
+        Signal<Point> at = app.state("at", Point{});
+        Signal<std::string> unit = app.state("unit", std::string("m"));
+        Signal<bool> unit_open = app.state("unit_open", false);
+        std::vector<std::string> ran;
+        CommandHandle command(const std::string& id, std::function<void(Change&)> run) {
+            return take(app.command(Command(id, id).run(std::move(run))));
+        }
+        Run(PlaceholderTextShaper& text, const StyleSheet* sheet)
+            : app({.viewport = {480, 360}, .text = &text, .sheet = sheet}) {
+            for (const std::string key : {"file", "view"})
+                (void)command("menu." + key, [this, key](Change& c) {
+                    c.set(menu, menu.read() == key ? std::string() : key);
+                    c.set(submenus, std::vector<std::string>{});
+                });
+            (void)command("menu.recent", [this](Change& c) {
+                c.set(submenus,
+                      submenus.read().empty() ? std::vector<std::string>{"recent"} : std::vector<std::string>{});
+            });
+            (void)take(app.command(Command("file.open", "Open")
+                                       .parameter({.name = "path", .type = CommandParameterType::string})
+                                       .run([this](Change& c) {
+                                           ran.push_back("open " + std::get<std::string>(c.arguments().at("path")));
+                                           close(c);
+                                       })));
+            for (const std::string id : {"file.quit", "view.reset", "prim.hide"})
+                (void)command(id, [this, id](Change& c) {
+                    ran.push_back(id);
+                    close(c);
+                });
+            (void)command("more.toggle", [this](Change& c) { c.set(more, !more.read()); });
+            (void)command("more.close", [this](Change& c) { c.set(more, false); });
+            (void)command("context.open", [this](Change& c) {
+                if (!c.position()) return;
+                c.set(at, *c.position());
+                c.set(context, true);
+            });
+            (void)command("context.close", [this](Change& c) { c.set(context, false); });
+        }
+        void close(Change& c) {
+            c.set(menu, std::string());
+            c.set(submenus, std::vector<std::string>{});
+            c.set(more, false);
+            c.set(context, false);
+        }
+    };
+    Run cpp(text, &host), view(text, nullptr);
+    const auto open = [&](std::string path) { return CommandArguments{{"path", CommandValue(std::move(path))}}; };
+    take(cpp.app.mount([&] {
+        const auto shown = cpp.menu.read();
+        auto bar =
+            MenuBar("Application menu",
+                    {{"file",
+                      "File",
+                      "menu.file",
+                      {{.key = "recent",
+                        .label = "Open Recent",
+                        .action = "menu.recent",
+                        .items = {{.key = "a", .label = "a.usd", .action = "file.open", .arguments = open("a.usd")},
+                                  {.key = "b", .label = "b.usd", .action = "file.open", .arguments = open("b.usd")}}},
+                       {.key = "none", .label = "Templates", .action = "menu.recent", .disabled = true},
+                       {.key = "quit", .label = "Quit", .action = "file.quit", .icon = std::string(tree_icon)}}},
+                     {"view", "View", "menu.view", {{.key = "reset", .label = "Reset", .action = "view.reset"}}},
+                     {"help", "Help", "menu.view", {{.key = "about", .label = "About", .action = "view.reset"}}, true}},
+                    {.node = {.id = "menus", .classes = {"Bar"}},
+                     .open = shown.empty() ? std::nullopt : std::optional(shown),
+                     .submenus = cpp.submenus.read()});
+        std::vector<Element> root{std::move(bar.bar)};
+        for (auto& menu : bar.menus) root.push_back(std::move(menu));
+        auto unit = ComboBox("Unit", bind(cpp.unit), {{.key = "m", .label = "m"}, {.key = "cm", .label = "cm"}},
+                             bind(cpp.unit_open), {.node = {.id = "unit"}});
+        root.push_back(Toolbar("Tools",
+                               {Button("Reset", "view.reset").id("reset"), std::move(unit.field),
+                                Button("More", "more.toggle").id("more")},
+                               {.id = "tools"}));
+        root.push_back(std::move(unit.list));
+        const std::vector<MenuItem> items{{.key = "hide", .label = "Hide", .action = "prim.hide"},
+                                          {.key = "gone", .label = "Gone", .action = "prim.hide", .disabled = true}};
+        root.push_back(Menu("More", "more", items,
+                            {.node = {.id = "more-menu"}, .open = cpp.more.read(), .side = PopupSide::right, .gap = 6},
+                            {.close = "more.close"}));
+        root.push_back(
+            Column({Text("Prim")},
+                   {.id = "prim", .style = {.width = Dimension::points(120), .height = Dimension::points(60)}}));
+        root.push_back(ContextMenu("Prim", "prim", cpp.at.read(), items,
+                                   {.node = {.id = "prim-menu"}, .open = cpp.context.read()},
+                                   {.close = "context.close", .open = "context.open"}));
+        return Column(std::move(root)).id("root");
+    }));
+    const std::string source = R"view(
+style Bar {
+    part trigger { padding: 2 6 }
+    part trigger_label { color: #FF0000 }
+    part menu { min_width: 150 }
+    part item { min_height: 26 }
+    part marker { color: #FF0000 }
+}
+view Window {
+    input menu: string
+    input submenus: list<string>
+    input more: bool
+    input context: bool
+    input at: data
+    input files: list<string>
+    input templates: list<string>
+    input quit_icon: string
+    binding unit: string
+    binding unit_open: bool
+    command menu.file
+    command menu.view
+    command menu.recent
+    command file.open(path: string)
+    command file.quit
+    command view.reset
+    command prim.hide
+    command more.toggle
+    command more.close
+    command context.open
+    command context.close
+    Column {
+        id: root
+        MenuBar {
+            id: menus
+            label: "Application menu"
+            style: Bar
+            open: menu
+            submenus: submenus
+            MenuBarMenu {
+                key: file
+                label: "File"
+                on activate: menu.file
+                MenuItem {
+                    key: recent
+                    label: "Open Recent"
+                    on activate: menu.recent
+                    for file in files { MenuItem { key: file  label: file + ".usd"  on activate: file.open(path: file + ".usd") } }
+                }
+                MenuItem {
+                    key: none
+                    label: "Templates"
+                    on activate: menu.recent
+                    for file in templates { MenuItem { key: file  label: file  on activate: file.quit } }
+                }
+                MenuItem { key: quit  label: "Quit"  icon: quit_icon  on activate: file.quit }
+            }
+            MenuBarMenu {
+                key: view
+                label: "View"
+                on activate: menu.view
+                MenuItem { key: reset  label: "Reset"  on activate: view.reset }
+            }
+            MenuBarMenu {
+                key: help
+                label: "Help"
+                disabled: true
+                on activate: menu.view
+                MenuItem { key: about  label: "About"  on activate: view.reset }
+            }
+        }
+        Toolbar {
+            id: tools
+            label: "Tools"
+            Button { id: reset  label: "Reset"  on activate: view.reset }
+            ComboBox {
+                id: unit
+                label: "Unit"
+                selected: bind(unit)
+                open: bind(unit_open)
+                Option { key: m  label: "m" }
+                Option { key: cm  label: "cm" }
+            }
+            Button { id: more  label: "More"  on activate: more.toggle }
+        }
+        Menu {
+            id: "more-menu"
+            label: "More"
+            anchor: more
+            side: right
+            distance: 6
+            open: more
+            on close: more.close
+            MenuItem { key: hide  label: "Hide"  on activate: prim.hide }
+            MenuItem { key: gone  label: "Gone"  disabled: true  on activate: prim.hide }
+        }
+        Column { id: prim  width: 120  height: 60  Text { text: "Prim" } }
+        ContextMenu {
+            id: "prim-menu"
+            label: "Prim"
+            target: prim
+            at: at
+            open: context
+            on close: context.close
+            on open: context.open
+            MenuItem { key: hide  label: "Hide"  on activate: prim.hide }
+            MenuItem { key: gone  label: "Gone"  disabled: true  on activate: prim.hide }
+        }
+    }
+}
+)view";
+    (void)view.app.state("files", std::vector<std::string>{"a", "b"});
+    (void)view.app.state("templates", std::vector<std::string>{});
+    (void)view.app.state("quit_icon", std::string(tree_icon));
+    const auto loaded = take(Runtime::load_view(source, "test.kumihimo"));
+    const auto found = check_view(loaded);
+    check(found.empty(), "check_view must accept the menus" + (found.empty() ? "" : ": " + found[0].message));
+    take(view.app.mount(loaded));
+    same(cpp.app, view.app, "Closed menus and a Toolbar must present alike");
+    std::int64_t time = 0;
+    const auto both = [&](auto event, CommandSource source, const char* message) {
+        ++time;
+        for (auto* run : {&cpp, &view}) (void)take(run->app.dispatch({std::chrono::microseconds(time), event}, source));
+        same(cpp.app, view.app, message);
+        check(cpp.app.focused() == view.app.focused() && cpp.ran == view.ran, message);
+    };
+    const auto keys = [&](auto event, const char* message) { both(event, CommandSource::keyboard, message); };
+    const auto center = [&](std::string_view id) {
+        const auto& elements = view.app.inspection().elements;
+        const auto& box = elements[take(resolve_target(view.app.inspection(), AuthorIdTarget{std::string(id)})).index]
+                              .geometry->border_box;
+        return Point{box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
+    };
+    const auto click = [&](std::string_view id, const char* message) {
+        const auto at = center(id);
+        both(PointerMove{{1}, at}, CommandSource::pointer, message);
+        both(PointerDown{{1}, at}, CommandSource::pointer, message);
+        both(PointerUp{{1}, at}, CommandSource::pointer, message);
+    };
+    keys(KeyDown{Key::f10}, "F10 must enter the bar alike");
+    check(view.app.focused() == "menus-file", "F10 must focus the first trigger");
+    keys(Navigate{Direction::down}, "Down must open the menu alike");
+    check(view.menu.read() == "file" && view.app.focused() == "menus-file-menu-item-recent",
+          "Opening must set the host's open menu and focus its first item");
+    keys(Navigate{Direction::right}, "Right must open the submenu alike");
+    check(view.submenus.read() == std::vector<std::string>{"recent"}, "A submenu item must set the host's path");
+    keys(Navigate{Direction::down}, "Down must move in the submenu alike");
+    keys(Activate{}, "An item must run its command alike");
+    check(view.ran == std::vector<std::string>{"open b.usd"} && view.menu.read().empty(),
+          "A repeated item must request its command with its own arguments");
+    click("menus-view", "A click must open a menu alike");
+    check(view.menu.read() == "view", "A click must open the menu");
+    click("menus-view-menu-item-reset", "A click on an item must run it alike");
+    check(view.ran.back() == "view.reset" && view.menu.read().empty(), "A click must run the item's command");
+    click("more", "A control in the Toolbar must open its Menu alike");
+    check(view.more.read() && view.app.focused() == "more-menu-item-hide", "The Menu must open and take focus");
+    keys(Cancel{}, "Cancel must close the Menu alike");
+    check(!view.more.read() && view.app.focused() == "more", "The close command must close the Menu");
+    keys(Navigate{Direction::left}, "The arrows must move within the Toolbar alike");
+    check(view.app.focused() == "unit", "The Toolbar must be one Tab stop its controls share");
+    keys(Activate{}, "A ComboBox in the Toolbar must open alike");
+    check(view.unit_open.read(), "The ComboBox must open");
+    keys(Cancel{}, "Its list must close alike");
+    const auto at = center("prim");
+    both(PointerDown{{1}, at, PointerButton::secondary}, CommandSource::pointer, "A secondary press must open alike");
+    both(PointerUp{{1}, at, PointerButton::secondary}, CommandSource::pointer, "Its release must do nothing alike");
+    check(view.context.read() && view.at.read() == at, "The open command must take the press's position");
+    keys(Activate{}, "The ContextMenu's item must run alike");
+    check(view.ran.back() == "prim.hide" && !view.context.read(), "The item must run its command");
+
+    SchemaRun run;
+    const auto scope = ViewScope().command("app.add", take(run.app.command(Command("app.add", "Add"))));
+    const auto expect = [&](const std::string& body, std::string_view code, std::string_view covered) {
+        const auto source = "view V { Column { id: root " + body + " } }";
+        check(reports(load(source, scope), code, source, covered), "A view must report: " + body);
+    };
+    const std::string item = "MenuItem { key: a label: \"A\" on activate: app.add }";
+    const std::string bar = "MenuBar { id: m label: \"M\" ";
+    expect(item, "view_kind", item);
+    expect("MenuBarMenu { }", "view_kind", "MenuBarMenu { }");
+    expect(bar + item + " }", "view_kind", item);
+    expect(bar + "MenuBarMenu { key: a label: \"A\" " + item + " } }", "view_property",
+           "MenuBarMenu { key: a label: \"A\" " + item + " }");
+    expect("Toolbar { label: \"T\" }", "view_property", "Toolbar { label: \"T\" }");
+    expect("Toolbar { id: t label: \"\" }", "toolbar_label", "\"\"");
+    const std::string menu = "Menu { id: m label: \"M\" anchor: root open: true on close: app.add ";
+    expect(menu + "MenuItem { key: a label: \"A\" on activate: app.add " + item + " } }", "view_property", item);
+    expect(menu + "on open: app.add " + item + " }", "view_property", "on open: app.add");
+    const auto rooted = menu + item + " }";
+    const auto alone = "view V { " + rooted + " }";
+    check(reports(load(alone, scope), "view_property", alone, rooted), "A Menu must not be a view's root");
+    const auto barred = bar + "MenuBarMenu { key: a label: \"A\" on activate: app.add " + item + " } }";
+    const auto lone = "view V { " + barred + " }";
+    check(reports(load(lone, scope), "view_property", lone, barred),
+          "A MenuBar's menus must need a container beside it");
+    take(run.app.command(
+        Command("app.remove", "Remove").parameter({.name = "id", .type = CommandParameterType::string})));
+    for (const std::string body :
+         {std::string(
+              "Menu { id: m label: \"M\" anchor: root open: on on close: app.remove(id: \"a\") MenuItem { key: a "
+              "label: \"A\" on activate: app.press } }"),
+          std::string("MenuBar { id: m label: \"M\" MenuBarMenu { key: a label: \"A\" on activate: app.remove(id: "
+                      "\"a\") MenuItem { key: a label: \"A\" on activate: app.press } } }")})
+        check(mentions(run.mount(in_view(body)).diagnostics, "view_value", "without arguments"),
+              "A menu must reject a command given arguments: " + body);
+}
+
 // A replacement composes only what an Accordion and Tabs show: a problem host data brings to hidden content rejects the
 // change that shows it, not the ones before, while mount and reload check the whole view. A component's Slot inside
 // hidden content is placed all the same.
@@ -8558,6 +8888,7 @@ int main() {
         line_plot_parity();
         external_texture_parity();
         viewport_input();
+        menu_parity();
         host_elements();
         placed_view_styles();
         tree_view_parity();

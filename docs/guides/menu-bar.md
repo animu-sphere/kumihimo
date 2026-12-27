@@ -29,7 +29,7 @@ auto window = ui::Column(std::move(root));
 - `key`: unique and nonempty within the bar; it forms the generated IDs.
 - `label`: the trigger's text, which also names the menu.
 - `action`: the trigger's activate command. The host opens this menu, closing any other popup, or closes it while it is open.
-- `items`: the menu's `MenuBarItem` rows, each `{key, label, action, disabled, items}`. A row without `items` is a command, like a `MenuItem`; a row with `items` is a [submenu item](#submenus). Keys are unique within each menu. Register every action, including disabled ones, and project command eligibility into each item as for a Menu.
+- `items`: the menu's `MenuBarItem` rows, each `{key, label, action, disabled, items, arguments, icon}`. A row without `items` is a command, like a `MenuItem`; a row with `items` is a [submenu item](#submenus). Keys are unique within each menu. Register every action, including disabled ones, and project command eligibility into each item as for a Menu.
 - `disabled`: disables the trigger and every item.
 
 `MenuBarProps` holds the bar's node props, `trigger` props (classes, styles and source applied to every trigger; their IDs are generated), `menu` props (the same for every menu and submenu popup), the `open` key, which names the open menu or is `std::nullopt` while every menu is closed, the `submenus` path of open submenu item keys, and the `open_style` of the open menu's trigger, an instance style after the trigger's generated layout that is empty by default. Each trigger carries a [look](../architecture/styling.md#implemented-widget-looks) that fills it with `control_hover` on hover and while its menu is open, `control_pressed` while pressed, turns its label `text_disabled` while disabled and draws the focus ring; `open_style`, theme and sheet rules replace it.
@@ -64,6 +64,53 @@ In UI JSON v1, Box-only `collection_role` adds `menu_bar`. Its direct children a
 ## On the runtime facade
 
 On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) the runtime routes every MenuBar for you, before any other popup. Make each trigger's command open its menu, closing any other and every submenu, or close it while it is open, and each submenu item's command open or close its submenu, as below; the runtime closes the open menu by requesting its trigger's command. A host without the runtime wires it as follows.
+
+## In a .kumihimo view
+
+A view writes the bar with its menus inside it and does not place the popups: they compose right after the bar. `open` reads the open menu's key from a string, empty while every menu is closed, and `submenus` names a list of strings with the open path:
+
+```text
+view Window {
+    input open_menu: string
+    input open_submenus: list<string>
+    input recent: list<string>
+    input can_undo: bool
+    command menu.file
+    command menu.edit
+    command menu.recent
+    command stage.open(path: string)
+    command stage.reload
+    command edit.undo
+    Column {
+        MenuBar {
+            id: menus
+            label: "Application menu"
+            open: open_menu
+            submenus: open_submenus
+            MenuBarMenu {
+                key: file
+                label: "File"
+                on activate: menu.file
+                MenuItem {
+                    key: recent
+                    label: "Open Recent"
+                    on activate: menu.recent
+                    for path in recent { MenuItem { key: path  label: path  on activate: stage.open(path: path) } }
+                }
+                MenuItem { key: reload  label: "Reload"  on activate: stage.reload }
+            }
+            MenuBarMenu {
+                key: edit
+                label: "Edit"
+                on activate: menu.edit
+                MenuItem { key: undo  label: "Undo"  disabled: !can_undo  on activate: edit.undo }
+            }
+        }
+    }
+}
+```
+
+The commands are the C++ form's: `menu.file` opens its menu or closes it while it is open, `menu.recent` does the same with its submenu, and an item's command also closes the menu. A `MenuBarMenu`'s command takes no arguments. A `MenuItem` whose `if` and `for` leave its submenu empty, such as a list of recent files at first, is disabled. The bar needs a container beside which its menus go, so it cannot be the view's root. A style's `trigger`, `trigger_label`, `menu`, `item`, `icon`, `label` and `marker` [parts](../architecture/styling.md#implemented-widget-parts) restyle it, as rules for the classes of the bar do in C++.
 
 ## Wire input
 

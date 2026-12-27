@@ -1754,7 +1754,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
         } else if (composition == composition_limit)
             return fail<R>(error("runtime_scrollbar", "Scrollbar '" + stale->first +
                                                           "' does not match its scroll box; compose it from "
-                                                          "Runtime::scroll in a composition function."));
+                                                          "Runtime::scroll in a composition function, or give a view "
+                                                          "that LoadedView::compose places ViewScope::scroll_boxes."));
         laid_out_ = std::move(boxes);
     }
     auto pointer = view->pointer.refresh(view->hit());

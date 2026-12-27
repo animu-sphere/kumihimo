@@ -88,6 +88,9 @@ view UiKit {
     input frames: data
     input dialog_open: bool
     input tooltip_open: bool
+    input open_menu: string
+    input open_submenus: list<string>
+    input context_at: data
     input drag_at: data
     input host_panel: element
     input scene: data
@@ -127,6 +130,28 @@ view UiKit {
     Column {
         id: "view-widgets"
         style: Section
+        MenuBar {
+            id: "menu-bar"
+            label: "Application"
+            open: open_menu
+            submenus: open_submenus
+            MenuBarMenu {
+                key: file
+                label: "File"
+                on activate: ui_kit.activate
+                MenuItem { key: new  label: "New"  on activate: ui_kit.activate }
+                MenuItem { key: open  label: "Open"  on activate: ui_kit.activate }
+                MenuItem {
+                    key: recent
+                    label: "Open Recent"
+                    on activate: ui_kit.activate
+                    MenuItem { key: scene  label: "scene.kumihimo"  on activate: ui_kit.activate }
+                    MenuItem { key: kit  label: "ui-kit.kumihimo"  on activate: ui_kit.activate }
+                }
+            }
+            MenuBarMenu { key: edit  label: "Edit"  on activate: ui_kit.activate  MenuItem { key: undo  label: "Undo"  on activate: ui_kit.activate } }
+            MenuBarMenu { key: view  label: "View"  on activate: ui_kit.activate  MenuItem { key: tokens  label: "Tokens"  on activate: ui_kit.activate } }
+        }
         Text { text: "View widgets: every kind kumihimo_view schema lists"  style: Heading }
         Row {
             id: lanes
@@ -144,6 +169,12 @@ view UiKit {
                         Button { id: button  label: "Save"  on activate: ui_kit.activate }
                         Button { id: "button-cancel"  label: "Cancel"  on activate: ui_kit.activate }
                         Button { id: "button-off"  label: "Delete"  on activate: ui_kit.activate  disabled: true }
+                    }
+                    Toolbar {
+                        id: toolbar
+                        label: "Tools"
+                        Button { id: "toolbar-add"  label: "Add"  on activate: ui_kit.activate }
+                        Button { id: "toolbar-play"  label: "Play"  on activate: ui_kit.activate }
                     }
                     Button { id: "button-primary"  label: "Publish"  on activate: ui_kit.activate  style: Primary }
                     Text { text: "Primary: an application style"  style: Note }
@@ -483,6 +514,28 @@ view UiKit {
         // Shown by the overlays scenario; without `open` it would follow hover and focus.
         if tooltip_open {
             Tooltip { id: tooltip  anchor: "button-primary"  text: "Tooltip: a short hint"  open: true  side: right }
+            Menu {
+                id: menu
+                label: "Layer"
+                anchor: "list-view"
+                side: right
+                open: true
+                on close: ui_kit.activate
+                MenuItem { key: rename  label: "Rename"  on activate: ui_kit.activate }
+                MenuItem { key: duplicate  label: "Duplicate"  on activate: ui_kit.activate }
+                MenuItem { key: delete  label: "Delete"  disabled: true  on activate: ui_kit.activate }
+            }
+            ContextMenu {
+                id: "context-menu"
+                label: "Prim"
+                target: "tree-table"
+                at: context_at
+                open: true
+                on close: ui_kit.activate
+                MenuItem { key: focus  label: "Focus"  on activate: ui_kit.activate }
+                MenuItem { key: hide  label: "Hide"  on activate: ui_kit.activate }
+                MenuItem { key: isolate  label: "Isolate"  on activate: ui_kit.activate }
+            }
         }
         // Shown by the overlays scenario, which stands in for a drag.
         DragPreview { id: "drag-preview"  drag: drag_at  style: Card  Text { text: "Cube" } }

@@ -268,8 +268,10 @@ struct detail::ViewLoader {
     std::vector<Diagnostic> errors;
     // The children of the element being lowered, whose `width_layout` blocks are its own.
     const std::vector<Node>* element_children = nullptr;
-    // ComboBox lists and ColorPicker panels, composed right after the element that made them.
+    // ComboBox lists, ColorPicker panels and MenuBar menus, composed right after the element that made them, or after
+    // the Toolbar around it, which holds controls alone.
     std::vector<Element> lists;
+    bool in_toolbar = false;
     // The first ComboBox and its file, which a root that is itself a ComboBox or ColorPicker names.
     std::optional<std::pair<std::size_t, SourceSpan>> list_owner;
     // A prop of the component being composed or an item of an enclosing loop. A record item is its name without a
@@ -932,6 +934,12 @@ struct detail::ViewLoader {
             {"ExternalTextureView", "external_texture_label", nullptr},
             {"ProgressBar", "progress_bar_label", nullptr},
             {"LinePlot", "line_plot_label", nullptr},
+            {"Toolbar", "toolbar_label", nullptr},
+            {"MenuBar", "menu_bar_label", "menu_bar_menu_label"},
+            {"MenuBarMenu", nullptr, "menu_label"},
+            {"MenuItem", nullptr, "menu_label"},
+            {"Menu", "collection_label", "menu_label"},
+            {"ContextMenu", "collection_label", "menu_label"},
         };
         for (const auto& found : codes)
             if (found.widget == widget) return entry ? found.entry : found.own;
@@ -3002,6 +3010,7 @@ struct detail::ViewLoader {
                 const auto pending = lists.size();
                 if (auto composed = element(node)) out.push_back(std::move(*composed));
                 // A ComboBox's list or a ColorPicker's panel is a Portal layer composed right after its field.
+                if (in_toolbar) continue;
                 for (auto at = pending; at < lists.size(); ++at) out.push_back(std::move(lists[at]));
                 lists.erase(lists.begin() + static_cast<std::ptrdiff_t>(pending), lists.end());
             }
@@ -3579,6 +3588,11 @@ struct detail::ViewLoader {
         const ViewScope::State* expanded = nullptr;
         GridTrack width = GridTrack::fraction();
         bool disabled = false;
+        std::optional<CommandHandle> activate; // A menu's or a menu item's command.
+        SourceSpan activated;                  // Where it is named.
+        std::string icon;
+        std::vector<Entry> items;          // The items of a MenuBarMenu or of a MenuItem's submenu.
+        std::optional<SourceSpan> submenu; // The first thing a MenuItem holds.
     };
     // Marks the Slots written in content that is not composed as placed: they take what the invocation passes them
     // once the content shows.
@@ -3619,12 +3633,13 @@ struct detail::ViewLoader {
         GridTrack made_width = GridTrack::fraction();
         bool made_disabled = false;
         bool valid = true;
+        Entry made;
         std::set<std::string, std::less<>> seen;
         for (const auto& property : node.properties) {
             const auto name = (property.event ? "on " : "") + property.name;
             const auto descriptor =
                 std::find_if(descriptors.begin(), descriptors.end(), [&](const ViewPropertyDescriptor& candidate) {
-                    return !property.event && candidate.name == name;
+                    return property.event == candidate.event && candidate.name == property.name;
                 });
             if (!seen.insert(name).second) {
                 report("view_property", property.span, "Set `" + name + "` once.");
@@ -3652,14 +3667,22 @@ struct detail::ViewLoader {
                 const auto value = typed<bool>(property, "a bool");
                 made_disabled = value.value_or(false);
                 valid = valid && value;
+            } else if (name == "on activate") {
+                made.activate = command(property);
+                made.activated = property.value.span;
+                valid = valid && made.activate;
+            } else if (name == "icon") {
+                const auto icon = literal(property);
+                valid = icon && drawable(property, *icon) && valid;
+                made.icon = icon.value_or("");
             }
         }
         for (const auto& descriptor : descriptors)
-            if (descriptor.required && !seen.contains(descriptor.name)) {
-                report("view_property", node.span, node.kind + " needs `" + std::string(descriptor.name) + "`.");
+            if (const auto name = (descriptor.event ? "on " : "") + std::string(descriptor.name);
+                descriptor.required && !seen.contains(name)) {
+                report("view_property", node.span, node.kind + " needs `" + name + "`.");
                 valid = false;
             }
-        Entry made;
         made.expanded = toggled;
         made.width = made_width;
         made.disabled = made_disabled;
@@ -3668,6 +3691,15 @@ struct detail::ViewLoader {
                 report("view_property", node.children.front().span, node.kind + " holds no child elements.");
                 valid = false;
             }
+        } else if (node.kind == "MenuBarMenu" || node.kind == "MenuItem") {
+            if (!node.children.empty()) made.submenu = node.children.front().span;
+            ++depth; // A `for` around the entry repeats the entry, not what it holds.
+            auto items = entries(node, "MenuItem", widget_table::menu_item_properties);
+            --depth;
+            if (items)
+                made.items = std::move(*items);
+            else
+                valid = false;
         } else {
             // Hidden content is left out of a presentation, not removed, so the states of its components stay.
             const auto content = container + "/" + key.value_or("");
@@ -3688,7 +3720,7 @@ struct detail::ViewLoader {
         made.label = std::move(*label);
         return made;
     }
-    // The entries of a Dropdown, ComboBox, RadioGroup, Tabs, Accordion or Table, which holds only elements of this kind,
+    // The entries of a Dropdown, ComboBox, RadioGroup, Tabs, Accordion, Table or menu, which holds only elements of this kind,
     // chosen and repeated by `if` and `for`.
     std::optional<std::vector<Entry>>
     entries(const Node& node, const char* kind,
@@ -3960,17 +3992,115 @@ struct detail::ViewLoader {
         }
         TooltipProps tooltip{.node = std::move(props)};
         if (const auto* open = arguments.get<bool>("open")) tooltip.open = *open;
-        if (const auto* side = arguments.get<std::string>("side"))
-            tooltip.side = *side == "top"     ? PopupSide::top
-                           : *side == "left"  ? PopupSide::left
-                           : *side == "right" ? PopupSide::right
-                                              : PopupSide::bottom;
+        tooltip.side = side(arguments);
         if (const auto* distance = arguments.get<float>("distance")) tooltip.gap = *distance;
         if (const auto* delay = arguments.get<float>("delay")) tooltip.delay = *delay;
         // An anchor written in a component's body names a control its body writes.
         auto anchor = qualified(*arguments.get<std::string>("anchor"));
         return text ? Tooltip(std::move(anchor), *text, std::move(tooltip))
                     : Tooltip(std::move(anchor), std::move(composed), std::move(tooltip));
+    }
+    std::optional<Element> lower_toolbar(const Node& node, Props&& props, Arguments& arguments, bool) {
+        std::vector<Element> controls;
+        const bool outer = std::exchange(in_toolbar, true);
+        children(node.children, controls);
+        in_toolbar = outer;
+        if (!identified(node, props) || !arguments.valid) return std::nullopt;
+        return Toolbar(*arguments.get<std::string>("label"), std::move(controls), std::move(props));
+    }
+    // Whether a command the runtime requests by itself, such as a menu's close command, takes no arguments.
+    bool bare(const CommandHandle& command, SourceSpan span, const std::string& who) {
+        if (command.arguments().empty()) return true;
+        report("view_value", span, who + " without arguments; name one that needs none.");
+        return false;
+    }
+    std::optional<Element> lower_menu_bar(const Node& node, Props&& props, Arguments& arguments, bool) {
+        auto found = entries(node, "MenuBarMenu", widget_table::menu_bar_menu_properties);
+        if (!identified(node, props) || !arguments.valid || !found) return std::nullopt;
+        const std::function<std::vector<MenuBarItem>(std::vector<Entry>&)> items = [&](std::vector<Entry>& entries) {
+            std::vector<MenuBarItem> made;
+            for (auto& entry : entries)
+                // A submenu that no item is chosen for, such as an empty list of recent files, has nothing to open.
+                made.push_back({.key = std::move(entry.key),
+                                .label = std::move(entry.label),
+                                .action = entry.activate->id(),
+                                .disabled = entry.disabled || (entry.submenu && entry.items.empty()),
+                                .items = items(entry.items),
+                                .arguments = entry.activate->arguments(),
+                                .icon = std::move(entry.icon)});
+            return made;
+        };
+        std::vector<MenuBarMenu> menus;
+        for (auto& menu : *found) {
+            if (!bare(*menu.activate, menu.activated, "A MenuBarMenu requests its command")) return std::nullopt;
+            menus.push_back({.key = std::move(menu.key),
+                             .label = std::move(menu.label),
+                             .action = menu.activate->id(),
+                             .items = items(menu.items),
+                             .disabled = menu.disabled});
+        }
+        MenuBarProps bar{.node = std::move(props)};
+        if (const auto* open = arguments.get<std::string>("open"); open && !open->empty()) bar.open = *open;
+        if (const auto* submenus = arguments.get<std::vector<std::string>>("submenus")) bar.submenus = *submenus;
+        auto parts = MenuBar(*arguments.get<std::string>("label"), std::move(menus), std::move(bar));
+        for (auto& menu : parts.menus) lists.push_back(std::move(menu));
+        if (!list_owner) list_owner = {{modules.back(), node.span}};
+        return std::move(parts.bar);
+    }
+    static PopupSide side(const Arguments& arguments) {
+        const auto* side = arguments.get<std::string>("side");
+        return !side || *side == "bottom" ? PopupSide::bottom
+               : *side == "top"           ? PopupSide::top
+               : *side == "left"          ? PopupSide::left
+                                          : PopupSide::right;
+    }
+    std::optional<Element> lower_menu(const Node& node, Props&& props, Arguments& arguments, bool root) {
+        auto found = entries(node, "MenuItem", widget_table::menu_item_properties);
+        if (!identified(node, props)) return std::nullopt;
+        if (root) {
+            report("view_property", node.span,
+                   "A " + node.kind +
+                       " is a layer above other content: make the view's root a container, such as a Stack.");
+            return std::nullopt;
+        }
+        const bool context = node.kind == "ContextMenu";
+        const auto position = context && arguments.valid ? data<Point>(arguments, "at") : std::nullopt;
+        if (!arguments.valid || !found) return std::nullopt;
+        MenuActions actions;
+        for (const auto& argument : arguments.items) {
+            const auto* requested = std::get_if<CommandHandle>(&argument.value);
+            if (!requested) continue;
+            const auto name = std::string(argument.descriptor->name);
+            if (!bare(*requested, argument.property->value.span,
+                      "A " + node.kind + " requests its " + name + " command"))
+                return std::nullopt;
+            (name == "close" ? actions.close : actions.open) = requested->id();
+        }
+        std::vector<MenuItem> items;
+        for (auto& item : *found) {
+            if (item.submenu) {
+                report("view_property", *item.submenu, "Only a MenuItem of a MenuBar holds a submenu.");
+                return std::nullopt;
+            }
+            items.push_back({.key = std::move(item.key),
+                             .label = std::move(item.label),
+                             .action = item.activate->id(),
+                             .disabled = item.disabled,
+                             .icon = std::move(item.icon),
+                             .arguments = item.activate->arguments()});
+        }
+        PopupProps popup{.node = std::move(props), .open = *arguments.get<bool>("open")};
+        auto label = *arguments.get<std::string>("label");
+        // An anchor written in a component's body names an element its body writes.
+        auto anchor = qualified(*arguments.get<std::string>(context ? "target" : "anchor"));
+        if (context) {
+            if (!position) return std::nullopt;
+            return ContextMenu(std::move(label), std::move(anchor), *position, std::move(items), std::move(popup),
+                               std::move(actions));
+        }
+        popup.side = side(arguments);
+        if (const auto* distance = arguments.get<float>("distance")) popup.gap = *distance;
+        return Menu(std::move(label), std::move(anchor), std::move(items), std::move(popup), std::move(actions));
     }
     // The pointer of the drag `name` reads: outer empty for a name that reads none, inner empty while nothing is dragged.
     std::optional<std::optional<Point>> dragged(Arguments& arguments, std::string_view name) {
@@ -4637,6 +4767,10 @@ constexpr Lowering lowerings[] = {
     {"Dialog", &Loader::lower_dialog},
     {"Tooltip", &Loader::lower_tooltip},
     {"DragPreview", &Loader::lower_drag_preview},
+    {"Toolbar", &Loader::lower_toolbar},
+    {"MenuBar", &Loader::lower_menu_bar},
+    {"Menu", &Loader::lower_menu},
+    {"ContextMenu", &Loader::lower_menu},
     {"Text", &Loader::lower_text},
     {"Button", &Loader::lower_button},
     {"Checkbox", &Loader::lower_checkbox},
@@ -4760,6 +4894,10 @@ std::optional<Element> detail::ViewLoader::compose(const Node& node, bool root) 
             message = "Write a Section inside an Accordion.";
         else if (node.kind == "TableColumn")
             message = "Write a TableColumn inside a Table.";
+        else if (node.kind == "MenuBarMenu")
+            message = "Write a MenuBarMenu inside a MenuBar.";
+        else if (node.kind == "MenuItem")
+            message = "Write a MenuItem inside a MenuBarMenu, a Menu, a ContextMenu or another MenuItem of a MenuBar.";
         else {
             const auto kinds = view_widgets();
             message = "Use a component or";
@@ -5234,8 +5372,8 @@ Result<Element> LoadedView::compose(const ViewScope& fallback, detail::ViewMemo*
     if (!loader.lists.empty()) {
         loader.modules = {loader.list_owner->first};
         loader.report("view_property", loader.list_owner->second,
-                      "A ComboBox's list or a ColorPicker's panel is composed beside its field, which needs a "
-                      "container: make the view's root a Column, Row or ScrollView.");
+                      "A ComboBox's list, a ColorPicker's panel or a MenuBar's menus are composed beside it, which "
+                      "needs a container: make the view's root a Column, Row or ScrollView.");
     }
     if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
     // The runtime resolves a mounted view with the styles it took from the view itself.
@@ -5455,8 +5593,8 @@ std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& sh
     if (!loader.lists.empty()) {
         loader.modules = {loader.list_owner->first};
         loader.report("view_property", loader.list_owner->second,
-                      "A ComboBox's list or a ColorPicker's panel is composed beside its field, which needs a "
-                      "container: make the view's root a Column, Row or ScrollView.");
+                      "A ComboBox's list, a ColorPicker's panel or a MenuBar's menus are composed beside it, which "
+                      "needs a container: make the view's root a Column, Row or ScrollView.");
     }
     // A component composed several times reports a problem of its body once.
     std::vector<Diagnostic> unique;
