@@ -6435,7 +6435,8 @@ Element detail::Lowerer::split_pane(Element first, Element second, float size, s
             content->props.style.shrink = 1.f;
             child = Element(std::move(content));
         }
-        Props node{.id = id + suffix, .source = props.node.source};
+        // The boxes of the panes only place their contents, as the SplitPane does.
+        Props node{.id = id + suffix, .source = props.node.source, .pointer_through = props.node.pointer_through};
         auto& style = node.style;
         style.direction = direction;
         style.overflow = Overflow::clip;

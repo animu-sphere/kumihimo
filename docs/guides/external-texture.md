@@ -120,13 +120,34 @@ Every view that shows the slot paints the same overlay, from its own content box
 
 ## Forward input to the producer
 
-Overlay controls take their pixels first: a press on the toolbar hits the toolbar, never the view. When `hit_test` returns the view itself, the press belongs to the producer. Convert the position into the producer's coordinates:
+Overlay controls take their pixels first: a press on the toolbar hits the toolbar, never the view. Leave everything else over the image to the producer with `pointer_through`, on the view, on the captions over it and on each box around it that only places others, up to the root. A SplitPane leaves the boxes of its panes out with it; its handle and the other pane keep their input.
+
+```text
+HorizontalSplitPane {
+    id: window
+    size: bind(panel_width)
+    pointer_through: true
+    Surface { id: panel Text { text: "Properties" } }
+    ExternalTextureView {
+        id: scene
+        label: "Scene"
+        texture: "scene"
+        pointer_through: true
+        Text { text: "Perspective" pointer_through: true }
+        Button { id: orbit label: "Orbit" on activate: app.orbit stack_horizontal: end stack_vertical: start }
+    }
+}
+```
+
+In C++ it is `Props::pointer_through` of the same elements. [`RuntimeUpdate::claimed`](../architecture/input.md#sharing-input-with-a-world) then says whose each press, move and wheel is, and a drag stays with whoever got its press, so the host follows none of them itself. Convert the position of a press that nobody claimed into the producer's coordinates:
 
 ```cpp
-if (take(hit_test(hit, position)).target == view_node)
-    if (const auto texel = external_texture_texel(request, binding, position))
-        camera.drag_to(*texel); // Content texels: (0, 0) is the top left of the source region.
+if (!take(app.dispatch({time, down}, CommandSource::pointer)).claimed)
+    if (const auto texel = external_texture_texel(request, binding, down.position))
+        camera.press(*texel); // Content texels: (0, 0) is the top left of the source region.
 ```
+
+A host that routes input with dispatchers of its own keeps the view in pointer hits instead: when `hit_test` returns the view, the press belongs to the producer.
 
 `external_texture_texel` applies the same placement as paint, so it agrees with what is drawn: `contain` letterboxing maps to nothing, and `cover` maps through the cropped region. The view has no actions of its own; a host that wants a semantic operation on the scene adds an overlay control for it.
 

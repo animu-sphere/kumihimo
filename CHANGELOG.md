@@ -6,6 +6,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 - The [game UI](docs/integrations/game-ui.md#in-a-window) reference application also runs in a Win32 window through the Vulkan backend, `kumihimo_vulkan_game_ui`, played by gamepad, keys or pointer. A shader of its own draws the HUD's skill cooldowns, with the earlier gradient as its fallback. With `--hot-reload` it is the second application, after the menu, that [rebuilds and replaces a saved shader](docs/architecture/rendering.md#implemented-shader-hot-reload) while it runs; a refused one leaves the HUD as it is.
 - `Change::scroll` on a [virtual collection](docs/guides/virtual-list.md) goes to the offset it names in the rows that the same change leaves. It kept the leading row in place instead when that row was still there, so replacing the rows and returning to the top took two updates ([#648](https://github.com/animu-sphere/kumihimo/issues/648)).
+- A `.kumihimo` view can leave the input over a viewport to the host: ExternalTextureView, the SplitPanes and Text take [`pointer_through`](docs/guides/external-texture.md#forward-input-to-the-producer), so `RuntimeUpdate::claimed` is false over the image and true over the controls on it, the split handle and the other pane. **Behavior change:** in C++, a SplitPane with `Props::pointer_through` leaves the boxes of its panes out of pointer hits too ([#650](https://github.com/animu-sphere/kumihimo/issues/650)).
 
 ## v0.11.1 — 2026-12-27
 
