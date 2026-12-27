@@ -3572,7 +3572,8 @@ struct detail::ViewLoader {
                     settled = each_entry(widget, within, kind, work) && settled;
                 })) {
                 settled = settled && errors.size() == before;
-            } else if (node.shape != Node::Shape::element || node.kind != kind) {
+            } else if (node.shape != Node::Shape::element ||
+                       (node.kind != kind && !(kind == "MenuItem" && node.kind == "MenuSeparator"))) {
                 report("view_kind", node.span,
                        widget.kind + " holds only " + std::string(kind) + " elements, not '" + node.kind + "'.");
                 settled = false;
@@ -3597,7 +3598,8 @@ struct detail::ViewLoader {
         bool disabled = false;
         std::optional<CommandHandle> activate; // A menu's or a menu item's command.
         SourceSpan activated;                  // Where it is named.
-        std::string icon;
+        std::string icon, shortcut;
+        bool separator = false;            // A MenuSeparator, which has none of the others.
         std::vector<Entry> items;          // The items of a MenuBarMenu or of a MenuItem's submenu.
         std::optional<SourceSpan> submenu; // The first thing a MenuItem holds.
     };
@@ -3682,6 +3684,10 @@ struct detail::ViewLoader {
                 const auto icon = literal(property);
                 valid = icon && drawable(property, *icon) && valid;
                 made.icon = icon.value_or("");
+            } else if (name == "shortcut") {
+                auto shortcut = literal(property);
+                valid = valid && shortcut;
+                made.shortcut = std::move(shortcut).value_or("");
             }
         }
         for (const auto& descriptor : descriptors)
@@ -3737,7 +3743,15 @@ struct detail::ViewLoader {
         bool valid = true;
         const auto container = container_of(node);
         const bool settled = each_entry(node, node.children, kind, [&](const Node& child) {
-            if (auto composed = entry(child, descriptors, selected, container, label_code(node.kind, true)))
+            if (child.kind == "MenuSeparator") {
+                if (!child.properties.empty())
+                    report("view_property", child.properties.front().span, "A MenuSeparator has no properties.");
+                else if (!child.children.empty())
+                    report("view_property", child.children.front().span, "MenuSeparator holds no child elements.");
+                else
+                    made.emplace_back().separator = true;
+                valid = valid && child.properties.empty() && child.children.empty();
+            } else if (auto composed = entry(child, descriptors, selected, container, label_code(node.kind, true)))
                 made.push_back(std::move(*composed));
             else
                 valid = false;
@@ -4030,15 +4044,23 @@ struct detail::ViewLoader {
         if (!identified(node, props) || !arguments.valid || !found) return std::nullopt;
         const std::function<std::vector<MenuBarItem>(std::vector<Entry>&)> items = [&](std::vector<Entry>& entries) {
             std::vector<MenuBarItem> made;
-            for (auto& entry : entries)
+            for (auto& entry : entries) {
+                if (entry.separator) {
+                    made.push_back({.separator = true});
+                    continue;
+                }
                 // A submenu that no item is chosen for, such as an empty list of recent files, has nothing to open.
+                const bool vacant = entry.submenu && std::ranges::all_of(entry.items, &Entry::separator);
+                if (vacant) entry.items.clear();
                 made.push_back({.key = std::move(entry.key),
                                 .label = std::move(entry.label),
                                 .action = entry.activate->id(),
-                                .disabled = entry.disabled || (entry.submenu && entry.items.empty()),
+                                .disabled = entry.disabled || vacant,
                                 .items = items(entry.items),
                                 .arguments = entry.activate->arguments(),
-                                .icon = std::move(entry.icon)});
+                                .icon = std::move(entry.icon),
+                                .shortcut = std::move(entry.shortcut)});
+            }
             return made;
         };
         std::vector<MenuBarMenu> menus;
@@ -4089,6 +4111,10 @@ struct detail::ViewLoader {
         }
         std::vector<MenuItem> items;
         for (auto& item : *found) {
+            if (item.separator) {
+                items.push_back({.separator = true});
+                continue;
+            }
             if (item.submenu) {
                 report("view_property", *item.submenu, "Only a MenuItem of a MenuBar holds a submenu.");
                 return std::nullopt;
@@ -4098,7 +4124,8 @@ struct detail::ViewLoader {
                              .action = item.activate->id(),
                              .disabled = item.disabled,
                              .icon = std::move(item.icon),
-                             .arguments = item.activate->arguments()});
+                             .arguments = item.activate->arguments(),
+                             .shortcut = std::move(item.shortcut)});
         }
         PopupProps popup{.node = std::move(props), .open = *arguments.get<bool>("open")};
         auto label = *arguments.get<std::string>("label");
@@ -4926,6 +4953,8 @@ std::optional<Element> detail::ViewLoader::compose(const Node& node, bool root) 
             message = "Write a MenuBarMenu inside a MenuBar.";
         else if (node.kind == "MenuItem")
             message = "Write a MenuItem inside a MenuBarMenu, a Menu, a ContextMenu or another MenuItem of a MenuBar.";
+        else if (node.kind == "MenuSeparator")
+            message = "Write a MenuSeparator between the MenuItems of a menu.";
         else {
             const auto kinds = view_widgets();
             message = "Use a component or";

@@ -1270,6 +1270,7 @@ std::shared_ptr<const WidgetLook> dialog_title_look();
 std::shared_ptr<const WidgetLook> menu_trigger_look(bool open);
 std::shared_ptr<const WidgetLook> separator_look();
 std::shared_ptr<const WidgetLook> muted_look();
+std::shared_ptr<const WidgetLook> shortcut_look();
 constexpr std::size_t max_submenu_depth = 8; // Nested MenuBar submenu levels below a bar menu.
 std::shared_ptr<detail::ElementData> separator(Props props, bool vertical) {
     auto& style = props.style;
@@ -1375,10 +1376,63 @@ Element Menu(std::string label, std::string anchor, std::vector<MenuItem> items,
              MenuActions actions) {
     const auto again =
         detail::again(props, [=](PopupProps p) { return Menu(label, anchor, items, std::move(p), actions); });
-    auto content = detail::Lowerer::collection(std::move(label), {}, detail::Lowerer::index(share_rows(items)),
-                                               read_list_item, {.node = props.node}, "menu");
+    std::vector<ListItem> commands;
+    commands.reserve(items.size());
+    for (const auto& item : items)
+        if (!item.separator)
+            commands.push_back({.key = item.key,
+                                .label = item.label,
+                                .action = item.action,
+                                .disabled = item.disabled,
+                                .icon = item.icon,
+                                .arguments = item.arguments});
+    const auto count = commands.size();
+    auto content =
+        detail::Lowerer::collection(std::move(label), {}, detail::Lowerer::index(share_rows(std::move(commands))),
+                                    read_list_item, {.node = props.node}, "menu");
+    // The menu's title, then its commands, unless they were rejected.
+    auto rows = content.data_->children;
+    if (rows.size() == count + 1) {
+        const auto prefix = props.node.id.value_or("");
+        const auto source = props.node.source;
+        std::vector<Element> entries{std::move(rows.front())};
+        std::size_t at = 1;
+        bool divided = false; // A separator waits for a command after it.
+        for (const auto& item : items) {
+            if (item.separator) {
+                divided = at > 1;
+                continue;
+            }
+            if (std::exchange(divided, false)) {
+                auto line = separator({.source = source}, false);
+                // Widget defaults, so that a rule for the part replaces them.
+                line->defaults = StyleDeclarations{.height = std::exchange(line->props.style.height, std::nullopt),
+                                                   .margin = Edges{4, 0, 4, 0}};
+                line->part = "separator";
+                entries.push_back(Element(std::move(line)));
+            }
+            auto row = std::move(rows[at++]);
+            if (!item.shortcut.empty()) {
+                auto data = std::make_shared<detail::ElementData>(*row.data_);
+                auto text = std::make_shared<detail::ElementData>(*data->children.back().data_);
+                text->props.style.grow = 1.f;
+                data->children.back() = Element(std::move(text));
+                if (!data->props.style.align) data->props.style.align = Align::center;
+                auto shortcut = std::make_shared<detail::ElementData>(
+                    *Text(item.shortcut, {.id = prefix + "-shortcut-" + item.key, .source = source}).data_);
+                shortcut->defaults =
+                    StyleDeclarations{.margin = Edges{0, 0, 0, 20}, .shrink = 0.f, .text = {.size = 12.f}};
+                shortcut->look = shortcut_look();
+                shortcut->part = "shortcut";
+                data->children.push_back(Element(std::move(shortcut)));
+                row = Element(std::move(data));
+            }
+            entries.push_back(std::move(row));
+        }
+        rows = std::move(entries);
+    }
     if (!props.node.style.overflow) props.node.style.overflow = Overflow::scroll;
-    auto popup = Popup(std::move(anchor), content.data_->children, std::move(props));
+    auto popup = Popup(std::move(anchor), std::move(rows), std::move(props));
     auto data = std::make_shared<detail::ElementData>(*popup.data_);
     data->owns_parts = true;
     data->properties.insert(content.data_->properties.begin(), content.data_->properties.end());
@@ -1453,7 +1507,9 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
                                 .action = item.action,
                                 .disabled = item.disabled || disabled,
                                 .icon = item.icon,
-                                .arguments = item.arguments});
+                                .arguments = item.arguments,
+                                .shortcut = item.items.empty() ? item.shortcut : std::string(),
+                                .separator = item.separator});
             auto menu_props = props.menu;
             menu_props.id = id;
             // A menu is composed apart from the bar, so it and its items name the bar's classes explicitly.
@@ -1479,7 +1535,7 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
             std::vector<bool> shown(items.size());
             for (std::size_t i = 0; i < items.size(); ++i) {
                 const auto& item = items[i];
-                if (item.items.empty()) continue;
+                if (item.items.empty() || item.separator) continue;
                 shown[i] = next && *next == item.key && !item.disabled && !disabled && reached == depth;
                 if (shown[i]) reached = depth + 1;
                 // The row presents its submenu's state and ends in an arrow after its growing label.
@@ -1499,7 +1555,7 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
             layers.push_back(Element(std::move(data)));
             for (std::size_t i = 0; i < items.size(); ++i) {
                 auto& item = items[i];
-                if (item.items.empty()) continue;
+                if (item.items.empty() || item.separator) continue;
                 const auto row_id = id + "-item-" + item.key;
                 lower(row_id + "-menu", std::move(item.label), row_id, std::move(item.items), shown[i],
                       disabled || item.disabled, depth + 1);
@@ -1511,7 +1567,8 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
             error("menu_bar_keys", "Supply unique nonempty MenuBar menu keys.");
         if (menu.label.empty()) error("menu_bar_menu_label", "Give each MenuBar menu a nonempty label.");
         if (menu.action.empty()) error("menu_bar_action", "Give each MenuBar menu a host open/close action.");
-        if (menu.items.empty()) error("menu_bar_items", "Give each MenuBar menu at least one command.");
+        if (std::ranges::all_of(menu.items, &MenuBarItem::separator))
+            error("menu_bar_items", "Give each MenuBar menu at least one command.");
         const bool open = props.open == menu.key;
         if (open) open_found = !menu.disabled;
         const auto id = prefix + "-" + menu.key;
@@ -2294,6 +2351,13 @@ std::shared_ptr<const WidgetLook> separator_look() {
 std::shared_ptr<const WidgetLook> muted_look() {
     static const auto look =
         std::make_shared<const WidgetLook>(WidgetLook{.variables = {token_binding("color", WidgetToken::text_muted)}});
+    return look;
+}
+// The shortcut that ends a menu item's row, muted, and disabled with its row.
+std::shared_ptr<const WidgetLook> shortcut_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.variables = {token_binding("color", WidgetToken::text_muted)},
+                   .states = {{{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
     return look;
 }
 // The muted hint a text field shows while it is empty.

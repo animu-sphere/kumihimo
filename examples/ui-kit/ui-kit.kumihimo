@@ -139,8 +139,9 @@ view UiKit {
                 key: file
                 label: "File"
                 on activate: ui_kit.activate
-                MenuItem { key: new  label: "New"  on activate: ui_kit.activate }
-                MenuItem { key: open  label: "Open"  on activate: ui_kit.activate }
+                MenuItem { key: new  label: "New"  shortcut: "Ctrl+N"  on activate: ui_kit.activate }
+                MenuSeparator { }
+                MenuItem { key: open  label: "Open"  shortcut: "Ctrl+O"  on activate: ui_kit.activate }
                 MenuItem {
                     key: recent
                     label: "Open Recent"
@@ -522,7 +523,8 @@ view UiKit {
                 open: true
                 on close: ui_kit.activate
                 MenuItem { key: rename  label: "Rename"  on activate: ui_kit.activate }
-                MenuItem { key: duplicate  label: "Duplicate"  on activate: ui_kit.activate }
+                MenuItem { key: duplicate  label: "Duplicate"  shortcut: "Ctrl+D"  on activate: ui_kit.activate }
+                MenuSeparator { }
                 MenuItem { key: delete  label: "Delete"  disabled: true  on activate: ui_kit.activate }
             }
             ContextMenu {

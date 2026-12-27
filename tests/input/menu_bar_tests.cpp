@@ -38,12 +38,29 @@ struct Options {
     std::vector<std::string> submenus; // The open File submenu path.
     bool recent = true;                // Enables the Recent submenu item.
     bool open_file = true;             // Enables Open.
+    bool grouped = false;              // Gives File shortcuts and separators.
 };
 std::vector<ui::MenuBarMenu> menus(const Options& options) {
     // File > Recent > More is two submenus deep.
     std::vector<ui::MenuBarItem> recent{{"one", "One", "one"},
                                         {"more", "More", "more.toggle", false, {{"two", "Two", "two"}}},
                                         {"three", "Three", "three"}};
+    if (options.grouped)
+        return {
+            {"file",
+             "File",
+             "file.toggle",
+             {{.separator = true},
+              {.key = "new", .label = "New", .action = "new", .shortcut = "Ctrl+N"},
+              {.separator = true},
+              {.separator = true},
+              {.key = "open", .label = "Open", .action = "open", .disabled = !options.open_file, .shortcut = "Ctrl+O"},
+              {.key = "recent",
+               .label = "Recent",
+               .action = "recent.toggle",
+               .items = std::move(recent),
+               .shortcut = "Ctrl+R"},
+              {.separator = true}}}};
     return {{"file",
              "File",
              "file.toggle",
@@ -643,6 +660,64 @@ void submenu_pointer() {
     check(take(bar.refresh(f.hit())).dismiss, "An open submenu whose item became disabled must be dismissed");
 }
 
+// Shortcuts end their rows without joining the names, and separators divide commands without taking input.
+void shortcuts_and_separators() {
+    Fixture f;
+    f.build({.open = "file", .open_file = false, .grouped = true});
+    const auto semantics = take(build_semantic_tree(f.semantic()));
+    const auto& created = entry(semantics, "bar-file-menu-item-new");
+    check(created.role == SemanticRole::menu_item && created.name == "New", "A shortcut must not join its item's name");
+    const auto row = f.box("bar-file-menu-item-new")->border_box, label = f.box("bar-file-menu-label-new")->border_box;
+    const auto shortcut = f.box("bar-file-menu-shortcut-new")->border_box;
+    const auto other = f.box("bar-file-menu-shortcut-open")->border_box;
+    const auto right = [](const Rect& box) { return box.origin.x + box.size.width; };
+    check(shortcut.origin.x >= right(label) + 20 && right(shortcut) == right(row) - 4 &&
+              right(other) == right(shortcut),
+          "Shortcuts must line up at the end of their rows, apart from the labels");
+    check(!f.tree->find("bar-file-menu-shortcut-recent") && f.box("bar-file-menu-arrow-recent"),
+          "A submenu item must end in its arrow alone");
+    const auto color = [&](std::string_view id) { return f.styles[f.node(id).index].color; };
+    check(color("bar-file-menu-shortcut-open") == color("bar-file-menu-label-open") &&
+              color("bar-file-menu-shortcut-new") != color("bar-file-menu-label-new"),
+          "A shortcut must be muted, and disabled with its row");
+
+    const auto* menu = find_node(f.document.root, "bar-file-menu");
+    std::vector<std::size_t> lines;
+    for (std::size_t i = 0; i < menu->children.size(); ++i)
+        if (menu->children[i].properties.contains("separator")) lines.push_back(i);
+    // The title and New come before the only separator with a command on each side.
+    check(lines == std::vector<std::size_t>{2} && menu->children.size() == 5,
+          "One separator must show between two commands, and none at an end of the menu");
+    const auto next = f.box("bar-file-menu-item-open")->border_box;
+    const auto gap = next.origin.y - (row.origin.y + row.size.height);
+    check(gap == 9, "A separator must be a line of 1 unit with 4 units on each side");
+    const auto line = std::ranges::find(semantics.nodes, SemanticRole::separator, &SemanticNode::role);
+    check(line != semantics.nodes.end() && line->actions.empty() && semantics.nodes[line->parent].id == "bar-file-menu",
+          "A separator must be a static separator of its menu");
+
+    FocusDispatcher focus;
+    (void)take(focus.focus(f.hit(), f.node("bar-file-menu-item-new")));
+    check(take(focus.dispatch(f.hit(), {1us, Navigate{Direction::down}})).focused ==
+              f.node("bar-file-menu-item-recent"),
+          "Down must skip the separator and the disabled item");
+    MenuBarDispatcher bar("bar");
+    (void)take(bar.refresh(f.hit()));
+    const Point on_line{row.origin.x + row.size.width / 2, row.origin.y + row.size.height + gap / 2};
+    const auto hovered =
+        take(bar.dispatch(f.hit(), {1us, PointerMove{{1}, on_line}}, f.node("bar-file-menu-item-new")));
+    const auto pressed =
+        take(bar.dispatch(f.hit(), {2us, PointerDown{{1}, on_line}}, f.node("bar-file-menu-item-new")));
+    check(!hovered.focus && !pressed.dismiss && !pressed.action, "The pointer must find nothing on a separator");
+
+    check(take(load_document(take(save_document(f.document, actions)), actions)) == f.document,
+          "Shortcuts and separators must survive UI JSON v1");
+    auto malformed = f.document;
+    find_node(malformed.root, "bar-file-menu")->children[2].properties["focusable"] = true;
+    check(std::ranges::any_of(validate(malformed, actions),
+                              [](const Diagnostic& error) { return error.code == "menu_child"; }),
+          "A menu's separator must not take focus");
+}
+
 void submenu_rejection() {
     ui::Session session;
     const auto rejects = [&](std::vector<ui::MenuBarMenu> menus, ui::MenuBarProps props, std::string_view code) {
@@ -671,6 +746,8 @@ void submenu_rejection() {
     disabled.items[1].disabled = true;
     check(rejects({disabled}, {.open = "file", .submenus = {"recent"}}, "menu_bar_submenu"),
           "A disabled submenu item cannot be open");
+    check(rejects({{"file", "File", "file.toggle", {{.separator = true}}}}, {}, "menu_bar_items"),
+          "A menu needs a command beside its separators");
     auto duplicate = file;
     duplicate.items[1].items.push_back({"one", "Again", "one"});
     check(rejects({duplicate}, {}, "collection_keys"), "Submenu keys must be unique within their submenu");
@@ -700,9 +777,10 @@ int main() {
         submenu_composition();
         submenu_keyboard();
         submenu_pointer();
+        shortcuts_and_separators();
         submenu_rejection();
-        std::cout << "MenuBar composition, placement, trigger focus, menu switching, dismissal, semantics, submenu "
-                     "and rejection checks passed.\n";
+        std::cout << "MenuBar composition, placement, trigger focus, menu switching, dismissal, semantics, submenu, "
+                     "shortcut, separator and rejection checks passed.\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -527,13 +527,17 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         check_tabs_toolbar(node, path, role, parent_role, toolbars > 0, errors);
         if (role == "menu" && (!node.id || !node.properties.contains(property_names::popup_anchor)))
             error("menu_popup", path, "Give the Menu a stable ID and popup_anchor.");
-        // A menu item presents its label and its submenu arrow: noninteractive Text and presentational Boxes.
+        // A menu item presents its label, shortcut and submenu arrow: noninteractive Text and presentational Boxes.
+        // Separators, which take no input either, group the items.
         const bool menu_interactive = !node.events.empty() || marked(property_names::focusable);
-        if ((parent_role == "menu" && role != "menu_item" && (node.kind != NodeKind::text || menu_interactive)) ||
+        if ((parent_role == "menu" && role != "menu_item" &&
+             ((node.kind != NodeKind::text && !(marked(property_names::separator) && node.children.empty())) ||
+              menu_interactive)) ||
             (parent_role == "menu_item" && (menu_interactive || !role.empty())))
-            error("menu_child", path,
-                  "Menus contain command items and noninteractive Text; items contain noninteractive Text and "
-                  "presentational Boxes, not nested controls or menus.");
+            error(
+                "menu_child", path,
+                "Menus contain command items, separators and noninteractive Text; items contain noninteractive Text and "
+                "presentational Boxes, not nested controls or menus.");
         if (node.properties.contains(property_names::tree_parent) && role != "tree_item")
             error("collection_state", path + "/properties/tree_parent", "Only tree items have a logical tree parent.");
         const bool toggle = check_control_roles(node, path, role, errors);
