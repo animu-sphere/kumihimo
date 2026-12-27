@@ -939,6 +939,83 @@ void snapped_borders() {
     for (std::size_t i = 3; i < turned.pixels.size(); i += 4) partial += turned.pixels[i] > 0 && turned.pixels[i] < 255;
     check(partial > 20, "A turned antialiased border must take its coverage from samples");
 }
+// An outline keeps one whole distance and width to the box it surrounds, wherever that box lies.
+void snapped_outlines() {
+    CpuFrameCapture frames;
+    const auto outlined = [](Rect box, float radius, float offset, float width) {
+        const float grow = offset + width;
+        DrawStroke stroke{
+            {{box.origin.x - grow, box.origin.y - grow}, {box.size.width + 2 * grow, box.size.height + 2 * grow}},
+            {1, 1, 1, 1},
+            width,
+            radius > 0 ? radius + grow : 0};
+        stroke.around = StrokeAround{box, radius, offset};
+        return stroke;
+    };
+    for (const float radius : {0.f, 3.f})
+        for (const auto& [scale, offset, width, distance, thickness] : {std::tuple{1.f, 1.f, 2.f, 1u, 2u},
+                                                                        {1.25f, 1.f, 2.f, 1u, 2u},
+                                                                        {1.5f, 1.f, 2.f, 2u, 3u},
+                                                                        {1.75f, 2.f, 1.5f, 4u, 2u},
+                                                                        {2.f, 1.f, 1.5f, 2u, 3u},
+                                                                        {1.25f, 0.f, .3f, 0u, 1u}})
+            for (int step = 0; step < 8; ++step) {
+                const float at = 6 + step * .125f;
+                const Rect box{{at, at}, {11.3f, 12.7f}};
+                const auto stroke = outlined(box, radius, offset, width);
+                const auto image = capture(frames, {{stroke}}, {26, 26}, scale);
+                // The hard square with the box's edges shows which pixels the box covers.
+                const auto filled = capture(frames, {{DrawRect{box, {1, 1, 1, 1}}}}, {26, 26}, scale);
+                for (const bool column : {false, true}) {
+                    const auto line = alphas(image, unsigned(12 * scale), column);
+                    const auto inside = alphas(filled, unsigned(12 * scale), column);
+                    const auto first = unsigned(std::find(inside.begin(), inside.end(), 255) - inside.begin());
+                    const auto end = unsigned(inside.rend() - std::find(inside.rbegin(), inside.rend(), 255));
+                    for (unsigned i = 0; i < line.size(); ++i) {
+                        const bool before = i + distance + thickness >= first && i + distance < first;
+                        const bool after = i >= end + distance && i < end + distance + thickness;
+                        check(line[i] == (before || after ? 255 : 0),
+                              "An outline must keep one whole distance and width to its snapped box");
+                    }
+                }
+            }
+    // The dashes at a square outline's corners do not depend on how its place rounds: every box a whole number of
+    // pixels away shows the same pattern.
+    for (const float scale : {1.25f, 1.5f, 1.75f}) {
+        std::vector<std::uint8_t> first;
+        for (unsigned moved = 0; moved < 12; ++moved) {
+            const unsigned at = 6 + moved;
+            auto dashed = outlined({{float(at / double(scale)), float(at / double(scale))},
+                                    {float(17 / double(scale)), float(13 / double(scale))}},
+                                   0, 1, 1);
+            dashed.dash_length = 2.674f;
+            dashed.gap_length = 1.325f;
+            const auto image = capture(frames, {{dashed}}, {32, 32}, scale);
+            std::vector<std::uint8_t> shown;
+            for (unsigned y = at - 4; y < at + 17; ++y)
+                for (unsigned x = at - 4; x < at + 21; ++x) shown.push_back(pixel(image, x, y)[3]);
+            if (moved == 0) first = shown;
+            check(shown == first, "A dashed outline must show one pattern wherever its box lies on whole pixels");
+        }
+    }
+    // Mirrored it covers the same pixels; without its box, turned or stretched along one axis it stays continuous.
+    const Rect box{{6.3f, 6.3f}, {11.3f, 11.3f}};
+    const auto stroke = outlined(box, 0, 1, 1);
+    auto mirrored_box = box;
+    mirrored_box.origin.x = 26 - box.origin.x - box.size.width;
+    check(capture(frames, {{stroke}}, {26, 26}, 1.5f) ==
+              capture(frames, {{PushTransform{{-1, 0, 0, 1, 26, 0}}, outlined(mirrored_box, 0, 1, 1), PopTransform{}}},
+                      {26, 26}, 1.5f),
+          "A mirrored outline must snap to the pixels of the outline it mirrors");
+    auto plain = stroke;
+    plain.around.reset();
+    for (const Affine2D transform : {Affine2D{.8f, .6f, -.6f, .8f, 9, -3}, Affine2D{1, 0, 0, .9f, 0, 0}})
+        check(capture(frames, {{PushTransform{transform}, stroke, PopTransform{}}}, {26, 26}, 1.25f) ==
+                  capture(frames, {{PushTransform{transform}, plain, PopTransform{}}}, {26, 26}, 1.25f),
+              "A turned or unevenly scaled outline must stay continuous");
+    check(capture(frames, {{stroke}}, {26, 26}, 1.25f) != capture(frames, {{plain}}, {26, 26}, 1.25f),
+          "A stroke that surrounds no box must stay continuous");
+}
 // The fill, inset shadow and border of a box share its edge: behind them, the backdrop keeps the uncovered share.
 void shared_edges() {
     CpuFrameCapture frames;
@@ -1213,6 +1290,7 @@ int main() {
         inset_shadows();
         blurred_shadows();
         snapped_borders();
+        snapped_outlines();
         shared_edges();
         images_and_lifetime();
         rejection_is_atomic();

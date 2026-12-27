@@ -686,9 +686,19 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                                        "/nodes/" + std::to_string(box.node.index) + "/outline",
                                        "Expanded outline geometry must fit finite float coordinates.",
                                        {}});
-            else
-                commands.push_back(DrawStroke{*rect, faded(outline.color, opacity), outline.width, float(radius),
-                                              outline.dash_length, outline.gap_length, outline.dash_offset});
+            else {
+                DrawStroke stroke{*rect,
+                                  faded(outline.color, opacity),
+                                  outline.width,
+                                  float(radius),
+                                  outline.dash_length,
+                                  outline.gap_length,
+                                  outline.dash_offset};
+                // Renderers place the straight edges of a rectangular box on whole pixels, and its outline with them.
+                if (style.background_shape == FillShape::rectangle && !style.background_custom_shape)
+                    stroke.around = StrokeAround{box.border_box, style.corner_radius, outline.offset};
+                commands.push_back(stroke);
+            }
         }
         const auto color = faded(style.color, opacity);
         const detail::Path nodes = "/nodes/";

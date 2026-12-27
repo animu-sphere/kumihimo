@@ -103,7 +103,15 @@ struct DrawShadow {
     std::optional<BorderOver> border; // Applies to an antialiased inset shadow.
     bool operator==(const DrawShadow&) const = default;
 };
-// Uniform inside stroke with 4x4 pixel coverage; its edges stay continuous.
+// The box a stroke surrounds: the stroke's rect is `box` grown by `offset` plus its width.
+struct StrokeAround {
+    Rect box;
+    float corner_radius = 0; // The box's own radius, clamped to half its smaller side; zero keeps the stroke square.
+    float offset = 0;        // From the box to the stroke's inner edge.
+    bool operator==(const StrokeAround&) const = default;
+};
+// Uniform inside stroke with 4x4 pixel coverage. Its edges stay continuous, unless it surrounds a box: on device
+// pixels it then keeps one whole width and distance to that box on every side.
 struct DrawStroke {
     Rect rect;
     Color color;
@@ -112,6 +120,7 @@ struct DrawStroke {
     float dash_length = 0;
     float gap_length = 0;
     float dash_offset = 0;
+    std::optional<StrokeAround> around;
     bool operator==(const DrawStroke&) const = default;
 };
 

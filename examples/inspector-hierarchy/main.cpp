@@ -5408,7 +5408,10 @@ void outline_smoke() {
             });
         require(found != app.view.paint.commands.end(), "Inspector focus must emit the smooth stroke command");
         auto stroke = std::get<DrawStroke>(*found);
+        require(stroke.around && stroke.around->box == box && stroke.around->offset == 1,
+                "Inspector focus must keep its distance to the focused box");
         stroke.rect.origin = {4, 4};
+        stroke.around->box.origin = {6.5f, 6.5f};
         const Size viewport{stroke.rect.size.width + 8, stroke.rect.size.height + 8};
         const UiDrawList paint{{stroke}};
         CpuFrameCapture frames;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kumihimo/render/draw_list.hpp>
+#include "stroke.hpp"
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -111,6 +112,30 @@ std::optional<DrawShadow> snapped(const DrawShadow& command, const Transform& t,
         result.spread = snap->x.width(result.spread);
         result.offset = {snap->x.distance(result.offset.x), snap->y.distance(result.offset.y)};
     }
+    return result;
+}
+// An outline follows the box it surrounds, at a whole distance and width. Scaled differently along each axis, one
+// width cannot be whole on both, so the outline stays continuous.
+template<class Transform>
+std::optional<DrawStroke> snapped(const DrawStroke& command, const Transform& t, double scale) {
+    if (!command.around || command.width == 0) return {};
+    const auto snap = snap_of(t, scale);
+    if (!snap || std::abs(snap->x.scale) != std::abs(snap->y.scale)) return {};
+    auto around = *command.around;
+    snap->rect(around.box);
+    around.offset = SnapAxis{std::abs(snap->x.scale), 0}.distance(around.offset); // Alike when mirrored.
+    const float width = snap->x.width(command.width);
+    const double expansion = double(around.offset) + width;
+    const auto rect = expanded_stroke_bounds(around.box, expansion, expansion);
+    if (!rect) return {};
+    auto result = command;
+    result.rect = *rect;
+    result.width = width;
+    if (around.corner_radius > 0)
+        result.corner_radius =
+            float(std::min(double(around.corner_radius), std::min(around.box.size.width, around.box.size.height) * .5) +
+                  expansion);
+    result.around = around;
     return result;
 }
 template<class Transform> std::optional<PushLayer> snapped(const PushLayer& command, const Transform& t, double scale) {

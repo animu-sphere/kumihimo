@@ -2,6 +2,10 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
+## Unreleased
+
+- An outline, such as a widget's focus ring, is equally wide and equally far from its box on every side at any device scale: both renderers place its straight edges on [whole device pixels](docs/architecture/rendering.md#implemented-edge-snapping) with the box's, where they were partly covered at fractional scales. A host that draws its own strokes gets the same by naming the box in the new `DrawStroke::around`; other strokes stay continuous. The dashes at a square stroke's corners no longer depend on rounding, so the CPU and Vulkan renderers agree on them.
+
 ## v0.11.2 — 2026-12-27
 
 - Views in a desktop host: a `.kumihimo` view can write a [Toolbar](docs/guides/tabs-toolbar.md#in-a-kumihimo-view), a [MenuBar](docs/guides/menu-bar.md#in-a-kumihimo-view), a [Menu and a ContextMenu](docs/guides/menu-context.md#in-a-kumihimo-view), keeps its styles where it is placed, and can leave the input over a viewport to the host. A command reads the modifiers of the input that requested it, and virtual rows scroll to the offset a change names. The [game UI](docs/integrations/game-ui.md#in-a-window) also runs in a Vulkan window. The two entries marked **Behavior change** are what a host may need to adjust.

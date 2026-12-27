@@ -614,6 +614,12 @@ void outlines() {
               stroke.color == kumihimo::Color{1, 0, 0, .4f} && stroke.dash_length == 4 && stroke.gap_length == 2 &&
               stroke.dash_offset == -1,
           "Outline expansion must preserve the clamped box radius, gap, pattern and inherited alpha");
+    check(stroke.around == kumihimo::StrokeAround{{{0, 0}, {40, 20}}, 100, 3},
+          "An outline must name the box it surrounds and its distance");
+    style.background_shape = kumihimo::FillShape::ellipse;
+    check(!std::get<kumihimo::DrawStroke>(f.paint().commands[2]).around,
+          "An outline around an ellipse, which has no straight edges, must stay continuous");
+    style.background_shape = kumihimo::FillShape::rectangle;
     style.outline.reset();
     f.compute({40, 20});
     check(f.layout.boxes == boxes && f.paint().commands.size() == 2,
