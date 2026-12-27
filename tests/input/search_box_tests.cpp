@@ -264,6 +264,20 @@ void matching() {
     check(ui::virtual_keys(cones) == std::vector<std::string>{"scene", "group", "cone"},
           "Every remaining row of a filtered tree is visible");
 
+    const std::vector<ui::TreeItem> unread{
+        {.key = "set", .label = "Set", .action = "pick.a", .toggle_action = "open", .unloaded_children = true},
+        {.key = "other",
+         .label = "Other set",
+         .action = "pick.b",
+         .toggle_action = "open",
+         .children = {{.key = "part", .label = "Part", .action = "pick.c"}},
+         .unloaded_children = true}};
+    const auto sets = ui::filter_items(unread, "set");
+    check(sets.size() == 2 && sets[0].unloaded_children && !sets[0].expanded && sets[0].toggle_action == "open" &&
+              !sets[1].unloaded_children && sets[1].toggle_action.empty(),
+          "A matching branch with unread children stays a branch; one whose known children are all gone does not");
+    check(ui::filter_items(unread, "part").size() == 1, "Unread children match nothing");
+
     // Filtered trees, including empty ones, are valid TreeView items.
     ui::Session session;
     for (const auto* query : {"co", "group", "scene", "missing"})

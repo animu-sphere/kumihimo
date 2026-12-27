@@ -66,7 +66,7 @@ struct Builder {
                 (void)cells(item.cells);
                 if (item.action.empty()) index.missing_action = true;
             }
-            if (!item.children.empty()) {
+            if (!item.children.empty() || item.unloaded_children) {
                 if (item.toggle_action.empty()) index.missing_toggle = true;
             } else if (item.expanded || !item.toggle_action.empty())
                 index.bad_leaf = true;

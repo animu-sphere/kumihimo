@@ -45,6 +45,7 @@ Clearing replaces the query with empty text and a new revision. The Inspector do
 
 - A list keeps every item whose label matches, in order.
 - A tree keeps an item when its label or a descendant's label matches, and keeps only the children that remain. A branch with remaining children is expanded, so every match is visible. An item without remaining children becomes a leaf: its `expanded` flag and `toggle_action` are cleared, as a TreeView requires of leaves.
+- An item with [`unloaded_children`](tree-list.md#load-children-on-demand) is kept unchanged when its own label matches, and dropped otherwise: what it does not hold cannot match.
 - An empty query returns the items unchanged, collapsed branches included.
 
 The result may be empty; an empty ListView or TreeView is valid. A controlled selection must name existing items, so pass only the selected keys that remain. Selected items that were filtered out can stay selected in host state. `select_items` and `select_all` keep keys outside the order they are given, so `selectable_keys` of the filtered items gives the ranges and Control+A of the visible rows.
