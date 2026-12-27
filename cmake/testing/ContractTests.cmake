@@ -35,6 +35,12 @@ foreach(contract IN ITEMS agent/session agent/request_queue reactive/reactive ui
     kumihimo_add_contract_test(${name} tests/${contract}_tests.cpp)
 endforeach()
 set_tests_properties(async_allocation PROPERTIES TIMEOUT 30)
+# One program whose groups are checks of their own, so that CTest runs them side by side: in Debug they take minutes.
+add_executable(kumihimo_runtime_collection_tests tests/ui/runtime_collection_tests.cpp)
+target_link_libraries(kumihimo_runtime_collection_tests PRIVATE kumihimo::core)
+foreach(group IN ITEMS rows tables table-columns selectable-columns grid-columns tree-columns)
+    kumihimo_add_check(runtime_collection_${group} kumihimo_runtime_collection_tests contract core ${group})
+endforeach()
 # The header a shader set's build writes, from a fixture set so that it needs no shader compiler.
 set(handle_fixtures "${CMAKE_CURRENT_SOURCE_DIR}/tests/style/fixtures/shader_handles")
 set(handle_script "${CMAKE_CURRENT_SOURCE_DIR}/backends/vulkan/cmake/shader_handles.cmake")
@@ -52,6 +58,7 @@ target_compile_definitions(kumihimo_shader_handle_tests PRIVATE KUMIHIMO_FIXTURE
 # The runtime facade and view source contracts exceed the default COFF section count in MSVC Debug builds.
 if(MSVC)
     target_compile_options(kumihimo_runtime_tests PRIVATE /bigobj)
+    target_compile_options(kumihimo_runtime_collection_tests PRIVATE /bigobj)
     target_compile_options(kumihimo_view_source_tests PRIVATE /bigobj)
 endif()
 target_compile_definitions(kumihimo_view_source_tests PRIVATE
