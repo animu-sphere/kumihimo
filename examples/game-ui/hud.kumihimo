@@ -3,8 +3,19 @@
 // composes the same HUD in C++ and checks that both present the same.
 
 import "game-ui.style.kumihimo"
+import shader "shaders/cooldown.slang" as Cooldown
 
-// A skill and the share of its cooldown that is left, which shades its circle from the top round.
+// What the game says of a skill. `cooling` is the share of its cooldown that is left. The declared fields let a check
+// reach the skill's shader without a game.
+record SkillState {
+    id: string
+    label: string
+    status: string
+    cooling: number
+}
+
+// A skill and the share of its cooldown that is left, which shades its circle from the top round. Where no backend
+// draws the shader, a gradient shades the same part.
 component Skill {
     prop label: string
     prop status: string
@@ -14,7 +25,14 @@ component Skill {
         style: Slot
         width: 80
         height: 80
-        Box { background: conic(0.5 0.5, 0, #3B4468 0, #3B4468 cooling, #00000000 cooling, #00000000 1) }
+        Box {
+            background: Cooldown {
+                left: cooling
+                shade: #3B4468
+                hand: #F2B84B
+                fallback: conic(0.5 0.5, 0, #3B4468 0, #3B4468 cooling, #00000000 cooling, #00000000 1)
+            }
+        }
         Column {
             align: center
             stack_horizontal: center
@@ -29,7 +47,7 @@ component Skill {
 view GameHud {
     input objective: string
     input health: float
-    input skills: list<record>
+    input skills: list<SkillState>
     input notices: list<record>
 
     Stack {

@@ -325,9 +325,7 @@ struct App {
     // Development-only hot reload: changed artifacts replace registered ones between frames; with `sources`, edited
     // shader sources first rebuild the artifacts.
     bool hot_reload = false;
-    std::optional<shader_reload::DirectoryWatch> sources;
-    shader_reload::Build build;
-    bool rebuild = false; // Sources changed while the build ran.
+    std::optional<shader_reload::SourceBuild> sources;
     shader_reload::Clock::time_point next_reload_poll{};
     unsigned shader_reloads = 0, shader_rejections = 0;
     bool hot_reload_smoke = false;
@@ -713,21 +711,9 @@ struct App {
         if (time >= next_reload_poll) {
             next_reload_poll = time + reload_poll;
             if (view_watch && view_watch->settled(time)) reload_view();
-            if (sources) {
-                if (const auto code = build.finished()) {
-                    std::cout << (*code ? "Shader build failed; the menu keeps its current shaders.\n"
-                                        : "Shader build finished.\n");
-                    if (std::exchange(rebuild, false)) start_build();
-                }
-                if (sources->settled(time)) {
-                    if (build.running())
-                        rebuild = true;
-                    else
-                        start_build();
-                }
-            }
+            if (sources) sources->poll(time);
         }
-        if (build.running()) return;
+        if (sources && sources->running()) return;
         // The runtime must accept the menu's view composed against a candidate's declarations; otherwise the menu
         // keeps its current shader and declarations.
         for (const auto& report :
@@ -751,15 +737,6 @@ struct App {
         }
         std::cerr << (report.outcome == Outcome::refused_by_renderer ? " by the renderer:\n" : ":\n");
         print(report.diagnostics);
-    }
-    // Builds only the menu's shader artifacts, so the running executable is not relinked.
-    void start_build() {
-        const auto command = L'"' + std::filesystem::path(KUMIHIMO_CMAKE_COMMAND).wstring() + L"\" --build \"" +
-                             std::filesystem::path(KUMIHIMO_BUILD_DIR).wstring() + L"\" --config " +
-                             std::filesystem::path(KUMIHIMO_BUILD_CONFIG).wstring() +
-                             L" --target kumihimo_vulkan_menu_shaders";
-        std::cout << "Shader sources changed; building kumihimo_vulkan_menu_shaders.\n";
-        if (!build.start(command)) std::cerr << "Cannot start the shader build (" << GetLastError() << ").\n";
     }
     // One UI reload transaction (Menu::offer). A rejected view keeps the current one, and the host prints where the
     // source is wrong. An accepted one replaces the presentation at once: GPU work in flight holds only its own
@@ -3190,7 +3167,8 @@ int wmain(int argc, wchar_t** argv) {
             app.hot_reload = true;
             app.sources.emplace(
                 std::vector<std::filesystem::path>{KUMIHIMO_MENU_SOURCE_DIR "/shaders", KUMIHIMO_SHADER_SOURCE_DIR},
-                std::vector<std::string>{".slang", ".editor.json"}, reload_settle);
+                shader_reload::SourceBuild::Tree{KUMIHIMO_CMAKE_COMMAND, KUMIHIMO_BUILD_DIR, KUMIHIMO_BUILD_CONFIG},
+                "kumihimo_vulkan_menu_shaders", reload_settle);
             std::cout << "Hot reload: saving a shader source or editor metadata file in " KUMIHIMO_MENU_SOURCE_DIR
                          "/shaders or " KUMIHIMO_SHADER_SOURCE_DIR
                          " rebuilds kumihimo_vulkan_menu_shaders and reloads the "
