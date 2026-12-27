@@ -2,7 +2,7 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
-## v0.11.4 — 2026-12-27
+## v0.11.4 — 2026-12-28
 
 - Views over a host's data: a `.kumihimo` view can write a [TreeTable](docs/guides/tree-table.md#in-a-kumihimo-view), a [ComboBox for each record](docs/guides/combobox.md#one-of-many) and [check and radio menu items](docs/guides/menu-context.md#check-and-radio-items). Number controls keep `double` precision and can [apply a draft when focus leaves](docs/guides/text-number-input.md#apply-when-focus-leaves). The entries marked **Behavior change** and **Breaking** are what a host may need to adjust, as are the new draw commands around bordered content.
 - A ComboBox can [show a given key and request a command](docs/guides/combobox.md#one-of-many), in C++ and in a view with `selection` and `on select`, so that a `for` repeats it over host records without a state for each. The runtime facade keeps which of these lists is open, at most one, and `Change::chosen()` tells the command the option ([#673](https://github.com/animu-sphere/kumihimo/issues/673)).
