@@ -272,13 +272,15 @@ void rejected_authoring() {
     bad.root.children[0].children.insert(bad.root.children[0].children.begin() + 2, std::move(interruption));
     check(!validate(bad, actions).empty(), "Non-item entries cannot split a logical subtree");
     auto deep = ui::TreeItem{"leaf", "Leaf", "select"};
-    for (int i = 0; i < 63; ++i)
+    for (std::size_t i = 1; i < max_tree_depth; ++i)
         deep = {std::to_string(i), "Branch", "select", "toggle", true, false, {std::move(deep)}};
     check(static_cast<bool>(session.lower(ui::TreeView("Tree", {}, {deep}, {.node = {.id = "tree"}}), actions)),
-          "The maximum logical depth of 64 must be accepted with flat row geometry");
+          "The maximum logical depth must be accepted with flat row geometry");
     deep = {"overflow", "Branch", "select", "toggle", true, false, {std::move(deep)}};
-    check(!session.lower(ui::TreeView("Tree", {}, {std::move(deep)}, {.node = {.id = "tree"}}), actions),
-          "Logical depth 65 must fail before unbounded recursive lowering");
+    const auto too_deep = session.lower(ui::TreeView("Tree", {}, {std::move(deep)}, {.node = {.id = "tree"}}), actions);
+    check(!too_deep && too_deep.diagnostics.front().code == "collection_limit" &&
+              too_deep.diagnostics.front().message.find("within 256 levels; item 'leaf'") != std::string::npos,
+          "A deeper item must fail before unbounded recursive lowering, naming it");
     const auto empty = take(session.lower(ui::ListView("Empty", {}, {}, {.node = {.id = "empty"}}), actions));
     check(empty.document.root.children.size() == 1, "An empty list with no selection must retain its label");
     check(!session.lower(ui::ListView("", {}, {}, {.node = {.id = "empty"}}), actions),

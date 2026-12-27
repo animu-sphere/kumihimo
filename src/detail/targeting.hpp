@@ -59,7 +59,7 @@ struct TargetingTable {
             const auto& box = boxes[i];
             const auto& own = facts[box.node.index];
             disabled_[i] = own.disabled || (logical_[i] != no_layout_parent && disabled_[logical_[i]]) ||
-                           (own.tree_parent && tree_ancestor_disabled(*input.tree, *input.tree->get(box.node)));
+                           (own.tree_parent && tree_parent_disabled(input, box.node));
             // The last one in tree preorder is on top of the stack, and only its subtree takes input.
             if (own.modal && box.visible && !disabled_[i]) modal_ = i;
         }
@@ -71,6 +71,14 @@ struct TargetingTable {
         }
         if (modal_ == no_layout_parent) return;
         for (const auto i : order_) scope_[i] = i == modal_ || (logical_[i] != no_layout_parent && scope_[logical_[i]]);
+    }
+
+    // A tree item's parent precedes it, so its box already knows of every item above it.
+    bool tree_parent_disabled(const HitTestInput& input, NodeHandle item) const {
+        const auto& node = *input.tree->get(item);
+        const auto parent = tree_parent_of(*input.tree, node);
+        const auto box = parent ? by_node_[parent->index] : no_layout_parent;
+        return box == no_layout_parent ? tree_ancestor_disabled(*input.tree, node) : disabled_[box] != 0;
     }
 
     std::shared_ptr<const TreeFacts> facts_;

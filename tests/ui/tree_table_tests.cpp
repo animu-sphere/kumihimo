@@ -235,8 +235,9 @@ void invalid() {
     silent.action.clear();
     check(has(lower({silent}), "tree_table_action", "/root"), "Reject a row without an action");
     ui::TreeTableRow deep = prim("d0", "D", "Xform");
-    for (int i = 1; i <= 64; ++i) deep = prim("d" + std::to_string(i), "D", "Xform", {std::move(deep)}, "select", true);
-    check(has(lower({deep}), "collection_limit", "/root"), "Reject trees deeper than 64 levels");
+    for (std::size_t i = 1; i <= max_tree_depth; ++i)
+        deep = prim("d" + std::to_string(i), "D", "Xform", {std::move(deep)}, "select", true);
+    check(has(lower({deep}), "collection_limit", "/root"), "Reject trees deeper than the limit");
     check(has(session
                   .lower(ui::TreeTable("Stage", std::nullopt, columns, {}, {.node = {.id = "stage"}, .indent = -1}),
                          actions)

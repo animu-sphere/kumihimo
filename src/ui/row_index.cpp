@@ -57,8 +57,8 @@ struct Builder {
     template<class Item>
     void walk(const std::vector<Item>& level, std::size_t parent, std::size_t depth, bool shown, bool disabled) {
         if (level.empty()) return;
-        if (depth > max_document_depth) {
-            index.too_deep = true;
+        if (depth > max_tree_depth) {
+            if (!index.too_deep) index.too_deep = &level.front().key;
             return;
         }
         for (const auto& item : level) {

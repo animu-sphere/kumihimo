@@ -689,9 +689,9 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
                       "A logical parent must declare expanded state.");
         }
         tree_ancestors.push_back(entry.node);
-        if (tree_ancestors.size() > max_document_depth)
+        if (tree_ancestors.size() > max_tree_depth)
             error("depth_limit", node_pointer(root, entry.index) + "/properties/tree_parent",
-                  "Keep logical tree depth within 64 levels.");
+                  "Keep logical tree depth within 256 levels.");
     }
     if (count > max_document_nodes) error("node_limit", "/root", "Document exceeds the node limit (10000).");
     for (const auto& [id, path] : references) {

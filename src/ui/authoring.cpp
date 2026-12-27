@@ -2752,10 +2752,14 @@ bool valid_layout(const VirtualLayout& layout) {
            length(layout.covered) && std::isfinite(layout.offset) &&
            (!layout.requested || std::isfinite(*layout.requested)) && layout.pinned.size() <= max_virtual_pinned;
 }
+std::string tree_depth_message(const detail::RowIndex& index) {
+    return "Keep logical tree depth within " + std::to_string(max_tree_depth) + " levels; item '" + *index.too_deep +
+           "' lies below them.";
+}
 void visible_keys(const std::vector<TreeItem>& items, std::vector<std::string>& keys, std::size_t depth) {
     for (const auto& item : items) {
         keys.push_back(item.key);
-        if (item.expanded && depth < max_document_depth) visible_keys(item.children, keys, depth + 1);
+        if (item.expanded && depth < max_tree_depth) visible_keys(item.children, keys, depth + 1);
     }
 }
 // A row to lower: the margins that stand for the unrealized rows beside it and its 1-based logical position. A row
@@ -2878,7 +2882,11 @@ Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, const 
         error("menu_label", "Give each menu command a nonempty label.");
     // Only a virtual collection holds more than a document does.
     const bool fits = !index->too_deep && (props.virtual_rows || rows.size() <= max_document_nodes);
-    if (!fits) error("collection_limit", "Keep collection items within document depth and node limits.");
+    if (index->too_deep)
+        error("collection_limit", tree_depth_message(*index).c_str());
+    else if (!fits)
+        error("collection_limit", "Keep collection items within the document node limit, or give the collection "
+                                  "virtual rows.");
     if (index->missing_toggle && !props.toggle) error("tree_toggle", "Give each tree branch a host toggle action.");
     if (props.toggle && !props.toggle->arguments().empty())
         error("tree_toggle_arguments", "Give CollectionProps::toggle a command without arguments.");
@@ -3176,7 +3184,7 @@ std::vector<std::string> selectable_keys(const std::vector<TreeItem>& items) {
         for (const auto& item : level) {
             if (item.disabled) continue;
             keys.push_back(item.key);
-            if (item.expanded && depth < max_document_depth) walk(item.children, depth + 1);
+            if (item.expanded && depth < max_tree_depth) walk(item.children, depth + 1);
         }
     };
     walk(items, 1);
@@ -3199,7 +3207,7 @@ void filter_level(std::vector<TreeItem>& level, std::string_view query, std::siz
             if (search_matches(query, item.label)) kept.push_back(std::move(item));
             continue;
         }
-        if (depth < max_document_depth)
+        if (depth < max_tree_depth)
             filter_level(item.children, query, depth + 1);
         else
             item.children.clear();
@@ -4008,7 +4016,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
     // the owner, title and header, and the document limit covers the surrounding tree and any editors.
     const std::size_t limit = (max_document_nodes - 3 - 2 * columns.size()) / (5 + 2 * columns.size());
     const auto& rows = index->rows;
-    if (index->too_deep) error("collection_limit", "Keep logical tree depth within 64 levels.");
+    if (index->too_deep) error("collection_limit", tree_depth_message(*index).c_str());
     if (rows.size() > limit && !props.virtual_rows)
         error("table_limit", "Keep the tree table within document node limits.");
     if (!owner->diagnostics.empty()) return Element(std::move(owner));
@@ -4160,7 +4168,7 @@ std::vector<std::string> selectable_keys(const std::vector<TreeTableRow>& rows) 
         for (const auto& row : level) {
             if (row.disabled) continue;
             keys.push_back(row.key);
-            if (row.expanded && depth < max_document_depth) walk(row.children, depth + 1);
+            if (row.expanded && depth < max_tree_depth) walk(row.children, depth + 1);
         }
     };
     walk(rows, 1);
