@@ -102,7 +102,7 @@ A host whose window also shows a game world or a 3D viewport offers each event t
 | `KeyDown`, `TextInput` | While a text field has focus; Home and End also in a focused collection |
 | `KeyUp` | Never: it goes where the host gave the press |
 
-- Give a box that only places others `pointer_through`, the root included, or it claims every press on the screen.
+- Give a box that only places others `pointer_through`, the root included, or it claims every press on the screen. An ExternalTextureView whose image is the world takes it as well, with the SplitPane around it and the captions on it ([external textures](../guides/external-texture.md#forward-input-to-the-producer)).
 - `consumed` still decides whether to translate a key: a key can be claimed without being consumed, such as Enter in a text field, and one that is neither, such as Enter on a Button, can be claimed as the `Activate` it becomes.
 - With several runtimes on one screen, offer the event to each from the top down until one claims it. Read whether the world runs after that, so the press that closes a pause menu does nothing in the world.
 - A dispatch that fails has no result; give its input to nobody. The press it reports still counts for the release.

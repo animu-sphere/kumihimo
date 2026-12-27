@@ -7405,6 +7405,97 @@ view Prims {
 
 // ExternalTextureViews written in a view present what the same C++ ExternalTextureViews present: one per record with
 // its slot named by an expression, and a scene whose overlay toolbar takes the pointer. Each requests its slot.
+// A viewport inside a split pane leaves the input over its image to the host, while its overlay controls, the handle and
+// the other pane keep theirs, in a view as in C++.
+void viewport_input() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(
+view Window {
+    binding width: float
+    input through: bool
+    command tool.use
+    HorizontalSplitPane {
+        id: panes
+        size: bind(width)
+        pointer_through: through
+        width: 100%
+        height: 100%
+        Surface { id: panel Text { text: "Panel" } }
+        ExternalTextureView {
+            id: scene
+            label: "Scene"
+            texture: "scene"
+            pointer_through: through
+            Text { id: caption text: "Caption" pointer_through: through stack_horizontal: end stack_vertical: end }
+            Button { id: tool label: "Tool" on activate: tool.use stack_horizontal: start stack_vertical: start }
+        }
+    }
+}
+)view";
+    for (const bool from_view : {true, false}) {
+        Runtime app({.viewport = {400, 300}, .text = &text});
+        const auto width = app.state("width", 120.0f);
+        const auto through = app.state("through", true);
+        int used = 0;
+        const auto tool = take(app.command(Command("tool.use", "Use").run([&](Change&) { ++used; })));
+        if (from_view) {
+            const auto loaded = take(Runtime::load_view(source, "test.kumihimo"));
+            check(check_view(loaded).empty(), "`pointer_through` must pass the check on what shows a viewport");
+            take(app.mount(loaded));
+        } else {
+            take(app.mount([&] {
+                const bool on = through.read();
+                const auto placed = [](Align align) {
+                    return StyleDeclarations{.stack_horizontal = align, .stack_vertical = align};
+                };
+                return HorizontalSplitPane(
+                    Surface({Text("Panel")}, {.id = "panel"}),
+                    ExternalTextureView(
+                        "Scene", "scene",
+                        {Text("Caption", {.id = "caption", .style = placed(Align::end), .pointer_through = on}),
+                         Button("Tool", tool, {.node = {.id = "tool", .style = placed(Align::start)}})},
+                        {.node = {.id = "scene", .pointer_through = on}}),
+                    bind(width),
+                    {.node = {.id = "panes",
+                              .style = {.width = Dimension::percent(100), .height = Dimension::percent(100)},
+                              .pointer_through = on}});
+            }));
+        }
+        const std::string form = from_view ? " in a view" : " in C++";
+        std::int64_t time = 0;
+        const auto claims = [&](auto data) {
+            return take(app.dispatch({std::chrono::microseconds(++time), data}, CommandSource::pointer)).claimed;
+        };
+        const auto middle = [&](std::string_view id) {
+            const auto target = take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}));
+            const auto box = app.inspection().elements[target.index].geometry->border_box;
+            return Point{box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
+        };
+        const PointerId mouse{1};
+        const auto image = middle("scene"), caption = middle("caption"), button = middle("tool"),
+                   panel = middle("panel"), handle = middle("panes-handle");
+        for (const auto at : {image, caption}) {
+            check(!claims(PointerMove{mouse, at}) && !claims(Scroll{at, {0, 10}}),
+                  "A move and a wheel over the image must be the scene's" + form);
+            check(!claims(PointerDown{mouse, at}) && !claims(PointerMove{mouse, button}) &&
+                      !claims(PointerMove{mouse, panel}) && !claims(PointerUp{mouse, panel}),
+                  "A drag that starts on the image must stay the scene's" + form);
+        }
+        check(claims(Scroll{button, {0, 10}}) && claims(PointerDown{mouse, button}) &&
+                  claims(PointerMove{mouse, image}) && claims(PointerMove{mouse, button}) &&
+                  claims(PointerUp{mouse, button}) && used == 1,
+              "An overlay control must keep its press" + form);
+        check(claims(Scroll{panel, {0, 10}}) && claims(PointerDown{mouse, panel}) && claims(PointerUp{mouse, image}),
+              "The other pane must keep its input" + form);
+        check(claims(PointerDown{mouse, handle}) && claims(PointerMove{mouse, {handle.x + 40, handle.y}}) &&
+                  claims(PointerUp{mouse, {handle.x + 40, handle.y}}) && width.read() == 160,
+              "The handle must still resize the panes" + form);
+        take(app.update([&](Change& change) { change.set(through, false); }));
+        check(claims(PointerDown{mouse, image}) && claims(PointerUp{mouse, image}) && claims(Scroll{caption, {0, 10}}),
+              "The image must keep its input without `pointer_through`" + form);
+    }
+}
+
 void external_texture_parity() {
     PlaceholderTextShaper text;
     Runtime cpp({.viewport = {480, 240}, .text = &text}), view({.viewport = {480, 240}, .text = &text});
@@ -8380,6 +8471,7 @@ int main() {
         schema();
         line_plot_parity();
         external_texture_parity();
+        viewport_input();
         host_elements();
         tree_view_parity();
         color_picker_parity();

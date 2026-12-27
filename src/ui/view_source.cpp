@@ -3865,7 +3865,6 @@ struct detail::ViewLoader {
 
     using Lower = std::optional<Element> (ViewLoader::*)(const Node&, Props&&, Arguments&, bool root);
     std::optional<Element> lower_container(const Node& node, Props&& props, Arguments& arguments, bool) {
-        if (const auto* through = arguments.get<bool>("pointer_through")) props.pointer_through = *through;
         // A shorthand is a Box whose layout it chooses itself, so an element of it does not choose that layout.
         const auto chosen = [&](std::string_view name) {
             return std::find_if(node.properties.begin(), node.properties.end(),
@@ -4827,6 +4826,9 @@ std::optional<Element> detail::ViewLoader::compose(const Node& node, bool root) 
         if (argument.property && (!convert(argument) || (argument.descriptor->name == "label" &&
                                                          !labelled(*argument.property, label_code(node.kind, false)))))
             arguments.valid = false;
+    for (const auto& argument : arguments.items)
+        if (const auto* on = std::get_if<bool>(&argument.value); on && argument.descriptor->name == "pointer_through")
+            props.pointer_through = *on;
     const auto lower = lowerings[static_cast<std::size_t>(widget - widget_table::widgets)].lower;
     const auto* outer_children = std::exchange(element_children, &node.children);
     auto made = (this->*lower)(node, std::move(props), arguments, root);

@@ -125,13 +125,13 @@ inline constexpr P element_properties[] = {
     {.name = "stack_vertical", .type = keyword, .accepts = "start, center, end or stretch"},
 };
 
-inline constexpr P container_properties[] = {
-    {.name = "pointer_through",
-     .type = boolean,
-     .fallback = "false",
-     .accepts = "a bool, or a name or expression that reads one; true leaves the box itself, not its children, out of "
-                "pointer hits"},
-};
+// Of what shows or places others without taking input itself, so that a view can lay it over or around a world.
+inline constexpr P pointer_through{.name = "pointer_through",
+                                   .type = boolean,
+                                   .fallback = "false",
+                                   .accepts = "a bool, or a name or expression that reads one; true leaves the element "
+                                              "itself, not its children, out of pointer hits"};
+inline constexpr P container_properties[] = {pointer_through};
 
 inline constexpr P entry_properties[] = {
     {.name = "key", .type = identifier, .required = true, .accepts = "a name or a string, distinct among the entries"},
@@ -172,6 +172,7 @@ inline constexpr P column_properties[] = {
 
 inline constexpr P text_properties[] = {
     {.name = "text", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
+    pointer_through,
 };
 inline constexpr P card_properties[] = {
     {.name = "title",
@@ -344,6 +345,7 @@ inline constexpr P split_pane_properties[] = {
     {.name = "min_second", .type = number, .fallback = "80", .accepts = "points"},
     {.name = "handle_size", .type = number, .fallback = "8", .accepts = "points"},
     {.name = "size", .type = state, .required = true, .accepts = "a float state", .states = S::decimal},
+    pointer_through,
     {.name = "disabled",
      .type = boolean,
      .fallback = "false",
@@ -532,6 +534,7 @@ inline constexpr P external_texture_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
     {.name = "texture", .type = string, .required = true, .accepts = "the name of the host's texture slot"},
     {.name = "fit", .type = keyword, .fallback = "fill", .accepts = "fill, contain or cover"},
+    pointer_through,
 };
 inline constexpr P host_element_properties[] = {
     {.name = "element",
