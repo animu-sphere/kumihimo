@@ -4,6 +4,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- A Table in a `.kumihimo` view also takes the host's [`SharedRows<TableRow>`](docs/guides/table.md#write-a-table-in-a-view) as `rows`, without `row_key`, so that one new value among thousands of rows costs about what it does in C++ ([#662](https://github.com/animu-sphere/kumihimo/issues/662)).
 - An outline, such as a widget's focus ring, is equally wide and equally far from its box on every side at any device scale: both renderers place its straight edges on [whole device pixels](docs/architecture/rendering.md#implemented-edge-snapping) with the box's, where they were partly covered at fractional scales. A host that draws its own strokes gets the same by naming the box in the new `DrawStroke::around`; other strokes stay continuous. The dashes at a square stroke's corners no longer depend on rounding, so the CPU and Vulkan renderers agree on them.
 
 ## v0.11.2 — 2026-12-27

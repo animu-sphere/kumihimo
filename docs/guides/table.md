@@ -71,6 +71,30 @@ Table {
 
 Each TableColumn shows its `key` field of every record: a string as written and a number in its shortest decimal form. `row_key` names the field that tells rows apart, so a row keeps its IDs as the records change each frame. A record without a column's field is reported at `rows`. A column's `width` is points or an fr share, `1fr` by default; `auto` is rejected because every row shares the tracks. `striped: true` fills every second row, as `TableProps::striped` does. `virtual_rows: true` composes only the [rows near the viewport](virtual-list.md#virtual-rows), and `virtual_columns: true` with it only the [columns](virtual-list.md#virtual-columns) there.
 
+New records are all turned into rows again. Where a host changes one value of thousands many times a second, it can give `rows` the [shared rows](virtual-list.md#share-the-rows) a C++ Table takes, as host data of the type `SharedRows<TableRow>`. An update then costs about what it does in C++:
+
+```text
+view Properties {
+    input properties: data
+    Table {
+        id: properties
+        label: "Properties"
+        rows: properties
+        virtual_rows: true
+        height: 320
+        TableColumn { key: name label: "Name" }
+        TableColumn { key: value label: "Value" }
+    }
+}
+```
+
+```cpp
+const auto properties = app.state("properties", ui::share_rows(std::vector<ui::TableRow>{
+    {.key = "size", .cells = {"size", "2"}}, {.key = "purpose", .cells = {"purpose", "render"}}}));
+```
+
+Such rows have their own keys, so the Table takes no `row_key`, and their cells are in the order of the TableColumns, whose `key`s only form IDs. Everything else is the same with both kinds of rows.
+
 `selected: bind(joint)` makes the rows [selectable](#select-a-row), so a view needs no Button per record to pick one:
 
 ```text

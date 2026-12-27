@@ -451,11 +451,14 @@ inline constexpr P accordion_properties[] = {
 };
 inline constexpr P table_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
-    {.name = "rows", .type = records, .required = true, .accepts = "a list of records, one per row"},
+    {.name = "rows",
+     .type = records,
+     .required = true,
+     .accepts = "a list of records, one per row, or host data that is a SharedRows<TableRow>"},
     {.name = "row_key",
      .type = identifier,
-     .required = true,
-     .accepts = "the record field whose string or number tells the rows apart"},
+     .accepts = "the record field whose string or number tells the rows apart; required with a list of records, and "
+                "left out with host data, whose rows have their keys"},
     {.name = "selected",
      .type = state,
      .accepts = "a string state that holds the selected row's key; rows select when it is bound",

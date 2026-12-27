@@ -7365,6 +7365,87 @@ view Uploads {
           "A style's part blocks must restyle a view Table's headers and cells");
 }
 
+// A view's Table over the host's SharedRows presents what the C++ Table given the same rows presents, as its rows
+// change, scroll and select, and takes no `row_key`, which only records need.
+void table_host_rows() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {300, 200}, .text = &text}), view({.viewport = {300, 200}, .text = &text});
+    std::vector<TableRow> rows;
+    for (int i = 0; i < 400; ++i)
+        rows.push_back({"/prim." + std::to_string(i), {"property " + std::to_string(i), std::to_string(i)}});
+    const auto shared = share_rows(rows);
+    const auto cpp_rows = cpp.state("properties", shared), view_rows = view.state("properties", shared);
+    const auto cpp_chosen = cpp.state("chosen", std::string("/prim.1")),
+               view_chosen = view.state("chosen", std::string("/prim.1"));
+    take(cpp.mount([&] {
+        return Column({Table("Properties", bind(cpp_chosen),
+                             {{"name", "Name", GridTrack::fraction(2)}, {"value", "Value", GridTrack::points(90)}},
+                             cpp_rows.read(),
+                             {.node = {.id = "properties", .style = {.height = Dimension::points(160)}},
+                              .virtual_rows = VirtualRows{cpp.virtual_layout("properties"), 24, 2}})})
+            .id("root");
+    }));
+    const auto source = take(Runtime::load_view(R"view(
+view Properties {
+    input properties: data
+    binding chosen: string
+    Column {
+        id: root
+        Table {
+            id: properties
+            label: "Properties"
+            rows: properties
+            selected: bind(chosen)
+            virtual_rows: true
+            height: 160
+            TableColumn { key: name label: "Name" width: 2fr }
+            TableColumn { key: value label: "Value" width: 90 }
+        }
+    }
+}
+)view",
+                                                "properties.kumihimo"));
+    check(check_view(source).empty(), "A Table over host rows must pass the check without a host");
+    take(view.mount(source));
+    same(cpp, view, "A view's Table must present the host's rows as the C++ Table does");
+    rows[2].cells[1] = "changed";
+    const auto changed = share_rows(rows);
+    (void)take(cpp.update([&](Change& change) { change.set(cpp_rows, changed); }));
+    (void)take(view.update([&](Change& change) { change.set(view_rows, changed); }));
+    same(cpp, view, "A view's Table must follow the host's rows alike");
+    check(take(view.semantic(table_cell_id("properties", "/prim.2", "value"))).value == "changed",
+          "A new value among the host's rows must show");
+    for (auto* app : {&cpp, &view}) {
+        (void)take(app->update([](Change& change) {
+            change.reveal_item("properties", "/prim.300");
+            change.focus("properties-item-/prim.300");
+        }));
+        (void)take(app->dispatch({std::chrono::microseconds{1}, Activate{}}, CommandSource::keyboard));
+    }
+    check(view_chosen.read() == "/prim.300", "A host row must select through the binding");
+    same(cpp, view, "A view's Table must scroll to and select a host row alike");
+
+    const auto scope =
+        ViewScope()
+            .data("properties", Value<SharedRows<TableRow>>(share_rows(std::vector<TableRow>{{"a", {"A"}}})))
+            .data("other", Value<int>(1))
+            .list("records", Value<std::vector<ViewRecord>>(std::vector<ViewRecord>{{{"name", std::string("a")}}}));
+    const auto table = [](const std::string& body) {
+        return "view V { Table { id: t label: \"T\" " + body + " TableColumn { key: name label: \"N\" } } }";
+    };
+    check(load(table("rows: properties"), scope).diagnostics.empty(), "Host rows must need no other property");
+    const std::tuple<std::string, const char*, const char*> rejected[] = {
+        {"rows: other", "view_name", "other"},
+        {"rows: absent", "view_name", "absent"},
+        {"rows: properties row_key: name", "view_property", "row_key: name"},
+    };
+    for (const auto& [body, code, at] : rejected)
+        check(reports(load(table(body), scope), code, table(body), at), ("Not reported: " + body).c_str());
+    const auto keyless = load(table("rows: records"), scope);
+    check(!keyless.diagnostics.empty() && keyless.diagnostics.front().code == "view_property",
+          "Records without `row_key` must be reported");
+}
+
 // A ColorPicker written in a view presents what the same bound C++ ColorPicker presents. In a short scrolling
 // inspector its panel, composed under the root, opens past the scroll view's edge; a key on the area and a press on
 // the hue strip there set the same color in both, and Escape closes the panel through the open state.
@@ -8896,6 +8977,7 @@ int main() {
         grid_parity();
         stack_parity();
         table_parity();
+        table_host_rows();
         selectable_table();
         checked_grid_tracks();
         checked_labels();
