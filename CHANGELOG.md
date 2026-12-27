@@ -2,8 +2,9 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
-## Unreleased
+## v0.11.3 — 2026-12-27
 
+- Menus and large collections in a desktop host: menu items take [shortcut text and separators](docs/guides/menu-context.md#shortcuts-and-separators), F10 enters the first of several MenuBars, a view's Table takes the host's shared rows, and trees show up to 256 levels. Focus rings and other outlines are even on every side at fractional device scales. A C++ host that passes a `ListItem` where a `MenuItem` is expected needs to change the type.
 - A Table in a `.kumihimo` view also takes the host's [`SharedRows<TableRow>`](docs/guides/table.md#write-a-table-in-a-view) as `rows`, without `row_key`, so that one new value among thousands of rows costs about what it does in C++ ([#662](https://github.com/animu-sphere/kumihimo/issues/662)).
 - The items of a MenuBar, Menu and ContextMenu take [shortcut text](docs/guides/menu-context.md#shortcuts-and-separators), shown muted at the end of the row and left out of the item's name, and separators, which take no focus and show only between two commands. A view writes them as `shortcut` and `MenuSeparator { }`. `MenuItem` is now a type of its own with the fields of `ListItem`, no longer another name for it ([#660](https://github.com/animu-sphere/kumihimo/issues/660)).
 - An outline, such as a widget's focus ring, is equally wide and equally far from its box on every side at any device scale: both renderers place its straight edges on [whole device pixels](docs/architecture/rendering.md#implemented-edge-snapping) with the box's, where they were partly covered at fractional scales. A host that draws its own strokes gets the same by naming the box in the new `DrawStroke::around`; other strokes stay continuous. The dashes at a square stroke's corners no longer depend on rounding, so the CPU and Vulkan renderers agree on them.
