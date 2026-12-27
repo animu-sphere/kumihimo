@@ -6171,6 +6171,152 @@ view Shadows {
 
 // A `double` state keeps the digits a float rounds, through each control, a component's binding prop and state, and the
 // limits a view writes.
+// A ComboBox repeated over host records shows each record's key and requests one command, which is told the ComboBox and
+// the option; the runtime keeps at most one of the lists open.
+void repeated_comboboxes() {
+    PlaceholderTextShaper text;
+    const auto loaded = take(Runtime::load_view(R"view(
+record Choice {
+    name: string
+    selected: string
+}
+view Variants {
+    input sets: list<Choice>
+    input variants: list<string>
+    command variants.choose(set: string)
+    Column {
+        id: root
+        for set in sets {
+            ComboBox {
+                key: set.name
+                id: "variant-" + set.name
+                label: set.name
+                selection: set.selected
+                on select: variants.choose(set: set.name)
+                for variant in variants {
+                    Option { key: variant  label: variant }
+                }
+            }
+        }
+        Button { id: other  label: "Other"  on activate: variants.choose(set: "none") }
+    }
+}
+)view",
+                                                "variants.kumihimo"));
+    const auto found = check_view(loaded);
+    check(found.empty(), "check_view must accept the repeated ComboBox" +
+                             (found.empty() ? "" : ": " + found[0].code + " " + found[0].message));
+    Runtime app({.viewport = {420, 400}, .text = &text});
+    const auto record = [](const char* name, const char* selected) {
+        return ViewRecord{{"name", std::string(name)}, {"selected", std::string(selected)}};
+    };
+    const auto sets =
+        app.state("sets", std::vector<ViewRecord>{record("shape", "a"), record("look", "b"), record("size", "a")});
+    (void)app.state("variants", std::vector<std::string>{"a", "b", "c"});
+    bool refuse = false, ignore = false;
+    std::vector<std::string> asked;
+    take(app.command(Command("variants.choose", "Choose")
+                         .parameter({.name = "set", .type = CommandParameterType::string})
+                         .run([&](Change& change) {
+                             const auto& set = std::get<std::string>(change.arguments().at("set"));
+                             asked.push_back(set + "=" + (change.chosen() ? *change.chosen() : "-") + "@" +
+                                             change.control());
+                             if (refuse) return change.fail("variant_locked", "The variant set is locked.");
+                             if (ignore || !change.chosen()) return;
+                             auto next = sets.read();
+                             for (auto& item : next)
+                                 if (item.at("name") == ViewField(set)) item.at("selected") = *change.chosen();
+                             change.set(sets, std::move(next));
+                         })));
+    take(app.mount(loaded));
+    check(app.record().empty(), "The fixture must record");
+    std::int64_t tick = 0;
+    const auto send = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        return take(app.dispatch({std::chrono::microseconds(++tick), data}, source));
+    };
+    const auto click = [&](const std::string& id) {
+        const auto& inspection = app.inspection();
+        const auto box =
+            inspection.elements[take(resolve_target(inspection, AuthorIdTarget{id})).index].geometry->border_box;
+        const Point at{box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
+        (void)send(PointerDown{{1}, at}, CommandSource::pointer);
+        return send(PointerUp{{1}, at}, CommandSource::pointer);
+    };
+    const auto open = [&] {
+        std::vector<std::string> shown;
+        for (const auto* id : {"variant-shape", "variant-look", "variant-size"})
+            if (take(app.semantic(id)).expanded.value_or(false)) shown.push_back(id);
+        return shown;
+    };
+    const auto value = [&](const char* id) { return take(app.semantic(id)).value.value_or(""); };
+    using Ids = std::vector<std::string>;
+    check(value("variant-shape") == "a" && value("variant-look") == "b" && open().empty(),
+          "Each ComboBox must show its record's key, closed");
+
+    (void)click("variant-look");
+    check(open() == Ids{"variant-look"} && app.focused() == "variant-look-option-b",
+          "A press must open one list on its selected option");
+    (void)click("variant-look-option-c");
+    check(asked == Ids{"look=c@variant-look-option-c"} && value("variant-look") == "c" &&
+              value("variant-shape") == "a" && open().empty() && app.focused() == "variant-look",
+          "A choice must tell the ComboBox and the option, close the list and focus the trigger");
+
+    // The keyboard opens, moves and chooses alike.
+    (void)send(KeyDown{Key::down, {.alt = true}});
+    check(open() == Ids{"variant-look"}, "Alt+Down must open the focused ComboBox");
+    (void)send(Navigate{Direction::up});
+    (void)send(Activate{});
+    check(value("variant-look") == "b" && open().empty(), "Activation must choose the focused option");
+
+    // At most one list is open: a semantic activation of another trigger moves it.
+    (void)take(app.activate("variant-look"));
+    (void)take(app.activate("variant-size"));
+    check(open() == Ids{"variant-size"}, "Opening a list must close the open one");
+    (void)send(KeyDown{Key::escape});
+    check(open().empty() && app.focused() == "variant-size", "Escape must close the list");
+    (void)take(app.activate("variant-size"));
+    const auto before = asked.size();
+    (void)click("variant-shape");
+    check(open().empty() && asked.size() == before, "A press outside must close the list and go no further");
+
+    // What the host refuses or ignores leaves the presented key; only a refusal keeps the list open.
+    refuse = true;
+    (void)take(app.activate("variant-shape"));
+    const auto refused = take(app.activate("variant-shape-option-b"));
+    check(refused.executions.back().outcome.status == CommandOutcomeStatus::error && value("variant-shape") == "a" &&
+              open() == Ids{"variant-shape"},
+          "A refused choice must change nothing");
+    refuse = false;
+    ignore = true;
+    (void)take(app.activate("variant-shape-option-b"));
+    check(value("variant-shape") == "a" && open().empty(), "The host's data alone must decide the presented key");
+    ignore = false;
+    (void)click("other");
+    check(asked.back() == "none=-@other", "A control other than an option must name no chosen key");
+
+    // A list whose record leaves closes, and stays closed when the record returns.
+    (void)take(app.activate("variant-size"));
+    const auto all = sets.read();
+    (void)take(app.update([&](Change& change) { change.set(sets, std::vector<ViewRecord>{all[0]}); }));
+    (void)take(app.update([&](Change& change) { change.set(sets, all); }));
+    check(open().empty(), "A list whose ComboBox left must not open again");
+    check(bool(app.recording()), "Recording must follow the lists the runtime keeps");
+
+    const auto rejected = [&](const std::string& properties, const char* message) {
+        const auto source = "view V { input name: string binding on: bool binding key: string command a.b "
+                            "ComboBox { id: w label: \"C\" " +
+                            properties + " Option { key: a label: \"A\" } } }";
+        check(mentions(check_view(take(LoadedView::parse(source, "test.kumihimo"))), "view_property", message),
+              properties + " must be rejected");
+    };
+    rejected("", "or `selection` with `on select`");
+    rejected("selected: bind(key)", "needs `open` with `selected`");
+    rejected("selection: name", "needs `on select` with `selection`");
+    rejected("on select: a.b", "needs `selection` with `on select`");
+    rejected("selection: name on select: a.b open: bind(on)", "`open` goes with `selected`");
+    rejected("selected: bind(key) open: bind(on) on select: a.b", "`selected` with `open`, which bind");
+}
+
 void double_states() {
     PlaceholderTextShaper text;
     const auto loaded = take(Runtime::load_view(R"view(
@@ -9270,6 +9416,7 @@ int main() {
         hidden_content();
         number_input_parity();
         double_states();
+        repeated_comboboxes();
         vector_input_parity();
         line_plot_diagnostics();
         view_interface();

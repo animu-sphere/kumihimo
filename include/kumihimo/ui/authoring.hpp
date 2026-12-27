@@ -1042,6 +1042,8 @@ private:
     friend Element Accordion(std::vector<AccordionSection>, CollectionProps);
     friend Element Dropdown(std::string, std::string, std::vector<DropdownOption>, std::string, DropdownProps);
     friend ComboBoxParts ComboBox(std::string, std::string, std::vector<ComboBoxOption>, std::string, ComboBoxProps);
+    friend ComboBoxParts ComboBox(std::string, std::string, std::vector<ComboBoxOption>, const CommandHandle&,
+                                  ComboBoxProps);
     friend SearchableComboBoxParts SearchableComboBox(std::string, Value<TextEditState>, std::optional<std::string>,
                                                       std::vector<ComboBoxOption>, SearchableComboBoxActions,
                                                       SearchableComboBoxProps);
@@ -1075,6 +1077,9 @@ Element rejected_element(std::vector<Diagnostic> errors);
 // This element, marked as one a later composition returns again only while everything it was composed from is
 // unchanged, so that lowering can reuse what it lowered to.
 Element reusable_element(Element element);
+// The name under which the runtime facade's scope holds Session::open_list_, so that a composition that keeps its
+// elements composes a ComboBox again when a list opens or closes; no view can write it.
+inline constexpr std::string_view open_list_name = "<open list>";
 // This element with the rules of the loaded view it is the root of, which Presentation::sheets gives.
 Element styled_element(Element element, StyleSheet sheet);
 } // namespace detail
@@ -1617,6 +1622,13 @@ ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<Comb
 // list props here.
 ComboBoxParts ComboBox(std::string label, Binding<std::string> selected, std::vector<ComboBoxOption> options,
                        Binding<bool> open, ComboBoxProps = {});
+// Shows `selected`, which the host owns, and requests `select` with its arguments when an option is chosen, so one of
+// these can stand for each of many items without a state of its own. The runtime facade keeps the list that is open,
+// at most one, closes it once the command succeeds, and tells the command which option it was, Change::chosen(), and
+// which trigger, through its arguments or Change::control(). An option with an action of its own requests that
+// instead. Leave props.open unset; the parts compose as the bound ones do.
+ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<ComboBoxOption> options,
+                       const CommandHandle& select, ComboBoxProps = {});
 // Controlled searchable combobox: an editable query field whose list shows the options matching the query.
 // `field` is the inline <id> owner, projected as a combobox named by the display-none <id>-label whose value
 // is the presented query and whose `expanded` is the open state. It holds the <id>-field Row (the <id>-value
@@ -1811,6 +1823,9 @@ struct BoundCommand {
     // A NumberInput's accepted value, which its draft state commits to within `decimal`.
     std::optional<std::variant<Signal<float>, Signal<double>>> value;
     bool apply_on_blur = false; // NumberInputProps::apply_on_blur, which the runtime facade routes.
+    // Whether the command opens or closes the ComboBox list its `key` argument names, by the trigger's author ID, which
+    // the string state then holds.
+    bool toggles = false;
 };
 
 // A VirtualGrid, or a collection with VirtualRows, as lowering presented it, for the runtime facade to settle: what it
@@ -1945,6 +1960,8 @@ private:
     Result<Presentation> lower(const Element&, const ValidationContext&, const detail::Lowered* previous,
                                detail::Lowered* lowered);
     ReactiveRuntime runtime_;
+    // The trigger's author ID of the ComboBox whose list the runtime facade keeps open; empty for none.
+    std::optional<Signal<std::string>> open_list_;
     friend class Runtime;
 };
 } // namespace kumihimo::authoring
