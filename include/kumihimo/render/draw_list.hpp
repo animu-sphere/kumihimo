@@ -173,11 +173,26 @@ struct PopLayer {
     bool operator==(const PopLayer&) const = default;
 };
 
-using DrawCommand = std::variant<DrawRect, DrawBorder, DrawImage, DrawGlyphRun, PushClip, PopClip, PushTransform,
-                                 PopTransform, DrawShadow, DrawStroke, PushLayer, PopLayer, DrawPath>;
+// The box whose border surrounds the commands up to the matching PopBorderBox, in the transform at the push. On device
+// pixels a border is a whole number of pixels wide, so its inner edge can lie up to a pixel from where the widths put
+// it. Edges of rectangles, borders, shadows, outlined boxes, clips and layer masks inside that lie on that inner edge
+// then start at the same pixel, which leaves neither a gap nor an overlap. It draws nothing by itself.
+struct PushBorderBox {
+    Rect rect;
+    Edges widths;
+    bool operator==(const PushBorderBox&) const = default;
+};
+struct PopBorderBox {
+    bool operator==(const PopBorderBox&) const = default;
+};
+
+using DrawCommand =
+    std::variant<DrawRect, DrawBorder, DrawImage, DrawGlyphRun, PushClip, PopClip, PushTransform, PopTransform,
+                 DrawShadow, DrawStroke, PushLayer, PopLayer, DrawPath, PushBorderBox, PopBorderBox>;
 
 // Commands paint in order; later commands appear above earlier ones.
-// Clips, transforms and layers share one LIFO stack that must be balanced.
+// Clips, transforms and layers share one LIFO stack that must be balanced. Border boxes have a stack of their own,
+// balanced within each layer, and may otherwise overlap clips and transforms.
 struct UiDrawList {
     std::vector<DrawCommand> commands;
     bool operator==(const UiDrawList&) const = default;

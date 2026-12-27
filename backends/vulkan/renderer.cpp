@@ -1383,6 +1383,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         bound.ordered = std::span(ordered).first(declared.size());
         return true;
     };
+    detail::BorderBoxes borders;
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
         const auto path = "/commands/" + std::to_string(i);
         std::visit(
@@ -1396,8 +1397,9 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                                          (requested.procedural &&
                                           p.shaped.contains(shaped_key(custom->shader, requested.procedural->shader)));
                 std::optional<T> aligned;
-                if (!distance_shape) aligned = detail::snapped(requested, state.transform, frame.device_scale);
+                if (!distance_shape) aligned = detail::snapped(requested, state.transform, frame.device_scale, borders);
                 const T& command = aligned ? *aligned : requested;
+                borders.apply(requested, state.transform, frame.device_scale);
                 if constexpr (std::is_same_v<T, PushLayer>) {
                     stack.push_back(state);
                     Pass pass;
@@ -1628,6 +1630,12 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                 } else if constexpr (std::is_same_v<T, PopClip> || std::is_same_v<T, PopTransform>) {
                     state = stack.back();
                     stack.pop_back();
+                } else if constexpr (std::is_same_v<T, PushBorderBox>) {
+                    std::array<double, 4> box;
+                    if (!bounds(command.rect, state.transform, frame.device_scale, box))
+                        errors.push_back(error("geometry_overflow", path + "/rect",
+                                               "Transformed rectangle exceeds representable coordinates."));
+                } else if constexpr (std::is_same_v<T, PopBorderBox>) {
                 } else if constexpr (std::is_same_v<T, DrawPath>) {
                     // The shared device edges, cut into tiles whose quads evaluate 4x4 sample windings from their
                     // own edges in fill data: one slot (x0, y0, x1, y1) per edge, relative to the tile. Grid

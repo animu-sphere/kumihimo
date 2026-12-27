@@ -85,6 +85,19 @@ std::size_t append_vector_image(const VectorImage& image, Rect viewport, Color c
 
 bool has_border(const Edges& edges) { return edges.top > 0 || edges.right > 0 || edges.bottom > 0 || edges.left > 0; }
 
+// Whether the box's own paint has straight edges of its own.
+bool paints_edges(const LayoutBox& box, const ResolvedStyle& style) {
+    return style.background.a > 0 || style.background_gradient || style.background_procedural || style.box_shadow ||
+           !style.extra_shadows.empty() || style.outline || style.backdrop_blur > 0 || has_border(box.border);
+}
+// Whether a side of `inner` lies on the same side of `outer`, up to the rounding of sums.
+bool shares_edge(const Rect& inner, const Rect& outer) {
+    const auto same = [](double a, double b) { return std::abs(a - b) <= 1. / 64; };
+    return same(inner.origin.x, outer.origin.x) || same(inner.origin.y, outer.origin.y) ||
+           same(double(inner.origin.x) + inner.size.width, double(outer.origin.x) + outer.size.width) ||
+           same(double(inner.origin.y) + inner.size.height, double(outer.origin.y) + outer.size.height);
+}
+
 ProceduralValue sample_parameter(const ShaderParameterTrack& track, double time) {
     const auto& keys = track.keyframes;
     if (time <= 0) return keys.front().value;
@@ -403,9 +416,25 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
     opacities.reserve(boxes.size());
     composed.reserve(boxes.size());
     std::vector<std::size_t> subtree(boxes.size(), 1);
+    // The nearest box around each one that shows a border, and whether something inside that border meets it.
+    std::vector<std::uint32_t> bordered(boxes.size(), no_layout_parent);
+    std::vector<bool> met(boxes.size());
+    const auto shows_border = [&](const LayoutBox& box) {
+        return box.visible && has_border(box.border) && input.styles[box.node.index].border_color.a > 0 &&
+               box.transform.upright();
+    };
     for (std::uint32_t index = 0; index < boxes.size(); ++index) {
         const auto& box = boxes[index];
         const auto& style = input.styles[box.node.index];
+        if (box.parent != no_layout_parent) {
+            const auto& parent = boxes[box.parent];
+            const bool direct = shows_border(parent);
+            const auto around = bordered[index] = direct ? box.parent : bordered[box.parent];
+            if (direct && input.styles[parent.node.index].overflow != Overflow::visible) met[around] = true;
+            if (around != no_layout_parent && !met[around] && box.visible && box.transform == boxes[around].transform &&
+                paints_edges(box, style) && shares_edge(box.border_box, boxes[around].padding_box()))
+                met[around] = true;
+        }
         isolated[index] = style.composition == Composition::layer || blurs_backdrop(box, style);
         const float inherited = box.parent == no_layout_parent ? 1 : opacities[box.parent];
         composed.push_back(inherited * style.opacity);
@@ -493,6 +522,25 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         auto painted = std::move(layer.commands).take();
         parent.commands.append(std::make_move_iterator(painted.begin()), std::make_move_iterator(painted.end()));
         parent.commands.push_back(PopLayer{});
+    };
+    // Border boxes pushed around the descendants painted now: where each ends and how many surfaces were open.
+    struct OpenBorder {
+        std::size_t end, depth;
+    };
+    std::vector<OpenBorder> open_borders;
+    // Closes what ends at or before a paint-order position, innermost first.
+    const auto close_until = [&](std::size_t position) {
+        for (;;) {
+            if (!open_borders.empty() && open_borders.back().end <= position &&
+                open_borders.back().depth == frames.size()) {
+                frames.back().commands.push_back(PopBorderBox{});
+                open_borders.pop_back();
+            } else if (frames.size() > 1 && position >= frames.back().end) {
+                close_layer();
+            } else {
+                return;
+            }
+        }
     };
     bool failed = false;
     std::vector<const TextEditingPaint*> editing(input.tree->size());
@@ -746,7 +794,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
     };
 
     for (std::size_t position = 0; position < order.size(); ++position) {
-        while (position >= frames.back().end) close_layer();
+        close_until(position);
         const auto index = order[position];
         const auto& box = boxes[index];
         const auto& style = input.styles[box.node.index];
@@ -782,12 +830,17 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         auto& frame = frames.back();
         const auto append = [&](auto first, auto last) {
             const auto count = std::uint32_t(last - first);
-            if (count == 0) return detail::PaintPass::Box{index, 0, 0, std::uint32_t(frames.size()), opacities[index]};
+            if (count == 0 && !met[index])
+                return detail::PaintPass::Box{index, 0, 0, std::uint32_t(frames.size()), opacities[index]};
             switch_clip(frame, box.clip);
             const bool transformed = box.transform != Affine2D{};
             if (transformed) frame.commands.push_back(PushTransform{box.transform});
             const auto at = std::uint32_t(frame.commands.size());
             frame.commands.append(first, last);
+            if (met[index]) {
+                frame.commands.push_back(PushBorderBox{box.border_box, box.border});
+                open_borders.push_back({position + subtree[index], frames.size()});
+            }
             if (transformed) frame.commands.push_back(PopTransform{});
             return detail::PaintPass::Box{index, at, count, std::uint32_t(frames.size()), opacities[index]};
         };
@@ -833,7 +886,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                 emit_group(current, *item.commands, clip, {presence->opacity(item), item.backdrop_blur}, true);
             }
     }
-    while (frames.size() > 1) close_layer();
+    close_until(order.size());
     switch_clip(frames[0], std::nullopt);
     UiDrawList list{std::move(frames[0].commands).take()};
     if (failed || has_error(diagnostics)) return {std::nullopt, std::move(diagnostics)};

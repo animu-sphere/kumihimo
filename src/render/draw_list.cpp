@@ -140,6 +140,8 @@ std::vector<Diagnostic> detail::validate_commands(std::span<const DrawCommand> c
     };
     std::vector<Entry> stack;
     std::size_t layers = 0;
+    std::size_t border_boxes = 0;              // Open ones.
+    std::vector<std::size_t> layer_borders{0}; // Those open where each layer around the command started.
     auto axis_aligned = [&] { return stack.empty() || stack.back().axis_aligned; };
     auto push = [&](Entry entry, const detail::Path& path) {
         stack.push_back(entry);
@@ -153,7 +155,13 @@ std::vector<Diagnostic> detail::validate_commands(std::span<const DrawCommand> c
                         : kind == Kind::transform ? "PopTransform must close the innermost PushTransform."
                                                   : "PopLayer must close the innermost PushLayer.");
         } else {
-            if (kind == Kind::layer) --layers;
+            if (kind == Kind::layer) {
+                --layers;
+                if (border_boxes != layer_borders.back())
+                    check.error("unbalanced_stack", path, "Pop every border box pushed inside a layer before it.");
+                border_boxes = layer_borders.back();
+                layer_borders.pop_back();
+            }
             stack.pop_back();
         }
     };
@@ -276,6 +284,17 @@ std::vector<Diagnostic> detail::validate_commands(std::span<const DrawCommand> c
                     if (++layers == max_draw_layer_depth + 1)
                         check.error("layer_limit", path, "Layer nesting exceeds the limit (8).");
                     push({Kind::layer, axis_aligned()}, path);
+                    layer_borders.push_back(border_boxes);
+                } else if constexpr (std::is_same_v<T, PushBorderBox>) {
+                    check.rect(command.rect, path + "/rect");
+                    check.edges(command.widths, path + "/widths");
+                    ++border_boxes;
+                } else if constexpr (std::is_same_v<T, PopBorderBox>) {
+                    if (border_boxes == layer_borders.back())
+                        check.error("unbalanced_stack", path,
+                                    "PopBorderBox must close a PushBorderBox of the same layer.");
+                    else
+                        --border_boxes;
                 } else if constexpr (std::is_same_v<T, PopClip>) {
                     pop(Kind::clip, path);
                 } else if constexpr (std::is_same_v<T, PopLayer>) {
@@ -289,6 +308,9 @@ std::vector<Diagnostic> detail::validate_commands(std::span<const DrawCommand> c
     if (!stack.empty())
         check.error("unbalanced_stack", "/commands",
                     std::to_string(stack.size()) + " pushed clip/transform/layer entries are never popped.");
+    else if (border_boxes)
+        check.error("unbalanced_stack", "/commands",
+                    std::to_string(border_boxes) + " pushed border boxes are never popped.");
     return errors;
 }
 

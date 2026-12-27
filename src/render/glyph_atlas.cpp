@@ -32,8 +32,9 @@ constexpr double reach_across = 16, reach_along = 4;
 // The clip and transform in force at each command of a list, to tell which glyphs cannot show.
 class Clips {
 public:
-    // `pixel` is the logical size of a physical one, by which a hidden glyph has to miss its clip.
-    explicit Clips(double pixel) : pixel_(pixel) {}
+    // A hidden glyph has to miss its clip by `margin`: two pixels, since a clip that meets a border can move by more
+    // than one.
+    explicit Clips(double margin) : margin_(margin) {}
 
     void apply(const DrawCommand& command) {
         if (const auto* push = std::get_if<PushTransform>(&command)) {
@@ -62,8 +63,8 @@ public:
         if (clips_.empty()) return false;
         const auto& clip = clips_.back();
         const auto at = map(bounds);
-        return clip.left >= clip.right || clip.top >= clip.bottom || at.right < clip.left - pixel_ ||
-               at.left > clip.right + pixel_ || at.bottom < clip.top - pixel_ || at.top > clip.bottom + pixel_;
+        return clip.left >= clip.right || clip.top >= clip.bottom || at.right < clip.left - margin_ ||
+               at.left > clip.right + margin_ || at.bottom < clip.top - margin_ || at.top > clip.bottom + margin_;
     }
     // Whether a glyph is too far outside the clip for any of its ink to show. A position that overflows is left to
     // be reported.
@@ -93,7 +94,7 @@ private:
         return {ax + cx + t.tx, ay + cy + t.ty, bx + dx + t.tx, by + dy + t.ty};
     }
 
-    double pixel_;
+    double margin_;
     std::vector<Transform> transforms_;
     std::vector<Bounds> clips_; // Each within the ones around it, in the list's own coordinates.
 };
@@ -116,7 +117,7 @@ Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& 
         return std::ranges::find(limits.pass_through_fonts, run.run.font) != limits.pass_through_fonts.end();
     };
     std::size_t occurrences = 0;
-    Clips counted(1 / double(scale));
+    Clips counted(2 / double(scale));
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
         counted.apply(list.commands[i]);
         const auto path = "/commands/" + std::to_string(i);
@@ -162,7 +163,7 @@ Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& 
     using Key = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t>;
     std::map<Key, Placement> placements;
     std::uint32_t x = 0, y = 0, row_height = 0;
-    Clips clips(1 / double(scale));
+    Clips clips(2 / double(scale));
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
         clips.apply(list.commands[i]);
         const auto* run = std::get_if<DrawGlyphRun>(&list.commands[i]);
