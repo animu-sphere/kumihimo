@@ -226,7 +226,7 @@ Specialized, GPU-native and developer-tool widgets on the shared UI model. Write
 | CurveEditor | Control points, interpolation, tangent handles, pan/zoom and snapping | An animation or parameter-mapping consumer edits and samples a curve consistently; undo and replay are verified |
 | Plots and ProfilerView | Area and scatter plots, histograms, waveforms and profiling tracks beyond the [LinePlot and StackedBarPlot](../guides/line-plot.md), and stacked bars in `.kumihimo` | A representative live workload displays and inspects data with measured update and render costs and deterministic sample input |
 | ShaderPreview and shader tools | A preview beside the [shader parameter editor](../guides/property-reflection.md#edit-shader-parameters), texture parameter selection | A graphics application edits its shaders' parameters live and keeps the last accepted values and paint on rejection |
-| Viewport composition | Overlay controls on an [external texture](../guides/external-texture.md) viewport, gizmos and virtual joystick | A graphics host composes overlays with correct coordinates, focus and input |
+| Viewport composition | Gizmos and a virtual joystick on an [external texture](../guides/external-texture.md) viewport | A graphics host composes them with correct coordinates, focus and input |
 
 ### Game UI
 
