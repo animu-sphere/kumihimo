@@ -5047,11 +5047,11 @@ Element detail::Lowerer::slider(std::string label, std::string shown, SliderCont
         return made;
     };
     // The caption shows the label and the value as parts of their own, named by the two together.
-    data->children.push_back(
-        generated(nullptr, "caption",
-                  Row({Lowerer::part(Text(label + ":", {.source = props.node.source}), "label"),
-                       Lowerer::part(Text(std::move(shown), {.source = props.node.source}), "value")}),
-                  {}, looks.caption));
+    std::vector<Element> caption;
+    if (!label.empty()) caption.push_back(Lowerer::part(Text(label + ":", {.source = props.node.source}), "label"));
+    if (props.accessible_name) data->properties[std::string(property_names::edit_value)] = shown;
+    caption.push_back(Lowerer::part(Text(std::move(shown), {.source = props.node.source}), "value"));
+    data->children.push_back(generated(nullptr, "caption", Row(std::move(caption)), {}, looks.caption));
     // The track stacks the rail under the thumb's row, each centered on the track, which is as tall as the taller.
     // The fill and the space after it divide the rail as the value divides the room beside the thumb, the fill
     // reaching the thumb's center, and the space before and after the thumb divide the thumb's row alike, so a
@@ -5086,6 +5086,7 @@ Element detail::Lowerer::slider(std::string label, std::string shown, SliderCont
     data->action = std::move(action);
     data->slider = control;
     data->owns_parts = true;
+    name_control(*data, label, std::move(props.accessible_name));
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 

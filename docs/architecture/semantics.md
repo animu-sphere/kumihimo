@@ -50,6 +50,8 @@ A [MenuBar](../guides/menu-bar.md) projects the additive `menu_bar` role from `c
 
 [RadioGroup](../guides/radio-group.md) projects additive `radio_group`/`radio` roles from `collection_role`. The group is named by its title and exposes no action. Each radio is named by its label reference, carries `selected` as its checked state and, while enabled, one ordinary activate action; the marker is presentational. No mixed state or native accessibility adapter is introduced.
 
+An ordinary `button` whose Box carries `edit_value` reports it as `value`: a Slider with an [accessible name](ui-model.md#implemented-c-form-authoring) presents its number apart from the name.
+
 A disclosure button, such as an [Accordion](../guides/accordion.md) header, is an ordinary `button` whose Box carries `expanded`: the entry reports the controlled state beside its one activate action, with no expand/collapse binding, region role or controls relationship. Semantic JSON v1 and inspection invariants accept `expanded` on `button` entries; older readers reject them.
 
 [Tabs and Toolbar](../guides/tabs-toolbar.md) project additive `tab_list`, `tab` and `toolbar` roles from `collection_role`. Tab lists and toolbars are named by their display-none titles and expose no action. Each tab is named by its label reference, carries `selected` and, while enabled, one ordinary activate action. Toolbar controls keep their own roles under the toolbar entry, and tab panel content keeps its ordinary semantics; no tab panel role or controls relationship is introduced.

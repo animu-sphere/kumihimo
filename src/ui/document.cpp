@@ -127,11 +127,13 @@ bool check_control_roles(const UiNode& node, const std::string& path, std::strin
     if (edit && (toggle || other))
         error("edit_role", path + "/properties/edit_role",
               "Do not combine an edit role with a toggle, collection role or another semantic role marker.");
-    if ((edit || role == "combobox" || role == "color_picker" || detail::table_value_role(role)) !=
-        node.properties.contains(property_names::edit_value))
+    // A control without another role, such as a Slider, can present a value beside its name.
+    const bool valued = edit || role == "combobox" || role == "color_picker" || detail::table_value_role(role);
+    const bool plain = !other && !toggle && node.events.contains("activate");
+    if (const bool value = node.properties.contains(property_names::edit_value); value ? !valued && !plain : valued)
         error("edit_value", path + "/properties/edit_value",
               "Give each text input or editor, number or search input, combobox, color picker and table cell "
-              "its value, and values only to them.");
+              "its value, and values only to them and to controls with an activate action and no other role.");
     if (edit && !node.events.contains("activate"))
         error("edit_action", path + "/events/activate",
               "Give each text input or editor, number or search input and editable combobox a registered command.");

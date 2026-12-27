@@ -3165,6 +3165,65 @@ void accessible_names() {
               rejected(Button("A", "use", {.accessible_name = "Named"})),
           "A control must be named by its label or by a name under its ID");
 }
+// A Slider whose caption a style does not display keeps its name and value in semantics, or is rejected without a name.
+void slider_names() {
+    PlaceholderTextShaper text;
+    const StyleSheet sheet{{{StyleSelector::of_class("Bare::caption"), {.display = Display::none}, {}},
+                            {StyleSelector::of_class("Silent::label"), {.display = Display::none}, {}},
+                            {StyleSelector::of_class("Silent::value"), {.display = Display::none}, {}},
+                            {StyleSelector::of_class("Value::label"), {.display = Display::none}, {}}}};
+    Runtime app({.viewport = viewport, .text = &text, .sheet = &sheet});
+    const auto level = app.state("level", 5);
+    const auto time = app.state("time", 1.5f);
+    const auto place = app.state("place", std::string("Frames"));
+    const auto silent = app.state("silent", false);
+    take(app.mount([&] {
+        auto quiet = Slider("Quiet", bind(level), {0, 10, 1}).id("quiet");
+        return Column({Slider("Frames", bind(level), {0, 10, 1}, {.accessible_name = Value<std::string>(place)})
+                           .id("frames")
+                           .classes({"Bare"}),
+                       Slider("", bind(time), {0, 10, .5}, {.accessible_name = "Time"}).id("time"),
+                       Slider("Level", bind(level), {0, 10, 1}).id("level").classes({"Value"}),
+                       silent.read() ? quiet.classes({"Silent"}) : quiet})
+            .id("root");
+    }));
+    const auto shown = [&](std::string_view id) {
+        const auto entry = take(app.semantic(id));
+        return std::pair(entry.name, entry.value);
+    };
+    using Shown = std::pair<std::string, std::optional<std::string>>;
+    check(shown("frames") == Shown{"Frames", "5"} && shown("time") == Shown{"Time", "1.5"},
+          "A named Slider must report its name and its value apart");
+    check(shown("level") == Shown{"5", std::nullopt} && shown("quiet") == Shown{"Quiet: 5", std::nullopt},
+          "A Slider without a name must be named by what its caption displays");
+    check(app.record().empty(), "Recording must start");
+    (void)take(app.dispatch({1us, FocusNext{}}, CommandSource::keyboard));
+    (void)take(app.dispatch({2us, Navigate{Direction::right}}, CommandSource::keyboard));
+    (void)take(app.update([&](Change& c) { c.set(place, std::string("Time")); }));
+    check(level.read() == 6 && shown("frames") == Shown{"Time", "6"}, "Name and value must follow their states");
+    const auto output = take(play_replay(take(app.stop_recording()), text));
+    check(std::ranges::any_of(output.semantics.back().nodes,
+                              [](const auto& node) { return node.name == "Time" && node.value == "6"; }),
+          "Playback must keep the name and the value");
+    const auto rejected = app.update([&](Change& c) { c.set(silent, true); });
+    check(has(rejected.diagnostics, "accessible_name", "/root/children/3") && !silent.read() &&
+              shown("quiet") == Shown{"Quiet: 6", std::nullopt},
+          "A Slider that displays no caption and has no name must be rejected");
+
+    Session session;
+    const ValidationContext actions{{"use"}};
+    check(has(session.lower(Slider("", 5, {0, 10, 1}, "use", {.node = {.id = "a"}}), actions).diagnostics,
+              "accessible_name", "/root"),
+          "A Slider without a label needs a name");
+    auto document =
+        take(session.lower(Slider("A", 5, {0, 10, 1}, "use", {.node = {.id = "a"}, .accessible_name = "B"}), actions))
+            .document;
+    check(take(load_document(take(save_document(document, actions)), actions)) == document,
+          "A Slider's value must survive UI JSON v1");
+    document.root.events.clear();
+    check(has(validate(document, actions), "edit_value", "/root/properties/edit_value"),
+          "A box without an action must not carry a value");
+}
 void replay_recording() {
     PlaceholderTextShaper text;
     constexpr Color idle{0.5f, 0.5f, 0.5f, 1}, hover{0, 0, 1, 1}, focus{1, 0.5f, 0, 1};
@@ -6247,6 +6306,7 @@ int main() {
         tooltips();
         dialog_popups();
         accessible_names();
+        slider_names();
         number_scrub();
         number_adjust();
         number_binding();
