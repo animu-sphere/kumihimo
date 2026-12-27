@@ -158,7 +158,7 @@ Widget owner / typed descriptor
     └─ Inspector / Path-finder / agent metadata
 ```
 
-Descriptors for every built-in kind, which the loader validates and lowers through, with LinePlot reading host data and the compound [ColorPicker](../guides/color-picker.md#write-it-in-a-view) composing its trigger and panel with C++ parity, are [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Proposed: descriptors registered by the code that owns each widget rather than one table, then TreeView, DataGrid, GradientEditor and others, and Inspector, Path-finder and agent metadata read from the same descriptors. Done when a tool reads kinds, properties and types without a table of its own.
+Descriptors for every built-in kind, which the loader validates and lowers through, with LinePlot reading host data and the compound [ColorPicker](../guides/color-picker.md#write-it-in-a-view) composing its trigger and panel with C++ parity, are [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Proposed: descriptors registered by the code that owns each widget rather than one table, then DataGrid, GradientEditor and others, and Inspector, Path-finder and agent metadata read from the same descriptors. Done when a tool reads kinds, properties and types without a table of its own.
 
 ### Typed view interface
 

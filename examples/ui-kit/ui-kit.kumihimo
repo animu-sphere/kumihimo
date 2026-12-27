@@ -90,12 +90,15 @@ view UiKit {
     input tooltip_open: bool
     input drag_at: data
     input host_panel: element
+    input scene: data
     binding notify: bool
     binding beta: bool
     binding wifi: bool
     binding sync: bool
     binding project: text_edit
     binding empty_name: text_edit
+    binding search: text_edit
+    binding prim: string
     binding opacity_draft: text_edit
     binding opacity: float
     binding position_x_draft: text_edit
@@ -199,6 +202,13 @@ view UiKit {
                     TextInput { id: "text-input"  label: "Project"  value: bind(project) }
                     TextInput { id: "text-input-empty"  label: "Name"  value: bind(empty_name) }
                     Text { text: "Empty"  style: Note }
+                    SearchBox { id: "search-box"  label: "Search"  value: bind(search)  placeholder: "Search..." }
+                }
+                Column {
+                    id: "card-tree"
+                    style: Card
+                    Text { text: "Tree"  style: Heading }
+                    TreeView { id: "tree-view"  label: "Scene"  rows: scene  selected: bind(prim) }
                 }
                 Column {
                     id: "card-numbers"

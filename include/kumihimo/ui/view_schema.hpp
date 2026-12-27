@@ -32,6 +32,7 @@ enum class ViewValueType {
     shadow,     // `shadow(<x> <y>, <softness>, <color>)`, or `none`.
     timings,    // A block of fields, `<name> { <field>: <time> [<easing>] [delay <time>] ... }`.
     element,    // An element the host composes in C++, which the view names, such as an `input <name>: element`.
+    names,      // A list of strings the view names, such as an `input <name>: list<string>`.
 };
 
 // The state types a `bind(<state>)` property accepts.

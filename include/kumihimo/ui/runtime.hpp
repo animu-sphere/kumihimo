@@ -883,6 +883,8 @@ private:
                                               CommandSource);
     // A primary press on a NumberInput's decrease or increase part.
     std::optional<Result<RuntimeUpdate>> step(const InputEvent&, CommandSource);
+    // Empties a SearchBox's query through its command.
+    Result<RuntimeUpdate> clear(NodeHandle field, const TextEditState&, RuntimeUpdate, CommandSource, bool reveal);
     // A text field's caret placement and drag selection by pointer.
     std::optional<Result<RuntimeUpdate>> place(const InputEvent&, CommandSource);
     Result<RuntimeUpdate> route(const InputEvent&, CommandSource);

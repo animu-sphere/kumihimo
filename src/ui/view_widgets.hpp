@@ -421,6 +421,74 @@ inline constexpr P table_properties[] = {
          "a bool, or a name or expression that reads one; with virtual_rows, true composes only the columns near "
          "the viewport, whose widths are then all in points"},
 };
+inline constexpr P search_box_properties[] = {
+    {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
+    {.name = "value", .type = state, .required = true, .accepts = "a text edit state", .states = S::text_edit},
+    {.name = "placeholder",
+     .type = string,
+     .fallback = "\"\"",
+     .accepts = "a string shown while the query is empty, or a name or expression that reads one"},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
+};
+inline constexpr P tree_view_properties[] = {
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "rows", .type = data, .required = true, .accepts = "SharedRows<TreeItem>"},
+    {.name = "selected",
+     .type = state,
+     .accepts = "a string state that holds the selected row's key; rows without an action set it",
+     .states = S::string},
+    {.name = "selection",
+     .type = names,
+     .accepts = "a list of the selected rows' keys, in place of `selected`; several rows can then be selected"},
+    {.name = "select",
+     .type = command,
+     .event = true,
+     .accepts = "a registered command that rows without an action request, in place of `selected`"},
+    {.name = "toggle",
+     .type = command,
+     .event = true,
+     .accepts = "a registered command without arguments, which branches without a toggle action request"},
+    {.name = "virtual_rows",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true composes only the rows near the viewport"},
+    {.name = "estimate",
+     .type = number,
+     .fallback = "24",
+     .accepts = "points, the height of a virtual row until it is measured"},
+    {.name = "overscan",
+     .type = whole,
+     .fallback = "2",
+     .accepts = "the virtual rows composed beyond each edge of the viewport, from 0 to 64"},
+    {.name = "follow_end",
+     .type = boolean,
+     .fallback = "false",
+     .accepts =
+         "a bool, or a name or expression that reads one; true keeps virtual rows at the end while some are added"},
+    {.name = "load_before",
+     .type = command,
+     .event = true,
+     .accepts = "a registered command, requested when the virtual rows before the first ones are near"},
+    {.name = "load_after",
+     .type = command,
+     .event = true,
+     .accepts = "a registered command, requested when the virtual rows after the last ones are near"},
+    {.name = "more_before",
+     .type = boolean,
+     .fallback = "true",
+     .accepts = "a bool, or a name or expression that reads one; false stops `on load_before`"},
+    {.name = "more_after",
+     .type = boolean,
+     .fallback = "true",
+     .accepts = "a bool, or a name or expression that reads one; false stops `on load_after`"},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
+};
 inline constexpr P virtual_grid_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
     {.name = "item_label",
@@ -530,6 +598,8 @@ inline constexpr std::string_view color_picker_parts[] = {"swatch", "value"};
 inline constexpr std::string_view split_pane_parts[] = {"first", "handle", "second"};
 inline constexpr std::string_view scrollbar_parts[] = {"thumb"};
 inline constexpr std::string_view text_field_parts[] = {"label", "field", "value"};
+inline constexpr std::string_view search_box_parts[] = {"field", "value", "placeholder", "clear"};
+inline constexpr std::string_view tree_view_parts[] = {"row", "toggle", "icon", "label"};
 inline constexpr std::string_view tabs_parts[] = {"list", "tab", "label", "panel"};
 inline constexpr std::string_view progress_bar_parts[] = {"header", "label", "value", "track", "fill"};
 inline constexpr std::string_view notice_parts[] = {"mark", "body", "message", "action", "dismiss"};
@@ -558,6 +628,7 @@ inline constexpr W widgets[] = {
     {"Checkbox", checkbox_properties, none, checkbox_parts},
     {"Switch", switch_properties, none, switch_parts},
     {"TextInput", text_input_properties, none, text_field_parts},
+    {"SearchBox", search_box_properties, none, search_box_parts},
     {"NumberInput", number_input_properties, none, text_field_parts},
     {"VectorInput", vector_input_properties, components, vector_input_parts},
     {"Slider", slider_properties, none, slider_parts},
@@ -572,6 +643,7 @@ inline constexpr W widgets[] = {
     {"VerticalScrollbar", scrollbar_properties, none, scrollbar_parts},
     {"HorizontalScrollbar", scrollbar_properties, none, scrollbar_parts},
     {"Table", table_properties, columns, table_parts},
+    {"TreeView", tree_view_properties, none, tree_view_parts},
     {"VirtualGrid", virtual_grid_properties, elements},
     {"ExternalTextureView", external_texture_properties, elements},
     {"HostElement", host_element_properties, none},

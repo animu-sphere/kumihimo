@@ -72,11 +72,9 @@ constexpr CppWidget cpp_widgets[] = {
     {"HorizontalSeparator", {}},
     {"VerticalSeparator", {}},
     {"TextEditor", {}},
-    {"SearchBox", {}},
     {"FilePathInput", {}},
     {"SearchableComboBox", {}},
     {"ListView", {}},
-    {"TreeView", {}},
     {"DataGrid", {}},
     {"TreeTable", {}},
     {"PropertyGrid", {}},
@@ -120,8 +118,8 @@ public:
           scroll_(take(app_.command(ui::Command("ui_kit.scroll", "Scroll").run([](ui::Change&) {})))),
           notes_(app_.state("notes",
                             take(app_.text_edit_state("A declarative,\nGPU-native UI runtime.", TextLines::multiple)))),
-          search_(app_.state("search", take(app_.text_edit_state("")))), overlay_(app_.state("overlay", std::string())),
-          context_(app_.state("context_at", Point{})), drag_(app_.state("drag_at", std::optional<Point>{})) {
+          overlay_(app_.state("overlay", std::string())), context_(app_.state("context_at", Point{})),
+          drag_(app_.state("drag_at", std::optional<Point>{})) {
         names_.command(activate_).command(scroll_);
         names_.scroll_boxes([this](std::string_view id) { return app_.scroll(id); });
         bind_view_states();
@@ -131,6 +129,7 @@ public:
                                                                   {{"name", "aurora.slang"s}, {"kind", "Shader"s}}}));
         names_.data("drag_at", ui::Value<std::optional<Point>>(drag_));
         names_.element("host_panel", [] { return ui::Text("Composed in C++").id("host-element"); });
+        names_.data("scene", ui::Value<ui::SharedRows<ui::TreeItem>>(ui::share_rows(scene_rows())));
         std::vector<std::string> assets;
         for (int i = 1; i <= 60; ++i) assets.push_back("Asset " + std::to_string(i));
         names_.list("virtual_assets", ui::Value<std::vector<std::string>>(std::move(assets)));
@@ -177,6 +176,8 @@ private:
         state("sync", false);
         text_state("project", "Kumihimo");
         text_state("empty_name", "");
+        text_state("search", "");
+        state("prim", std::string("cube"));
         text_state("opacity_draft", "0.8");
         state("opacity", .8f);
         text_state("position_x_draft", "12");
@@ -201,6 +202,13 @@ private:
         state("tint_open", false);
         state("sidebar", 120.f);
         state("upper", 44.f);
+    }
+
+    // The rows both trees show, the view's and the virtual one.
+    std::vector<ui::TreeItem> scene_rows() const {
+        const std::string act = activate_.id();
+        return {{"scene", "Scene", act, act, true, false, {{"cube", "Cube", act}, {"light", "Light", act}}},
+                {"assets", "Assets", act}};
     }
 
     // The class of one of the view's styles, which the C++ widgets share.
@@ -242,9 +250,7 @@ private:
              .open = choices,
              .active = choices ? std::optional<std::string>("inter") : std::nullopt,
              .placeholder = "Choose a font"});
-        const std::vector<ui::TreeItem> tree{
-            {"scene", "Scene", act, act, true, false, {{"cube", "Cube", act}, {"light", "Light", act}}},
-            {"assets", "Assets", act}};
+        const auto tree = scene_rows();
         std::vector<ui::ListItem> many;
         for (int i = 1; i <= 40; ++i) many.push_back({"item" + std::to_string(i), "Item " + std::to_string(i), act});
         const std::vector<ui::TableColumn> columns{{"name", "Name"}, {"value", "Value"}};
@@ -268,17 +274,14 @@ private:
                                    .classes({style("Inline")})}),
                          card("card-editing", "Editing",
                               {ui::TextEditor("Notes", ui::bind(notes_), {.node = {.id = "text-editor"}}),
-                               ui::SearchBox("Search", ui::bind(search_),
-                                             {.node = {.id = "search-box"}, .placeholder = "Search..."}),
                                ui::FilePathInput("Output", take(app_.text_edit_state("C:/kumihimo/out.png")),
                                                  {act, act}, {.node = {.id = "file-path-input"}}),
                                std::move(searchable.field)})}),
                     lane("lane-collections",
-                         {card("card-lists", "Lists and trees",
+                         {card("card-lists", "Lists",
                                {ui::ListView("Layers", std::string("normal"),
                                              {{"normal", "Normal", act}, {"overlay", "Overlay", act}},
-                                             {.node = {.id = "list-view"}}),
-                                ui::TreeView("Scene", std::string("cube"), tree, {.node = {.id = "tree-view"}})}),
+                                             {.node = {.id = "list-view"}})}),
                           card("card-virtual", "Virtual collections",
                                {ui::ListView(
                                     "Items",
@@ -396,7 +399,7 @@ private:
     ui::Runtime app_;
     ui::ViewScope names_;
     ui::CommandHandle activate_, scroll_;
-    Signal<TextEditState> notes_, search_;
+    Signal<TextEditState> notes_;
     Signal<std::string> overlay_;
     Signal<bool> theme_open_, density_open_, dialog_open_, tooltip_open_;
     Signal<Point> context_;
