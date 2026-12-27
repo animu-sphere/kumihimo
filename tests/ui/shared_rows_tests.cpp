@@ -42,6 +42,10 @@ Index index_of(const Rows& rows) {
         [&] { return TreeTable("Rows", std::nullopt, {{"name", "Name"}, {"type", "Type"}}, rows, props()); });
 }
 
+// A check of every row, which makes its message only when it fails.
+template<class Message> void expect(bool holds, Message message) {
+    if (!holds) check(false, message());
+}
 void same(const authoring::detail::RowIndex& a, const authoring::detail::RowIndex& b) {
     check(a.size() == b.size() && a.items() == b.items(), "Edited rows must number as many, shown and hidden");
     check(a.first_stop == b.first_stop && a.last_stop == b.last_stop && a.fewest_cells == b.fewest_cells &&
@@ -50,18 +54,18 @@ void same(const authoring::detail::RowIndex& a, const authoring::detail::RowInde
           "Edited rows must report the same of all rows");
     for (std::size_t i = 0; i < a.size(); ++i) {
         const auto x = a.row(i), y = b.row(i);
-        check(*x.key == *y.key && x.depth == y.depth && x.shown == y.shown && x.disabled == y.disabled &&
-                  x.branch == y.branch && a.parent(i) == b.parent(i) && a.item_of(i) == b.item_of(i),
-              "Row " + *y.key + " must be the same after edits");
-        check(static_cast<const TreeTableRow*>(x.item)->cells[0].text ==
-                  static_cast<const TreeTableRow*>(y.item)->cells[0].text,
-              "Row " + *y.key + " must hold the same cells after edits");
+        expect(*x.key == *y.key && x.depth == y.depth && x.shown == y.shown && x.disabled == y.disabled &&
+                   x.branch == y.branch && a.parent(i) == b.parent(i) && a.item_of(i) == b.item_of(i),
+               [&] { return "Row " + *y.key + " must be the same after edits"; });
+        expect(static_cast<const TreeTableRow*>(x.item)->cells[0].text ==
+                   static_cast<const TreeTableRow*>(y.item)->cells[0].text,
+               [&] { return "Row " + *y.key + " must hold the same cells after edits"; });
         check(a.find_row(*y.key) == i && a.find(*y.key) == b.find(*y.key), "Each key must find its row");
     }
     for (std::size_t i = 0; i < a.items(); ++i)
-        check(a.row_of(i) == b.row_of(i) && a.key(i) == b.key(i) && a.parent_item(i) == b.parent_item(i) &&
-                  a.stop_before(i) == b.stop_before(i) && a.stop_after(i) == b.stop_after(i),
-              "Item " + b.key(i) + " must have the same place, parent and neighbors");
+        expect(a.row_of(i) == b.row_of(i) && a.key(i) == b.key(i) && a.parent_item(i) == b.parent_item(i) &&
+                   a.stop_before(i) == b.stop_before(i) && a.stop_after(i) == b.stop_after(i),
+               [&] { return "Item " + b.key(i) + " must have the same place, parent and neighbors"; });
     check(a.same_items(b) && b.same_items(a), "The same items must compare equal");
 }
 void same(const Tree& a, const Tree& b) {
@@ -122,7 +126,10 @@ void random_edits() {
             for (int edit = 0; edit < count; ++edit) {
                 std::vector<Found> found;
                 collect(model, 1, found);
-                const auto fresh = [&] { return grown(below(20) == 0 ? 900 : 1 + below(6)); };
+                // Now and then more rows than a chunk holds, while the tree is small enough to look at in Debug.
+                const auto fresh = [&] {
+                    return grown(found.size() < 1500 && below(20) == 0 ? 900 : 1 + below(6));
+                };
                 if (found.empty()) {
                     model.push_back(fresh());
                     edits.append(model.back());
@@ -450,8 +457,9 @@ void in_a_runtime() {
     };
     both([](App& app) { take(app.app.update([&](Change& c) { c.scroll("rows", {0, 1000}); })); }, "A scroll");
     const auto shown = [&] {
+        const auto inspection = edited.app.inspection();
         for (int i = 0; i < 200; ++i)
-            for (const auto& element : edited.app.inspection().elements)
+            for (const auto& element : inspection.elements)
                 if (element.id == "rows-item-row" + std::to_string(i) && element.geometry &&
                     element.geometry->border_box.origin.y > 80 && element.geometry->border_box.origin.y < 150)
                     return *element.id;

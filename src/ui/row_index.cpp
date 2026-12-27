@@ -126,12 +126,25 @@ public:
     template<class Item> static std::vector<Item> items(const RowIndex& index) {
         std::vector<Item> made;
         if constexpr (is_tree<Item>) {
+            // Counts the rows of every level first: one that grew would copy its rows with all below them, since an item
+            // holds a map, which not every standard library moves without a possible throw.
+            std::vector<std::size_t> below(index.size() + 1), above{0}; // Children by row, the first level's in front.
+            std::size_t number = 0;
+            for (const auto& chunk : index.chunks_)
+                for (const auto& row : chunk->rows) {
+                    above.resize(row.depth);
+                    ++below[above.back()];
+                    above.push_back(++number);
+                }
+            made.reserve(below[0]);
+            number = 0;
             std::vector<std::vector<Item>*> levels{&made};
             for (const auto& chunk : index.chunks_)
                 for (const auto& row : chunk->rows) {
                     levels.resize(row.depth);
                     auto& level = *levels.back();
                     level.push_back(without_children(*static_cast<const Item*>(row.item.get())));
+                    level.back().children.reserve(below[++number]);
                     levels.push_back(&level.back().children);
                 }
         } else {
