@@ -9,6 +9,6 @@ if(SHAPED_FILLS)
     set(combinations SHAPED_FILLS ${SHAPED_FILLS})
 endif()
 kumihimo_add_shader_set(host_shaders OUTPUT_DIRECTORY shaders FILLS ripple.slang alone.slang SHAPES petal.slang
-    IDENTITY_PREFIX check. ${combinations})
+    IDENTITY_PREFIX check. CPP_NAMESPACE check::shaders ${combinations})
 add_custom_target(shaders_host ALL)
 add_dependencies(shaders_host host_shaders)

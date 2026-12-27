@@ -1353,7 +1353,7 @@ struct App {
             // for its aurora, two for the four emblem parameters and three for the glass's blur. A reloaded
             // backdrop takes one record per two parameters of its manifest.
             const auto vertices = stats.primitives * 112;
-            const auto backdrop = menu.declarations.fills.at(Menu::aurora).parameters.size();
+            const auto backdrop = menu.declarations.fills.at(std::string(Menu::aurora)).parameters.size();
             const std::uint64_t fill_data = ((backdrop + 1) / 2 + 11) * 32;
             if ((!atlas && stats.draw_calls != 10) || stats.primitives <= stats.draw_calls ||
                 stats.upload_bytes < vertices + fill_data || stats.upload_bytes >= vertices + fill_data + 256 ||
@@ -1762,10 +1762,12 @@ struct App {
             float(std::lerp(double(Menu::blob_amplitude), double(Menu::blob_peak_amplitude), weight));
         auto fill_glow = Menu::badge_glow;
         fill_glow.a = float(std::lerp(double(Menu::badge_glow.a), double(Menu::badge_dim_glow.a), weight));
-        const float sampled_amplitude = std::get<float>(draw.custom_shape->named_parameters->at("amplitude"));
-        const auto sampled_glow = std::get<kumihimo::Color>(draw.procedural->named_parameters->at("glow"));
-        if (draw.custom_shape->time != Menu::blob_phase || !draw.parameter_animation_active ||
-            std::abs(sampled_amplitude - amplitude) > 1e-6f || std::abs(sampled_glow.a - fill_glow.a) > 1e-6f)
+        const auto* sampled_amplitude =
+            vulkan_menu::shaders::shapes::blob::amplitude.find(*draw.custom_shape->named_parameters);
+        const auto* sampled_glow = vulkan_menu::shaders::fills::aurora::glow.find(*draw.procedural->named_parameters);
+        if (!sampled_amplitude || !sampled_glow || draw.custom_shape->time != Menu::blob_phase ||
+            !draw.parameter_animation_active || std::abs(*sampled_amplitude - amplitude) > 1e-6f ||
+            std::abs(sampled_glow->a - fill_glow.a) > 1e-6f)
             return fail("Badge shader parameters in " + name + " do not match the keyframes");
         const double w = box.size.width, h = box.size.height;
         const auto distance = [&](double x, double y, double a) {
@@ -2688,7 +2690,7 @@ struct App {
     }
     // Whether the backdrop's declaration is the flat variant's, whose artifact paints one color.
     bool flat_backdrop() const {
-        return hot_reload_smoke && menu.declarations.fills.at(Menu::aurora).artifact_sha256 == flat_digest;
+        return hot_reload_smoke && menu.declarations.fills.at(std::string(Menu::aurora)).artifact_sha256 == flat_digest;
     }
     static void write_file(const std::filesystem::path& path, const std::string& bytes) {
         std::ofstream file(path, std::ios::binary | std::ios::trunc);

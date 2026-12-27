@@ -124,8 +124,9 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
     kumihimo_add_shader_set(kumihimo_vulkan_menu_shaders OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shaders"
         FILLS ${menu_shaders}/aurora.slang ${menu_shaders}/mosaic.slang
         SHAPES ${menu_shaders}/blob.slang
-        IDENTITY_PREFIX kumihimo.example.)
+        IDENTITY_PREFIX kumihimo.example. CPP_NAMESPACE vulkan_menu::shaders)
     add_dependencies(kumihimo_vulkan_menu kumihimo_vulkan_menu_shaders)
+    target_include_directories(kumihimo_vulkan_menu PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
     get_filename_component(menu_source_dir ../../examples/vulkan-menu ABSOLUTE)
     target_compile_definitions(kumihimo_vulkan_menu PRIVATE
         KUMIHIMO_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
@@ -159,6 +160,7 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
         KUMIHIMO_MENU_SHADER_SET="kumihimo_vulkan_menu_shaders.json"
         KUMIHIMO_MENU_SOURCE_DIR="${menu_source_dir}")
     add_dependencies(kumihimo_vulkan_benchmark kumihimo_vulkan_menu_shaders)
+    target_include_directories(kumihimo_vulkan_benchmark PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
     if(MSVC)
         target_compile_options(kumihimo_vulkan_benchmark PRIVATE /W4 /permissive-)
     endif()

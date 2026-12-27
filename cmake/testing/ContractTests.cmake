@@ -35,6 +35,20 @@ foreach(contract IN ITEMS agent/session agent/request_queue reactive/reactive ui
     kumihimo_add_contract_test(${name} tests/${contract}_tests.cpp)
 endforeach()
 set_tests_properties(async_allocation PROPERTIES TIMEOUT 30)
+# The header a shader set's build writes, from a fixture set so that it needs no shader compiler.
+set(handle_fixtures "${CMAKE_CURRENT_SOURCE_DIR}/tests/style/fixtures/shader_handles")
+set(handle_script "${CMAKE_CURRENT_SOURCE_DIR}/backends/vulkan/cmake/shader_handles.cmake")
+set(handle_header "${CMAKE_CURRENT_BINARY_DIR}/shader-handles/handles.hpp")
+file(GLOB handle_inputs CONFIGURE_DEPENDS "${handle_fixtures}/*.json")
+add_custom_command(OUTPUT "${handle_header}.stamp" BYPRODUCTS "${handle_header}"
+    COMMAND ${CMAKE_COMMAND} "-DSET=${handle_fixtures}/handles.json" "-DNAMESPACE=test_app::shaders"
+        "-DHEADER=${handle_header}" "-DSTAMP=${handle_header}.stamp" -P "${handle_script}"
+    DEPENDS ${handle_inputs} "${handle_script}" VERBATIM)
+add_custom_target(kumihimo_test_shader_handles DEPENDS "${handle_header}.stamp")
+kumihimo_add_contract_test(shader_handle tests/style/shader_handle_tests.cpp)
+add_dependencies(kumihimo_shader_handle_tests kumihimo_test_shader_handles)
+target_include_directories(kumihimo_shader_handle_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shader-handles")
+target_compile_definitions(kumihimo_shader_handle_tests PRIVATE KUMIHIMO_FIXTURE_DIR="${handle_fixtures}")
 # The runtime facade and view source contracts exceed the default COFF section count in MSVC Debug builds.
 if(MSVC)
     target_compile_options(kumihimo_runtime_tests PRIVATE /bigobj)

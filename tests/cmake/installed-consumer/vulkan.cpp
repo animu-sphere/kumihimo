@@ -1,4 +1,6 @@
+#include "installed_consumer_shaders.hpp" // Generated with the shader set.
 #include <kumihimo/style/shader_set.hpp>
+#include <kumihimo/ui/typed_shader.hpp>
 #include <kumihimo/vulkan/renderer.hpp>
 #include <cstdint>
 #include <cstring>
@@ -57,6 +59,12 @@ int main() {
             fill.parameters[0].name != "alpha" || !fill.parameters[0].editor ||
             fill.parameters[0].editor->label != "Opacity")
             throw std::runtime_error("the fill does not declare the labelled alpha parameter");
+        // A request written with the generated handles satisfies the declaration the same build reflected.
+        using Fill = consumer::fills::consumer_fill;
+        const auto request = kumihimo::authoring::ShaderOf<Fill>().param(Fill::alpha, .5).request();
+        if (request.shader != "consumer.consumer_fill" ||
+            !kumihimo::check_shader_values(request, fill, "/parameters").empty())
+            throw std::runtime_error("the generated handles do not match the fill's declaration");
         const auto& shaped = catalog.shaped_fills.at({"consumer.consumer_shape", "consumer.consumer_fill"});
         if (shaped.shape.parameters != catalog.shapes.at("consumer.consumer_shape").parameters ||
             shaped.fill.parameters != fill.parameters)

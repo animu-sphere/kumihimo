@@ -12,6 +12,7 @@
 #include <kumihimo/render/external_texture.hpp>
 #include <kumihimo/ui/dock_layout.hpp>
 #include <kumihimo/ui/shape_fill.hpp>
+#include <kumihimo/ui/typed_shader.hpp>
 #include <kumihimo/style/vector_path.hpp>
 #include <concepts>
 #include <functional>

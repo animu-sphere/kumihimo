@@ -61,6 +61,7 @@ if(TARGET kumihimo_vulkan)
         "${KUMIHIMO_VULKAN_SHADER_SOURCE_DIR}/shaped_fill.slang"
         DESTINATION "${KUMIHIMO_INSTALL_DATADIR}/slang")
     install(FILES "${KUMIHIMO_VULKAN_CMAKE_DIR}/KumihimoShaders.cmake" "${KUMIHIMO_VULKAN_CMAKE_DIR}/shader_parameters.cmake"
+        "${KUMIHIMO_VULKAN_CMAKE_DIR}/shader_handles.cmake"
         DESTINATION "${KUMIHIMO_INSTALL_CMAKEDIR}")
     install(TARGETS kumihimo_shader_parameter_manifest EXPORT kumihimoVulkanTargets
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

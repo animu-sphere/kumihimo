@@ -100,7 +100,7 @@ Accepted when conditions toggled back and forth are tested.
 
 ## Proposed shape, Slang and animation facade
 
-Kumihimo's own rendering should be usable without exposing GPU resources or shader registration in ordinary UI code. The [fill and shape modifiers](../architecture/ui-model.md#implemented-c-form-authoring) and the runtime's [checks against declared parameters](../architecture/ui-model.md#implemented-c-runtime-facade) are implemented, and the runtime eases paint-field [transitions](../architecture/ui-model.md#implemented-c-runtime-facade) that a `transition` modifier declares; typed parameter handles and eased geometry remain proposed.
+Kumihimo's own rendering should be usable without exposing GPU resources or shader registration in ordinary UI code. The [fill and shape modifiers](../architecture/ui-model.md#implemented-c-form-authoring) and the runtime's [checks against declared parameters](../architecture/ui-model.md#implemented-c-runtime-facade) are implemented, and the runtime eases paint-field [transitions](../architecture/ui-model.md#implemented-c-runtime-facade) that a `transition` modifier declares, and a build can generate [typed parameter handles](../architecture/rendering.md#implemented-typed-shader-parameter-handles); eased geometry remains proposed.
 
 ```cpp
 Box()
@@ -128,7 +128,7 @@ These follow the [Look](look.md) responsibilities and the [rendering contract](.
 
 - Built-in shapes and [Slang SDF shapes](../architecture/rendering.md#implemented-custom-shapes) share one shape API where possible. Where a GPU SDF has no CPU hit test, the fallback, such as the layout rectangle, is stated.
 - Solid, gradient and procedural fills are one fill concept. Shaders with different purposes are not forced into one type.
-- Shader parameters connect to [reflection and metadata](../architecture/rendering.md#implemented-shader-parameter-reflection): unknown names and type mismatches are diagnosed, and typed handles are offered where parameters can be typed statically, once the reflection contract is stable.
+- Shader parameters connect to [reflection and metadata](../architecture/rendering.md#implemented-shader-parameter-reflection): unknown names and type mismatches are diagnosed, when compiled where the build generates [typed handles](../architecture/rendering.md#implemented-typed-shader-parameter-handles) and otherwise when a request is checked.
 - Shader resolution, compilation, caching and GPU resource lifetime belong to the host or runtime under the [shader ownership policy](look.md#shader-ownership-and-execution-policy); a modifier never triggers recompilation.
 - Backend-specific limits and unsupported features are stated. The facade does not grow per-backend branches.
 - Animation joins the existing [time and state model](animation.md), uses its explicit clock rather than system time, and does not write interpolated values back into domain state every frame by default.

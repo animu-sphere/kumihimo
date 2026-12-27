@@ -279,8 +279,10 @@ The `vulkan` component also carries the backend's shader assets. The primitive S
 ```cmake
 find_package(kumihimo 0.11.0 EXACT CONFIG REQUIRED COMPONENTS vulkan)
 kumihimo_add_shader_set(my_shaders OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shaders"
-    FILLS aurora.slang mosaic.slang SHAPES blob.slang IDENTITY_PREFIX my_app.)
+    FILLS aurora.slang mosaic.slang SHAPES blob.slang IDENTITY_PREFIX my_app.
+    CPP_NAMESPACE my_app::shaders)
 add_dependencies(my_app my_shaders)
+target_include_directories(my_app PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders") # For my_shaders.hpp.
 ```
 
 The shaders can [share modules](../architecture/rendering.md#implemented-shared-shader-modules), which the build tracks.
@@ -298,7 +300,20 @@ for (const auto& entry : set.value->shaders) {
 }
 ```
 
-Here `read` returns a file's bytes as `std::optional<std::string>`. A real host handles the diagnostics that `set`, `shader` and `register_shader` carry. Slang stays a build-time dependency of the host's shaders only: the first function call finds `slangc` 2026.8 through `KUMIHIMO_SLANGC`, `PATH` or `$ENV{VULKAN_SDK}/Bin` and fails configure on another version, and a host that compiles no shaders never needs it.
+`CPP_NAMESPACE` also writes `my_shaders.hpp`, whose [typed handles](../architecture/rendering.md#implemented-typed-shader-parameter-handles) make a misspelled parameter or a value of the wrong kind a compile error:
+
+```cpp
+#include "my_shaders.hpp"
+using Aurora = my_app::shaders::fills::aurora;
+const auto backdrop = kumihimo::authoring::ShaderOf<Aurora>()
+                          .param(Aurora::top, navy)
+                          .param(Aurora::cycles, 1.5)
+                          .time_rate(.8f)
+                          .fallback(navy);
+const auto screen = kumihimo::authoring::Column({}).fill(backdrop);
+```
+
+In the loading code above, `read` returns a file's bytes as `std::optional<std::string>`. A real host handles the diagnostics that `set`, `shader` and `register_shader` carry. Slang stays a build-time dependency of the host's shaders only: the first function call finds `slangc` 2026.8 through `KUMIHIMO_SLANGC`, `PATH` or `$ENV{VULKAN_SDK}/Bin` and fails configure on another version, and a host that compiles no shaders never needs it.
 
 The `tools` component, and a source build with `KUMIHIMO_BUILD_TOOLS`, also define `kumihimo_add_documents` from [KumihimoDocuments.cmake](../../cmake/KumihimoDocuments.cmake), which checks a host's `.kumihimo` views at build time:
 

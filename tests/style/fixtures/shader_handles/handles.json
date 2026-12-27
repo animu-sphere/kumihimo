@@ -1,0 +1,6 @@
+{"format":"kumihimo-shader-set","version":1,"shaders":[
+{"fill":"app.wash","artifact":"procedural.wash.spv","fill_parameters":"procedural.wash.parameters.json"},
+{"fill":"app.signed","artifact":"procedural.signed.spv","fill_parameters":"procedural.signed.parameters.json"},
+{"shape":"app.wash","artifact":"shape.wash.spv","shape_parameters":"shape.wash.parameters.json"},
+{"shape":"app.wash","fill":"app.signed","artifact":"shaped.wash-signed.spv","shape_parameters":"unread.json","fill_parameters":"unread.json"}
+]}

@@ -3,7 +3,7 @@
 # manifest. Included by backends/vulkan/CMakeLists.txt in a source build and by
 # the installed vulkan package component; each sets, before including it:
 #   KUMIHIMO_VULKAN_SHADER_SOURCE_DIR  the ABI .slang headers
-#   KUMIHIMO_VULKAN_CMAKE_DIR          the directory holding shader_parameters.cmake
+#   KUMIHIMO_VULKAN_CMAKE_DIR          the directory holding shader_parameters.cmake and shader_handles.cmake
 #   KUMIHIMO_SHADER_MANIFEST_TOOL      the manifest tool target
 # KUMIHIMO_SLANGC names slangc 2026.8; when unset, the first function call finds
 # it on PATH or under $ENV{VULKAN_SDK}/Bin and checks its version.
@@ -130,27 +130,34 @@ endfunction()
 # Compiles a host's fills and shapes and the shaped fills that combine them, and lists them in one shader set file:
 #
 #   kumihimo_add_shader_set(<target> OUTPUT_DIRECTORY <dir> [FILLS <source>...] [SHAPES <source>...]
-#                           [SHAPED_FILLS <shape>+<fill>...|NONE] [IDENTITY_PREFIX <prefix>])
+#                           [SHAPED_FILLS <shape>+<fill>...|NONE] [IDENTITY_PREFIX <prefix>]
+#                           [CPP_NAMESPACE <namespace>])
 #
 # A shader's name is its source's file name without .slang, an identifier, and <prefix><name> the identity that
 # requests and registration use. Editor metadata comes from <name>.editor.json beside the source when that file
 # exists. Every shape is combined with every fill, unless SHAPED_FILLS names the combinations or NONE. The artifacts
 # are procedural.<fill>.spv, shape.<shape>.spv and shaped.<shape>-<fill>.spv in <dir> with their manifests, and
-# <dir>/<target>.json lists them for load_shader_set.
+# <dir>/<target>.json lists them for load_shader_set. With CPP_NAMESPACE the build also writes <dir>/<target>.hpp,
+# where <namespace>::fills::<name> and <namespace>::shapes::<name> hold a typed handle for each parameter.
 function(kumihimo_add_shader_set target)
-    cmake_parse_arguments(PARSE_ARGV 1 args "" "OUTPUT_DIRECTORY;IDENTITY_PREFIX" "FILLS;SHAPES;SHAPED_FILLS")
+    cmake_parse_arguments(PARSE_ARGV 1 args "" "OUTPUT_DIRECTORY;IDENTITY_PREFIX;CPP_NAMESPACE" "FILLS;SHAPES;SHAPED_FILLS")
     set(context "kumihimo_add_shader_set(${target})")
     if(args_UNPARSED_ARGUMENTS OR args_KEYWORDS_MISSING_VALUES OR NOT args_OUTPUT_DIRECTORY OR
        NOT (args_FILLS OR args_SHAPES))
         message(FATAL_ERROR "${context}: expected OUTPUT_DIRECTORY <dir>, FILLS <source>... or SHAPES <source>..., "
-            "[SHAPED_FILLS <shape>+<fill>...|NONE] and [IDENTITY_PREFIX <prefix>].")
+            "[SHAPED_FILLS <shape>+<fill>...|NONE], [IDENTITY_PREFIX <prefix>] and [CPP_NAMESPACE <namespace>].")
     endif()
     if(NOT "${args_IDENTITY_PREFIX}" MATCHES "^[A-Za-z0-9_.:/-]*$")
         message(FATAL_ERROR "${context}: IDENTITY_PREFIX takes letters, digits and _ . : / -.")
     endif()
+    if(DEFINED args_CPP_NAMESPACE AND
+       NOT "${args_CPP_NAMESPACE}" MATCHES "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*$")
+        message(FATAL_ERROR "${context}: CPP_NAMESPACE takes a C++ namespace, such as my_app::shaders.")
+    endif()
     get_filename_component(directory "${args_OUTPUT_DIRECTORY}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
     set(targets "")
     set(entries "")
+    set(manifests "")
     foreach(kind IN ITEMS fill shape)
         string(TOUPPER "${kind}S" sources)
         set(${kind}_names "")
@@ -182,6 +189,7 @@ function(kumihimo_add_shader_set target)
                 kumihimo_add_custom_shape(${target}_${stem} "${source}" "${directory}/${stem}.spv" ${options})
             endif()
             list(APPEND targets ${target}_${stem})
+            list(APPEND manifests "${directory}/${stem}.parameters.json")
             list(APPEND entries "{\"${kind}\":\"${identity}\",\"artifact\":\"${stem}.spv\",\"${kind}_parameters\":\"${stem}.parameters.json\"}")
         endforeach()
     endforeach()
@@ -228,5 +236,19 @@ function(kumihimo_add_shader_set target)
     list(JOIN entries ",\n" entries)
     file(CONFIGURE OUTPUT "${directory}/${target}.json"
         CONTENT "{\"format\":\"kumihimo-shader-set\",\"version\":1,\"shaders\":[\n@entries@\n]}\n" @ONLY NEWLINE_STYLE UNIX)
+    if(DEFINED args_CPP_NAMESPACE)
+        set(header "${directory}/${target}.hpp")
+        set(script "${KUMIHIMO_VULKAN_CMAKE_DIR}/shader_handles.cmake")
+        # The stamp is the output, since an unchanged header keeps its time.
+        add_custom_command(OUTPUT "${header}.stamp" BYPRODUCTS "${header}"
+            COMMAND ${CMAKE_COMMAND} "-DSET=${directory}/${target}.json" "-DNAMESPACE=${args_CPP_NAMESPACE}"
+                "-DHEADER=${header}" "-DSTAMP=${header}.stamp" -P "${script}"
+            DEPENDS "${directory}/${target}.json" "${script}" ${manifests}
+            VERBATIM)
+        add_custom_target(${target}_handles DEPENDS "${header}.stamp")
+        # The manifests' own targets build them first, so this one never compiles a shader itself.
+        add_dependencies(${target}_handles ${targets})
+        list(APPEND targets ${target}_handles)
+    endif()
     add_custom_target(${target} DEPENDS ${targets})
 endfunction()

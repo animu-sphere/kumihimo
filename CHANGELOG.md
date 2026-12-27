@@ -17,6 +17,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 - The Win32 Vulkan menu [keeps showing its last accepted frame](docs/architecture/rendering.md#implemented-win32-vulkan-example-host) when the renderer rejects one, for example over the surface budget. It presented a cleared window before.
 - Slang fills and shapes can [share modules](docs/architecture/rendering.md#implemented-shared-shader-modules) with `#include` or `import`: the host shader functions track every file `slangc` reads, so editing a shared module rebuilds each fill, shape and shaped fill that uses it. Before, the build kept their old artifacts.
 - A host builds its Slang fills and shapes as one [shader set](docs/architecture/rendering.md#implemented-shader-sets): `kumihimo_add_shader_set` compiles each of them and the shaped fill of every shape with every fill, or of the combinations it names, and writes a file that lists them. `load_shader_set`, `load_compiled_shader` and `declare_shader` in `kumihimo/style/shader_set.hpp` read it, and `VulkanRenderer::register_shader` registers any kind, so adding a shader or a combination needs no new lists in the host.
+- A shader set built with `CPP_NAMESPACE` also writes a C++ header with [typed handles](docs/architecture/rendering.md#implemented-typed-shader-parameter-handles) for its shaders' parameters. With the new `ShaderOf` and `SdfOf` builders, a misspelled parameter, a value of the wrong kind or another shader's parameter is a compile error instead of a rejected update.
 
 ## v0.11.0 — 2026-12-26
 

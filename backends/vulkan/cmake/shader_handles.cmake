@@ -1,0 +1,118 @@
+# Writes a C++ header with a type for each fill and shape of a shader set and a typed handle for each of its
+# parameters (script mode).
+#   cmake -DSET=<set.json> -DNAMESPACE=<namespace> -DHEADER=<header.hpp> [-DSTAMP=<file>] -P shader_handles.cmake
+# The set names the parameter manifests beside it, which hold what reflection found. A shaped fill has its parts'
+# parameters, so it adds nothing. An unchanged header keeps its time, so that editing shader code compiles no C++
+# again; STAMP is touched on every run and is what the build step compares.
+foreach(variable IN ITEMS SET NAMESPACE HEADER)
+    if(NOT DEFINED ${variable})
+        message(FATAL_ERROR "shader_handles.cmake requires -D${variable}=...")
+    endif()
+endforeach()
+# Slang takes some of these as names.
+set(keywords alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t char32_t
+    class compl concept const consteval constexpr constinit const_cast continue co_await co_return co_yield decltype
+    default delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int
+    long mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected public register
+    reinterpret_cast requires return short signed sizeof static static_assert static_cast struct switch template this
+    thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while xor
+    xor_eq)
+# The C++ name of `name`: itself, or with underscores appended until it is no keyword and none of the names after it.
+# Callers pass the names it must not take, those of its siblings and what those became.
+function(cpp_name name out)
+    set(result "${name}")
+    while(result IN_LIST keywords OR result IN_LIST ARGN)
+        string(APPEND result "_")
+    endwhile()
+    set(${out} "${result}" PARENT_SCOPE)
+endfunction()
+set(type_number float)
+set(type_point ::kumihimo::Point)
+set(type_color ::kumihimo::Color)
+set(type_texture ::kumihimo::ImageHandle)
+set(profile_fill-v1 fill_v1)
+set(profile_fill-texture-v1 fill_texture_v1)
+set(profile_sdf-v1 sdf_v1)
+
+get_filename_component(directory "${SET}" DIRECTORY)
+file(READ "${SET}" set)
+string(JSON count LENGTH "${set}" shaders)
+math(EXPR last "${count} - 1")
+foreach(part IN ITEMS fill shape)
+    set(${part}_structs "")
+    set(${part}_taken "")
+endforeach()
+# Every shader's own name first, which a renamed one must not take.
+foreach(i RANGE ${last})
+    string(JSON artifact GET "${set}" shaders ${i} artifact)
+    if(artifact MATCHES "^procedural[.](.+)[.]spv$")
+        list(APPEND fill_taken "${CMAKE_MATCH_1}")
+    elseif(artifact MATCHES "^shape[.](.+)[.]spv$")
+        list(APPEND shape_taken "${CMAKE_MATCH_1}")
+    endif()
+endforeach()
+foreach(i RANGE ${last})
+    string(JSON fill ERROR_VARIABLE no_fill GET "${set}" shaders ${i} fill)
+    string(JSON shape ERROR_VARIABLE no_shape GET "${set}" shaders ${i} shape)
+    if(NOT no_fill AND NOT no_shape)
+        continue()
+    endif()
+    set(part fill)
+    if(no_fill)
+        set(part shape)
+    endif()
+    set(identity "${${part}}")
+    string(JSON artifact GET "${set}" shaders ${i} artifact)
+    string(JSON file GET "${set}" shaders ${i} ${part}_parameters)
+    if(NOT artifact MATCHES "^(procedural|shape)[.]([A-Za-z_][A-Za-z0-9_]*)[.]spv$")
+        message(FATAL_ERROR "${SET}: ${artifact} does not name its shader.")
+    endif()
+    set(name "${CMAKE_MATCH_2}")
+    list(REMOVE_ITEM ${part}_taken "${name}")
+    cpp_name("${name}" struct ${${part}_taken})
+    list(APPEND ${part}_taken "${name}" "${struct}")
+    file(READ "${directory}/${file}" manifest)
+    string(JSON profile GET "${manifest}" profile)
+    if(NOT DEFINED profile_${profile})
+        message(FATAL_ERROR "${file}: no C++ profile for ${profile}.")
+    endif()
+    string(CONCAT text "struct ${struct} {\n"
+        "    static constexpr ::std::string_view identity{\"${identity}\"};\n"
+        "    static constexpr ::kumihimo::ShaderProfile profile = ::kumihimo::ShaderProfile::${profile_${profile}};\n")
+    set(names "")
+    set(kinds "")
+    string(JSON parameters LENGTH "${manifest}" parameters)
+    if(parameters GREATER 0)
+        math(EXPR last_parameter "${parameters} - 1")
+        foreach(j RANGE ${last_parameter})
+            string(JSON name GET "${manifest}" parameters ${j} name)
+            string(JSON kind GET "${manifest}" parameters ${j} kind)
+            if(NOT DEFINED type_${kind})
+                message(FATAL_ERROR "${file}: no C++ type for ${name}'s kind ${kind}.")
+            endif()
+            list(APPEND names "${name}")
+            list(APPEND kinds "${kind}")
+        endforeach()
+        set(taken ${names})
+        foreach(name kind IN ZIP_LISTS names kinds)
+            list(REMOVE_ITEM taken "${name}")
+            cpp_name("${name}" member ${struct} identity profile ${taken})
+            list(APPEND taken "${name}" "${member}")
+            string(APPEND text
+                "    static constexpr ::kumihimo::ShaderParameterHandle<${struct}, ${type_${kind}}> ${member}{\"${name}\"};\n")
+        endforeach()
+    endif()
+    string(APPEND ${part}_structs "${text}};\n")
+endforeach()
+
+string(CONCAT content "// Generated by kumihimo_add_shader_set from the parameters its shaders declare.\n#pragma once\n\n"
+    "#include <kumihimo/style/shader_handle.hpp>\n#include <string_view>\n")
+foreach(part IN ITEMS fill shape)
+    if(NOT ${part}_structs STREQUAL "")
+        string(APPEND content "\nnamespace ${NAMESPACE}::${part}s {\n${${part}_structs}} // namespace ${NAMESPACE}::${part}s\n")
+    endif()
+endforeach()
+file(CONFIGURE OUTPUT "${HEADER}" CONTENT "${content}" @ONLY NEWLINE_STYLE UNIX)
+if(DEFINED STAMP)
+    file(TOUCH "${STAMP}")
+endif()
