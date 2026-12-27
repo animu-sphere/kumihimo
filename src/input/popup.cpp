@@ -102,7 +102,9 @@ std::optional<NodeHandle> hovered_item(const HitTestInput& input, const InputEve
     if (!move) return {};
     const detail::Targeting targeting(input);
     const auto owner = targeting.binding_owner(targeting.hit(move->position));
-    if (owner && descendant(input, *owner, popup) && detail::collection_role(*input.tree->get(*owner)) == role &&
+    const auto found = owner ? detail::collection_role(*input.tree->get(*owner)) : std::string_view{};
+    if (owner && descendant(input, *owner, popup) &&
+        (found == role || (role == "menu_item" && detail::menu_item(found))) &&
         targeting.focusable(targeting.box(*owner)))
         return owner;
     return {};
@@ -586,7 +588,7 @@ Result<MenuBarDispatchResult> MenuBarDispatcher::dispatch(const HitTestInput& in
                 std::optional<NodeHandle> row;
                 for (const auto child : input.tree->children(levels[at])) {
                     const auto box = targeting.box(child);
-                    if (detail::collection_role(*input.tree->get(child)) != "menu_item" || box == no_layout_parent)
+                    if (!detail::menu_item(detail::collection_role(*input.tree->get(child))) || box == no_layout_parent)
                         continue;
                     const auto& placed = input.layout->boxes[box];
                     if (placed.visible && detail::inside(placed.visible_bounds(), move->position)) row = child;

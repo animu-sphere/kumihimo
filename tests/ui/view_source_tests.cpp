@@ -2551,8 +2551,9 @@ void schema() {
         return made;
     };
     check(names(view_menu_properties()) == std::vector<std::string>{"key", "label", "on activate", "?disabled"} &&
-              names(view_menu_item_properties()) ==
-                  std::vector<std::string>{"key", "label", "on activate", "?icon", "?shortcut", "?disabled"},
+              names(view_menu_item_properties()) == std::vector<std::string>{"key", "label", "on activate", "?icon",
+                                                                             "?shortcut", "?checked", "?radio",
+                                                                             "?disabled"},
           "A menu and its items must need their key, label and command");
     check(view_section_properties().size() == 4 &&
               std::all_of(view_section_properties().begin(), view_section_properties().begin() + 3,
@@ -6525,6 +6526,7 @@ void menu_parity() {
                            {StyleSelector::of_class("Bar::menu"), {.min_width = 150.f}, {}},
                            {StyleSelector::of_class("Bar::item"), {.min_height = 26.f}, {}},
                            {StyleSelector::of_class("Bar::marker"), {.color = red}, {}},
+                           {StyleSelector::of_class("Bar::check"), {.color = red}, {}},
                            {StyleSelector::of_class("Bar::shortcut"), {.color = red}, {}},
                            {StyleSelector::of_class("Bar::separator"), {.margin = Edges{6, 0, 6, 0}}, {}}}};
     struct Run {
@@ -6582,28 +6584,39 @@ void menu_parity() {
     const auto open = [&](std::string path) { return CommandArguments{{"path", CommandValue(std::move(path))}}; };
     take(cpp.app.mount([&] {
         const auto shown = cpp.menu.read();
-        auto bar =
-            MenuBar("Application menu",
-                    {{"file",
-                      "File",
-                      "menu.file",
-                      {{.key = "recent",
-                        .label = "Open Recent",
-                        .action = "menu.recent",
-                        .items = {{.key = "a", .label = "a.usd", .action = "file.open", .arguments = open("a.usd")},
-                                  {.key = "b", .label = "b.usd", .action = "file.open", .arguments = open("b.usd")}}},
-                       {.key = "none", .label = "Templates", .action = "menu.recent", .disabled = true},
-                       {.separator = true},
-                       {.key = "quit",
-                        .label = "Quit",
-                        .action = "file.quit",
-                        .icon = std::string(tree_icon),
-                        .shortcut = "Ctrl+Q"}}},
-                     {"view", "View", "menu.view", {{.key = "reset", .label = "Reset", .action = "view.reset"}}},
-                     {"help", "Help", "menu.view", {{.key = "about", .label = "About", .action = "view.reset"}}, true}},
-                    {.node = {.id = "menus", .classes = {"Bar"}},
-                     .open = shown.empty() ? std::nullopt : std::optional(shown),
-                     .submenus = cpp.submenus.read()});
+        const auto unit_key = cpp.unit.read();
+        auto bar = MenuBar(
+            "Application menu",
+            {{"file",
+              "File",
+              "menu.file",
+              {{.key = "recent",
+                .label = "Open Recent",
+                .action = "menu.recent",
+                .items = {{.key = "a", .label = "a.usd", .action = "file.open", .arguments = open("a.usd")},
+                          {.key = "b", .label = "b.usd", .action = "file.open", .arguments = open("b.usd")}}},
+               {.key = "none", .label = "Templates", .action = "menu.recent", .disabled = true},
+               {.separator = true},
+               {.key = "quit",
+                .label = "Quit",
+                .action = "file.quit",
+                .icon = std::string(tree_icon),
+                .shortcut = "Ctrl+Q"}}},
+             {"view",
+              "View",
+              "menu.view",
+              {{.key = "reset", .label = "Reset", .action = "view.reset"},
+               {.key = "grid", .label = "Grid", .action = "view.reset", .checked = true},
+               {.key = "m", .label = "Meters", .action = "view.reset", .checked = unit_key == "m", .radio = true},
+               {.key = "cm",
+                .label = "Centimeters",
+                .action = "view.reset",
+                .checked = unit_key == "cm",
+                .radio = true}}},
+             {"help", "Help", "menu.view", {{.key = "about", .label = "About", .action = "view.reset"}}, true}},
+            {.node = {.id = "menus", .classes = {"Bar"}},
+             .open = shown.empty() ? std::nullopt : std::optional(shown),
+             .submenus = cpp.submenus.read()});
         std::vector<Element> root{std::move(bar.bar)};
         for (auto& menu : bar.menus) root.push_back(std::move(menu));
         auto unit = ComboBox("Unit", bind(cpp.unit), {{.key = "m", .label = "m"}, {.key = "cm", .label = "cm"}},
@@ -6613,9 +6626,10 @@ void menu_parity() {
                                 Button("More", "more.toggle").id("more")},
                                {.id = "tools"}));
         root.push_back(std::move(unit.list));
-        const std::vector<MenuItem> items{{.key = "hide", .label = "Hide", .action = "prim.hide", .shortcut = "H"},
-                                          {.separator = true},
-                                          {.key = "gone", .label = "Gone", .action = "prim.hide", .disabled = true}};
+        const std::vector<MenuItem> items{
+            {.key = "hide", .label = "Hide", .action = "prim.hide", .shortcut = "H", .checked = false},
+            {.separator = true},
+            {.key = "gone", .label = "Gone", .action = "prim.hide", .disabled = true}};
         root.push_back(Menu("More", "more", items,
                             {.node = {.id = "more-menu"}, .open = cpp.more.read(), .side = PopupSide::right, .gap = 6},
                             {.close = "more.close"}));
@@ -6634,6 +6648,7 @@ style Bar {
     part menu { min_width: 150 }
     part item { min_height: 26 }
     part marker { color: #FF0000 }
+    part check { color: #FF0000 }
     part shortcut { color: #FF0000 }
     part separator { margin: 6 0 }
 }
@@ -6691,6 +6706,9 @@ view Window {
                 label: "View"
                 on activate: menu.view
                 MenuItem { key: reset  label: "Reset"  on activate: view.reset }
+                MenuItem { key: grid  label: "Grid"  checked: true  on activate: view.reset }
+                MenuItem { key: m  label: "Meters"  checked: unit == "m"  radio: true  on activate: view.reset }
+                MenuItem { key: cm  label: "Centimeters"  checked: unit == "cm"  radio: true  on activate: view.reset }
             }
             MenuBarMenu {
                 key: help
@@ -6722,7 +6740,7 @@ view Window {
             distance: 6
             open: more
             on close: more.close
-            MenuItem { key: hide  label: "Hide"  shortcut: "H"  on activate: prim.hide }
+            MenuItem { key: hide  label: "Hide"  shortcut: "H"  checked: false  on activate: prim.hide }
             MenuSeparator { }
             MenuItem { key: gone  label: "Gone"  disabled: true  on activate: prim.hide }
         }
@@ -6735,7 +6753,7 @@ view Window {
             open: context
             on close: context.close
             on open: context.open
-            MenuItem { key: hide  label: "Hide"  shortcut: "H"  on activate: prim.hide }
+            MenuItem { key: hide  label: "Hide"  shortcut: "H"  checked: false  on activate: prim.hide }
             MenuSeparator { }
             MenuItem { key: gone  label: "Gone"  disabled: true  on activate: prim.hide }
         }
@@ -6819,6 +6837,9 @@ view Window {
     expect("Toolbar { id: t label: \"\" }", "toolbar_label", "\"\"");
     const std::string menu = "Menu { id: m label: \"M\" anchor: root open: true on close: app.add ";
     expect(menu + "MenuItem { key: a label: \"A\" on activate: app.add " + item + " } }", "view_property", item);
+    expect(menu + "MenuItem { key: a label: \"A\" radio: true on activate: app.add } }", "view_property",
+           "MenuItem { key: a label: \"A\" radio: true on activate: app.add }");
+    expect(menu + "MenuItem { key: a label: \"A\" checked: \"yes\" on activate: app.add } }", "view_value", "\"yes\"");
     expect(menu + "on open: app.add " + item + " }", "view_property", "on open: app.add");
     expect(menu + item + " MenuSeparator { key: b } }", "view_property", "key: b");
     expect(menu + item + " MenuSeparator { " + item + " } }", "view_property", item);

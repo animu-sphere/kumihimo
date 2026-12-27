@@ -39,12 +39,25 @@ struct Options {
     bool recent = true;                // Enables the Recent submenu item.
     bool open_file = true;             // Enables Open.
     bool grouped = false;              // Gives File shortcuts and separators.
+    bool checkable = false;            // Gives File check and radio items.
 };
+constexpr std::string_view square_icon = R"(<svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12"/></svg>)";
 std::vector<ui::MenuBarMenu> menus(const Options& options) {
     // File > Recent > More is two submenus deep.
     std::vector<ui::MenuBarItem> recent{{"one", "One", "one"},
                                         {"more", "More", "more.toggle", false, {{"two", "Two", "two"}}},
                                         {"three", "Three", "three"}};
+    if (options.checkable)
+        return {{"file",
+                 "File",
+                 "file.toggle",
+                 {{.key = "new", .label = "New", .action = "new", .icon = std::string(square_icon)},
+                  {.key = "grid", .label = "Grid", .action = "open", .shortcut = "G", .checked = true},
+                  {.key = "axes", .label = "Axes", .action = "open", .checked = true},
+                  {.separator = true},
+                  {.key = "dense", .label = "Dense", .action = "cut", .checked = false, .radio = true},
+                  {.key = "wide", .label = "Wide", .action = "paste", .checked = true, .radio = true},
+                  {.key = "recent", .label = "Recent", .action = "recent.toggle", .items = std::move(recent)}}}};
     if (options.grouped)
         return {
             {"file",
@@ -718,6 +731,80 @@ void shortcuts_and_separators() {
           "A menu's separator must not take focus");
 }
 
+// Check and radio items report their own roles and state, and every row of their menu keeps room for the mark.
+void checkable_items() {
+    Fixture f;
+    f.build({.open = "file", .submenus = {"recent"}, .checkable = true});
+    const auto semantics = take(build_semantic_tree(f.semantic()));
+    const auto item = [&](const std::string& key) -> const SemanticNode& {
+        return entry(semantics, "bar-file-menu-item-" + key);
+    };
+    check(item("new").role == SemanticRole::menu_item && !item("new").selected &&
+              item("recent").role == SemanticRole::menu_item && !item("recent").selected && item("recent").expanded,
+          "An item without a checked state must report none");
+    check(item("grid").role == SemanticRole::menu_item_checkbox && item("grid").selected == true &&
+              item("axes").selected == true && item("grid").name == "Grid" && item("grid").actions.size() == 1,
+          "Check items must report their state, each by itself");
+    check(item("dense").role == SemanticRole::menu_item_radio && item("dense").selected == false &&
+              item("wide").role == SemanticRole::menu_item_radio && item("wide").selected == true,
+          "Radio items must be distinguishable from check items");
+    check(entry(semantics, "bar-file-menu-item-recent-menu-item-one").role == SemanticRole::menu_item,
+          "A submenu must be apart from its menu's checked items");
+
+    const auto left = [&](const std::string& key) { return f.box("bar-file-menu-label-" + key)->border_box.origin.x; };
+    const auto start = f.box("bar-file-menu-item-grid")->border_box.origin.x + 4 + 16 + 4;
+    check(left("grid") == start && left("axes") == start && left("dense") == start && left("wide") == start &&
+              left("recent") == start && left("new") == start + 20,
+          "Every row must keep room for the mark, before an icon");
+    check(f.box("bar-file-menu-item-recent-menu-label-one")->border_box.origin.x ==
+              f.box("bar-file-menu-item-recent-menu-item-one")->border_box.origin.x + 4,
+          "A menu without checkable items must keep no room");
+    const auto mark = [&](const std::string& key) {
+        const auto& row = *find_node(f.document.root, "bar-file-menu-item-" + key);
+        const auto image = row.children.front().properties.find("vector_image");
+        return image == row.children.front().properties.end() ? std::string() : std::get<std::string>(image->second);
+    };
+    check(mark("dense").empty() && mark("recent").empty() && !mark("grid").empty() && mark("grid") == mark("axes") &&
+              !mark("wide").empty() && mark("wide") != mark("grid"),
+          "Only checked items must show a mark, and the chosen radio item another one");
+
+    FocusDispatcher focus;
+    (void)take(focus.focus(f.hit(), f.node("bar-file-menu-item-recent")));
+    check(take(focus.dispatch(f.hit(), {1us, Navigate{Direction::up}})).focused == f.node("bar-file-menu-item-wide") &&
+              take(focus.dispatch(f.hit(), {2us, Navigate{Direction::up}})).focused ==
+                  f.node("bar-file-menu-item-dense"),
+          "Up must move through radio items");
+    (void)take(focus.focus(f.hit(), f.node("bar-file-menu-item-new")));
+    check(
+        take(focus.dispatch(f.hit(), {3us, Navigate{Direction::up}})).focused == f.node("bar-file-menu-item-recent") &&
+            take(focus.dispatch(f.hit(), {4us, Navigate{Direction::down}})).focused == f.node("bar-file-menu-item-new"),
+        "The arrows must wrap in a menu with checkable items");
+    MenuBarDispatcher bar("bar");
+    f.build({.open = "file", .checkable = true});
+    (void)take(bar.refresh(f.hit()));
+    const auto row = f.box("bar-file-menu-item-axes")->border_box;
+    const auto hovered = take(bar.dispatch(f.hit(), {1us, PointerMove{{1}, {row.origin.x + 30, row.origin.y + 8}}},
+                                           f.node("bar-file-menu-item-new")));
+    check(hovered.focus == f.node("bar-file-menu-item-axes"), "Hovering a check item must request its focus");
+
+    check(take(load_document(take(save_document(f.document, actions)), actions)) == f.document,
+          "Checkable items must survive UI JSON v1");
+    const auto snapshot = take(capture_semantics(f.semantic(), 1));
+    check(take(load_semantics(take(save_semantics(snapshot)))) == snapshot,
+          "Checkable items must survive Semantic JSON v1");
+    const auto refused = [&](const std::string& key, std::string_view role, bool selected, std::string_view code) {
+        auto malformed = f.document;
+        auto& node = *find_node(malformed.root, "bar-file-menu-item-" + key);
+        node.properties["collection_role"] = std::string(role);
+        if (!selected) node.properties.erase("selected");
+        return std::ranges::any_of(validate(malformed, actions),
+                                   [&](const Diagnostic& error) { return error.code == code; });
+    };
+    check(refused("grid", "menu_item", true, "collection_state") &&
+              refused("grid", "menu_item_checkbox", false, "menu_item_checked"),
+          "Checkable items alone must carry a checked state");
+}
+
 void submenu_rejection() {
     ui::Session session;
     const auto rejects = [&](std::vector<ui::MenuBarMenu> menus, ui::MenuBarProps props, std::string_view code) {
@@ -746,6 +833,12 @@ void submenu_rejection() {
     disabled.items[1].disabled = true;
     check(rejects({disabled}, {.open = "file", .submenus = {"recent"}}, "menu_bar_submenu"),
           "A disabled submenu item cannot be open");
+    auto checked = file;
+    checked.items[1].checked = true;
+    check(rejects({checked}, {}, "menu_item_checked"), "A submenu item cannot be checked");
+    checked = file;
+    checked.items[0].radio = true;
+    check(rejects({checked}, {}, "menu_item_checked"), "A radio item must say whether it is chosen");
     check(rejects({{"file", "File", "file.toggle", {{.separator = true}}}}, {}, "menu_bar_items"),
           "A menu needs a command beside its separators");
     auto duplicate = file;
@@ -778,9 +871,10 @@ int main() {
         submenu_keyboard();
         submenu_pointer();
         shortcuts_and_separators();
+        checkable_items();
         submenu_rejection();
         std::cout << "MenuBar composition, placement, trigger focus, menu switching, dismissal, semantics, submenu, "
-                     "shortcut, separator and rejection checks passed.\n";
+                     "shortcut, separator, checkable item and rejection checks passed.\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

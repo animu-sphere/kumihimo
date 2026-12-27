@@ -544,8 +544,11 @@ view UiKit {
                 open: true
                 on close: ui_kit.activate
                 MenuItem { key: focus  label: "Focus"  on activate: ui_kit.activate }
-                MenuItem { key: hide  label: "Hide"  on activate: ui_kit.activate }
-                MenuItem { key: isolate  label: "Isolate"  on activate: ui_kit.activate }
+                MenuItem { key: visible  label: "Visible"  checked: true  on activate: ui_kit.activate }
+                MenuItem { key: locked  label: "Locked"  checked: false  on activate: ui_kit.activate }
+                MenuSeparator { }
+                MenuItem { key: shaded  label: "Shaded"  checked: true  radio: true  on activate: ui_kit.activate }
+                MenuItem { key: wireframe  label: "Wireframe"  checked: false  radio: true  on activate: ui_kit.activate }
             }
         }
         // Shown by the overlays scenario, which stands in for a drag.

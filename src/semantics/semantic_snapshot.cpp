@@ -12,14 +12,17 @@ namespace kumihimo {
 namespace {
 using Object = JsonValue::Object;
 using Array = JsonValue::Array;
-constexpr std::array<std::string_view, 44> roles{
-    "root",      "button",       "text",       "separator",     "dialog",       "list",        "tree",
-    "list_item", "tree_item",    "menu",       "menu_item",     "scrollbar",    "radio_group", "radio",
-    "checkbox",  "switch",       "text_input", "number_input",  "tab_list",     "tab",         "toolbar",
-    "combobox",  "listbox",      "option",     "group",         "color_picker", "text_editor", "search_input",
-    "image",     "progress_bar", "menu_bar",   "status",        "alert",        "status_bar",  "breadcrumb",
-    "table",     "data_grid",    "table_row",  "column_header", "cell",         "grid_cell",   "tree_table",
-    "paragraph", "link"};
+constexpr std::array<std::string_view, 46> roles{
+    "root",           "button",      "text",         "separator",     "dialog",
+    "list",           "tree",        "list_item",    "tree_item",     "menu",
+    "menu_item",      "scrollbar",   "radio_group",  "radio",         "checkbox",
+    "switch",         "text_input",  "number_input", "tab_list",      "tab",
+    "toolbar",        "combobox",    "listbox",      "option",        "group",
+    "color_picker",   "text_editor", "search_input", "image",         "progress_bar",
+    "menu_bar",       "status",      "alert",        "status_bar",    "breadcrumb",
+    "table",          "data_grid",   "table_row",    "column_header", "cell",
+    "grid_cell",      "tree_table",  "paragraph",    "link",          "menu_item_checkbox",
+    "menu_item_radio"};
 constexpr std::array<std::string_view, 3> sources{"none", "relationship", "content"};
 struct Failure {
     std::vector<Diagnostic> diagnostics;
@@ -236,7 +239,7 @@ std::vector<Diagnostic> validate(const SemanticSnapshot& snapshot) {
                 check.error("invalid_parent", at + "/parent", "Keep each semantic subtree contiguous in preorder.");
             ancestors.push_back(static_cast<std::uint32_t>(i));
         }
-        check.enumeration(entry.role, SemanticRole::link, at + "/role");
+        check.enumeration(entry.role, SemanticRole::menu_item_radio, at + "/role");
         check.enumeration(entry.name_source, NameSource::content, at + "/name_source");
         if (entry.role == SemanticRole::root && (entry.node != 0 || entry.parent != no_semantic_parent))
             check.error("invalid_role", at + "/role", "Only the authored root may have the root role.");
@@ -278,7 +281,8 @@ std::vector<Diagnostic> validate(const SemanticSnapshot& snapshot) {
         const bool item = entry.role == SemanticRole::list_item || entry.role == SemanticRole::tree_item ||
                           entry.role == SemanticRole::radio || entry.role == SemanticRole::checkbox ||
                           entry.role == SemanticRole::switch_ || entry.role == SemanticRole::tab ||
-                          entry.role == SemanticRole::option;
+                          entry.role == SemanticRole::option || entry.role == SemanticRole::menu_item_checkbox ||
+                          entry.role == SemanticRole::menu_item_radio;
         if ((entry.selected && !item) || (entry.expanded && entry.role != SemanticRole::tree_item && !combobox &&
                                           entry.role != SemanticRole::button && entry.role != SemanticRole::menu_item))
             check.error("invalid_state", at,

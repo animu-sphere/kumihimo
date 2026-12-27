@@ -17,15 +17,18 @@ namespace {
 using snapshot_detail::quote;
 using snapshot_detail::identity;
 
-constexpr std::array<std::string_view, 44> role_names{
-    "root",      "button",       "text",       "separator",     "dialog",       "list",        "tree",
-    "list_item", "tree_item",    "menu",       "menu_item",     "scrollbar",    "radio_group", "radio",
-    "checkbox",  "switch",       "text_input", "number_input",  "tab_list",     "tab",         "toolbar",
-    "combobox",  "listbox",      "option",     "group",         "color_picker", "text_editor", "search_input",
-    "image",     "progress_bar", "menu_bar",   "status",        "alert",        "status_bar",  "breadcrumb",
-    "table",     "data_grid",    "table_row",  "column_header", "cell",         "grid_cell",   "tree_table",
-    "paragraph", "link"};
-static_assert(role_names.size() == std::size_t(SemanticRole::link) + 1, "Every role needs a bundle name");
+constexpr std::array<std::string_view, 46> role_names{
+    "root",           "button",      "text",         "separator",     "dialog",
+    "list",           "tree",        "list_item",    "tree_item",     "menu",
+    "menu_item",      "scrollbar",   "radio_group",  "radio",         "checkbox",
+    "switch",         "text_input",  "number_input", "tab_list",      "tab",
+    "toolbar",        "combobox",    "listbox",      "option",        "group",
+    "color_picker",   "text_editor", "search_input", "image",         "progress_bar",
+    "menu_bar",       "status",      "alert",        "status_bar",    "breadcrumb",
+    "table",          "data_grid",   "table_row",    "column_header", "cell",
+    "grid_cell",      "tree_table",  "paragraph",    "link",          "menu_item_checkbox",
+    "menu_item_radio"};
+static_assert(role_names.size() == std::size_t(SemanticRole::menu_item_radio) + 1, "Every role needs a bundle name");
 
 constexpr std::array<std::string_view, 5> member_files{"semantics.json", "layout.json", "paint.json", "tree.txt",
                                                        "frame.png"};

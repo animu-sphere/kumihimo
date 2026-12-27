@@ -125,6 +125,8 @@ private:
             case SemanticRole::list_item:
             case SemanticRole::tree_item:
             case SemanticRole::menu_item:
+            case SemanticRole::menu_item_checkbox:
+            case SemanticRole::menu_item_radio:
             case SemanticRole::radio:
             case SemanticRole::tab:
             case SemanticRole::checkbox:
@@ -232,6 +234,7 @@ Result<SemanticTree> build_semantic_tree(const SemanticInput& input) {
              entry.role == SemanticRole::list || entry.role == SemanticRole::tree ||
              entry.role == SemanticRole::list_item || entry.role == SemanticRole::tree_item ||
              entry.role == SemanticRole::menu || entry.role == SemanticRole::menu_item ||
+             entry.role == SemanticRole::menu_item_checkbox || entry.role == SemanticRole::menu_item_radio ||
              entry.role == SemanticRole::radio_group || entry.role == SemanticRole::radio ||
              entry.role == SemanticRole::checkbox || entry.role == SemanticRole::switch_ ||
              entry.role == SemanticRole::text_input || entry.role == SemanticRole::number_input ||

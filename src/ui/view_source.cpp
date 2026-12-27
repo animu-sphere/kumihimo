@@ -3600,6 +3600,8 @@ struct detail::ViewLoader {
         std::optional<CommandHandle> activate; // A menu's or a menu item's command.
         SourceSpan activated;                  // Where it is named.
         std::string icon, shortcut;
+        std::optional<bool> checked;
+        bool radio = false;
         bool separator = false;            // A MenuSeparator, which has none of the others.
         std::vector<Entry> items;          // The items of a MenuBarMenu or of a MenuItem's submenu.
         std::optional<SourceSpan> submenu; // The first thing a MenuItem holds.
@@ -3689,6 +3691,13 @@ struct detail::ViewLoader {
                 auto shortcut = literal(property);
                 valid = valid && shortcut;
                 made.shortcut = std::move(shortcut).value_or("");
+            } else if (name == "checked" || name == "radio") {
+                const auto value = typed<bool>(property, "a bool");
+                if (name == "checked")
+                    made.checked = value;
+                else
+                    made.radio = value.value_or(false);
+                valid = valid && value;
             }
         }
         for (const auto& descriptor : descriptors)
@@ -3700,6 +3709,12 @@ struct detail::ViewLoader {
         made.expanded = toggled;
         made.width = made_width;
         made.disabled = made_disabled;
+        if (node.kind == "MenuItem" && (seen.contains("checked") ? !node.children.empty() : seen.contains("radio"))) {
+            report("view_property", node.span,
+                   node.children.empty() ? "A MenuItem with `radio` needs `checked`."
+                                         : "A MenuItem with a submenu has no `checked` or `radio`.");
+            valid = false;
+        }
         if (node.kind == "Option" || node.kind == "TableColumn") {
             if (!node.children.empty()) {
                 report("view_property", node.children.front().span, node.kind + " holds no child elements.");
@@ -4060,7 +4075,9 @@ struct detail::ViewLoader {
                                 .items = items(entry.items),
                                 .arguments = entry.activate->arguments(),
                                 .icon = std::move(entry.icon),
-                                .shortcut = std::move(entry.shortcut)});
+                                .shortcut = std::move(entry.shortcut),
+                                .checked = entry.checked,
+                                .radio = entry.radio});
             }
             return made;
         };
@@ -4126,7 +4143,9 @@ struct detail::ViewLoader {
                              .disabled = item.disabled,
                              .icon = std::move(item.icon),
                              .arguments = item.activate->arguments(),
-                             .shortcut = std::move(item.shortcut)});
+                             .shortcut = std::move(item.shortcut),
+                             .checked = item.checked,
+                             .radio = item.radio});
         }
         PopupProps popup{.node = std::move(props), .open = *arguments.get<bool>("open")};
         auto label = *arguments.get<std::string>("label");

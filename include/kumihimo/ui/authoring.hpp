@@ -613,6 +613,12 @@ struct MenuItem {
     // Makes the entry a line that groups the commands around it and takes no input; the other fields say nothing. One
     // shows only between two commands, however many separators are there.
     bool separator = false;
+    // Whether the item is checked, such as a panel the command shows and hides; nullopt for a command without a state.
+    // The host owns it: requesting the command changes nothing. A menu with such an item keeps room for its mark on
+    // every row.
+    std::optional<bool> checked;
+    // The item is one of several of which one is chosen: its mark is a dot instead of a check. Needs `checked`.
+    bool radio = false;
 };
 // One command of a MenuBar menu, with `items` a submenu item that opens a nested menu beside it, or a separator.
 struct MenuBarItem {
@@ -624,8 +630,10 @@ struct MenuBarItem {
     CommandArguments arguments;     // What a command row requests its command with; empty for none.
     // Optional SVG markup in the vector_image subset, shown before the label; empty shows none.
     std::string icon;
-    std::string shortcut;   // As MenuItem::shortcut; a submenu item, whose row ends in its arrow, shows none.
-    bool separator = false; // As MenuItem::separator.
+    std::string shortcut;        // As MenuItem::shortcut; a submenu item, whose row ends in its arrow, shows none.
+    bool separator = false;      // As MenuItem::separator.
+    std::optional<bool> checked; // As MenuItem::checked; a submenu item has none.
+    bool radio = false;          // As MenuItem::radio.
 };
 // One menu of a MenuBar: its trigger and its commands and submenu items.
 struct MenuBarMenu {
