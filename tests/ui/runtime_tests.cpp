@@ -4219,6 +4219,75 @@ void several_menu_bars() {
     }
 }
 
+// Rows do not nest in the document, so a virtual tree shows, reveals, selects and expands items far below the document's
+// depth limit, and a disabled item still disables everything below it.
+void deep_virtual_tree() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {300, 200}, .text = &text});
+    const auto open = app.state("open", false);
+    const auto locked = app.state("locked", false);
+    const auto chosen = app.state("chosen", std::string());
+    (void)app.command(Command("item.toggle", "Toggle").run([&](Change& change) { change.set(open, !open.read()); }));
+    (void)app.command(Command("item.select", "Select").run([&](Change& change) {
+        change.set(chosen, change.control().substr(std::string_view("scene-item-").size()));
+    }));
+    const int levels = 200;
+    take(app.mount([&] {
+        TreeItem item{.key = "leaf", .label = "Leaf", .action = "item.select"};
+        for (int i = levels - 1; i > 0; --i) {
+            TreeItem parent{.key = "l" + std::to_string(i),
+                            .label = "Level " + std::to_string(i),
+                            .action = "item.select",
+                            .toggle_action = "item.toggle",
+                            .expanded = i < levels - 1 || open.read()};
+            parent.disabled = i == 100 && locked.read();
+            parent.children.push_back(std::move(item));
+            item = std::move(parent);
+        }
+        return Column({TreeView("Scene", chosen.read().empty() ? std::nullopt : std::optional(chosen.read()), {item},
+                                {.node = {.id = "scene", .style = {.height = Dimension::points(160)}},
+                                 .virtual_rows = VirtualRows{.layout = app.virtual_layout("scene")}})})
+            .id("form");
+    }));
+    const auto deepest = "scene-item-l" + std::to_string(levels - 1);
+    const auto shown = [&](const std::string& id) {
+        const auto target = resolve_target(app.inspection(), AuthorIdTarget{id});
+        if (!target) return false;
+        const auto& geometry = app.inspection().elements[target.value->index].geometry;
+        return geometry && geometry->clip && geometry->border_box.origin.y >= geometry->clip->origin.y &&
+               geometry->border_box.origin.y < geometry->clip->origin.y + geometry->clip->size.height;
+    };
+    const auto reveal = [&](const std::string& key) {
+        (void)take(app.update([&](Change& change) {
+            change.reveal_item("scene", key);
+            change.focus("scene-item-" + key);
+        }));
+    };
+    reveal("l" + std::to_string(levels - 1));
+    check(app.focused() == deepest && shown(deepest), "A virtual tree must scroll to an item 199 levels deep");
+    (void)take(app.dispatch({std::chrono::microseconds{1}, Navigate{Direction::right}}, CommandSource::keyboard));
+    check(open.read(), "Right must expand the deep item");
+    reveal("leaf");
+    (void)take(app.dispatch({std::chrono::microseconds{2}, Activate{}}, CommandSource::keyboard));
+    check(chosen.read() == "leaf", "An item 200 levels deep must be selectable");
+    const auto semantics = app.inspection().semantics;
+    const auto at =
+        std::ranges::find(semantics.nodes, std::optional<std::string>("scene-item-leaf"), &SemanticNode::id);
+    check(at != semantics.nodes.end() && at->enabled, "The deep item must have a semantic entry");
+    int level = 0;
+    for (auto entry = std::uint32_t(at - semantics.nodes.begin());
+         semantics.nodes[entry].role == SemanticRole::tree_item; entry = semantics.nodes[entry].parent)
+        ++level;
+    check(level == levels, "Semantics must keep the item's level");
+    (void)take(app.update([&](Change& change) { change.set(locked, true); }));
+    const auto disabled = app.inspection().semantics;
+    for (const auto& entry : disabled.nodes)
+        if (entry.role == SemanticRole::tree_item)
+            check(entry.enabled == (entry.id->starts_with("scene-item-l") && *entry.id != "scene-item-leaf" &&
+                                    std::stoi(entry.id->substr(12)) < 100),
+                  "A disabled item must disable every item below it and none above");
+}
+
 // An open CommandPalette with actions is a Modal the runtime routes: it focuses its search box and returns focus to
 // the opener, Up/Down request its active command with the next row, wrapping, Enter runs the active row while it is
 // enabled, and Escape requests its close command.
@@ -6169,6 +6238,7 @@ int main() {
         menu_routing();
         menu_bar_routing();
         several_menu_bars();
+        deep_virtual_tree();
         command_palette_routing();
         modal_routing();
         claimed_input();

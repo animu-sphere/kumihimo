@@ -179,6 +179,7 @@ struct ValidationContext {
 };
 
 inline constexpr std::size_t max_document_depth = 64;
+inline constexpr std::size_t max_tree_depth = 256; // Levels of tree items, whose rows do not nest.
 inline constexpr std::size_t max_document_nodes = 10000;
 inline constexpr std::size_t max_json_depth = 256;
 inline constexpr std::size_t max_serialized_bytes = 4 * 1024 * 1024;

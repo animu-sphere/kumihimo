@@ -375,8 +375,10 @@ struct StyleResolution::Kept {
             auto& state = settled[i];
             const auto parent = shape.parents[i];
             const auto& node = *tree->get({tree->root().tree, i});
+            // A tree item's logical parent precedes it, as its parent does.
+            const auto above = tree_parent_of(*tree, node);
             state.disabled = std::get<bool>(*effective_property(node, property_names::disabled)) ||
-                             tree_ancestor_disabled(*tree, node) || (i != 0 && settled[parent].disabled);
+                             (above && settled[above->index].disabled) || (i != 0 && settled[parent].disabled);
             const auto selected = node.properties.find("selected");
             const auto* flag = selected == node.properties.end() ? nullptr : std::get_if<bool>(&selected->second);
             state.selected = flag ? *flag : i != 0 && settled[parent].selected;

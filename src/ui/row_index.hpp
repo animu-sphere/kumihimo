@@ -38,8 +38,8 @@ struct RowIndex {
     std::unordered_map<std::string_view, std::size_t> by_key; // The row of each key.
     bool navigable = true; // Rows that focus moves along, unlike a VirtualGrid's items.
     // Problems, which each widget reports in its own words.
-    bool bad_keys = false, missing_toggle = false, bad_leaf = false, too_deep = false, missing_action = false,
-         edited_action = false;
+    bool bad_keys = false, missing_toggle = false, bad_leaf = false, missing_action = false, edited_action = false;
+    const std::string* too_deep = nullptr; // The first key below max_tree_depth, whose subtree is left out.
     std::size_t fewest_cells = no_row, most_cells = 0;
     // Whether a table row's cell takes focus; null for rows whose cells do not.
     bool (*interactive)(const void* item, std::size_t cell) = nullptr;

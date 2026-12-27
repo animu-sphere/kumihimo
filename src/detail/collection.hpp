@@ -39,6 +39,12 @@ inline bool counted_item_role(std::string_view role) {
 // Items whose group is one sequential focus stop and whose movement requests selection.
 inline bool roving_item(std::string_view role) { return role == "radio" || role == "tab"; }
 
+// The item a tree item names as its logical parent, which precedes it.
+inline std::optional<NodeHandle> tree_parent_of(const UiTree& tree, const UiNode& node) {
+    const auto parent = effective_property(node, property_names::tree_parent);
+    return parent ? tree.find(std::get<NodeReference>(*parent).id) : std::nullopt;
+}
+
 // Flat layout rows retain logical ancestry for disabled state as well as semantics.
 inline bool tree_ancestor_disabled(const UiTree& tree, const UiNode& node) {
     auto parent = effective_property(node, property_names::tree_parent);
