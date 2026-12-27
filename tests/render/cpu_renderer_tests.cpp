@@ -1,5 +1,6 @@
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/inspection/offscreen_runner.hpp>
+#include "../../src/detail/stroke.hpp"
 #include "../check.hpp"
 #include <array>
 #include <cmath>
@@ -149,6 +150,45 @@ void strokes() {
     check(capture(frames, {{thin}}, {16, 16}) == capture(frames, {}, {16, 16}), "Zero-area strokes must paint nothing");
 }
 
+// Skipping the hole of a stroke must change no pixel: each has the share of its 4x4 samples in the stroke, upright,
+// scaled, skewed and turned, for widths from a hairline to one that fills the box.
+void stroke_holes() {
+    CpuFrameCapture frames;
+    constexpr unsigned size = 48;
+    const std::array<Affine2D, 5> transforms{Affine2D{1, 0, 0, 1, 3.37f, 4.21f},
+                                             Affine2D{-1.3f, 0, 0, .6f, 44.3f, 3.1f},
+                                             Affine2D{.8f, .6f, -.6f, .8f, 17.3f, 1.7f},
+                                             Affine2D{1, 0, .7f, 1, 2.3f, 3.7f}, Affine2D{.2f, 0, 0, 1.2f, 9.1f, 2.3f}};
+    unsigned holes = 0;
+    for (const float scale : {1.f, 1.5f})
+        for (const auto& t : transforms)
+            for (const Size box : {Size{31.3f, 26.7f}, Size{9.1f, 5.3f}})
+                for (const float radius : {0.f, 2.3f, 100.f})
+                    for (const float width : {.25f, 1.f, 2.7f, 9.f})
+                        for (const float gap : {0.f, 1.3f}) {
+                            const DrawStroke stroke{{{}, box}, {1, 1, 1, 1}, width, radius, gap > 0 ? 2.1f : 0.f, gap};
+                            const float logical = size / scale;
+                            const auto image = capture(frames, {{PushTransform{t}, stroke, PopTransform{}}},
+                                                       {logical, logical}, scale);
+                            const double det = double(t.a) * t.d - double(t.b) * t.c;
+                            for (unsigned y = 0; y < size; ++y)
+                                for (unsigned x = 0; x < size; ++x) {
+                                    unsigned covered = 0;
+                                    for (unsigned s = 0; s < 16; ++s) {
+                                        const double px = (x + (s % 4 + .5) / 4) / scale - t.tx,
+                                                     py = (y + (s / 4 + .5) / 4) / scale - t.ty;
+                                        covered += detail::stroke_contains(
+                                            (t.d * px - t.c * py) / det, (t.a * py - t.b * px) / det, box.width,
+                                            box.height, radius, width, stroke.dash_length, gap, 0);
+                                    }
+                                    const auto shown = pixel(image, x, y)[3];
+                                    check(std::abs(int(shown) - int(std::lround(covered * 255 / 16.))) <= 1,
+                                          "A stroke must cover the share of its samples in every pixel");
+                                    holes += covered == 0;
+                                }
+                        }
+    check(holes > 0, "The strokes must leave holes");
+}
 void analytic_fills() {
     CpuFrameCapture frames;
     DrawRect circle{{{1, 1}, {4, 4}}, {1, 1, 1, 1}, 0, {}, FillShape::ellipse, true};
@@ -1381,6 +1421,7 @@ int main() {
         layer_clips();
         pixels_and_geometry();
         strokes();
+        stroke_holes();
         analytic_fills();
         procedural_fallbacks();
         custom_shape_fallbacks();

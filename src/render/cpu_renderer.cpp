@@ -774,6 +774,9 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                             Pixel color;
                             bool premultiplied = false;
                             if constexpr (std::is_same_v<T, DrawStroke>) {
+                                if (border_clears(lx, ly, box_width, box_height, cmd.corner_radius,
+                                                  {cmd.width, cmd.width, cmd.width, cmd.width}, reach))
+                                    continue;
                                 color = linear(cmd.color);
                                 color[3] *= coverage([&](double sx, double sy) {
                                     return detail::stroke_contains(sx, sy, cmd.rect.size.width, cmd.rect.size.height,
