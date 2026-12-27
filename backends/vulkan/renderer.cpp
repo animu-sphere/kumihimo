@@ -211,6 +211,8 @@ std::optional<std::string> abi_problem(std::span<const std::uint32_t> code, cons
 }
 
 struct VulkanRenderer::Impl {
+    // Tells this renderer's prepared shaders from those of another, which may later have the same address.
+    const std::shared_ptr<const char> owner = std::make_shared<const char>();
     FrameProfiler* profiler = nullptr;
     VkDevice device = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
@@ -550,7 +552,8 @@ struct VulkanRenderer::Impl {
         return assigned;
     }
 
-    void destroy(Fill& fill) {
+    void destroy(Fill& fill) const { destroy(device, fill); }
+    static void destroy(VkDevice device, Fill& fill) {
         for (auto* pipeline : {&fill.batch, &fill.pipeline, &fill.layer_batch, &fill.layer_pipeline}) {
             if (*pipeline) vkDestroyPipeline(device, *pipeline, nullptr);
             *pipeline = VK_NULL_HANDLE;
@@ -582,7 +585,7 @@ struct VulkanRenderer::Impl {
         if (image_layout) vkDestroyDescriptorSetLayout(device, image_layout, nullptr);
         if (gradient_layout) vkDestroyDescriptorSetLayout(device, gradient_layout, nullptr);
     }
-    VkShaderModule shader(std::span<const std::uint32_t> code) {
+    VkShaderModule shader(std::span<const std::uint32_t> code) const {
         if (code.size() < 5 || code[0] != 0x07230203)
             throw std::invalid_argument("Provide compiled SPIR-V shader words.");
         VkShaderModuleCreateInfo info{};
@@ -670,7 +673,7 @@ struct VulkanRenderer::Impl {
         return result;
     }
     VkPipeline pipeline(VkRenderPass pass, VkShaderModule vertex, VkShaderModule fragment, const char* entry,
-                        bool batch = false, bool premultiplied_source = false, bool blended = true) {
+                        bool batch = false, bool premultiplied_source = false, bool blended = true) const {
         VkPipelineShaderStageCreateInfo stages[2]{};
         for (auto& stage : stages) stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -749,11 +752,23 @@ struct VulkanRenderer::Impl {
             errors.push_back(std::move(diagnostic));
         }
     }
-    // Registration shared by procedural fills and custom shapes; failures register nothing.
-    std::vector<Diagnostic> register_program(Programs& programs, std::string_view identity,
-                                             std::span<const std::uint32_t> code, const ShaderParameters& declaration,
-                                             const Profile& profile, std::size_t limit) {
+    // A checked shader on its way into one of the identity spaces. `fill` has pipelines once it is built.
+    struct Candidate {
+        Programs Impl::* programs = nullptr;
+        std::size_t limit = 0;
+        const Profile* profile = nullptr;
+        const char* at = "/shader"; // Where diagnostics name the identity.
+        std::string key;
+        Fill fill;
         std::vector<Diagnostic> errors;
+    };
+    // Checks and pipeline creation use only what the constructor set, so prepare_shader can run them on another
+    // thread while the renderer draws.
+    static Candidate check_program(Programs Impl::* programs, std::string_view identity,
+                                   std::span<const std::uint32_t> code, const ShaderParameters& declaration,
+                                   const Profile& profile, std::size_t limit) {
+        Candidate result{programs, limit, &profile, "/shader", std::string(identity), {}, {}};
+        auto& errors = result.errors;
         detail::Checker check(errors);
         if (&profile == &fill_profile)
             check.procedural(ProceduralFill{std::string(identity)}, "");
@@ -767,18 +782,24 @@ struct VulkanRenderer::Impl {
             check.error(profile.abi_code, "/declaration/profile",
                         std::string("Register a ") + profile.name + " parameter manifest with this artifact.");
         if (declared.empty()) belongs(declaration, code, "/declaration", errors);
-        Fill created;
+        auto& created = result.fill;
         if (code.size() < 5 || code[0] != 0x07230203)
             check.error("invalid_shader", "/fragment_spirv", "Provide compiled SPIR-V shader words.");
         else if (const auto problem = abi_problem(code, profile, samples, created.shape_effects))
             check.error(profile.abi_code, "/fragment_spirv", *problem);
         created.declaration = declaration;
-        return install(programs, std::string(identity), code, profile, limit, std::move(created), "/shader",
-                       std::move(errors));
+        return result;
     }
     // Shaped fills check both identities and declarations; the artifact may sample the fill's textures.
-    std::vector<Diagnostic> register_shaped(const VulkanShapedFill& request) {
-        std::vector<Diagnostic> errors;
+    static Candidate check_shaped(const VulkanShapedFill& request) {
+        Candidate result{&Impl::shaped,
+                         max_vulkan_shaped_fills,
+                         &shaped_profile,
+                         "/shape",
+                         shaped_key(request.shape, request.fill),
+                         {},
+                         {}};
+        auto& errors = result.errors;
         detail::Checker check(errors);
         // Identity diagnostics name /shape and /fill instead of the request fields' own paths.
         const auto identity = [&](const auto& request_field, const char* at) {
@@ -809,7 +830,7 @@ struct VulkanRenderer::Impl {
         declare(request.shape_declaration, "/shape_declaration", false);
         declare(request.fill_declaration, "/fill_declaration", true);
         const bool samples = request.fill_declaration.profile == ShaderProfile::fill_texture_v1;
-        Fill created;
+        auto& created = result.fill;
         if (request.fragment_spirv.size() < 5 || request.fragment_spirv[0] != 0x07230203)
             check.error("invalid_shader", "/fragment_spirv", "Provide compiled SPIR-V shader words.");
         else if (const auto problem =
@@ -817,20 +838,29 @@ struct VulkanRenderer::Impl {
             check.error(shaped_profile.abi_code, "/fragment_spirv", *problem);
         created.declaration = request.shape_declaration;
         created.fill_declaration = request.fill_declaration;
-        return install(shaped, shaped_key(request.shape, request.fill), request.fragment_spirv, shaped_profile,
-                       max_vulkan_shaped_fills, std::move(created), "/shape", std::move(errors));
+        return result;
     }
-    // Replaces or adds `key` with pipelines for `created` unless `errors` or the replacement checks fail.
-    std::vector<Diagnostic> install(Programs& programs, std::string key, std::span<const std::uint32_t> code,
-                                    const Profile& profile, std::size_t limit, Fill created, const char* at,
-                                    std::vector<Diagnostic> errors) {
-        const auto found = programs.find(key);
-        if (found == programs.end() && programs.size() == limit)
-            errors.push_back(error(profile.limit_code, at, profile.limit_message));
-        if (!errors.empty()) return errors;
+    static Candidate check_fill(const VulkanProceduralFill& fill) {
+        return check_program(&Impl::fills, fill.shader, fill.fragment_spirv, fill.declaration, fill_profile,
+                             max_vulkan_procedural_fills);
+    }
+    static Candidate check_shape(const VulkanCustomShape& shape) {
+        return check_program(&Impl::shapes, shape.shader, shape.fragment_spirv, shape.declaration, shape_profile,
+                             max_vulkan_custom_shapes);
+    }
+    // A shader of a set, checked as the kind its identities make it.
+    static Candidate check_compiled(const CompiledShader& shader) {
+        if (shader.shape.empty()) return check_fill({shader.fill, shader.spirv, shader.fill_declaration});
+        if (shader.fill.empty()) return check_shape({shader.shape, shader.spirv, shader.shape_declaration});
+        return check_shaped(
+            {shader.shape, shader.fill, shader.spirv, shader.shape_declaration, shader.fill_declaration});
+    }
+    // Creates the pipelines of a candidate without errors, or throws and creates none.
+    void build(Candidate& candidate, std::span<const std::uint32_t> code) const {
+        auto& created = candidate.fill;
+        const auto* entry = created.shape_effects ? candidate.profile->effects_entry : candidate.profile->entry;
         const auto module = shader(code);
         try {
-            const auto* entry = created.shape_effects ? profile.effects_entry : profile.entry;
             created.pipeline = pipeline(render_pass, vertex_module, module, entry);
             if (batch_module) created.batch = pipeline(render_pass, batch_module, module, entry, true);
             created.layer_pipeline = pipeline(layer_pass, vertex_module, module, entry);
@@ -841,12 +871,31 @@ struct VulkanRenderer::Impl {
             throw;
         }
         vkDestroyShaderModule(device, module, nullptr);
-        if (found != programs.end()) {
+    }
+    // Reports a candidate that would add an identity to a full identity space.
+    void check_capacity(Candidate& candidate) const {
+        const auto& programs = this->*candidate.programs;
+        if (programs.size() >= candidate.limit && !programs.contains(candidate.key))
+            candidate.errors.push_back(
+                error(candidate.profile->limit_code, candidate.at, candidate.profile->limit_message));
+    }
+    // Replaces or adds the identity of a built candidate that has room.
+    void install(Candidate& candidate) {
+        auto& programs = this->*candidate.programs;
+        if (const auto found = programs.find(candidate.key); found != programs.end()) {
             take_out_of_use(found->second);
-            found->second = std::move(created);
+            found->second = std::move(candidate.fill);
         } else {
-            programs.emplace(std::move(key), std::move(created));
+            programs.emplace(std::move(candidate.key), std::move(candidate.fill));
         }
+        candidate.fill = {};
+    }
+    // Checks, builds and installs in one call; failures register nothing.
+    std::vector<Diagnostic> register_candidate(Candidate candidate, std::span<const std::uint32_t> code) {
+        check_capacity(candidate);
+        if (!candidate.errors.empty()) return std::move(candidate.errors);
+        build(candidate, code);
+        install(candidate);
         return {};
     }
     std::vector<Diagnostic> unregister_program(Programs& programs, std::string_view identity, const Profile& profile,
@@ -873,6 +922,21 @@ struct VulkanRenderer::Impl {
         });
     }
 };
+
+// Owns the candidate's pipelines until registration takes them.
+struct VulkanPreparedShader::State {
+    State(VkDevice value, std::shared_ptr<const char> owner) : device(value), renderer(std::move(owner)) {}
+    State(const State&) = delete;
+    State& operator=(const State&) = delete;
+    ~State() { VulkanRenderer::Impl::destroy(device, candidate.fill); }
+    VkDevice device;
+    std::shared_ptr<const char> renderer;
+    VulkanRenderer::Impl::Candidate candidate;
+};
+VulkanPreparedShader::VulkanPreparedShader() = default;
+VulkanPreparedShader::VulkanPreparedShader(VulkanPreparedShader&&) noexcept = default;
+VulkanPreparedShader& VulkanPreparedShader::operator=(VulkanPreparedShader&&) noexcept = default;
+VulkanPreparedShader::~VulkanPreparedShader() = default;
 
 VulkanRenderer::VulkanRenderer(const VulkanContext& context) : impl_(std::make_unique<Impl>()) {
     if (!context.physical_device || !context.device || !context.render_pass || !context.max_images ||
@@ -1104,30 +1168,44 @@ std::vector<Diagnostic> VulkanRenderer::unbind_image(ImageHandle handle) {
     return {};
 }
 std::vector<Diagnostic> VulkanRenderer::register_procedural_fill(const VulkanProceduralFill& fill) {
-    return impl_->register_program(impl_->fills, fill.shader, fill.fragment_spirv, fill.declaration, fill_profile,
-                                   max_vulkan_procedural_fills);
+    return impl_->register_candidate(Impl::check_fill(fill), fill.fragment_spirv);
 }
 std::vector<Diagnostic> VulkanRenderer::unregister_procedural_fill(std::string_view shader) {
     return impl_->unregister_program(impl_->fills, shader, fill_profile);
 }
 std::vector<Diagnostic> VulkanRenderer::register_custom_shape(const VulkanCustomShape& shape) {
-    return impl_->register_program(impl_->shapes, shape.shader, shape.fragment_spirv, shape.declaration, shape_profile,
-                                   max_vulkan_custom_shapes);
+    return impl_->register_candidate(Impl::check_shape(shape), shape.fragment_spirv);
 }
 std::vector<Diagnostic> VulkanRenderer::unregister_custom_shape(std::string_view shader) {
     return impl_->unregister_program(impl_->shapes, shader, shape_profile);
 }
 std::vector<Diagnostic> VulkanRenderer::register_shaped_fill(const VulkanShapedFill& shaped) {
-    return impl_->register_shaped(shaped);
+    return impl_->register_candidate(Impl::check_shaped(shaped), shaped.fragment_spirv);
 }
 std::vector<Diagnostic> VulkanRenderer::unregister_shaped_fill(std::string_view shape, std::string_view fill) {
     return impl_->unregister_program(impl_->shaped, shaped_key(shape, fill), shaped_profile, "/shape");
 }
 std::vector<Diagnostic> VulkanRenderer::register_shader(const CompiledShader& shader) {
-    if (shader.shape.empty()) return register_procedural_fill({shader.fill, shader.spirv, shader.fill_declaration});
-    if (shader.fill.empty()) return register_custom_shape({shader.shape, shader.spirv, shader.shape_declaration});
-    return register_shaped_fill(
-        {shader.shape, shader.fill, shader.spirv, shader.shape_declaration, shader.fill_declaration});
+    return impl_->register_candidate(Impl::check_compiled(shader), shader.spirv);
+}
+Result<VulkanPreparedShader> VulkanRenderer::prepare_shader(const CompiledShader& shader) const {
+    auto candidate = Impl::check_compiled(shader);
+    if (!candidate.errors.empty()) return {std::nullopt, std::move(candidate.errors)};
+    VulkanPreparedShader result;
+    result.state_ = std::make_unique<VulkanPreparedShader::State>(impl_->device, impl_->owner);
+    result.state_->candidate = std::move(candidate);
+    impl_->build(result.state_->candidate, shader.spirv);
+    return {std::move(result), {}};
+}
+std::vector<Diagnostic> VulkanRenderer::register_prepared(VulkanPreparedShader&& shader) {
+    if (!shader.state_ || shader.state_->renderer != impl_->owner)
+        return {error("invalid_handle", "/shader", "Prepare the shader with this renderer, once per registration.")};
+    auto& candidate = shader.state_->candidate;
+    impl_->check_capacity(candidate);
+    if (!candidate.errors.empty()) return std::exchange(candidate.errors, {});
+    impl_->install(candidate);
+    shader.state_.reset();
+    return {};
 }
 std::optional<VulkanShapedFillParameters> VulkanRenderer::shaped_fill_parameters(std::string_view shape,
                                                                                  std::string_view fill) const {

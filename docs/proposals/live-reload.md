@@ -75,7 +75,7 @@ A removed owner's cleanup runs once. A rejected candidate changes no existing st
 - A compile or pipeline failure keeps the last good paint.
 - Compiled artifacts are cached under the [shader ownership policy](look.md#shader-ownership-and-execution-policy).
 
-The menu's [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) already rebuilds artifacts and replaces registrations under these rules for one host; a reusable host API for it is [current work](../roadmap/current.md), and one transaction for shaders and views is in the [backlog](../roadmap/backlog.md#authoring-and-tooling).
+The menu's [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) already rebuilds artifacts, prepares their pipelines beside its frames and replaces registrations under these rules for one host; a reusable host API for it is [current work](../roadmap/current.md), and one transaction for shaders and views is in the [backlog](../roadmap/backlog.md#authoring-and-tooling).
 
 ## Development connection
 

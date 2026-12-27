@@ -135,6 +135,22 @@ struct VulkanTarget {
     VulkanTargetBackdrop backdrop;
 };
 
+// A checked shader with its pipelines, made by VulkanRenderer::prepare_shader and not registered yet. Destroying it
+// discards the pipelines, which no frame has used; do so before destroying the device.
+class VulkanPreparedShader {
+public:
+    VulkanPreparedShader(); // Holds nothing.
+    VulkanPreparedShader(VulkanPreparedShader&&) noexcept;
+    VulkanPreparedShader& operator=(VulkanPreparedShader&&) noexcept;
+    ~VulkanPreparedShader();
+    explicit operator bool() const noexcept { return state_ != nullptr; }
+
+private:
+    friend class VulkanRenderer;
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
 class VulkanRenderer final : public UiRenderer {
 public:
     explicit VulkanRenderer(const VulkanContext&);
@@ -177,6 +193,15 @@ public:
     // Registers one shader of a shader set as the kind its identities make it: a procedural fill, a custom shape or
     // a shaped fill, under the same rules. A shader without an identity is an invalid_identifier.
     std::vector<Diagnostic> register_shader(const CompiledShader&);
+    // register_shader in two steps, so that creating pipelines blocks no frame. prepare_shader makes every check of
+    // register_shader except the capacity of the identity space and creates the pipelines; like registration it
+    // throws when Vulkan fails. It changes nothing in the renderer and may run on any thread while another one uses
+    // the renderer, which must outlive the call.
+    Result<VulkanPreparedShader> prepare_shader(const CompiledShader&) const;
+    // Registers a prepared shader without creating anything, under the replacement and retirement rules above. Call
+    // it where register_shader could be called. An empty one, or one that another renderer prepared, is an
+    // invalid_handle. A rejected one stays prepared; an accepted one is left empty.
+    std::vector<Diagnostic> register_prepared(VulkanPreparedShader&&);
     // The registered declaration, or no value for an unregistered identity.
     std::optional<ShaderParameters> procedural_fill_parameters(std::string_view shader) const;
     std::optional<ShaderParameters> custom_shape_parameters(std::string_view shader) const;
@@ -194,6 +219,7 @@ public:
     std::size_t retiring_shaders() const; // Replaced or unregistered shaders kept for unretired frames.
 
 private:
+    friend class VulkanPreparedShader;
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

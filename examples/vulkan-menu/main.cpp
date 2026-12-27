@@ -44,6 +44,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <limits>
@@ -314,14 +315,21 @@ struct App {
     // One shader of the menu's shader set, whose files are read from `shader_dir`. Each registers on its own, and a
     // failed registration leaves its requests' declared fallback.
     struct HostShader {
+        // Changed files that a worker thread checks and builds pipelines for while the menu keeps drawing.
+        struct Candidate {
+            kumihimo::CompiledShader compiled;
+            std::future<kumihimo::Result<kumihimo::VulkanPreparedShader>> prepared;
+        };
         kumihimo::ShaderSetEntry entry;
         bool registered = false;
         std::vector<std::string> offered;              // File bytes last offered to the renderer.
         std::optional<shader_reload::FileSet> watched; // With hot reload.
+        std::optional<Candidate> candidate;            // Its future's destructor waits for the worker.
     };
     std::vector<HostShader> shaders = [] {
         std::vector<HostShader> result;
-        for (auto& entry : read_shader_set().shaders) result.push_back({std::move(entry), false, {}, std::nullopt});
+        for (auto& entry : read_shader_set().shaders)
+            result.push_back({std::move(entry), false, {}, std::nullopt, std::nullopt});
         return result;
     }();
     HostShader& aurora_shader() {
@@ -744,10 +752,15 @@ struct App {
         });
     }
     // Hot reload update point, between frames while the window is shown. A saved menu view is reloaded. Edited
-    // shader sources start the shader build; artifacts that changed and then settled are reloaded, except while that
-    // build may still be writing them.
+    // shader sources start the shader build; artifacts that changed and then settled become candidates, except while
+    // that build may still be writing them, and a prepared candidate is published. Files that change while their
+    // earlier candidate is prepared are offered after it.
     void poll_reload() {
         if (!hot_reload) return;
+        for (auto& shader : shaders)
+            if (shader.candidate &&
+                shader.candidate->prepared.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+                publish(shader);
         const auto time = shader_reload::Clock::now();
         if (time < next_shader_poll) return;
         next_shader_poll = time + shader_poll;
@@ -767,7 +780,7 @@ struct App {
             if (build.running()) return;
         }
         for (auto& shader : shaders)
-            if (shader.watched && shader.watched->settled(time)) reload(shader);
+            if (!shader.candidate && shader.watched && shader.watched->settled(time)) offer(shader);
     }
     // Builds only the menu's shader artifacts, so the running executable is not relinked.
     void start_build() {
@@ -778,12 +791,9 @@ struct App {
         std::cout << "Shader sources changed; building kumihimo_vulkan_menu_shaders.\n";
         if (!build.start(command)) std::cerr << "Cannot start the shader build (" << GetLastError() << ").\n";
     }
-    // One reload transaction. The candidate's manifests must load, the runtime must accept the menu's view composed
-    // against them, and the renderer must accept the artifact; otherwise the menu keeps its current shader and
-    // declarations. The runtime takes the new declarations first, and takes the previous ones back if the renderer
-    // then refuses the artifact; no frame is presented in between. The renderer keeps the replaced pipelines for the
-    // frames in flight until they retire, so the device keeps running.
-    void reload(HostShader& shader) {
+    // Starts one reload transaction. The candidate's manifests must load, and the renderer must accept the artifact
+    // and create its pipelines, on a worker thread so that no frame waits for them.
+    void offer(HostShader& shader) {
         auto bytes = read_shader(shader);
         if (!bytes) {
             ++shader_rejections;
@@ -793,15 +803,42 @@ struct App {
         }
         if (*bytes == shader.offered) return;
         shader.offered = *bytes; // A rejected candidate is offered again only after its files change.
-        const auto compiled = compile_shader(shader, *bytes);
+        auto compiled = compile_shader(shader, *bytes);
         if (!compiled) {
             ++shader_rejections;
             std::cerr << "Shader reload of " << shader.entry.artifact << " rejected:\n";
             print(compiled.diagnostics);
             return;
         }
+        auto prepared = std::async(std::launch::async, [renderer = renderer.get(), compiled = *compiled.value] {
+            return renderer->prepare_shader(compiled);
+        });
+        shader.candidate.emplace(std::move(*compiled.value), std::move(prepared));
+    }
+    // Ends the transaction between frames. The runtime must accept the menu's view composed against the candidate's
+    // declarations; otherwise the menu keeps its current shader and declarations. The runtime takes the declarations
+    // first, and takes the previous ones back if the renderer then has no room for the shader; no frame is presented
+    // in between. The renderer keeps the replaced pipelines for the frames in flight until they retire, so the device
+    // keeps running.
+    void publish(HostShader& shader) {
+        auto candidate = std::move(*shader.candidate);
+        shader.candidate.reset();
+        kumihimo::Result<kumihimo::VulkanPreparedShader> prepared;
+        try {
+            prepared = candidate.prepared.get();
+        } catch (const std::exception& error) { // Pipeline creation.
+            ++shader_rejections;
+            std::cerr << "Shader reload of " << shader.entry.artifact << " failed: " << error.what() << '\n';
+            return;
+        }
+        if (!prepared) {
+            ++shader_rejections;
+            std::cerr << "Shader reload of " << shader.entry.artifact << " rejected by the renderer:\n";
+            print(prepared.diagnostics);
+            return;
+        }
         auto next = menu.declarations;
-        kumihimo::declare_shader(next, *compiled.value);
+        kumihimo::declare_shader(next, candidate.compiled);
         auto previous = menu.declarations;
         if (const auto errors = menu.use(std::move(next)); !errors.empty()) {
             ++shader_rejections;
@@ -809,23 +846,17 @@ struct App {
             print(errors, menu.source, menu.view_path.parent_path());
             return;
         }
-        // The runtime presents the requests of the new declarations now; the renderer must take their artifact.
-        const auto refuse = [&](const char* why, const std::vector<kumihimo::Diagnostic>& errors) {
+        // The runtime presents the requests of the new declarations now; the renderer must take their shader.
+        if (const auto errors = renderer->register_prepared(std::move(*prepared.value)); !errors.empty()) {
             ++shader_rejections;
-            std::cerr << "Shader reload of " << shader.entry.artifact << ' ' << why << '\n';
+            std::cerr << "Shader reload of " << shader.entry.artifact << " rejected by the renderer:\n";
             print(errors);
             if (const auto restored = menu.use(std::move(previous)); !restored.empty()) {
                 print(restored);
                 fail("The menu could not take its previous shader declarations back");
             }
-        };
-        std::vector<kumihimo::Diagnostic> errors;
-        try {
-            errors = renderer->register_shader(*compiled.value);
-        } catch (const std::exception& error) { // Pipeline creation; the renderer keeps the current shader.
-            return refuse((std::string("failed: ") + error.what()).c_str(), {});
+            return;
         }
-        if (!errors.empty()) return refuse("rejected by the renderer:", errors);
         shader.registered = true;
         ++shader_reloads;
         std::cout << "Reloaded " << shader.entry.artifact << ".\n";
@@ -1164,6 +1195,7 @@ struct App {
         menu.changed = menu.laid_out = true;
     }
     void shutdown_vulkan() {
+        for (auto& shader : shaders) shader.candidate.reset(); // Before the renderer that prepares it, and the device.
         if (device) {
             vkDeviceWaitIdle(device);
             if (renderer) {
@@ -2757,7 +2789,7 @@ struct App {
                 break;
             case 2:
                 expect(captures == 2, "Reloaded backdrop was not captured");
-                // The view refuses a shape shader as its background.
+                // The renderer refuses a shape's manifest beside a fill's artifact.
                 write_aurora({}, variant_manifest([](auto& d) { d.profile = kumihimo::ShaderProfile::sdf_v1; }));
                 break;
             case 3:
