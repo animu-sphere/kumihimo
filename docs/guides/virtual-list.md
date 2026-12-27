@@ -120,7 +120,7 @@ auto samples = ui::DataGrid("Samples", columns, rows, // Such as {"c12", "Channe
      .virtual_columns = true});
 ```
 
-It works for a Table, a DataGrid and a [TreeTable](tree-table.md), and as `virtual_columns: true` on a Table in a `.kumihimo` view. A table takes up to 4096 columns this way instead of 256, of which at most 256 are realized at once. The `overscan` of its virtual rows also counts the columns realized beyond each side. Rows, IDs, semantics and scrolling are those of the table without it, because the widths tell where every column stands.
+It works for a Table, a DataGrid and a [TreeTable](tree-table.md), and as `virtual_columns: true` on a Table or TreeTable in a `.kumihimo` view. A table takes up to 4096 columns this way instead of 256, of which at most 256 are realized at once. The `overscan` of its virtual rows also counts the columns realized beyond each side. Rows, IDs, semantics and scrolling are those of the table without it, because the widths tell where every column stands.
 
 These columns are realized besides the ones near the viewport:
 

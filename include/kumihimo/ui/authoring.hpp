@@ -1245,8 +1245,12 @@ struct TreeTableRow {
     // One cell per column, in column order. The first cell shows the row's level and disclosure, and its
     // text names the row.
     std::vector<DataGridCell> cells;
-    std::string action;        // Requested by activating the row, for example to select it.
-    std::string toggle_action; // Required for branches, which have children; both expand/collapse request this command.
+    // Requested by activating the row, for example to select it. Required unless the table is bound to the selected key
+    // or TreeTableProps::select is given.
+    std::string action;
+    // Required for branches, which have children, unless TreeTableProps::toggle is given; both expand and collapse
+    // request this command.
+    std::string toggle_action;
     bool expanded = false;
     bool disabled = false; // Also disables the row's logical descendants.
     std::vector<TreeTableRow> children;
@@ -1266,6 +1270,8 @@ struct TreeTableProps {
     bool striped = false;
     std::optional<VirtualRows> virtual_rows; // Every row is realized without it.
     bool virtual_columns = false; // As in TableProps; the first column, which names the row, is always realized.
+    // What a row that names no `action`, and a branch that names no `toggle_action`, requests, as in CollectionProps.
+    std::optional<CommandHandle> select, toggle;
 };
 // A TreeView whose rows are DataGrid rows: hierarchical data such as a scene's prims with a column per
 // property. Rows are tree items, so selection, Left/Right disclosure, Home/End, focus recovery,
@@ -1279,6 +1285,11 @@ Element TreeTable(std::string label, std::optional<std::string> selected, std::v
 Element TreeTable(std::string label, MultipleSelection, std::vector<TableColumn>, std::vector<TreeTableRow>,
                   TreeTableProps = {});
 Element TreeTable(std::string label, MultipleSelection, std::vector<TableColumn>, SharedRows<TreeTableRow>,
+                  TreeTableProps = {});
+// Bound to the selected key, as the bound TreeView is: a row that names no action sets the state to its key.
+Element TreeTable(std::string label, Binding<std::string> selected, std::vector<TableColumn>, std::vector<TreeTableRow>,
+                  TreeTableProps = {});
+Element TreeTable(std::string label, Binding<std::string> selected, std::vector<TableColumn>, SharedRows<TreeTableRow>,
                   TreeTableProps = {});
 // The visible rows a user can select, in order, without disabled rows or descendants of a disabled branch.
 std::vector<std::string> selectable_keys(const std::vector<TreeTableRow>&);

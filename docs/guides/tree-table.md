@@ -37,9 +37,37 @@ auto stage = ui::TreeTable(
 
 Columns are [TableColumn](table.md) values with point or fractional widths, shared by the header and every row. Each row supplies one cell per column in column order. The first cell indents its line by `TreeTableProps::indent` per level, 16 units by default, and starts with the disclosure. Leaves get a spacer of the same width, so names at one level line up. The first cell's text names the row.
 
-Keys are unique across the whole tree, including collapsed descendants. A row requires an `action`, which its activation requests, typically selection. A branch requires `toggle_action`, which both expand and collapse request; a leaf cannot be expanded or declare one, unless its children are [not loaded](tree-list.md#load-children-on-demand). `disabled` disables the row and its logical descendants, and `TreeTableProps::disabled` disables the table. Pass one optional selected key or a `MultipleSelection`, with the same rules as TreeView. A selected row takes the `selection` fill of the row's [widget look](../architecture/styling.md#implemented-widget-looks), so `dark_theme()` darkens it with the rest of the table; no mark is added, so selecting moves no name. Under the pointer an unselected row fills with `control`, and every row draws the Table's thin divider, with no connector lines or indent guides. A sheet rule on the `row` part with the `selected` state replaces the fill, and `TreeTableProps::selected`, empty by default, is an instance style that comes last. `TreeTableProps::striped` fills every second row that expansion shows with `canvas`. `header` and `cell` style the header and body cells as for Table, and its rows and cells are the same [parts](table.md#restyle-its-parts).
+Keys are unique across the whole tree, including collapsed descendants. A row requires an `action`, which its activation requests, typically selection, and a branch `toggle_action`, which both expand and collapse request, unless the table names [one command for every row](#one-command-for-every-row); a leaf cannot be expanded or declare one, unless its children are [not loaded](tree-list.md#load-children-on-demand). `disabled` disables the row and its logical descendants, and `TreeTableProps::disabled` disables the table. Pass one optional selected key or a `MultipleSelection`, with the same rules as TreeView. A selected row takes the `selection` fill of the row's [widget look](../architecture/styling.md#implemented-widget-looks), so `dark_theme()` darkens it with the rest of the table; no mark is added, so selecting moves no name. Under the pointer an unselected row fills with `control`, and every row draws the Table's thin divider, with no connector lines or indent guides. A sheet rule on the `row` part with the `selected` state replaces the fill, and `TreeTableProps::selected`, empty by default, is an instance style that comes last. `TreeTableProps::striped` fills every second row that expansion shows with `canvas`. `header` and `cell` style the header and body cells as for Table, and its rows and cells are the same [parts](table.md#restyle-its-parts).
 
 The host owns selection, expansion, values and editors. Lowering and navigation never change them. Invalid keys, selections, branch rules, cells and limits return the [TreeView](tree-list.md#compose-controlled-collections) and [Table](table.md) diagnostics through `Session::lower`, plus `tree_table_action` for a row without an action and `tree_table_indent` for a negative or non-finite indent. Every row, collapsed ones included, counts toward the document's 10000-node limit. At about 5 + 2 × columns nodes a row, three columns allow about nine hundred rows. With [`virtual_rows`](virtual-list.md#virtual-rows), only the rows near the viewport count. Trees are at most [256 levels](tree-list.md#compose-controlled-collections) deep.
+
+### One command for every row
+
+As on a [TreeView](tree-list.md#one-command-for-every-row), leave `TreeTableRow::action` empty and pass `ui::bind(selected_prim)` as the selection, or give `TreeTableProps::select`, and leave `toggle_action` empty and give `TreeTableProps::toggle`. Both commands read the row from `Change::control()`, `<id>-item-<key>` or `<id>-toggle-<key>`. A row's own `action` or `toggle_action` still wins.
+
+### In a `.kumihimo` view
+
+```kumihimo
+view Prims {
+    input prims: data
+    binding selected_prim: string
+    command prims.toggle
+    TreeTable {
+        id: prims
+        label: "Prims"
+        rows: prims
+        selected: bind(selected_prim)
+        on toggle: prims.toggle
+        striped: true
+        virtual_rows: true
+        height: 320
+        TableColumn { key: name  label: "Prim Name"  width: 3fr }
+        TableColumn { key: type  label: "Type"  width: 1fr }
+    }
+}
+```
+
+`rows` is host data of the type `SharedRows<TreeTableRow>`, which `share_rows` makes from a vector. The cells of a row stand under the TableColumns in order, whatever the column keys are; a cell can name a command or hold a C++ editor, as in C++. For several selected rows, write `selection: chosen_prims`, a list of strings, with `on select` in place of `selected`. `virtual_rows` and the properties that go with it, `virtual_columns` included, are [as on a Table](table.md#write-a-table-in-a-view), and so are the parts a style restyles.
 
 ## Input and editing
 
