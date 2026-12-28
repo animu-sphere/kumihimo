@@ -61,6 +61,7 @@ Seed every draft with `Runtime::text_edit_state`, which gives it an owner of its
 - A draft that is not a number in the range returns to the value, as with Escape.
 - A draft that already holds the value, or that nobody changed since focus arrived, requests nothing. A host that moves the value while the input has focus, such as a playing timeline, therefore keeps its value.
 - An open composition is dropped first; the text typed before it is applied.
+- Escape and `Cancel` that close the [FloatingPanel](floating-panel.md), [Dialog or Modal](modal-dialog.md) around the input first return its draft to the value, so nothing is applied and the input shows the value when the panel opens again. Its close button and every other way out apply the draft.
 - A disabled input, or one that the same change removes, keeps its draft as typed.
 
 A VectorInput's option applies to each of its components, also between them. Without it, the draft stays pending after focus leaves. Only an input bound to its value takes the option; others are rejected with `number_apply_on_blur`, since their host writes the command and decides when to apply a draft.

@@ -58,7 +58,7 @@ view Viewport {
 - **Input beside it stays yours.** The panel takes only the input over it: the wheel, presses, drags and keys beside it reach the scene as [without the panel](../architecture/input.md#sharing-input-with-a-world).
 - **Dragging.** A primary press on the header, beside the close button, moves the panel with the pointer and leaves focus where it is. The panel cannot leave the window. Escape or a cancelled pointer ends the drag where the panel is.
 - **Focus.** Opening the panel leaves focus alone; a command that should move into it calls `Change::focus`. Tab reaches its controls after those before its declaration.
-- **Closing.** Escape and `Cancel` request `close` while focus is inside, for the innermost panel first; with focus elsewhere they are yours. When a panel that holds focus closes, focus returns to the control that had it before it moved in, or to nothing if nothing had it, so that a viewport gets its keys back.
+- **Closing.** Escape and `Cancel` request `close` while focus is inside, for the innermost panel first; with focus elsewhere they are yours. What was typed into a focused input that [applies when focus leaves](text-number-input.md#apply-when-focus-leaves) is taken back first. When a panel that holds focus closes, focus returns to the control that had it before it moved in, or to nothing if nothing had it, so that a viewport gets its keys back.
 - **Order.** Panels are above the content, in tree order, and below open menus, popups, toasts in a Portal and Modals.
 
 ## Keep where it is
