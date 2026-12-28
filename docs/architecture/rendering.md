@@ -416,6 +416,16 @@ A border shares the edge of its box with the fill and inset shadow beneath it. E
 
 of a pixel, where `box` is the share of the pixel in the box and `ring` the share in the border. After the border is blended over a solid or gradient fill, what lies behind the box keeps exactly `1 - box` of the pixel, and a translucent border still shows the fill beneath it. An inset shadow uses the same coverage, which is exact where it covers its box and close otherwise. Paint sets the field for a rectangular background without a custom shape; pixels wholly inside the box are unaffected. A record that does not fit the frame's fill data reports `fill_data_limit` at `/commands/<i>/border` on Vulkan. `validate` checks the widths and an alpha in [0, 1] under `/border`.
 
+### Implemented gradient borders
+
+`ResolvedStyle::border_gradient` and `DrawBorder::gradient` are `optional<Gradient>` and replace `border_color` and the command's `color`, as a gradient background replaces its solid one. The gradient has the geometry, stops, interpolation and diagnostics of a [fill's](#implemented-linear-gradients) and spans the whole border box, not each side, so a border and a fill with one gradient show one picture. Paint multiplies every stop's alpha by the box's opacity, draws no border when every stop is transparent, and never falls back to the `border_color` that the gradient replaces.
+
+A box whose `corner_radius` is at least half its smaller side has a round border. With a [conic gradient](#implemented-conic-gradients) it is a ring, and with hard stops an arc, such as a gauge. The sides of the arc are smooth; its two ends follow the pixel centers, as every hard stop does.
+
+The fill and inset shadow beneath a [smooth border](#implemented-smooth-borders) give way by the border's alpha at each pixel. Paint sets `BorderOver::alpha` when all stops have one alpha, and otherwise `BorderOver::gradient`, whose alpha at the pixel center then replaces it, so a border that fades out leaves neither a fringe nor a gap at the edge of the box.
+
+Vulkan draws them in modes 18 linear, 19 radial and 20 conic with stop records, also for two colors, and stores a `BorderOver::gradient` as one more record and its stops. Its rejections are those of a gradient fill, at `/commands/<i>/gradient` or `/commands/<i>/border/gradient`.
+
 ## Coordinate conversion
 
 `FrameInfo::device_scale` expresses physical pixels per logical unit. Layout and draw geometry follow [logical coordinates](layout.md#coordinate-spaces); the renderer/host boundary converts them to the physical framebuffer and backend viewport/scissor conventions. Framebuffer extent, rounding, clip-edge conversion, and resize handling follow the concrete backend.

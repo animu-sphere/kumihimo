@@ -127,6 +127,13 @@ float gaussianCoverage(float2 p, float2 size, float radius, float sigma) {
     }
     return saturate(sum * step / (sigma * 2.50662827 * .99730020));
 }
+// A border's color at input.local, times the share it covers.
+float4 borderColor(VertexOutput input, float coverage) {
+    if (input.params.y == 1) return float4(input.color.rgb, input.color.a * coverage);
+    float t = gradientParameter(input.local, input.rect.zw, input.source, uint(input.params.y) - 17);
+    float4 color = gradientStops(uint(input.color.x), uint(input.color.y), t);
+    return float4(color.a > 0 ? color.rgb / color.a : float3(0,0,0), color.a * coverage);
+}
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target {
     if (input.params.y == 15) {
@@ -208,11 +215,13 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
         if ((row & (1u << (4u - cell.x))) == 0) discard;
         return input.color;
     }
-    if (input.params.y == 1 && (uint(input.transform1.w) & 2u) != 0) {
+    bool border = input.params.y == 1 || input.params.y >= 18;
+    if (border && (uint(input.transform1.w) & 2u) != 0) {
         if (borderMisses(input, input.widths)) discard;
         float covered = borderCoverage(input, input.widths);
         if (covered == 0) discard;
-        return float4(input.color.rgb, input.color.a * covered);
+        input.local = pixelLocal(input, float2(0,0));
+        return borderColor(input, covered);
     }
     float coverage = fillCoverage(input);
     if ((input.params.y >= 5 && input.params.y <= 8) || input.params.y == 16 || input.params.y == 17) {
@@ -223,7 +232,10 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
             : gradientStops(uint(input.widths.x), uint(input.widths.y), t);
         return float4(color.a > 0 ? color.rgb / color.a : float3(0,0,0), color.a * coverage);
     }
-    if (input.params.y == 1 && borderClears(input.local, input.rect.zw, input.params.x, input.widths, 0)) discard;
+    if (border) {
+        if (borderClears(input.local, input.rect.zw, input.params.x, input.widths, 0)) discard;
+        return borderColor(input, coverage);
+    }
     return float4(input.color.rgb, input.color.a * coverage);
 }
 // Backdrop blur: set 0 holds the layer's foreground, set 2 the horizontally filtered backdrop and set 3 the copied

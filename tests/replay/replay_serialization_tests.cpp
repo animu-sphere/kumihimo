@@ -669,6 +669,23 @@ void gradient_styles_round_trip() {
     check(load(save(source)) == source, "Conic two-color shorthand must round-trip");
 }
 
+void border_gradients_round_trip() {
+    auto source = recording();
+    source.styles[0].border = {1, 1, 1, 1};
+    source.styles[0].border_gradient = kumihimo::ConicGradient{
+        .center = {.25f, .75f}, .start_angle = 45, .stops = {{.1f, {1, 0, 0, 0}}, {.9f, {0, 0, 1, .75f}}}};
+    source.steps.push_back(kumihimo::ReplayReload{source.document, source.styles});
+    const auto json = save(source);
+    check(json.find("\"border_gradient\"") != std::string::npos && load(json) == source && save(load(json)) == json &&
+              kumihimo::compare_replay(play(source), play(load(json))).empty(),
+          "A border's gradient must round-trip and present the same");
+    const auto rejected = kumihimo::load_replay(changed(json, "\"center\":{\"x\":0.25", "\"center\":{\"x\":2"));
+    check(!rejected && has(rejected.diagnostics, "out_of_range", "/steps/0/styles/0/border_gradient/center/x"),
+          "An invalid border gradient must report its own field");
+    check(save(recording()).find("border_gradient") == std::string::npos,
+          "A recording without one must keep its encoding");
+}
+
 void outline_styles_round_trip() {
     auto source = recording();
     source.styles[0].outline = kumihimo::Outline{1.5f, 2, {.2f, .4f, .8f, .75f}, 4, 2, -3};
@@ -1391,6 +1408,7 @@ int main() {
         z_index_styles_round_trip();
         composition_styles_round_trip();
         gradient_styles_round_trip();
+        border_gradients_round_trip();
         shadow_styles_round_trip();
         outline_styles_round_trip();
         fill_shapes_round_trip();

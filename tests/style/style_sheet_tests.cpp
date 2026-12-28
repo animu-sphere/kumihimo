@@ -151,6 +151,27 @@ void test_gradients() {
           "Conic style geometry must validate before resolution");
 }
 
+void test_border_gradients() {
+    using namespace kumihimo;
+    const auto tree = menu();
+    const Gradient gradient = LinearGradient{{0, 0}, {1, 1}, red, blue};
+    StyleDeclarations ring;
+    ring.border_gradient = gradient;
+    const StyleSheet sheet{{{StyleSelector::of_id("panel"), ring}, {StyleSelector::of_id("a"), ring}}};
+    std::vector<StyleDeclarations> overrides(tree->size());
+    overrides[tree->find("a")->index].border_gradient = std::optional<Gradient>{};
+    const auto styles = resolve(*tree, sheet, {}, overrides);
+    check(styles["panel"].border_gradient == gradient && !styles["a"].border_gradient &&
+              !styles["a-label"].border_gradient && !styles["panel"].background_gradient,
+          "A border's gradient must resolve without inheritance, and an explicitly empty one clear it");
+    auto plain = styles["panel"];
+    plain.border_gradient.reset();
+    check(kumihimo::detail::same_layout_inputs(styles["panel"], plain), "A border's gradient must not ask for layout");
+    ring.border_gradient = LinearGradient{{0, 0}, {0, 0}, red, blue};
+    check(has(validate(ring), "degenerate_gradient", "/border_gradient/end"),
+          "A border's gradient must be checked at its own field");
+}
+
 void test_backdrop_blur() {
     using namespace kumihimo;
     const auto tree = menu();
@@ -984,6 +1005,7 @@ int main() {
         test_style_view();
         test_selectors_and_order();
         test_gradients();
+        test_border_gradients();
         test_backdrop_blur();
         test_shadows();
         test_outlines();

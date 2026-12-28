@@ -2633,9 +2633,11 @@ void schema() {
     }
     for (const auto& property : everywhere) {
         if (property.name == "key") continue; // Only an element a `for` repeats takes it.
-        std::string sample = property.type == ViewValueType::identifier                                      ? "x"
-                             : property.type == ViewValueType::strings                                       ? "\"a\""
-                             : property.type == ViewValueType::color || property.type == ViewValueType::fill ? "#102030"
+        std::string sample = property.type == ViewValueType::identifier ? "x"
+                             : property.type == ViewValueType::strings  ? "\"a\""
+                             : property.type == ViewValueType::color || property.type == ViewValueType::fill ||
+                                     property.type == ViewValueType::paint
+                                 ? "#102030"
                              : property.type == ViewValueType::keyword
                                  ? std::string(property.accepts.substr(0, property.accepts.find(',')))
                              : property.type == ViewValueType::shape   ? "S { }"
@@ -3697,6 +3699,56 @@ view V { Column { id: root  Column { id: panel  width: 40  height: 40  style: Pa
                            "a.kumihimo")) ==
               "view V {\n    Column { background: linear(0 0, 0 1, #203040 0, rgb(0, 0, 0) 1) }\n}\n",
           "format_view must write a gradient as one call");
+}
+
+// `border_color` takes a gradient written out, read from the view or from a token; a color and a gradient replace each
+// other, also through tokens.
+void border_gradients() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(token dawn: gradient = linear(0 0, 1 0, #FF0000, #0000FF)
+token plain: color = #00FF00
+
+style Written {
+    border_color: linear(0 0, 1 0, #FF0000, #0000FF)
+    hover { border_color: #00FF00 }
+}
+style Token {
+    border_color: token(dawn)
+    hover { border_color: token(plain) }
+}
+
+view V {
+    input share: float
+    Column {
+        id: root
+        Column { id: written  height: 20  border: 2  style: Written }
+        Column { id: token  height: 20  border: 2  style: Token }
+        Column { id: ring  height: 20  border: 3  border_color: conic(0.5 0.5, 0, #FF0000 0, #FF0000 share, #00000000 share, #00000000 1) }
+    }
+}
+)view";
+    Runtime app({.viewport = {160, 120}, .text = &text});
+    auto share = app.state("share", .25f);
+    take(app.mount(take(Runtime::load_view(source, "borders.kumihimo"))));
+    const auto style = [&](std::string_view id) {
+        const auto& inspection = app.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index].style;
+    };
+    const Color red{1, 0, 0, 1}, green{0, 1, 0, 1}, blue{0, 0, 1, 1};
+    const std::optional<Gradient> dawn = LinearGradient{{0, 0}, {1, 0}, red, blue, {}};
+    check(style("written").border_gradient == dawn && style("token").border_gradient == dawn,
+          "A border must take a gradient written out and one from a token");
+    const auto reached = [&] { return std::get<ConicGradient>(*style("ring").border_gradient).stops[1].offset; };
+    check(reached() == .25f, "A border's gradient must read the view's values");
+    take(app.update([&](Change& change) { change.set(share, .75f); }));
+    check(reached() == .75f, "A border's gradient must follow the state it reads");
+    for (const auto& [id, y] : {std::pair{"written", 10.f}, std::pair{"token", 30.f}}) {
+        (void)take(app.dispatch({std::chrono::microseconds(1), PointerMove{{1}, {20, y}}}, CommandSource::pointer));
+        check(!style(id).border_gradient && style(id).border_color == green,
+              "A state's border color must hide the base rule's gradient");
+    }
+    const std::string wrong = "view V { Column { border_color: linear(0 0, 0 0, #000000, #FFFFFF) } }";
+    check(reports(load(wrong), "view_value", wrong, "0 0"), "A border's gradient must be checked as a background's is");
 }
 
 // An element's own gradient reads its numbers and colors: a round cooldown and a gradient in every form present what
@@ -9441,6 +9493,7 @@ int main() {
         shaped_fill_pairs();
         font_imports();
         gradients();
+        border_gradients();
         gradient_values();
         shader_textures();
         shader_animation();

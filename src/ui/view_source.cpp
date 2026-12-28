@@ -2167,15 +2167,16 @@ struct detail::ViewLoader {
         if (bindings) bindings->push_back({std::move(field), {token.name, *value->second}});
         return true;
     }
-    // The fields, each with the token type it takes, that a style property can bind to a token: a background takes
-    // a color or a gradient, every other property one type.
+    // The fields, each with the token type it takes, that a style property can bind to a token: a background and a
+    // border's color take a color or a gradient, every other property one type.
     static std::vector<std::pair<std::string_view, TokenDeclaration::Type>> token_fields(std::string_view name) {
         using T = TokenDeclaration::Type;
-        static constexpr std::array<std::tuple<std::string_view, std::string_view, T>, 18> fields{{
+        static constexpr std::array<std::tuple<std::string_view, std::string_view, T>, 19> fields{{
             {"background", "background", T::color},
             {"background", "background_gradient", T::gradient},
             {"color", "color", T::color},
             {"border_color", "border_color", T::color},
+            {"border_color", "border_gradient", T::gradient},
             {"gap", "gap", T::number},
             {"corner_radius", "corner_radius", T::number},
             {"grow", "grow", T::number},
@@ -2198,7 +2199,8 @@ struct detail::ViewLoader {
     }
     // Binds a style's property to the token `token(<name>)` names, in the field that takes the token's type; false
     // when the property takes no token. A background declares the element's whole fill, as a written one does, so a
-    // color token clears the gradient and the shader fill, and a gradient token the color and the shader fill.
+    // color token clears the gradient and the shader fill, and a gradient token the color and the shader fill; a
+    // border's color and gradient clear each other.
     bool token_property(const Property& property, StyleDeclarations& style) {
         using T = TokenDeclaration::Type;
         const auto fields = token_fields(property.name);
@@ -2210,8 +2212,14 @@ struct detail::ViewLoader {
             for (const auto& field : fields)
                 if (field.second == found->second->type) chosen = field;
         const auto takes = fields.size() > 1 ? "a color or a gradient" : std::string_view{};
-        if (!bind_token(property, std::string(chosen.first), chosen.second, takes) || property.name != "background")
+        if (!bind_token(property, std::string(chosen.first), chosen.second, takes) || fields.size() == 1) return true;
+        if (property.name == "border_color") {
+            if (chosen.second == T::gradient)
+                style.border_color = Color{};
+            else
+                style.border_gradient = std::optional<Gradient>{};
             return true;
+        }
         if (chosen.second == T::gradient)
             style.background = Color{};
         else
@@ -2238,7 +2246,7 @@ struct detail::ViewLoader {
             report("view_value", value.span,
                    "A " + std::string(shared) +
                        "'s gradient is written out, such as `0.4` or `#FF0000`; read values in an element's own "
-                       "`background` instead.");
+                       "property instead.");
             return false;
         };
         const auto read = [&](const Property& value) {
@@ -2476,7 +2484,12 @@ struct detail::ViewLoader {
         } else if (name == "color") {
             if (const auto value = color(property)) style.color = *value;
         } else if (name == "border_color") {
-            if (const auto value = color(property)) style.border_color = *value;
+            // Either clears the other, so a state's color hides a base rule's gradient.
+            if (const auto value = paint(property)) {
+                const auto* gradient = std::get_if<Gradient>(&*value);
+                style.border_color = gradient ? Color{} : std::get<Color>(*value);
+                style.border_gradient = gradient ? std::optional<Gradient>{*gradient} : std::optional<Gradient>{};
+            }
         } else if (name == "outline_color") {
             if (const auto value = color(property)) outline(style).color = *value;
         } else if (name == "box_shadow") {
@@ -2812,7 +2825,7 @@ struct detail::ViewLoader {
                                "` takes no token; tokens give colors to `background`, `color` and `border_color`, "
                                "numbers to `gap`, `corner_radius`, `grow` and `font_size`, edges to `padding`, "
                                "`margin` and `border`, sizes to `width` and `height`, a font to `font`, a "
-                               "gradient to `background` and a shadow to `box_shadow`.");
+                               "gradient to `background` and `border_color` and a shadow to `box_shadow`.");
             } else if (name == "id" || name == "key" || name == "classes" || name == "font_role" || name == "style" ||
                        !common(property, props))
                 report("view_property", property.span,

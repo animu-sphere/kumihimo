@@ -2,6 +2,7 @@
 #include <kumihimo/style/vector_image.hpp>
 #include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/checks.hpp"
+#include "../detail/gradient.hpp"
 #include "../detail/layout_inputs.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/path_geometry.hpp"
@@ -31,6 +32,16 @@ bool has_error(const std::vector<Diagnostic>& diagnostics) {
 Color faded(Color color, float opacity) {
     color.a *= opacity;
     return color;
+}
+Gradient faded(Gradient gradient, float opacity) {
+    std::visit(
+        [&](auto& g) {
+            g.start_color = faded(g.start_color, opacity);
+            g.end_color = faded(g.end_color, opacity);
+            for (auto& stop : g.stops) stop.color = faded(stop.color, opacity);
+        },
+        gradient);
+    return gradient;
 }
 
 // Commands of a vector image fitted into `viewport` and clipped to it, painting currentColor with `current` and
@@ -434,7 +445,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
     std::vector<std::uint32_t> bordered(boxes.size(), no_layout_parent);
     std::vector<bool> met(boxes.size());
     const auto shows_border = [&](const LayoutBox& box) {
-        return box.visible && has_border(box.border) && input.styles[box.node.index].border_color.a > 0 &&
+        return box.visible && has_border(box.border) && detail::shows_border_paint(input.styles[box.node.index]) &&
                box.transform.upright();
     };
     for (std::uint32_t index = 0; index < boxes.size(); ++index) {
@@ -594,12 +605,21 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         const bool curved = style.corner_radius > 0 || style.background_shape != FillShape::rectangle ||
                             style.background_custom_shape || !box.transform.upright();
         const bool antialias = style.background_antialias && curved;
-        const auto border = faded(style.border_color, opacity);
-        const bool bordered = border.a > 0 && has_border(box.border);
+        std::optional<Gradient> border_gradient;
+        if (style.border_gradient) border_gradient = faded(*style.border_gradient, opacity);
+        const auto border = border_gradient ? Color{} : faded(style.border_color, opacity);
+        const bool bordered =
+            has_border(box.border) && (border_gradient ? detail::visible(*border_gradient) : border.a > 0);
         // The border and what lies beneath it share the box's edge, unless the background has another shape.
         std::optional<BorderOver> border_over;
-        if (bordered && antialias && style.background_shape == FillShape::rectangle && !style.background_custom_shape)
+        if (bordered && antialias && style.background_shape == FillShape::rectangle && !style.background_custom_shape) {
             border_over = BorderOver{box.border, border.a};
+            if (border_gradient) {
+                const auto alpha = detail::uniform_alpha(*border_gradient);
+                border_over->alpha = alpha.value_or(1.f);
+                if (!alpha) border_over->gradient = border_gradient;
+            }
+        }
         for (std::size_t i = shadow_count; i-- > 0;) {
             const auto& shadow = shadow_at(i);
             if (shadow.inset || shadow.color.a <= 0) continue;
@@ -629,18 +649,9 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         fill.border = border_over;
         bool fill_visible = background.a > 0;
         if (style.background_gradient) {
-            auto gradient = *style.background_gradient;
-            fill_visible = false;
-            std::visit(
-                [&](auto& g) {
-                    g.start_color = faded(g.start_color, opacity);
-                    g.end_color = faded(g.end_color, opacity);
-                    for (auto& stop : g.stops) stop.color = faded(stop.color, opacity);
-                    for (std::size_t i = 0; i < g.stop_count(); ++i) fill_visible |= g.stop(i).color.a > 0;
-                },
-                gradient);
             fill.color = {};
-            fill.gradient = std::move(gradient);
+            fill.gradient = faded(*style.background_gradient, opacity);
+            fill_visible = detail::visible(*fill.gradient);
         }
         // Shader phase plus rate times host time, rounded once; reports overflow at the style field.
         const auto evaluate = [&](float& time, float rate, const char* field) {
@@ -741,7 +752,8 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                                           style.background_antialias, border_over});
         }
         if (bordered)
-            commands.push_back(DrawBorder{box.border_box, box.border, border, style.corner_radius, antialias});
+            commands.push_back(DrawBorder{box.border_box, box.border, border, style.corner_radius, antialias,
+                                          std::move(border_gradient)});
         if (style.outline && style.outline->width > 0 && style.outline->color.a > 0 && box.border_box.size.width > 0 &&
             box.border_box.size.height > 0) {
             const auto& outline = *style.outline;

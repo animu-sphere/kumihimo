@@ -329,6 +329,45 @@ template<class Style> auto& inset_field(Style& s, std::string_view key) {
     return key == "left" ? s.left : key == "top" ? s.top : key == "right" ? s.right : s.bottom;
 }
 
+Gradient gradient(const JsonValue& value, const std::string& path) {
+    Gradient result;
+    const auto& fields = as<Object>(value, path, "an object");
+    const auto kind = fields.find("kind");
+    if (kind != fields.end()) {
+        const auto name = string(kind->second, path + "/kind");
+        if (name == "conic") {
+            const auto& g =
+                object(value, path, {"kind", "center", "start_angle", "start_color", "end_color"}, {"stops"});
+            result = ConicGradient{
+                point(g.at("center"), path + "/center"), real(g.at("start_angle"), path + "/start_angle"),
+                color(g.at("start_color"), path + "/start_color"), color(g.at("end_color"), path + "/end_color")};
+        } else if (name == "radial") {
+            const auto& g = object(value, path, {"kind", "center", "radius", "start_color", "end_color"}, {"stops"});
+            result = RadialGradient{point(g.at("center"), path + "/center"), size(g.at("radius"), path + "/radius"),
+                                    color(g.at("start_color"), path + "/start_color"),
+                                    color(g.at("end_color"), path + "/end_color")};
+        } else {
+            fail("unknown_value", path + "/kind", "Expected radial or conic, or omit kind for a linear gradient.");
+        }
+    } else {
+        const auto& g = object(value, path, {"start", "end", "start_color", "end_color"}, {"stops"});
+        result = LinearGradient{point(g.at("start"), path + "/start"), point(g.at("end"), path + "/end"),
+                                color(g.at("start_color"), path + "/start_color"),
+                                color(g.at("end_color"), path + "/end_color")};
+    }
+    if (const auto stops = fields.find("stops"); stops != fields.end()) {
+        const auto& values = array(stops->second, path + "/stops");
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            const auto where = path + "/stops/" + std::to_string(i);
+            const auto& stop = object(values[i], where, {"offset", "color"});
+            const GradientStop parsed{real(stop.at("offset"), where + "/offset"),
+                                      color(stop.at("color"), where + "/color")};
+            std::visit([&](auto& g) { g.stops.push_back(parsed); }, result);
+        }
+    }
+    return result;
+}
+
 ResolvedStyle style(const JsonValue& value, const std::string& path) {
     const auto& o =
         object(value, path, {"display", "direction",  "justify",      "align",         "overflow",   "width",
@@ -368,6 +407,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "backdrop_blur",
                 "clip_shape",
                 "background_gradient",
+                "border_gradient",
                 "box_shadow",
                 "extra_shadows",
                 "outline",
@@ -521,44 +561,10 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
     s.visibility = choice<Visibility>(o.at("visibility"), path + "/visibility", visibility_names);
     s.opacity = real(o.at("opacity"), path + "/opacity");
     s.background = color(o.at("background"), path + "/background");
-    if (const auto field = o.find("background_gradient"); field != o.end()) {
-        const auto at = path + "/background_gradient";
-        const auto& fields = as<Object>(field->second, at, "an object");
-        const auto kind = fields.find("kind");
-        if (kind != fields.end()) {
-            const auto name = string(kind->second, at + "/kind");
-            if (name == "conic") {
-                const auto& g =
-                    object(field->second, at, {"kind", "center", "start_angle", "start_color", "end_color"}, {"stops"});
-                s.background_gradient = ConicGradient{
-                    point(g.at("center"), at + "/center"), real(g.at("start_angle"), at + "/start_angle"),
-                    color(g.at("start_color"), at + "/start_color"), color(g.at("end_color"), at + "/end_color")};
-            } else if (name == "radial") {
-                const auto& g =
-                    object(field->second, at, {"kind", "center", "radius", "start_color", "end_color"}, {"stops"});
-                s.background_gradient = RadialGradient{
-                    point(g.at("center"), at + "/center"), size(g.at("radius"), at + "/radius"),
-                    color(g.at("start_color"), at + "/start_color"), color(g.at("end_color"), at + "/end_color")};
-            } else {
-                fail("unknown_value", at + "/kind", "Expected radial or conic, or omit kind for a linear gradient.");
-            }
-        } else {
-            const auto& g = object(field->second, at, {"start", "end", "start_color", "end_color"}, {"stops"});
-            s.background_gradient = LinearGradient{point(g.at("start"), at + "/start"), point(g.at("end"), at + "/end"),
-                                                   color(g.at("start_color"), at + "/start_color"),
-                                                   color(g.at("end_color"), at + "/end_color")};
-        }
-        if (const auto stops = fields.find("stops"); stops != fields.end()) {
-            const auto& values = array(stops->second, at + "/stops");
-            for (std::size_t i = 0; i < values.size(); ++i) {
-                const auto where = at + "/stops/" + std::to_string(i);
-                const auto& stop = object(values[i], where, {"offset", "color"});
-                const GradientStop parsed{real(stop.at("offset"), where + "/offset"),
-                                          color(stop.at("color"), where + "/color")};
-                std::visit([&](auto& g) { g.stops.push_back(parsed); }, *s.background_gradient);
-            }
-        }
-    }
+    if (const auto field = o.find("background_gradient"); field != o.end())
+        s.background_gradient = gradient(field->second, path + "/background_gradient");
+    if (const auto field = o.find("border_gradient"); field != o.end())
+        s.border_gradient = gradient(field->second, path + "/border_gradient");
     if (const auto field = o.find("background_procedural"); field != o.end()) {
         const auto at = path + "/background_procedural";
         const auto& fill = object(field->second, at, {"shader", "parameters", "time", "opacity"},
@@ -1163,6 +1169,34 @@ JsonValue parameter_animation_json(const ShaderParameterAnimation& animation) {
     return JsonValue{std::move(tracks)};
 }
 
+JsonValue gradient_json(const Gradient& value) {
+    return std::visit(
+        [&](const auto& g) {
+            Object gradient{{"start_color", color_json(g.start_color)}, {"end_color", color_json(g.end_color)}};
+            using G = std::decay_t<decltype(g)>;
+            if constexpr (std::is_same_v<G, RadialGradient>) {
+                gradient["kind"] = text("radial");
+                gradient["center"] = point_json(g.center);
+                gradient["radius"] = size_json(g.radius);
+            } else if constexpr (std::is_same_v<G, ConicGradient>) {
+                gradient["kind"] = text("conic");
+                gradient["center"] = point_json(g.center);
+                gradient["start_angle"] = real_json(g.start_angle);
+            } else {
+                gradient["start"] = point_json(g.start);
+                gradient["end"] = point_json(g.end);
+            }
+            if (!g.stops.empty()) {
+                Array stops;
+                for (const auto& stop : g.stops)
+                    stops.push_back(
+                        JsonValue{Object{{"offset", real_json(stop.offset)}, {"color", color_json(stop.color)}}});
+                gradient["stops"] = JsonValue{std::move(stops)};
+            }
+            return JsonValue{std::move(gradient)};
+        },
+        value);
+}
 JsonValue style_json(const ResolvedStyle& s) {
     Object result{
         {"display", name(s.display, display_names)},
@@ -1251,34 +1285,8 @@ JsonValue style_json(const ResolvedStyle& s) {
         if (s.transform.origin != Point{}) transform["origin"] = point_json(s.transform.origin);
         result["transform"] = JsonValue{std::move(transform)};
     }
-    if (s.background_gradient) {
-        std::visit(
-            [&](const auto& g) {
-                Object gradient{{"start_color", color_json(g.start_color)}, {"end_color", color_json(g.end_color)}};
-                using G = std::decay_t<decltype(g)>;
-                if constexpr (std::is_same_v<G, RadialGradient>) {
-                    gradient["kind"] = text("radial");
-                    gradient["center"] = point_json(g.center);
-                    gradient["radius"] = size_json(g.radius);
-                } else if constexpr (std::is_same_v<G, ConicGradient>) {
-                    gradient["kind"] = text("conic");
-                    gradient["center"] = point_json(g.center);
-                    gradient["start_angle"] = real_json(g.start_angle);
-                } else {
-                    gradient["start"] = point_json(g.start);
-                    gradient["end"] = point_json(g.end);
-                }
-                if (!g.stops.empty()) {
-                    Array stops;
-                    for (const auto& stop : g.stops)
-                        stops.push_back(
-                            JsonValue{Object{{"offset", real_json(stop.offset)}, {"color", color_json(stop.color)}}});
-                    gradient["stops"] = JsonValue{std::move(stops)};
-                }
-                result["background_gradient"] = JsonValue{std::move(gradient)};
-            },
-            *s.background_gradient);
-    }
+    if (s.background_gradient) result["background_gradient"] = gradient_json(*s.background_gradient);
+    if (s.border_gradient) result["border_gradient"] = gradient_json(*s.border_gradient);
     const auto shadow_json = [](const BoxShadow& shadow) {
         Object fields{{"offset", point_json(shadow.offset)},
                       {"softness", real_json(shadow.softness)},

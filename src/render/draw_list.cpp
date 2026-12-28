@@ -169,6 +169,7 @@ std::vector<Diagnostic> detail::validate_commands(std::span<const DrawCommand> c
         if (!border) return;
         check.edges(border->widths, path + "/border/widths");
         check.range(border->alpha, path + "/border/alpha", 0, 1, "an alpha in [0, 1]");
+        if (border->gradient) check.gradient(*border->gradient, path + "/border/gradient");
     };
     const detail::Path root = "";
     for (std::size_t i = 0; i < commands.size(); ++i) {
@@ -189,7 +190,10 @@ std::vector<Diagnostic> detail::validate_commands(std::span<const DrawCommand> c
                         if (command.custom_shape)
                             check.custom_shape(*command.custom_shape, path + "/custom_shape", true);
                     }
-                    if constexpr (std::is_same_v<T, DrawBorder>) check.edges(command.widths, path + "/widths");
+                    if constexpr (std::is_same_v<T, DrawBorder>) {
+                        check.edges(command.widths, path + "/widths");
+                        if (command.gradient) check.gradient(*command.gradient, path + "/gradient");
+                    }
                     if constexpr (std::is_same_v<T, DrawStroke>) {
                         check.stroke(command.width, command.dash_length, command.gap_length, command.dash_offset, path);
                         if (const auto& around = command.around) {

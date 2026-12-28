@@ -544,7 +544,7 @@ private:
 // nothing about antialiasing, so they show what an application gets without asking.
 class EdgeBoard {
 public:
-    static constexpr Size viewport{640, 672};
+    static constexpr Size viewport{640, 756};
     // Device pixels per logical unit, in the order the bundle holds them.
     static constexpr float scales[] = {1, 1.25f, 1.5f, 2, 3};
     explicit EdgeBoard(bool dark)
@@ -649,6 +649,28 @@ private:
             "ring",
             {.border = all(1), .background = control, .border_color = accent, .corner_radius = 8.f, .outline = ring}));
 
+        // A gradient spans the border box; around a round border, a conic one is a ring or the arc of a gauge.
+        const auto text_muted = color(WidgetToken::text_muted);
+        const auto track = color(WidgetToken::border);
+        const std::vector<GradientStop> gauge{{0, accent}, {.7f, accent}, {.7f, track}, {1, track}};
+        const auto gradient_border = [&](const char* id, float width, float radius, Gradient gradient) {
+            return sample(id, {.border = all(width),
+                               .background = control,
+                               .corner_radius = radius,
+                               .border_gradient = std::optional<Gradient>{std::move(gradient)}});
+        };
+        std::vector<ui::Element> gradients;
+        gradients.push_back(gradient_border("gradient-square", 2, 0, LinearGradient{{0, 0}, {1, 1}, accent, track}));
+        gradients.push_back(gradient_border("gradient-rounded", 2, 12, LinearGradient{{0, 0}, {1, 1}, accent, track}));
+        gradients.push_back(
+            gradient_border("gradient-fading", 4, 12, LinearGradient{{0, 0}, {0, 1}, text, faded(text, 0)}));
+        gradients.push_back(gradient_border(
+            "gradient-radial", 4, 12,
+            RadialGradient{.center = {0, 0}, .radius = {1, 1}, .start_color = accent, .end_color = text_muted}));
+        gradients.push_back(
+            gradient_border("gradient-ring", 4, 20, ConicGradient{.stops = {{0, accent}, {.5f, track}, {1, accent}}}));
+        gradients.push_back(gradient_border("gradient-gauge", 5, 20, ConicGradient{.stops = gauge}));
+
         // Boxes that share an edge: a clip filled by its child, a clip inside a clip of the same shape, and siblings.
         const StyleDeclarations clip{.overflow = Overflow::clip,
                                      .width = Dimension::points(96),
@@ -702,7 +724,8 @@ private:
                            row("Border widths", std::move(borders)),
                            row("Quarter, half and three-quarter unit positions", std::move(positions)),
                            row("Translucent paint, shadows and a ring", std::move(paint)),
-                           row("Clips and overlaps", std::move(shared)), std::move(controls)},
+                           row("Gradient borders", std::move(gradients)), row("Clips and overlaps", std::move(shared)),
+                           std::move(controls)},
                           {.id = "edge-board",
                            .style = {.width = Dimension::percent(100),
                                      .height = Dimension::percent(100),
