@@ -19,6 +19,24 @@ Both controls require a stable nonempty ID; lowering without one fails with `che
 
 A checked read from a foreign or expired reference fails at the owner's `selected` property, with the caller's source when supplied.
 
+## In a `.kumihimo` view
+
+A [view](../architecture/ui-model.md#implemented-kumihimo-views) binds a state with `checked: bind(<state>)`, or `on: bind(<state>)` on a Switch, and activation toggles that state. Where the host decides, such as for a command that can be refused, or for one control per record, give the value to show and the command to request instead:
+
+```kumihimo
+for setting in settings {
+    Checkbox {
+        key: setting.key
+        id: "setting-" + setting.key
+        label: setting.label
+        checked: setting.on
+        on activate: settings.set(key: setting.key)
+    }
+}
+```
+
+The value is a bool, or a name or an expression that reads one, and the presented value changes only when the host's data does. `on activate` with a bound state, and a value that is neither bound nor has `on activate`, are reported.
+
 ## Semantics and document vocabulary
 
 A Checkbox projects the `checkbox` role and a Switch the `switch` role. Each is named by its label, or by `CheckboxProps::accessible_name` in its place, through `labelled_by` and carries `selected` as its checked/on state. While enabled, it exposes one ordinary `activate` action and focus. The marker, track and thumb are presentational. A disabled control stays exposed with its state but without actions or focus.
