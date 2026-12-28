@@ -210,7 +210,7 @@ SettingsRow {
 }
 ```
 
-Built-in elements and user components share one invocation shape. Prop types, whether a prop is required and its default, the count and type of children, and slot scope are checked. Components with `string`, `bool` and `number` props, defaults, command props, binding props, props that pass on host data, lists and host elements, one default `Slot`, named slots and slot props are [implemented](../architecture/ui-model.md#implemented-kumihimo-views).
+Built-in elements and user components share one invocation shape. Prop types, whether a prop is required and its default, the count and type of children, and slot scope are checked. Components with `string`, `bool` and `number` props, defaults, command props, binding props, props that pass on host data, lists and host elements, one default `Slot`, named slots, slot props and components that stand for entries, such as a Tab, are [implemented](../architecture/ui-model.md#implemented-kumihimo-views).
 
 ```text
 component VolumeControl {

@@ -241,12 +241,18 @@ struct SlotDeclaration {
     std::vector<Prop> props;
     SourceSpan span;
 };
+// The kinds that stand in one kind of widget alone, such as a Tab in Tabs, and are entries rather than elements.
+inline bool entry_kind(std::string_view kind) {
+    return kind == "Option" || kind == "Tab" || kind == "Component" || kind == "Section" || kind == "TableColumn" ||
+           kind == "MenuBarMenu" || kind == "MenuItem" || kind == "MenuSeparator";
+}
 struct Component {
     std::string name;
     std::vector<Prop> props;
     std::vector<LocalState> states;
     std::vector<SlotDeclaration> slots; // Those that pass props.
     Node root;
+    std::vector<Node> more; // The entries after a root that is an entry, such as the other columns of a group.
     SourceSpan span;        // Its name.
     std::size_t module = 0; // The file that defines it, among those a view loads.
     bool exported = false;  // `export component`.
@@ -265,6 +271,10 @@ inline void placed_slots(const Node& node, std::set<std::string, std::less<>>& n
     for (const auto& child : node.children) placed_slots(child, names);
     for (const auto& arm : node.arms)
         for (const auto& child : arm) placed_slots(child, names);
+}
+inline void placed_slots(const Component& component, std::set<std::string, std::less<>>& names) {
+    placed_slots(component.root, names);
+    for (const auto& entry : component.more) placed_slots(entry, names);
 }
 // A line of a view's interface: `input <name>: <type>`, `binding <name>: <type>`, `command <id>` or
 // `command <prefix>.*`, which names every command whose ID starts with `<prefix>.`.
@@ -524,7 +534,7 @@ public:
                 const auto name = take(Token::name, "Name the component after `component`.");
                 if (parsed.components.contains(name.text))
                     fail(name.span, "Define component '" + name.text + "' once.");
-                Component component{name.text, {}, {}, {}, {}, name.span};
+                Component component{name.text, {}, {}, {}, {}, {}, name.span};
                 component.exported = exported;
                 const auto open = take(Token::open, "Open the component with `{`.").span.begin;
                 while (current_.token == Token::name && current_.text == "prop") {
@@ -554,13 +564,18 @@ public:
                     fail(current_.span, "Declare the component's props and states before its slots.");
                 component.root =
                     element(take(Token::name, "Write the component's element after its props, states and slots."), 1);
+                // An element is one, as an ID and a `key` name it; entries have keys of their own and stand together.
+                if (entry_kind(component.root.kind))
+                    while (current_.token == Token::name) component.more.push_back(element(take(Token::name, ""), 1));
                 std::set<std::string, std::less<>> placed;
-                placed_slots(component.root, placed);
+                placed_slots(component, placed);
                 for (const auto& declared : component.slots)
                     if (!placed.contains(declared.name))
                         fail(declared.span, "Place slot `" + declared.name +
                                                 "` in the component with `Slot { name: " + declared.name + " }`.");
-                const auto close = take(Token::close, "Close the component with `}` after its one element.").span.end;
+                const auto close = take(Token::close, "Close the component with `}` after its one element; only "
+                                                      "entries, such as TableColumns, stand side by side in one.")
+                                       .span.end;
                 parsed.declarations.push_back(
                     {Declaration::Kind::component, name.text, {keyword.span.begin, close}, open, exported});
                 parsed.components.emplace(name.text, std::move(component));

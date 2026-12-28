@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- A component of a view can [stand for entries](docs/architecture/ui-model.md#implemented-kumihimo-views): a Tab with its content, or a group of TableColumns that several tables share, and likewise a Section, an Option, a VectorInput's Component or the items of a menu. A large view keeps each tab in a file of its own, with several elements in it and no box around them. A component of elements still has exactly one root ([#734](https://github.com/animu-sphere/kumihimo/issues/734)).
+
 - A component of a view takes [host data, lists and host elements as props](docs/architecture/ui-model.md#implemented-kumihimo-views): `prop rows: list<Row>`, `list<string>`, `list<record>`, `data` or `element`. So a file says what it needs from the view, two uses of one component show different rows, and one that is missing or of another type is reported at the use. Components that read the view's names go on working ([#732](https://github.com/animu-sphere/kumihimo/issues/732)).
 
 ## v0.11.10 — 2026-12-29
