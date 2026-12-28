@@ -2,8 +2,9 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
-## Unreleased
+## v0.11.7 — 2026-12-28
 
+- Borders take [gradients](docs/architecture/rendering.md#implemented-gradient-borders), the ends of arcs are smooth, and an application's own [operations for agents](docs/guides/agent-rpc.md#offer-operations-of-your-own) can report a failure and stand without the tools for its UI. The entry marked **Look change** and the new return type of `agent::Operation::run` are what a host may need to adjust.
 - A host's [own operation](docs/guides/agent-rpc.md#offer-operations-of-your-own) can tell an agent that it ran and failed: `agent::OperationResult::failure` gives the whole result, over MCP with `isError: true` and over JSON-RPC as the new error `operation_failed`. `agent::Operation::run` now returns an `OperationResult`; a function that returns a `Result<JsonValue::Object>` still fits ([#705](https://github.com/animu-sphere/kumihimo/issues/705)).
 - An application that hides its UI offers a model [its own operations alone](docs/guides/agent-rpc.md#offer-only-your-own-operations): MCP lists no `ui_*` tools and gives no instructions for them while the session exposes nothing of the UI, or when the host sets `Identity::ui_tools` to false. A program around `mcp::relay` says so in the same way and `kumihimo_mcp` with `--no-ui`, which hold before the application is reached too; `agent.capabilities` tells it as `ui` ([#706](https://github.com/animu-sphere/kumihimo/issues/706)).
 - The ends of an arc, a pie or a gauge are smooth: where a [conic gradient](docs/architecture/rendering.md#implemented-conic-gradients) jumps from one color to another, at a hard stop or at its start, each pixel on the line takes its share of both, in fills, borders and custom shapes. **Look change:** recorded images with such a gradient differ along those lines.
