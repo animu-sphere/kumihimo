@@ -131,6 +131,7 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     check.color(style.background, path + "/background");
     check.enumeration(style.background_shape, FillShape::ellipse, path + "/background_shape");
     if (style.background_gradient) check.gradient(*style.background_gradient, path + "/background_gradient");
+    if (style.border_gradient) check.gradient(*style.border_gradient, path + "/border_gradient");
     if (style.background_procedural) check.procedural(*style.background_procedural, path + "/background_procedural");
     if (style.background_custom_shape)
         check.custom_shape(*style.background_custom_shape, path + "/background_custom_shape");

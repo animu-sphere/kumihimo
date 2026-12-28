@@ -1718,6 +1718,40 @@ void cpu_reference_fixtures(Host& host) {
         list.commands.push_back(PopTransform{});
         return list;
     }();
+    // Borders with gradients, hard and smooth, over fills that give way by their alpha: upright, mirrored and turned.
+    const auto gradient_borders = [] {
+        using namespace kumihimo;
+        UiDrawList list{{DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}}}};
+        const auto card = [&](Rect rect, float radius, Edges widths, Gradient gradient, bool smooth, bool shaded) {
+            const BorderOver over{widths, 1, gradient};
+            DrawRect fill{rect, {.8f, .85f, .95f, 1}, radius, {}, FillShape::rectangle, smooth};
+            if (smooth) fill.border = over;
+            list.commands.push_back(std::move(fill));
+            if (shaded) {
+                DrawShadow shadow{rect, {.05f, .1f, .2f, .5f}, radius, 2, true};
+                shadow.antialias = true;
+                shadow.border = over;
+                list.commands.push_back(shadow);
+            }
+            list.commands.push_back(DrawBorder{rect, widths, {}, radius, smooth, std::move(gradient)});
+        };
+        const Color red{1, .2f, .1f, 1}, blue{.1f, .2f, 1, .3f}, green{.1f, .8f, .4f, .7f};
+        card({{2.37f, 2.21f}, {12.71f, 9.43f}}, 4, {2, 2, 2, 2}, LinearGradient{{0, 0}, {1, 1}, red, blue}, true,
+             false);
+        card({{17.13f, 2.37f}, {11.47f, 11.47f}}, 100, {3, 3, 3, 3},
+             ConicGradient{.start_angle = 37, .stops = {{0, red}, {.4f, blue}, {.7f, green}, {1, red}}}, true, false);
+        card({{2.37f, 14.21f}, {8.3f, 6.43f}}, 0, {1, 2, 3, 1},
+             RadialGradient{.center = {.3f, .4f}, .start_color = green, .end_color = red}, false, false);
+        list.commands.push_back(PushTransform{{-1, 0, 0, 1, 32, 0}});
+        card({{2.37f, 16.21f}, {12.3f, 6.43f}}, 2.3f, {1, 4, 1, 2},
+             LinearGradient{{0, .5f}, {1, .2f}, {}, {}, {{.1f, blue}, {.5f, red}, {.9f, green}}}, true, true);
+        list.commands.push_back(PopTransform{});
+        list.commands.push_back(PushTransform{{.8f, .6f, -.6f, .8f, 14.137f, 21.137f}});
+        card({{0, 0}, {8.71f, 5.43f}}, 1.3f, {1, 1, 1, 1},
+             RadialGradient{.radius = {.7f, .6f}, .start_color = red, .end_color = blue}, true, false);
+        list.commands.push_back(PopTransform{});
+        return list;
+    }();
     // Nested borders and what meets them from inside: hard and smooth fills, a clip, a masked layer and a mirrored box.
     const auto bordered_content = [] {
         using namespace kumihimo;
@@ -1979,7 +2013,7 @@ void cpu_reference_fixtures(Host& host) {
             compare(actual, expected.value->pixels, {extent.width, extent.height}, batched ? "batch" : "reference",
                     scale);
             gpu.retire(frame++);
-            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 24> gradient_scenes{
+            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 25> gradient_scenes{
                 {{"gradient", &gradients},
                  {"multi-gradient", &multi_gradients},
                  {"hard-gradient", &hard_gradients},
@@ -1996,6 +2030,7 @@ void cpu_reference_fixtures(Host& host) {
                  {"blurred-shadow", &blurred_shadows},
                  {"border", &borders},
                  {"bordered-shadow", &bordered_shadows},
+                 {"gradient-border", &gradient_borders},
                  {"stroke", &strokes},
                  {"stroke-grid", &stroke_grid},
                  {"outline", &outlined_boxes},

@@ -96,7 +96,6 @@ bool fill_contains(double x, double y, double w, double h, double radius, FillSh
     if (shape == FillShape::rectangle) return rounded(x, y, w, h, radius);
     return std::hypot(2 * x / w - 1, 2 * y / h - 1) <= 1;
 }
-// Abramowitz and Stegun 7.1.26, |error| <= 1.5e-7; the Vulkan shader evaluates the same polynomial.
 // Clockwise turns from up around the center to (dx, dy), less the start turn, wrapped into [0, 1];
 // 0 at the center itself.
 double conic_progress(double dx, double dy, double start) {
@@ -105,6 +104,61 @@ double conic_progress(double dx, double dy, double start) {
     return turns - std::floor(turns);
 }
 
+// A box's gradient, ready to read at box-local positions.
+class GradientPaint {
+public:
+    GradientPaint(const Gradient& gradient, Size size) : kind_(gradient.index()) {
+        std::visit(
+            [&](const auto& g) {
+                stops_.reserve(g.stop_count());
+                for (std::size_t i = 0; i < g.stop_count(); ++i) {
+                    const auto stop = g.stop(i);
+                    auto color = linear(stop.color);
+                    for (unsigned c = 0; c < 3; ++c) color[c] *= color[3];
+                    stops_.emplace_back(stop.offset, color);
+                }
+                using G = std::decay_t<decltype(g)>;
+                if constexpr (std::is_same_v<G, RadialGradient>) {
+                    geometry_ = {double(g.center.x) * size.width, double(g.center.y) * size.height,
+                                 double(g.radius.width) * size.width, double(g.radius.height) * size.height};
+                } else if constexpr (std::is_same_v<G, ConicGradient>) {
+                    geometry_ = {double(g.center.x) * size.width, double(g.center.y) * size.height,
+                                 std::fmod(double(g.start_angle), 360.0) / 360, 0};
+                } else {
+                    const double dx = (double(g.end.x) - g.start.x) * size.width,
+                                 dy = (double(g.end.y) - g.start.y) * size.height;
+                    const double length2 = dx * dx + dy * dy;
+                    geometry_ = {dx / length2, dy / length2,
+                                 -(double(g.start.x) * size.width * dx + double(g.start.y) * size.height * dy) /
+                                     length2};
+                }
+            },
+            gradient);
+    }
+    // The premultiplied linear color.
+    Pixel at(double x, double y) const {
+        const auto& g = geometry_;
+        const double progress = kind_ == 1   ? std::min(std::hypot((x - g[0]) / g[2], (y - g[1]) / g[3]), 1.0)
+                                : kind_ == 2 ? conic_progress(x - g[0], y - g[1], g[2])
+                                             : std::clamp(x * g[0] + y * g[1] + g[2], 0.0, 1.0);
+        const auto upper = std::upper_bound(stops_.begin(), stops_.end(), progress,
+                                            [](double offset, const auto& stop) { return offset < stop.first; });
+        if (upper == stops_.begin()) return upper->second;
+        if (upper == stops_.end()) return stops_.back().second;
+        const auto& lower = *(upper - 1);
+        const double fraction = (progress - lower.first) / (upper->first - lower.first);
+        Pixel color;
+        for (unsigned c = 0; c < 4; ++c) color[c] = lower.second[c] * (1 - fraction) + upper->second[c] * fraction;
+        return color;
+    }
+
+private:
+    std::size_t kind_; // The Gradient alternative: linear, radial, conic.
+    std::array<double, 4> geometry_{};
+    std::vector<std::pair<double, Pixel>> stops_;
+};
+
+// Abramowitz and Stegun 7.1.26, |error| <= 1.5e-7; the Vulkan shader evaluates the same polynomial.
 double erf_approx(double x) {
     const double a = std::abs(x), t = 1 / (1 + .3275911 * a);
     const double poly = t * (.254829592 + t * (-.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
@@ -721,45 +775,13 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                          std::max(std::hypot(t.d - t.c, t.a - t.b), std::hypot(t.d + t.c, t.a + t.b)) /
                                          (std::abs(det) * frame.device_scale);
                     const auto steps = pixel_steps(t, frame.device_scale);
-                    std::vector<std::pair<double, Pixel>> gradient_stops;
-                    std::array<double, 4> projection{};
-                    enum class GradientKind { linear, radial, conic } gradient_kind = GradientKind::linear;
-                    if constexpr (std::is_same_v<T, DrawRect>) {
-                        if (cmd.gradient) {
-                            std::visit(
-                                [&](const auto& g) {
-                                    gradient_stops.reserve(g.stop_count());
-                                    for (std::size_t i = 0; i < g.stop_count(); ++i) {
-                                        const auto stop = g.stop(i);
-                                        auto color = linear(stop.color);
-                                        for (unsigned c = 0; c < 3; ++c) color[c] *= color[3];
-                                        gradient_stops.emplace_back(stop.offset, color);
-                                    }
-                                    using G = std::decay_t<decltype(g)>;
-                                    if constexpr (std::is_same_v<G, RadialGradient>) {
-                                        gradient_kind = GradientKind::radial;
-                                        projection = {double(g.center.x) * cmd.rect.size.width,
-                                                      double(g.center.y) * cmd.rect.size.height,
-                                                      double(g.radius.width) * cmd.rect.size.width,
-                                                      double(g.radius.height) * cmd.rect.size.height};
-                                    } else if constexpr (std::is_same_v<G, ConicGradient>) {
-                                        gradient_kind = GradientKind::conic;
-                                        projection = {double(g.center.x) * cmd.rect.size.width,
-                                                      double(g.center.y) * cmd.rect.size.height,
-                                                      std::fmod(double(g.start_angle), 360.0) / 360, 0};
-                                    } else {
-                                        const double dx = (double(g.end.x) - g.start.x) * cmd.rect.size.width,
-                                                     dy = (double(g.end.y) - g.start.y) * cmd.rect.size.height;
-                                        const double length2 = dx * dx + dy * dy;
-                                        projection = {dx / length2, dy / length2,
-                                                      -(double(g.start.x) * cmd.rect.size.width * dx +
-                                                        double(g.start.y) * cmd.rect.size.height * dy) /
-                                                          length2};
-                                    }
-                                },
-                                *cmd.gradient);
-                        }
-                    }
+                    std::optional<GradientPaint> gradient;
+                    if constexpr (std::is_same_v<T, DrawRect> || std::is_same_v<T, DrawBorder>)
+                        if (cmd.gradient) gradient.emplace(*cmd.gradient, cmd.rect.size);
+                    std::optional<GradientPaint> border_gradient; // Of the border drawn over this command later.
+                    if constexpr (std::is_same_v<T, DrawRect> || std::is_same_v<T, DrawShadow>)
+                        if (cmd.border && cmd.border->gradient)
+                            border_gradient.emplace(*cmd.border->gradient, cmd.rect.size);
                     for (auto y = y0; y < y1; ++y)
                         for (auto x = x0; x < x1; ++x) {
                             const double px = (x + 0.5) / frame.device_scale - t.tx,
@@ -804,7 +826,9 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                         const double ring =
                                             detail::border_share(lx, ly, box_width, box_height, cmd.corner_radius,
                                                                  cmd.border->widths, steps);
-                                        return detail::coverage_beneath(box, ring, cmd.border->alpha);
+                                        return detail::coverage_beneath(box, ring,
+                                                                        border_gradient ? border_gradient->at(lx, ly)[3]
+                                                                                        : cmd.border->alpha);
                                     }
                                 return box;
                             };
@@ -904,45 +928,11 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                         if (fill_coverage == 0) continue;
                                     }
                                 }
-                                if constexpr (std::is_same_v<T, DrawRect>) {
-                                    if (cmd.gradient) {
-                                        const double progress =
-                                            gradient_kind == GradientKind::radial
-                                                ? std::min(std::hypot((lx - projection[0]) / projection[2],
-                                                                      (ly - projection[1]) / projection[3]),
-                                                           1.0)
-                                            : gradient_kind == GradientKind::conic
-                                                ? conic_progress(lx - projection[0], ly - projection[1], projection[2])
-                                                : std::clamp(lx * projection[0] + ly * projection[1] + projection[2],
-                                                             0.0, 1.0);
-                                        const auto upper = std::upper_bound(
-                                            gradient_stops.begin(), gradient_stops.end(), progress,
-                                            [](double offset, const auto& stop) { return offset < stop.first; });
-                                        if (upper == gradient_stops.begin())
-                                            color = upper->second;
-                                        else if (upper == gradient_stops.end())
-                                            color = gradient_stops.back().second;
-                                        else {
-                                            const auto& lower = *(upper - 1);
-                                            const double fraction =
-                                                (progress - lower.first) / (upper->first - lower.first);
-                                            for (unsigned c = 0; c < 4; ++c)
-                                                color[c] =
-                                                    lower.second[c] * (1 - fraction) + upper->second[c] * fraction;
-                                        }
-                                        premultiplied = true;
-                                    } else {
-                                        color = linear(cmd.color);
-                                    }
-                                    if constexpr (std::is_same_v<T, DrawRect>) {
-                                        color[3] *= fill_coverage;
-                                        if (premultiplied)
-                                            for (unsigned c = 0; c < 3; ++c) color[c] *= fill_coverage;
-                                    }
-                                } else {
-                                    color = linear(cmd.color);
-                                    color[3] *= fill_coverage;
-                                }
+                                premultiplied = gradient.has_value();
+                                color = premultiplied ? gradient->at(lx, ly) : linear(cmd.color);
+                                color[3] *= fill_coverage;
+                                if (premultiplied)
+                                    for (unsigned c = 0; c < 3; ++c) color[c] *= fill_coverage;
                             }
                             paint(x, y, color, premultiplied);
                         }

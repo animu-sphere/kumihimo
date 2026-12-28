@@ -2075,6 +2075,69 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         }
                     }
                     data.color = {linear(color.r), linear(color.g), linear(color.b), color.a};
+                    [[maybe_unused]] const auto premultiply = [](Color c) {
+                        return std::array<float, 4>{linear(c.r) * c.a, linear(c.g) * c.a, linear(c.b) * c.a, c.a};
+                    };
+                    // A gradient's geometry over the command's box; nothing after reporting an error.
+                    [[maybe_unused]] const auto gradient_source =
+                        [&](const auto& g, const std::string& at) -> std::optional<std::array<float, 4>> {
+                        using G = std::decay_t<decltype(g)>;
+                        if constexpr (std::is_same_v<G, ConicGradient>) {
+                            // Center fractions and the start angle in turns, wrapped into [0, 1).
+                            const double turns = std::fmod(double(g.start_angle), 360.0) / 360;
+                            return {{g.center.x, g.center.y, float(turns - std::floor(turns)), 0}};
+                        } else if constexpr (std::is_same_v<G, RadialGradient>) {
+                            const double x = 1.0 / g.radius.width, y = 1.0 / g.radius.height;
+                            if (!representable(x) || !representable(y) || x < std::numeric_limits<float>::min() ||
+                                y < std::numeric_limits<float>::min()) {
+                                errors.push_back(error("geometry_overflow", at,
+                                                       "Radial gradient radii exceed shader coordinate precision."));
+                                return std::nullopt;
+                            }
+                            return {{g.center.x, g.center.y, float(x), float(y)}};
+                        } else {
+                            const double w = command.rect.size.width, h = command.rect.size.height;
+                            const double dx = (double(g.end.x) - g.start.x) * w, dy = (double(g.end.y) - g.start.y) * h;
+                            const double length2 = dx * dx + dy * dy;
+                            const double x = w * dx / length2, y = h * dy / length2;
+                            const double offset = -(double(g.start.x) * x + double(g.start.y) * y);
+                            const double fringe_x = smooth ? stroke_fringe[0] / w : 0;
+                            const double fringe_y = smooth ? stroke_fringe[1] / h : 0;
+                            if (!representable(x) || !representable(y) || !representable(offset) ||
+                                !representable(std::abs(x) * (1 + fringe_x) + std::abs(y) * (1 + fringe_y) +
+                                               std::abs(offset))) {
+                                errors.push_back(error("geometry_overflow", at,
+                                                       "Gradient projection exceeds representable coordinates."));
+                                return std::nullopt;
+                            }
+                            return {{float(x), float(y), float(offset), 0}};
+                        }
+                    };
+                    // Stop records (the two-color shorthand as stops at 0 and 1): the first and their count.
+                    [[maybe_unused]] const auto gradient_records =
+                        [&](const auto& g, const std::string& at) -> std::optional<std::array<float, 2>> {
+                        const auto count = g.stop_count();
+                        if (count > fill_capacity - gradient_stops.size()) {
+                            errors.push_back(
+                                error("gradient_stop_limit", at + "/stops",
+                                      "Frame stop data exceeds the device storage-buffer or exact-index limit."));
+                            return std::nullopt;
+                        }
+                        const std::array<float, 2> records{float(gradient_stops.size()), float(count)};
+                        for (std::size_t stop_index = 0; stop_index < count; ++stop_index) {
+                            const auto stop = g.stop(stop_index);
+                            const double gap = stop_index ? double(stop.offset) - g.stop(stop_index - 1).offset : 0;
+                            if ((stop.offset > 0 && stop.offset < std::numeric_limits<float>::min()) ||
+                                (gap > 0 && gap < std::numeric_limits<float>::min())) {
+                                errors.push_back(error(
+                                    "gradient_stop_precision", at + "/stops/" + std::to_string(stop_index) + "/offset",
+                                    "Stop offsets and nonzero gaps must not require subnormal shader arithmetic."));
+                                return std::nullopt;
+                            }
+                            gradient_stops.push_back({premultiply(stop.color), {stop.offset, 0, 0, 0}});
+                        }
+                        return records;
+                    };
                     // Flags for the fragment shader: 1 ellipse, 2 smooth, then the border's fill-data record plus one.
                     std::size_t flags = 0;
                     if constexpr (!std::is_same_v<T, DrawImage> && !std::is_same_v<T, DrawStroke>)
@@ -2085,7 +2148,9 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         if constexpr (std::is_same_v<T, DrawRect>) over = over && !shape;
                         if (over) {
                             const auto record = gradient_stops.size();
-                            if (record >= fill_capacity || 4 * (record + 1) + 3 > (std::size_t(1) << 24)) {
+                            const std::size_t needed = command.border->gradient ? 2 : 1;
+                            if (needed > fill_capacity || record > fill_capacity - needed ||
+                                4 * (record + 1) + 3 > (std::size_t(1) << 24)) {
                                 errors.push_back(error("fill_data_limit", path + "/border",
                                                        "Frame fill data exceeds the device storage-buffer or "
                                                        "exact-index limit."));
@@ -2094,16 +2159,29 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             const auto& widths = command.border->widths;
                             gradient_stops.push_back({{widths.top, widths.right, widths.bottom, widths.left},
                                                       {command.border->alpha, 0, 0, 0}});
+                            if (const auto& gradient = command.border->gradient) {
+                                // Its geometry takes the next record, then its stops.
+                                const auto at = path + "/border/gradient";
+                                const bool encoded = std::visit(
+                                    [&](const auto& g) {
+                                        const auto source = gradient_source(g, at);
+                                        if (!source) return false;
+                                        gradient_stops.push_back({*source, {}});
+                                        const auto stops = gradient_records(g, at);
+                                        if (!stops) return false;
+                                        gradient_stops[record].position = {command.border->alpha,
+                                                                           float(gradient->index() + 1), (*stops)[0],
+                                                                           (*stops)[1]};
+                                        return true;
+                                    },
+                                    *gradient);
+                                if (!encoded) return;
+                            }
                             flags += 4 * (record + 1);
                         }
                     }
                     data.transform1[3] = float(flags);
                     if constexpr (std::is_same_v<T, DrawRect>) {
-                        const auto capacity =
-                            std::min<VkDeviceSize>(p.limits.maxStorageBufferRange / sizeof(GradientStopData), 1u << 24);
-                        const auto premultiply = [](Color c) {
-                            return std::array<float, 4>{linear(c.r) * c.a, linear(c.g) * c.a, linear(c.b) * c.a, c.a};
-                        };
                         // Typed values as float4 slots; colors become linear light, straight alpha.
                         const auto slots_of = [](std::span<const ProceduralValue> values) {
                             std::vector<std::array<float, 4>> slots;
@@ -2126,7 +2204,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         // Appends slots, two per 32-byte record, after checking the frame bounds.
                         const auto append_slots = [&](std::vector<std::array<float, 4>> slots, const std::string& at) {
                             const std::size_t records = (slots.size() + 1) / 2;
-                            if (records > capacity - gradient_stops.size() ||
+                            if (records > fill_capacity - gradient_stops.size() ||
                                 2 * gradient_stops.size() + slots.size() > (std::size_t(1) << 24)) {
                                 errors.push_back(error("fill_data_limit", at,
                                                        "Frame fill data exceeds the device storage-buffer or "
@@ -2136,69 +2214,6 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             if (slots.size() % 2) slots.push_back({});
                             for (std::size_t r = 0; r < slots.size(); r += 2)
                                 gradient_stops.push_back({slots[r], slots[r + 1]});
-                            return true;
-                        };
-                        // Gradient geometry into data.source; false after reporting an error.
-                        const auto gradient_source = [&](const auto& g) {
-                            using G = std::decay_t<decltype(g)>;
-                            if constexpr (std::is_same_v<G, ConicGradient>) {
-                                // Center fractions and the start angle in turns, wrapped into [0, 1).
-                                const double turns = std::fmod(double(g.start_angle), 360.0) / 360;
-                                data.source = {g.center.x, g.center.y, float(turns - std::floor(turns)), 0};
-                            } else if constexpr (std::is_same_v<G, RadialGradient>) {
-                                const double x = 1.0 / g.radius.width, y = 1.0 / g.radius.height;
-                                if (!representable(x) || !representable(y) || x < std::numeric_limits<float>::min() ||
-                                    y < std::numeric_limits<float>::min()) {
-                                    errors.push_back(
-                                        error("geometry_overflow", path + "/gradient",
-                                              "Radial gradient radii exceed shader coordinate precision."));
-                                    return false;
-                                }
-                                data.source = {g.center.x, g.center.y, float(x), float(y)};
-                            } else {
-                                const double w = command.rect.size.width, h = command.rect.size.height;
-                                const double dx = (double(g.end.x) - g.start.x) * w,
-                                             dy = (double(g.end.y) - g.start.y) * h;
-                                const double length2 = dx * dx + dy * dy;
-                                const double x = w * dx / length2, y = h * dy / length2;
-                                const double offset = -(double(g.start.x) * x + double(g.start.y) * y);
-                                const double fringe_x = command.antialias ? stroke_fringe[0] / w : 0;
-                                const double fringe_y = command.antialias ? stroke_fringe[1] / h : 0;
-                                if (!representable(x) || !representable(y) || !representable(offset) ||
-                                    !representable(std::abs(x) * (1 + fringe_x) + std::abs(y) * (1 + fringe_y) +
-                                                   std::abs(offset))) {
-                                    errors.push_back(error("geometry_overflow", path + "/gradient",
-                                                           "Gradient projection exceeds representable coordinates."));
-                                    return false;
-                                }
-                                data.source = {float(x), float(y), float(offset), 0};
-                            }
-                            return true;
-                        };
-                        // Stop records (the two-color shorthand as stops at 0 and 1); sets widths.xy.
-                        const auto gradient_records = [&](const auto& g) {
-                            const auto count = g.stop_count();
-                            if (count > capacity - gradient_stops.size()) {
-                                errors.push_back(
-                                    error("gradient_stop_limit", path + "/gradient/stops",
-                                          "Frame stop data exceeds the device storage-buffer or exact-index limit."));
-                                return false;
-                            }
-                            data.widths[0] = float(gradient_stops.size());
-                            data.widths[1] = float(count);
-                            for (std::size_t stop_index = 0; stop_index < count; ++stop_index) {
-                                const auto stop = g.stop(stop_index);
-                                const double gap = stop_index ? double(stop.offset) - g.stop(stop_index - 1).offset : 0;
-                                if ((stop.offset > 0 && stop.offset < std::numeric_limits<float>::min()) ||
-                                    (gap > 0 && gap < std::numeric_limits<float>::min())) {
-                                    errors.push_back(error(
-                                        "gradient_stop_precision",
-                                        path + "/gradient/stops/" + std::to_string(stop_index) + "/offset",
-                                        "Stop offsets and nonzero gaps must not require subnormal shader arithmetic."));
-                                    return false;
-                                }
-                                gradient_stops.push_back({premultiply(stop.color), {stop.offset, 0, 0, 0}});
-                            }
                             return true;
                         };
                         // Shape header, typed parameters, then two straight-alpha effect colors if visible.
@@ -2247,7 +2262,14 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             if (command.gradient && !std::visit(
                                                         [&](const auto& g) {
                                                             data.params[0] = float(command.gradient->index() + 1);
-                                                            return gradient_source(g) && gradient_records(g);
+                                                            const auto source = gradient_source(g, path + "/gradient");
+                                                            const auto stops =
+                                                                source ? gradient_records(g, path + "/gradient")
+                                                                       : std::nullopt;
+                                                            if (!stops) return false;
+                                                            data.source = *source;
+                                                            data.widths = {(*stops)[0], (*stops)[1], 0, 0};
+                                                            return true;
                                                         },
                                                         *command.gradient))
                                 return;
@@ -2261,14 +2283,36 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                                 [&](const auto& g) {
                                     constexpr float shorthand_modes[]{5, 7, 16};
                                     const float mode = shorthand_modes[command.gradient->index()];
-                                    if (!gradient_source(g)) return false;
+                                    const auto source = gradient_source(g, path + "/gradient");
+                                    if (!source) return false;
+                                    data.source = *source;
                                     data.color = premultiply(g.start_color);
                                     data.widths = premultiply(g.end_color);
                                     data.params[1] = mode;
                                     if (g.stops.empty()) return true;
-                                    data.widths = {};
                                     data.params[1] = mode + 1;
-                                    return gradient_records(g);
+                                    const auto stops = gradient_records(g, path + "/gradient");
+                                    if (!stops) return false;
+                                    data.widths = {(*stops)[0], (*stops)[1], 0, 0};
+                                    return true;
+                                },
+                                *command.gradient);
+                            if (!encoded) return;
+                        }
+                    }
+                    if constexpr (std::is_same_v<T, DrawBorder>) {
+                        // Modes 18 linear, 19 radial and 20 conic read stop records; widths hold the border's.
+                        if (command.gradient) {
+                            const auto at = path + "/gradient";
+                            const bool encoded = std::visit(
+                                [&](const auto& g) {
+                                    const auto source = gradient_source(g, at);
+                                    const auto stops = source ? gradient_records(g, at) : std::nullopt;
+                                    if (!stops) return false;
+                                    data.source = *source;
+                                    data.color = {(*stops)[0], (*stops)[1], 0, 0};
+                                    data.params[1] = 18 + float(command.gradient->index());
+                                    return true;
                                 },
                                 *command.gradient);
                             if (!encoded) return;

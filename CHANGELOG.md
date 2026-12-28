@@ -2,6 +2,10 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
+## Unreleased
+
+- A border takes a [gradient](docs/architecture/rendering.md#implemented-gradient-borders): `border_gradient` in C++, and in a view `border_color: linear(...)`, `radial(...)` or `conic(...)`, also from a gradient token. It spans the whole box, and around a round element a conic one is a ring or the arc of a gauge. A host that draws its own borders gets the same with the new `DrawBorder::gradient`, and one that reads `kumihimo_view schema` sees `border_color` with the new type `paint`.
+
 ## v0.11.6 — 2026-12-28
 
 - An application can [answer agents itself](docs/guides/agent-rpc.md#offer-operations-of-your-own) over JSON-RPC and MCP, and SVG icons take [linear gradients](docs/guides/vector-image.md#supported-svg) and stand [by themselves](docs/guides/vector-image.md#show-an-icon-by-itself) outside a control. A host has nothing to adjust, except that a recording of semantics gains an `image` entry where a Box with `vector_image` already had a label.

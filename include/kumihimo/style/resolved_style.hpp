@@ -209,6 +209,8 @@ struct ResolvedStyle {
 
     // Replaces background when present; not inherited.
     std::optional<Gradient> background_gradient;
+    // Replaces border_color when present, as fractions of the border box; not inherited.
+    std::optional<Gradient> border_gradient;
     std::optional<BoxShadow> box_shadow;
     // Further shadows under box_shadow, in CSS list order: each paints beneath the one before it. Outer and
     // inset shadows may mix; each kind keeps its place in paint order.

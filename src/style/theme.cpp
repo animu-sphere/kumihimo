@@ -90,6 +90,7 @@ Assignment assign(StyleDeclarations& d, std::string_view property, const ThemeVa
     FIELD("opacity", opacity)
     FIELD("background", background)
     FIELD("background_gradient", background_gradient)
+    FIELD("border_gradient", border_gradient)
     FIELD("box_shadow", box_shadow)
     FIELD("extra_shadows", extra_shadows)
     FIELD("outline", outline)

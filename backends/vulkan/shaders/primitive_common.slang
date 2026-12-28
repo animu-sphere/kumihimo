@@ -3,10 +3,10 @@ struct Primitive {
     float4 transform0; // a, c, tx, device scale
     float4 transform1; // b, d, ty, flags (1 ellipse, 2 smooth) plus four times one more than the fill-data record of the border drawn over a fill or inset shadow
     float4 rect;
-    float4 color; // Linear RGB, straight alpha; or a path gradient's progress per pixel and at the tile's origin.
+    float4 color; // Linear RGB, straight alpha; or a border gradient's first stop record and stop count; or a path gradient's progress per pixel and at the tile's origin.
     float4 widths; // Border edges, bitmap rows, gradient color/stops, stroke width/dash/gap/phase, procedural parameter base/count/time/opacity, or path edge base/count/rule and gradient stop count.
     float4 source; // Image crop, bitmap rows, gradient, shadow parameters, stroke coverage fringe, or path tile origin and first gradient stop record.
-    float4 params; // radius, custom-shape paint or shaped-fill shape slot, mode (0 fill, 1 border, 2 image, 3 placeholder, 4 premultiplied image, 5/6 linear, 7/8 radial, 9 outer/10 inset shadow, 11 stroke, 12 procedural, 13 custom shape, 14 shaped fill, 15 path tile, 16/17 conic), framebuffer width, height
+    float4 params; // radius, custom-shape paint or shaped-fill shape slot, mode (0 fill, 1 border, 2 image, 3 placeholder, 4 premultiplied image, 5/6 linear, 7/8 radial, 9 outer/10 inset shadow, 11 stroke, 12 procedural, 13 custom shape, 14 shaped fill, 15 path tile, 16/17 conic, 18 linear, 19 radial, 20 conic border), framebuffer width, height
 };
 [[vk::push_constant]] ConstantBuffer<Primitive> primitive;
 // Frame fill data: each gradient stop record is two slots (premultiplied linear-light color, then
@@ -183,8 +183,13 @@ float fillCoverage(inout VertexOutput input) {
             // what lies behind the box its uncovered share; see detail::coverage_beneath.
             uint border = uint(input.transform1.w) >> 2;
             if (border != 0 && coverage > 0 && coverage < 1) {
-                float ring = borderCoverage(input, kumihimoFillData[2 * (border - 1)]) *
-                             kumihimoFillData[2 * (border - 1) + 1].x;
+                // Its alpha; or the kind, first stop and stop count of its gradient, whose geometry is in the next record.
+                float4 paint = kumihimoFillData[2 * (border - 1) + 1];
+                if (paint.y != 0)
+                    paint.x = gradientStops(uint(paint.z), uint(paint.w),
+                                            gradientParameter(input.local, input.rect.zw, kumihimoFillData[2 * border],
+                                                              uint(paint.y))).a;
+                float ring = borderCoverage(input, kumihimoFillData[2 * (border - 1)]) * paint.x;
                 coverage = max(0, (coverage - ring) / (1 - ring));
             }
             if (coverage == 0) discard;

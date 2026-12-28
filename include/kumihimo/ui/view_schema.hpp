@@ -33,6 +33,7 @@ enum class ViewValueType {
     timings,    // A block of fields, `<name> { <field>: <time> [<easing>] [delay <time>] ... }`.
     element,    // An element the host composes in C++, which the view names, such as an `input <name>: element`.
     names,      // A list of strings the view names, such as an `input <name>: list<string>`.
+    paint,      // A color or a gradient: `linear(...)`, `radial(...)` or `conic(...)`.
 };
 
 // The state types a `bind(<state>)` property accepts.

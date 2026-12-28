@@ -83,6 +83,7 @@ struct StyleDeclarations {
     std::optional<float> backdrop_blur;
     std::optional<ClipShape> clip_shape;
     std::optional<std::optional<Gradient>> background_gradient;
+    std::optional<std::optional<Gradient>> border_gradient;
     std::optional<std::optional<BoxShadow>> box_shadow;
     std::optional<std::vector<BoxShadow>> extra_shadows; // A declared empty list clears them.
     std::optional<std::optional<Outline>> outline;

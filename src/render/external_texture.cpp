@@ -1,6 +1,7 @@
 #include <kumihimo/render/external_texture.hpp>
 #include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/checks.hpp"
+#include "../detail/gradient.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/pixel_snap.hpp"
 #include "../ui/json_detail.hpp"
@@ -46,7 +47,7 @@ std::vector<const LayoutBox*> borders_around(const ExternalTextureInput& input, 
     for (auto at = index; at != no_layout_parent; at = input.layout->boxes[at].parent) {
         const auto& box = input.layout->boxes[at];
         const auto& border = box.border;
-        if (box.visible && box.transform == transform && input.styles[box.node.index].border_color.a > 0 &&
+        if (box.visible && box.transform == transform && detail::shows_border_paint(input.styles[box.node.index]) &&
             (border.top > 0 || border.right > 0 || border.bottom > 0 || border.left > 0))
             found.push_back(&box);
     }

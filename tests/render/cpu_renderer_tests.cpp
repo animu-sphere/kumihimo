@@ -490,6 +490,85 @@ void multi_stop_gradients() {
           "All-coincident stops must form a hard transition without division by zero");
 }
 
+// A border's gradient spans the whole box, whose fill has the same colors, and paints only where the border is.
+void border_gradients() {
+    CpuFrameCapture frames;
+    const Color red{1, 0, 0, 1}, blue{0, 0, 1, 1}, clear{0, 1, 0, 0};
+    const std::array<Gradient, 3> gradients{
+        LinearGradient{{0, 0}, {1, 1}, red, blue},
+        RadialGradient{.center = {.3f, .6f}, .radius = {.7f, .5f}, .stops = {{.1f, red}, {.6f, clear}, {1, blue}}},
+        ConicGradient{.center = {.4f, .5f}, .start_angle = 30, .stops = {{0, blue}, {.5f, clear}, {1, red}}}};
+    const Rect box{{2, 2}, {12, 10}}; // On whole pixels at every scale below.
+    const Edges widths{2, 3, 1, 4};
+    for (const auto& gradient : gradients)
+        for (const float scale : {1.f, 1.5f, 2.f})
+            for (const bool mirrored : {false, true}) {
+                const auto draw = [&](DrawCommand command) {
+                    return mirrored ? capture(frames, {{PushTransform{{-1, 0, 0, 1, 16, 0}}, command, PopTransform{}}},
+                                              {16, 16}, scale)
+                                    : capture(frames, {{command}}, {16, 16}, scale);
+                };
+                const auto fill = draw(DrawRect{box, {}, 0, gradient});
+                DrawBorder border{box, widths, {1, 1, 1, 1}, 0};
+                const auto solid = draw(border);
+                border.gradient = gradient;
+                const auto painted = draw(border);
+                for (unsigned y = 0; y < painted.extent.height; ++y)
+                    for (unsigned x = 0; x < painted.extent.width; ++x)
+                        check(pixel(painted, x, y) ==
+                                  (pixel(solid, x, y)[3] ? pixel(fill, x, y) : std::array<std::uint8_t, 4>{}),
+                              "A border's gradient must show the fill's colors between its edges");
+            }
+    // A round border with a conic gradient is an arc: opaque right of the center, nothing left of it.
+    DrawBorder arc{{{0, 0}, {16, 16}}, {3, 3, 3, 3}, {}, 100, true};
+    arc.gradient = ConicGradient{.stops = {{0, red}, {.5f, red}, {.5f, clear}, {1, clear}}};
+    auto ring = arc;
+    ring.gradient.reset();
+    ring.color = red;
+    for (const float scale : {1.f, 1.25f, 3.f}) {
+        const auto image = capture(frames, {{arc}}, {16, 16}, scale),
+                   whole = capture(frames, {{ring}}, {16, 16}, scale);
+        for (unsigned y = 0; y < image.extent.height; ++y)
+            for (unsigned x = 0; x < image.extent.width; ++x)
+                check(pixel(image, x, y) == ((x + .5) / scale > 8 ? pixel(whole, x, y) : std::array<std::uint8_t, 4>{}),
+                      "A round border with a conic gradient must paint an arc with smooth sides");
+    }
+    // What lies beneath gives way by the border's alpha at each pixel.
+    const DrawRect white{{{0, 0}, {16, 16}}, {1, 1, 1, 1}};
+    const Rect card{{2.3f, 2.3f}, {11.3f, 10.7f}};
+    const Edges thin{1, 1, 1, 1};
+    const Color black{0, 0, 0, 1}, faint{0, 0, 0, .1f};
+    const std::array<Gradient, 3> fading{LinearGradient{{0, 0}, {1, .5f}, black, faint},
+                                         RadialGradient{.radius = {.7f, .7f}, .start_color = faint, .end_color = black},
+                                         ConicGradient{.stops = {{0, black}, {.5f, faint}, {1, black}}}};
+    for (const auto& gradient : fading)
+        for (const float scale : {1.f, 1.25f, 2.f}) {
+            DrawRect fill{card, black, 5, {}, FillShape::rectangle, true};
+            const auto alone = capture(frames, {{white, fill}}, {16, 16}, scale);
+            fill.border = BorderOver{thin, 1, gradient};
+            DrawShadow inset{card, black, 5, 0, true};
+            inset.spread = 100;
+            inset.antialias = true;
+            inset.border = fill.border;
+            const DrawBorder border{card, thin, {}, 5, true, gradient};
+            for (const DrawCommand& beneath : {DrawCommand{fill}, DrawCommand{inset}}) {
+                const auto both = capture(frames, {{white, beneath, border}}, {16, 16}, scale);
+                for (std::size_t i = 0; i < both.pixels.size(); ++i)
+                    check(std::abs(int(both.pixels[i]) - int(alone.pixels[i])) <= 1,
+                          "A gradient border of the fill's color must leave the shape of the fill alone");
+            }
+        }
+    const Gradient degenerate = LinearGradient{{0, 0}, {0, 0}, red, blue};
+    arc.gradient = degenerate;
+    DrawRect under{card, black, 5, {}, FillShape::rectangle, true};
+    under.border = BorderOver{thin, 1, degenerate};
+    const UiDrawList invalid{{arc, under}};
+    const auto errors = validate(invalid);
+    check(has(errors, "degenerate_gradient", "/commands/0/gradient/end") &&
+              has(errors, "degenerate_gradient", "/commands/1/border/gradient/end"),
+          "A border's invalid gradient must be reported where it is");
+}
+
 void radial_gradients() {
     CpuFrameCapture frames;
     DrawRect rect{{{0, 0}, {16, 8}}, {}, 0, RadialGradient{{.25f, .5f}, {.5f, .5f}, {1, 0, 0, 0}, {0, 0, 1, 1}}};
@@ -1512,6 +1591,7 @@ int main() {
         custom_shape_fallbacks();
         linear_gradients();
         multi_stop_gradients();
+        border_gradients();
         radial_gradients();
         conic_gradients();
         box_shadows();

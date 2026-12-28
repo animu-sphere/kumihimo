@@ -30,7 +30,8 @@ enum class ImageAlpha : std::uint8_t { straight, premultiplied };
 // it the pixels they share, so that they cover the box's edge once.
 struct BorderOver {
     Edges widths;
-    float alpha = 1; // The border color's.
+    float alpha = 1;                  // The border color's.
+    std::optional<Gradient> gradient; // Its alpha replaces `alpha` when present.
     bool operator==(const BorderOver&) const = default;
 };
 struct DrawRect {
@@ -58,7 +59,8 @@ struct DrawBorder {
     Edges widths;
     Color color;
     float corner_radius = 0;
-    bool antialias = false; // Smooth edges; otherwise the pixel center decides.
+    bool antialias = false;           // Smooth edges; otherwise the pixel center decides.
+    std::optional<Gradient> gradient; // Replaces color when present, over the whole rect as in DrawRect.
     bool operator==(const DrawBorder&) const = default;
 };
 struct DrawImage {

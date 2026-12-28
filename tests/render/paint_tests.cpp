@@ -595,6 +595,38 @@ void gradient_backgrounds() {
           "Removing a gradient must restore the ordinary solid background");
 }
 
+void gradient_borders() {
+    Fixture f(box({box()}));
+    f.styles[0].opacity = .5f;
+    auto& style = f.styles[1];
+    style.height = Dimension::points(20);
+    style.background = {0, 1, 0, 1};
+    style.border = {1, 2, 3, 4};
+    style.corner_radius = 5;
+    const kumihimo::Color red{1, 0, 0, 1}, blue{0, 0, 1, 1}, clear{0, 0, 1, 0};
+    style.border_gradient = kumihimo::LinearGradient{{0, 0}, {1, 0}, red, blue};
+    f.compute();
+    const auto paint = f.paint();
+    const auto& border = std::get<kumihimo::DrawBorder>(paint.commands.at(1));
+    const auto& drawn = std::get<kumihimo::LinearGradient>(*border.gradient);
+    check(paint.commands.size() == 2 && border.widths == style.border && border.corner_radius == 5 &&
+              drawn.start_color == kumihimo::Color{1, 0, 0, .5f} && drawn.end_color == kumihimo::Color{0, 0, 1, .5f},
+          "A gradient border must paint without a border color, faded with its box");
+    const auto over = [&] { return *std::get<kumihimo::DrawRect>(f.paint().commands.at(0)).border; };
+    check(over().alpha == .5f && !over().gradient, "Stops of one alpha must reach the fill beneath as that alpha");
+    std::get<kumihimo::LinearGradient>(*style.border_gradient).end_color = clear;
+    check(over().gradient == std::get<kumihimo::DrawBorder>(f.paint().commands.at(1)).gradient,
+          "The fill beneath must know the alpha of a gradient that varies");
+    style.border_color = red;
+    style.border_gradient = kumihimo::ConicGradient{.start_color = clear, .end_color = clear};
+    const auto hidden = f.paint();
+    check(hidden.commands.size() == 1 && !std::get<kumihimo::DrawRect>(hidden.commands[0]).border,
+          "A transparent gradient must not reveal the border color it replaces");
+    style.border_gradient.reset();
+    check(std::get<kumihimo::DrawBorder>(f.paint().commands.at(1)).color.a == .5f,
+          "Removing the gradient must restore the border color");
+}
+
 void outlines() {
     Fixture f(box({box()}));
     auto& style = f.styles[0];
@@ -1424,6 +1456,7 @@ int main() {
     try {
         order_geometry_opacity_and_ownership();
         gradient_backgrounds();
+        gradient_borders();
         box_shadows();
         outlines();
         fill_shapes();
