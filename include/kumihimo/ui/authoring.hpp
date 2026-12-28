@@ -1282,6 +1282,9 @@ struct TableColumn {
     std::string key;
     std::string label;
     GridTrack width = GridTrack::fraction();
+    // False keeps the text of the column's body cells on one line, clipped by the cell, so that rows keep one height
+    // whatever the text and the width. Line breaks in it show as spaces; the semantic value stays the whole text.
+    bool wrap = true;
 };
 struct TableRow {
     std::string key;
@@ -1291,6 +1294,10 @@ struct DataGridCell {
     std::string text;
     std::string activate;          // Makes the displayed cell focusable and requests a host command.
     std::optional<Element> editor; // Replaces the displayed Text with an ordinary control; omit activate.
+    // This cell's own text color and weight, over the `cell` part's rules and the table's `cell` style, such as a
+    // dimmed value that can still be pressed.
+    std::optional<Color> color;
+    std::optional<std::uint16_t> weight;
 };
 struct DataGridRow {
     std::string key;

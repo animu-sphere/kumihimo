@@ -24,6 +24,19 @@ auto grid = ui::DataGrid(
 
 Give each row one cell per column in column order. Row and column keys are unique within their respective lists. Zero rows displays the headers. Point and fractional widths are shared across rows, so the header aligns with the body even when values wrap. Constrain the height to scroll the header and body together. Use the ordinary [scroll handling](scrollbar.md) to retain offsets and reveal focus. A row is as wide as its columns when their widths are all in points, even where the table is narrower, so its fill and divider reach every cell. For more rows than the document node limit allows, set [`TableProps::virtual_rows`](virtual-list.md#virtual-rows).
 
+### Keep cells on one line
+
+Text wider than its column wraps, which makes the row higher. Set `TableColumn::wrap` to false, or `wrap: false` on a view's `TableColumn`, to keep a column's text on one line, clipped by the cell without an ellipsis:
+
+```cpp
+const std::vector<ui::TableColumn> columns{
+    {.key = "name", .label = "Name", .wrap = false},
+    {.key = "type", .label = "Type", .width = GridTrack::points(96), .wrap = false},
+};
+```
+
+When no column wraps, all rows with plain text of one font size have one height, whatever the text and the widths. Line breaks in the text show as spaces. The cell's semantic value stays the whole text. An `editor` is laid out as before.
+
 ### Restyle its parts
 
 A Table, DataGrid or [TreeTable](tree-table.md) names what it generates as [parts](../architecture/styling.md#implemented-widget-parts) of its classes: `header_row`, each column `header` holding its `header_label`, and each body `row` holding its `cell`s. A sheet rule on `of_class("Dark::header")` styles the headers of every table with the class `Dark`, without listing generated column IDs. A header label stays on one line and its cell clips it, so a narrow column does not break a word. `TableProps::header` and `TableProps::cell` still give every header or body cell an instance style, above all rules.
@@ -33,6 +46,8 @@ The default look reads by rows: each body row and the header row draw a thin `bo
 - `TableProps::striped`, or `TreeTableProps::striped`, fills every second body row with `canvas`. It is off by default.
 - A rule on the `cell` part with a right border, such as `of_class("Ruled::cell")` with `border = Edges{0, 1, 0, 0}`, draws column lines; a full border draws cell borders.
 - A rule on the `row` part with `border = Edges{}` removes the row dividers, and one on `header_row` the header's.
+
+A DataGrid or TreeTable cell can have a text color and weight of its own, over the part's rules and `TableProps::cell`: `{.text = "V", .activate = "prim.toggle", .color = dimmed}` is a value that looks inactive and can still be pressed. Its ID, semantics, focus and height are those of the cell without them.
 
 A DataGrid cell can display text, display text with an `activate` command, or contain an editor. Activate a command cell with pointer input or ordinary keyboard activation. The host can replace it with an inline editor such as [TextInput](text-number-input.md), move focus to that editor and recompose from accepted edits. An embedded control such as Checkbox takes focus and dispatches its own commands. Tab visits actionable cells and controls in document order, and directional focus uses their layout geometry. Register actions through the same context and command registry as the rest of the application.
 

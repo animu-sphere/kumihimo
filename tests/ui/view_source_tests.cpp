@@ -2542,8 +2542,9 @@ void schema() {
               view_entry_properties()[1].required && view_entry_properties()[2].name == "disabled" &&
               view_entry_properties()[2].fallback == "false",
           "An entry must need its key and label, and be enabled unless `disabled` says otherwise");
-    check(view_column_properties().size() == 3 && view_column_properties()[2].fallback == "1fr",
-          "A TableColumn must default its width to one share");
+    check(view_column_properties().size() == 4 && view_column_properties()[2].fallback == "1fr" &&
+              view_column_properties()[3].name == "wrap" && view_column_properties()[3].fallback == "true",
+          "A TableColumn must default its width to one share and wrap its text");
     const auto names = [](std::span<const ViewPropertyDescriptor> properties) {
         std::vector<std::string> made;
         for (const auto& property : properties)
@@ -8392,7 +8393,7 @@ void tree_tables() {
         Stage cpp(text), view(text);
         take(cpp.app.mount([&] {
             const std::vector<TableColumn> columns{{"name", "Prim Name", GridTrack::fraction(3)},
-                                                   {"type", "Type", GridTrack::fraction(1)}};
+                                                   {"type", "Type", GridTrack::fraction(1), false}};
             TreeTableProps props{.node = {.id = "prims", .style = {.height = Dimension::points(180)}},
                                  .indent = 12,
                                  .striped = true,
@@ -8427,7 +8428,7 @@ view Prims {
             overscan: 3
             height: 180
             TableColumn { key: name  label: "Prim Name"  width: 3fr }
-            TableColumn { key: type  label: "Type"  width: 1fr }
+            TableColumn { key: type  label: "Type"  width: 1fr  wrap: false }
         }
     }
 }

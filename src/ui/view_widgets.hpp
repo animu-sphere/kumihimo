@@ -174,6 +174,11 @@ inline constexpr P column_properties[] = {
      .accepts = "a name or a string, distinct among the columns; over a list of records, the field each cell shows"},
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
     {.name = "width", .type = track, .fallback = "1fr", .accepts = "points or an fr share"},
+    {.name = "wrap",
+     .type = boolean,
+     .fallback = "true",
+     .accepts = "a bool, or a name or expression that reads one; false keeps the text of the column's cells on one "
+                "line, clipped by the cell"},
 };
 
 inline constexpr P menu_bar_menu_properties[] = {

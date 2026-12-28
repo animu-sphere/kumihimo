@@ -186,6 +186,48 @@ void table_look() {
           "Part rules draw column lines and remove the row dividers, each on its own");
 }
 
+// A column that does not wrap keeps every row at one height, clips the text at the cell and leaves its value whole; a
+// cell's own color and weight change nothing else about it.
+void cell_text() {
+    const std::string words = "A long value of words", broken = "Two\r\nlines";
+    std::vector<ui::TableColumn> narrow{{"name", "Name"}, {"kind", "Kind", GridTrack::points(60)}};
+    narrow[1].wrap = false;
+    const auto kind = [](std::string_view row) { return ui::table_cell_id("items", row, "kind"); };
+    const std::vector<ui::TableRow> rows{{"one", {"A", "Mesh"}}, {"two", {"B", words}}, {"three", {"C", broken}}};
+    GridView view(ui::Table("Items", narrow, rows, props), 240);
+    const auto snapshot = take(capture_semantics(view.semantic(), 1));
+    const float height = view.box("items-row-one").border_box.size.height;
+    for (const auto* row : {"two", "three"})
+        check(view.box("items-row-" + std::string(row)).border_box.size.height == height &&
+                  view.box(kind(row)).border_box.size == view.box(kind("one")).border_box.size,
+              "A row whose text does not wrap must keep its height");
+    check(entry(snapshot, kind("two")).value == words && entry(snapshot, kind("three")).value == broken,
+          "A clipped cell must keep its whole value");
+    const auto shown = view.tree->children(*view.tree->find(kind("three"))).front();
+    check(std::get<std::string>(view.tree->get(shown)->properties.at("text")) == "Two lines",
+          "Line breaks must show as spaces on the one line");
+    narrow[1].wrap = true;
+    GridView wrapped(ui::Table("Items", narrow, rows, props), 240);
+    check(wrapped.box("items-row-two").border_box.size.height > height, "Text wraps by default");
+
+    const Color dim{.5f, .5f, .5f, 1}, ink{.1f, .1f, .1f, 1};
+    ui::TableProps inked = props;
+    inked.cell.color = ink;
+    const auto grid = [&](ui::DataGridCell cell) {
+        return ui::DataGrid("Items", columns, {{"one", {{"Cube", "edit.name"}, std::move(cell)}}}, inked);
+    };
+    GridView bare(grid({"V", "edit.flag"}), 240);
+    GridView dimmed(grid({.text = "V", .activate = "edit.flag", .color = dim, .weight = 700}), 240);
+    const auto flag = ui::table_cell_id("items", "one", "flag");
+    const auto text = dimmed.tree->children(*dimmed.tree->find(flag)).front();
+    check(dimmed.styles[text.index].color == dim && dimmed.styles[text.index].text.weight == 700 &&
+              dimmed.style(ui::table_cell_id("items", "one", "name")).color == ink && bare.style(flag).color == ink,
+          "A cell's color and weight must reach its text alone, over the table's cell style");
+    check(take(capture_semantics(bare.semantic(), 1)) == take(capture_semantics(dimmed.semantic(), 1)) &&
+              bare.box(flag).border_box == dimmed.box(flag).border_box,
+          "A cell with a color must keep its semantics, command and size");
+}
+
 void editable_grid() {
     const auto name = ui::table_cell_id("items", "one", "name");
     const auto flag = ui::table_cell_id("items", "one", "flag");
@@ -249,6 +291,7 @@ int main() {
         read_only_table();
         table_parts();
         table_look();
+        cell_text();
         editable_grid();
         invalid_tables();
         return 0;

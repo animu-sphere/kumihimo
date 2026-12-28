@@ -3626,6 +3626,7 @@ struct detail::ViewLoader {
         std::vector<Element> panel;
         const ViewScope::State* expanded = nullptr;
         GridTrack width = GridTrack::fraction();
+        bool wrap = true;
         bool disabled = false;
         std::optional<CommandHandle> activate; // A menu's or a menu item's command.
         SourceSpan activated;                  // Where it is named.
@@ -3702,6 +3703,10 @@ struct detail::ViewLoader {
                     if (track) report("view_value", property.value.span, "Give `width` points or an fr share.");
                     valid = false;
                 }
+            } else if (name == "wrap") {
+                const auto value = typed<bool>(property, "a bool");
+                made.wrap = value.value_or(true);
+                valid = valid && value;
             } else if (name == "expanded") {
                 toggled = state(property, descriptor->states, descriptor->accepts);
                 valid = valid && toggled;
@@ -4817,7 +4822,7 @@ struct detail::ViewLoader {
         if (!arguments.valid || !columns || (!rows && !host_rows)) return std::nullopt;
         std::vector<TableColumn> made_columns;
         for (auto& column : *columns)
-            made_columns.push_back({std::move(column.key), std::move(column.label), column.width});
+            made_columns.push_back({std::move(column.key), std::move(column.label), column.width, column.wrap});
         const auto* striped = arguments.get<bool>("striped");
         const auto& label = *arguments.get<std::string>("label");
         TableProps table{.node = std::move(props), .striped = striped && *striped};
@@ -4913,7 +4918,7 @@ struct detail::ViewLoader {
         if (!selects(node, arguments) || !arguments.valid || !columns || !rows) return std::nullopt;
         std::vector<TableColumn> made_columns;
         for (auto& column : *columns)
-            made_columns.push_back({std::move(column.key), std::move(column.label), column.width});
+            made_columns.push_back({std::move(column.key), std::move(column.label), column.width, column.wrap});
         TreeTableProps table{.node = std::move(props), .disabled = disabled(arguments)};
         if (const auto* indent = arguments.get<float>("indent")) table.indent = *indent;
         if (const auto* near = arguments.get<bool>("virtual_columns")) table.virtual_columns = *near;
