@@ -172,14 +172,10 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
         target_compile_options(kumihimo_vulkan_game_ui PRIVATE /W4 /permissive-)
     endif()
     # Times the UI Kit's screen and the menu offscreen, with the reference applications' benchmark report.
-    get_filename_component(ui_kit_dir ../../examples/ui-kit ABSOLUTE)
     add_executable(kumihimo_vulkan_benchmark benchmark/main.cpp ../../examples/ui-kit/main.cpp)
     target_link_libraries(kumihimo_vulkan_benchmark PRIVATE kumihimo::vulkan kumihimo_benchmark kumihimo::snapshot)
     target_compile_definitions(kumihimo_vulkan_benchmark PRIVATE KUMIHIMO_EXAMPLE_LIBRARY=1
-        UI_KIT_VIEW="${ui_kit_dir}/ui-kit.kumihimo"
-        UI_KIT_APP_VIEW="${ui_kit_dir}/app-screen.kumihimo"
-        UI_KIT_APP_STYLES="${ui_kit_dir}/app-screen.style.kumihimo"
-        UI_KIT_THEMES="${ui_kit_dir}/themes.kumihimo"
+        "$<TARGET_PROPERTY:kumihimo_ui_kit,COMPILE_DEFINITIONS>" # The files the screen is read from.
         KUMIHIMO_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
         KUMIHIMO_MENU_SHADER_SET="kumihimo_vulkan_menu_shaders.json"
         KUMIHIMO_MENU_SOURCE_DIR="${menu_source_dir}")

@@ -2,8 +2,9 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
-## Unreleased
+## v0.11.6 — 2026-12-28
 
+- An application can [answer agents itself](docs/guides/agent-rpc.md#offer-operations-of-your-own) over JSON-RPC and MCP, and SVG icons take [linear gradients](docs/guides/vector-image.md#supported-svg) and stand [by themselves](docs/guides/vector-image.md#show-an-icon-by-itself) outside a control. A host has nothing to adjust, except that a recording of semantics gains an `image` entry where a Box with `vector_image` already had a label.
 - `Icon` shows an [SVG icon by itself](docs/guides/vector-image.md#show-an-icon-by-itself), outside a control, in C++ and in a view: 16 units unless a style says otherwise, in the text color, and an `image` in semantics when it has an `accessible_name`. In a UI document, a Box with `vector_image` and `labelled_by` and no other role now has that entry too ([#699](https://github.com/animu-sphere/kumihimo/issues/699)).
 - SVG icons take [linear gradients](docs/guides/vector-image.md#supported-svg) as fills and strokes, so a logo keeps its colors: `linearGradient` with both units, `gradientTransform`, percentages and stops that can say `currentColor`. A host that draws paths itself gets them with the new `PathFill::gradient` and `PathStroke::gradient`; a `url(#id)` that names nothing now reports `invalid_svg` ([#700](https://github.com/animu-sphere/kumihimo/issues/700)).
 - A host [offers operations of its own](docs/guides/agent-rpc.md#offer-operations-of-your-own) to agents, such as a query of data that no control shows: `agent::Session::offer` takes a name, a description, a JSON Schema and a function from a JSON object to one. They are methods beside `ui.*` over every transport, listed by `agent.capabilities`, and tools over MCP, also through `kumihimo_mcp` ([#696](https://github.com/animu-sphere/kumihimo/issues/696)).
