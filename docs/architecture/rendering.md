@@ -428,6 +428,12 @@ The fill and inset shadow beneath a [smooth border](#implemented-smooth-borders)
 
 Vulkan draws them in modes 18 linear, 19 radial and 20 conic with stop records, also for two colors, and stores a `BorderOver::gradient` as one more record and its stops. Its rejections are those of a gradient fill, at `/commands/<i>/gradient` or `/commands/<i>/border/gradient`.
 
+### Implemented gradient outlines
+
+`Outline::gradient` and `DrawStroke::gradient` are `optional<Gradient>` and replace the `color` beside them, under the rules of [gradient borders](#implemented-gradient-borders): opacity multiplies every stop, and a gradient whose stops are all transparent draws nothing. The gradient spans the outer rectangle of the stroke, which for an outline is the box grown by `offset + width`, not the box itself. Dashes cut the picture and do not restart it. Around a round box a conic gradient gives a ring outside the box that takes no layout space.
+
+Vulkan keeps mode 11 for them, with the kind beside the coverage fringe and the geometry in one more fill-data record before the stops. Its rejections are those of a gradient fill, at `/commands/<i>/gradient`.
+
 ## Coordinate conversion
 
 `FrameInfo::device_scale` expresses physical pixels per logical unit. Layout and draw geometry follow [logical coordinates](layout.md#coordinate-spaces); the renderer/host boundary converts them to the physical framebuffer and backend viewport/scissor conventions. Framebuffer extent, rounding, clip-edge conversion, and resize handling follow the concrete backend.

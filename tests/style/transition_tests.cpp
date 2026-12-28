@@ -353,6 +353,25 @@ void effects_and_paint_fields() {
           "Outer and inset shadows cannot blend and present the target; dash lengths interpolate");
     check(validate(mid).empty(), "Interpolated dash patterns stay valid");
 
+    // An outline's gradient fades with its outline and switches between two outlines.
+    auto painted = start, plain = end;
+    painted[1].outline = Outline{.width = 4, .gradient = LinearGradient{{0, 0}, {1, 0}, blue, white}};
+    plain[1].outline = Outline{2, 0, blue};
+    StyleTransitions rings;
+    const auto first_stop = [&](double at) {
+        return std::get<LinearGradient>(*rings.present(at)[1].outline->gradient).start_color;
+    };
+    check(rings.update(*ui, start, 0).empty() && rings.update(*ui, painted, 0).empty() &&
+              near(first_stop(.25), {.2f, .4f, .8f, .25f}) && rings.present(1)[1] == painted[1],
+          "An outline that appears must fade its gradient in");
+    check(rings.update(*ui, plain, 2).empty(), "A gradient outline may change to a color");
+    mid = rings.present(2.5)[1];
+    check(!mid.outline->gradient && mid.outline->color == blue && mid.outline->width == 3,
+          "An outline must take a color for its gradient at once, while its width interpolates");
+    check(rings.update(*ui, painted, 4).empty() && first_stop(4.5) == blue && rings.update(*ui, start, 6).empty() &&
+              near(first_stop(6.75), {.2f, .4f, .8f, .25f}) && !rings.present(7)[1].outline,
+          "An outline must take a gradient at once and fade it out when it disappears");
+
     // Presented styles never change layout or semantics: only paint differs.
     PlaceholderTextShaper text;
     const auto observe = [&](const std::vector<ResolvedStyle>& styles) {

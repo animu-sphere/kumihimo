@@ -4570,11 +4570,13 @@ void outline_fields() {
     PlaceholderTextShaper text;
     const std::string source = R"view(
 token ring: color = #00FF00
+token dawn: gradient = linear(0 0, 1 1, #FF0000, #0000FF)
 
 style Ring {
     outline_width: 2
     outline_offset: 1
     outline_color: token(ring)
+    hover { outline_width: 3  outline_color: token(dawn) }
 }
 
 view V {
@@ -4582,6 +4584,7 @@ view V {
         id: root
         Text { id: styled  text: "A"  style: Ring }
         Text { id: written  text: "A"  outline_color: #0000FF }
+        Text { id: gradient  text: "A"  outline_color: linear(0 0, 1 1, #FF0000, #0000FF) }
     }
 }
 )view";
@@ -4594,6 +4597,15 @@ view V {
     check(style("styled").outline == Outline{.width = 2, .offset = 1, .color = Color{0, 1, 0, 1}} &&
               style("written").outline == Outline{.color = Color{0, 0, 1, 1}},
           "Outline properties must set one field each over a default 1-unit outline");
+    const std::optional<Gradient> dawn = LinearGradient{{0, 0}, {1, 1}, {1, 0, 0, 1}, {0, 0, 1, 1}, {}};
+    check(style("gradient").outline == Outline{.gradient = dawn}, "An outline must take a written gradient");
+    const auto point = [&](Point at) {
+        (void)take(app.dispatch({std::chrono::microseconds(1), PointerMove{{1}, at}}, CommandSource::pointer));
+    };
+    point({4, 4});
+    check(style("styled").outline == Outline{.width = 3, .gradient = dawn},
+          "A state's outline must take a gradient token instead of the color");
+    point({300, 230});
     Theme theme;
     theme.variables = {{"ring", ThemeValue{Color{1, 0, 0, 1}}}};
     check(take(app.update([&](Change& change) { change.theme(theme); })).replaced &&

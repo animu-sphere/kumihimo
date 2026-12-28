@@ -318,9 +318,17 @@ void outline_field_tokens() {
     result = resolve_styles({ui.get(), &sheet, {}, {}, &theme});
     check(!result && has(result.diagnostics, "theme_type", "/sheet/rules/0/variables/0/variable"),
           "Outline field tokens must not coerce types");
+    const std::optional<Gradient> dawn{LinearGradient{{0, 0}, {1, 1}, red, blue}};
+    theme.variables.push_back({"dawn", ThemeValue{dawn}});
+    sheet.rules = {{StyleSelector::of_id("button"),
+                    {.outline = std::optional<Outline>{Outline{.width = 3}}},
+                    {binding("outline/gradient", "dawn")}}};
+    result = resolve_styles({ui.get(), &sheet, {}, {}, &theme});
+    check(result && result.value->at(1).outline == Outline{.width = 3, .gradient = dawn},
+          "An outline gradient token must refine the declared outline");
     sheet.rules = {{StyleSelector::of_id("button"), {}, {binding("outline/dash_length", "ring")}}};
     check(has(validate(sheet), "theme_property", "/rules/0/variables/0/property"),
-          "Only the outline's color, width and offset bind alone");
+          "Only the outline's color, gradient, width and offset bind alone");
 }
 
 void fill_shape_tokens() {

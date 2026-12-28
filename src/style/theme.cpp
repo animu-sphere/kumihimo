@@ -121,6 +121,7 @@ Assignment assign(StyleDeclarations& d, std::string_view property, const ThemeVa
         return Assignment::ok;                                                                                         \
     }
     OUTLINE_FIELD("outline/color", color)
+    OUTLINE_FIELD("outline/gradient", gradient)
     OUTLINE_FIELD("outline/width", width)
     OUTLINE_FIELD("outline/offset", offset)
 #undef OUTLINE_FIELD

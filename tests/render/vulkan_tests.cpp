@@ -1752,6 +1752,24 @@ void cpu_reference_fixtures(Host& host) {
         list.commands.push_back(PopTransform{});
         return list;
     }();
+    // Strokes with gradients over their outer rectangle: solid, dashed, around a box, upright, mirrored and turned.
+    const auto gradient_strokes = [] {
+        using namespace kumihimo;
+        const Color red{1, .2f, .1f, 1}, blue{.1f, .2f, 1, .3f}, green{.1f, .8f, .4f, .7f};
+        DrawStroke rounded{{{2.37f, 2.21f}, {12.71f, 9.43f}}, {}, 2, 4};
+        rounded.gradient = LinearGradient{{0, 0}, {1, 1}, red, blue};
+        DrawStroke ring{{{17.13f, 2.37f}, {11.47f, 11.47f}}, {}, 1.7f, 100};
+        ring.around = StrokeAround{{{19.83f, 5.07f}, {6.07f, 6.07f}}, 100, 1};
+        ring.gradient =
+            ConicGradient{.start_angle = 37, .stops = {{0, red}, {.4f, red}, {.4f, blue}, {.7f, green}, {1, red}}};
+        DrawStroke mirrored{{{2.37f, 16.21f}, {12.3f, 8.43f}}, {}, 1.3f, 2.3f, 3.3f, 2.1f, -1.3f};
+        mirrored.gradient = LinearGradient{{0, .5f}, {1, .2f}, {}, {}, {{.1f, blue}, {.5f, red}, {.9f, green}}};
+        DrawStroke turned{{{0, 0}, {8.71f, 6.43f}}, {}, 1.1f, 1.3f};
+        turned.gradient = RadialGradient{.radius = {.7f, .6f}, .start_color = red, .end_color = blue};
+        return UiDrawList{{DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}}, rounded, ring,
+                           PushTransform{{-1, 0, 0, 1, 32, 0}}, mirrored, PopTransform{},
+                           PushTransform{{.8f, .6f, -.6f, .8f, 7.137f, 16.137f}}, turned, PopTransform{}}};
+    }();
     // Nested borders and what meets them from inside: hard and smooth fills, a clip, a masked layer and a mirrored box.
     const auto bordered_content = [] {
         using namespace kumihimo;
@@ -2038,7 +2056,7 @@ void cpu_reference_fixtures(Host& host) {
             compare(actual, expected.value->pixels, {extent.width, extent.height}, batched ? "batch" : "reference",
                     scale);
             gpu.retire(frame++);
-            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 26> gradient_scenes{
+            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 27> gradient_scenes{
                 {{"gradient", &gradients},
                  {"multi-gradient", &multi_gradients},
                  {"hard-gradient", &hard_gradients},
@@ -2058,6 +2076,7 @@ void cpu_reference_fixtures(Host& host) {
                  {"bordered-shadow", &bordered_shadows},
                  {"gradient-border", &gradient_borders},
                  {"stroke", &strokes},
+                 {"gradient-stroke", &gradient_strokes},
                  {"stroke-grid", &stroke_grid},
                  {"outline", &outlined_boxes},
                  {"bordered-content", &bordered_content},

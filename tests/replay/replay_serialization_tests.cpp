@@ -703,6 +703,18 @@ void outline_styles_round_trip() {
         check(!rejected && has(rejected.diagnostics, "unknown_field", "/steps/0/styles/0/outline/phase"),
               "Replay must reject unknown outline fields instead of ignoring them");
     }
+    check(save(source).find("gradient") == std::string::npos, "An outline without a gradient must keep its encoding");
+    source.steps.pop_back();
+    source.styles[0].outline->gradient = kumihimo::ConicGradient{
+        .center = {.25f, .75f}, .start_angle = 45, .stops = {{.1f, {1, 0, 0, 0}}, {.9f, {0, 0, 1, .75f}}}};
+    source.steps.push_back(kumihimo::ReplayReload{source.document, source.styles});
+    const auto painted = save(source);
+    check(load(painted) == source && save(load(painted)) == painted &&
+              kumihimo::compare_replay(play(source), play(load(painted))).empty(),
+          "An outline's gradient must round-trip and present the same");
+    const auto invalid = kumihimo::load_replay(changed(painted, "\"center\":{\"x\":0.25", "\"center\":{\"x\":2"));
+    check(!invalid && has(invalid.diagnostics, "out_of_range", "/steps/0/styles/0/outline/gradient/center/x"),
+          "An invalid outline gradient must report its own field");
     check(save(recording()).find("\"outline\"") == std::string::npos,
           "Absent outlines must preserve legacy replay encoding");
 }

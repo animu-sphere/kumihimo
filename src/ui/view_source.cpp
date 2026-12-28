@@ -2167,11 +2167,11 @@ struct detail::ViewLoader {
         if (bindings) bindings->push_back({std::move(field), {token.name, *value->second}});
         return true;
     }
-    // The fields, each with the token type it takes, that a style property can bind to a token: a background and a
-    // border's color take a color or a gradient, every other property one type.
+    // The fields, each with the token type it takes, that a style property can bind to a token: a background and the
+    // color of a border or an outline take a color or a gradient, every other property one type.
     static std::vector<std::pair<std::string_view, TokenDeclaration::Type>> token_fields(std::string_view name) {
         using T = TokenDeclaration::Type;
-        static constexpr std::array<std::tuple<std::string_view, std::string_view, T>, 19> fields{{
+        static constexpr std::array<std::tuple<std::string_view, std::string_view, T>, 20> fields{{
             {"background", "background", T::color},
             {"background", "background_gradient", T::gradient},
             {"color", "color", T::color},
@@ -2188,6 +2188,7 @@ struct detail::ViewLoader {
             {"height", "height", T::size},
             {"font", "text/font", T::font},
             {"outline_color", "outline/color", T::color},
+            {"outline_color", "outline/gradient", T::gradient},
             {"outline_width", "outline/width", T::number},
             {"outline_offset", "outline/offset", T::number},
             {"box_shadow", "box_shadow", T::shadow},
@@ -2213,6 +2214,7 @@ struct detail::ViewLoader {
                 if (field.second == found->second->type) chosen = field;
         const auto takes = fields.size() > 1 ? "a color or a gradient" : std::string_view{};
         if (!bind_token(property, std::string(chosen.first), chosen.second, takes) || fields.size() == 1) return true;
+        if (property.name == "outline_color") return true; // An outline starts without either.
         if (property.name == "border_color") {
             if (chosen.second == T::gradient)
                 style.border_color = Color{};
@@ -2491,7 +2493,11 @@ struct detail::ViewLoader {
                 style.border_gradient = gradient ? std::optional<Gradient>{*gradient} : std::optional<Gradient>{};
             }
         } else if (name == "outline_color") {
-            if (const auto value = color(property)) outline(style).color = *value;
+            if (const auto value = paint(property)) {
+                const auto* gradient = std::get_if<Gradient>(&*value);
+                outline(style).color = gradient ? Color{} : std::get<Color>(*value);
+                outline(style).gradient = gradient ? std::optional<Gradient>{*gradient} : std::nullopt;
+            }
         } else if (name == "box_shadow") {
             if (const auto value = shadow(property)) style.box_shadow = *value;
         } else if (name == "outline_width" || name == "outline_offset") {

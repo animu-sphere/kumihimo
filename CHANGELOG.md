@@ -2,6 +2,10 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
+## Unreleased
+
+- An outline takes a [gradient](docs/architecture/rendering.md#implemented-gradient-outlines): `Outline::gradient` in C++, and in a view `outline_color: linear(...)`, `radial(...)` or `conic(...)`, also from a gradient token. Around a round element it is a ring that takes no layout space. A theme binds it as `outline/gradient`, and a host that draws its own strokes gets the same with the new `DrawStroke::gradient`. `kumihimo_view schema` now gives `outline_color` the type `paint`.
+
 ## v0.11.7 — 2026-12-28
 
 - Borders take [gradients](docs/architecture/rendering.md#implemented-gradient-borders), the ends of arcs are smooth, and an application's own [operations for agents](docs/guides/agent-rpc.md#offer-operations-of-your-own) can report a failure and stand without the tools for its UI. The entry marked **Look change** and the new return type of `agent::Operation::run` are what a host may need to adjust.

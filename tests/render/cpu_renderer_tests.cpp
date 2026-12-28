@@ -569,6 +569,53 @@ void border_gradients() {
           "A border's invalid gradient must be reported where it is");
 }
 
+// A stroke's gradient spans its outer rectangle, whose fill has the same colors, and paints only where the stroke is.
+void stroke_gradients() {
+    CpuFrameCapture frames;
+    const Color red{1, 0, 0, 1}, blue{0, 0, 1, 1}, clear{0, 1, 0, 0};
+    const std::array<Gradient, 3> gradients{
+        LinearGradient{{0, 0}, {1, 1}, red, blue},
+        RadialGradient{.center = {.3f, .6f}, .radius = {.7f, .5f}, .stops = {{.1f, red}, {.6f, clear}, {1, blue}}},
+        ConicGradient{.center = {.4f, .5f}, .start_angle = 30, .stops = {{0, blue}, {.5f, clear}, {1, red}}}};
+    const Rect box{{2, 2}, {12, 10}}; // With the width, on whole pixels at every scale below.
+    for (const auto& gradient : gradients)
+        for (const float scale : {1.f, 1.5f, 2.f})
+            for (const bool mirrored : {false, true}) {
+                const auto draw = [&](DrawCommand command) {
+                    return mirrored ? capture(frames, {{PushTransform{{-1, 0, 0, 1, 16, 0}}, command, PopTransform{}}},
+                                              {16, 16}, scale)
+                                    : capture(frames, {{command}}, {16, 16}, scale);
+                };
+                const auto fill = draw(DrawRect{box, {}, 0, gradient});
+                DrawStroke stroke{box, {1, 1, 1, 1}, 2};
+                const auto solid = draw(stroke);
+                stroke.gradient = gradient;
+                const auto painted = draw(stroke);
+                for (unsigned y = 0; y < painted.extent.height; ++y)
+                    for (unsigned x = 0; x < painted.extent.width; ++x)
+                        check(pixel(painted, x, y) ==
+                                  (pixel(solid, x, y)[3] ? pixel(fill, x, y) : std::array<std::uint8_t, 4>{}),
+                              "A stroke's gradient must show the fill's colors between its edges");
+            }
+    // A gradient of one color is that color, for partly covered pixels, dashes and outlines of a snapped box too.
+    const Color paint{.2f, .5f, .9f, .6f};
+    DrawStroke dashed{{{1.3f, 1.7f}, {13.1f, 11.3f}}, paint, 1.7f, 4, 3, 2, 1};
+    auto smooth = dashed;
+    smooth.gap_length = 0;
+    auto around = smooth;
+    around.around = StrokeAround{{{4.3f, 4.7f}, {7.1f, 5.3f}}, 2, 1.3f};
+    for (auto stroke : {dashed, smooth, around})
+        for (const float scale : {1.f, 1.25f, 3.f}) {
+            stroke.gradient.reset();
+            const auto solid = capture(frames, {{stroke}}, {16, 16}, scale);
+            stroke.gradient = ConicGradient{.start_color = paint, .end_color = paint};
+            const auto painted = capture(frames, {{stroke}}, {16, 16}, scale);
+            for (std::size_t i = 0; i < painted.pixels.size(); ++i)
+                check(std::abs(int(painted.pixels[i]) - int(solid.pixels[i])) <= 1,
+                      "A gradient of one color must cover a stroke as that color does");
+        }
+}
+
 void radial_gradients() {
     CpuFrameCapture frames;
     DrawRect rect{{{0, 0}, {16, 8}}, {}, 0, RadialGradient{{.25f, .5f}, {.5f, .5f}, {1, 0, 0, 0}, {0, 0, 1, 1}}};
@@ -1665,6 +1712,7 @@ int main() {
         linear_gradients();
         multi_stop_gradients();
         border_gradients();
+        stroke_gradients();
         radial_gradients();
         conic_gradients();
         conic_edges();

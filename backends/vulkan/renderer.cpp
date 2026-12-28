@@ -2300,6 +2300,32 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             if (!encoded) return;
                         }
                     }
+                    if constexpr (std::is_same_v<T, DrawStroke>) {
+                        // Beside the fringe is the gradient's kind; its geometry takes a record, then its stops.
+                        if (command.gradient) {
+                            const auto at = path + "/gradient";
+                            const auto record = gradient_stops.size();
+                            const bool encoded = std::visit(
+                                [&](const auto& g) {
+                                    const auto source = gradient_source(g, at);
+                                    if (!source) return false;
+                                    if (record >= fill_capacity) {
+                                        errors.push_back(error("fill_data_limit", at,
+                                                               "Frame fill data exceeds the device storage-buffer or "
+                                                               "exact-index limit."));
+                                        return false;
+                                    }
+                                    gradient_stops.push_back({*source, {}});
+                                    const auto stops = gradient_records(g, at);
+                                    if (!stops) return false;
+                                    data.source[2] = float(command.gradient->index() + 1);
+                                    data.color = {float(record), (*stops)[1], 0, 0};
+                                    return true;
+                                },
+                                *command.gradient);
+                            if (!encoded) return;
+                        }
+                    }
                     if constexpr (std::is_same_v<T, DrawBorder>) {
                         // Modes 18 linear, 19 radial and 20 conic read stop records; widths hold the border's.
                         if (command.gradient) {
