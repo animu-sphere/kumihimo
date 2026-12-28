@@ -13,10 +13,27 @@
 
 namespace kumihimo {
 
-// A fixed color, or the painting node's `color` style for SVG `currentColor`, with an opacity multiplying its alpha.
-struct VectorPaint {
+// One stop of a VectorGradient: a fixed color, or currentColor, with an opacity multiplying its alpha.
+struct VectorStop {
+    float offset = 0;           // In [0, 1], not below the previous one's.
     std::optional<Color> color; // Empty: currentColor.
     float opacity = 1;          // In [0, 1].
+    bool operator==(const VectorStop&) const = default;
+};
+// An SVG linearGradient as one shape uses it: a PathGradient in the shape path's coordinates.
+struct VectorGradient {
+    Point start;
+    Point end;
+    std::vector<VectorStop> stops; // At least two.
+    bool operator==(const VectorGradient&) const = default;
+};
+inline constexpr std::size_t max_vector_gradient_stops = 64;
+
+// A fixed color, or the painting node's `color` style for SVG `currentColor`, with an opacity multiplying its alpha.
+struct VectorPaint {
+    std::optional<Color> color;             // Empty: currentColor.
+    float opacity = 1;                      // In [0, 1].
+    std::optional<VectorGradient> gradient; // Replaces color when present.
     bool operator==(const VectorPaint&) const = default;
 };
 
@@ -69,8 +86,10 @@ inline constexpr std::size_t max_vector_group_depth = 4;
 // and `style` declarations: `fill`, `fill-rule`, `fill-opacity`, `stroke`, `stroke-width`, `stroke-opacity`,
 // `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `opacity`, `color`, `transform`, `display` and
 // `visibility`, inherited as in SVG. Paints are `none`, `currentColor`, hex, `rgb()`/`rgba()` and the basic
-// color keywords. Lengths are unitless or `px`.
-// Any other element, attribute value or paint server (such as `url()`) reports `unsupported_svg` at the byte
+// color keywords, or `url(#id)` of a `linearGradient` anywhere in the document, optionally followed by a fallback paint.
+// A gradient takes `x1`, `y1`, `x2`, `y2`, both `gradientUnits`, `gradientTransform` and `stop` children with `offset`,
+// `stop-color` and `stop-opacity`; it stands in `defs` or beside the shapes. Lengths are unitless or `px`.
+// Any other element, attribute value or paint server reports `unsupported_svg` at the byte
 // where it starts; malformed markup reports `invalid_svg`, element, point and group limits `svg_limit`. A shape or
 // group with opacity below one that would paint overlapping parts becomes a VectorGroup.
 Result<VectorImage> parse_svg_image(std::string_view svg);

@@ -183,12 +183,21 @@ public:
                 break;
             }
     }
+    void path_gradient(const PathGradient& value, const Path& path) {
+        point(value.start, path + "/start");
+        point(value.end, path + "/end");
+        if (value.start == value.end) error("degenerate_gradient", path + "/end", "Use distinct gradient endpoints.");
+        if (value.stops.size() < 2) error("invalid_gradient_stops", path + "/stops", "Supply at least two stops.");
+        gradient_stops(value.stops, path);
+    }
     void path_fill(const PathFill& value, const Path& path) {
         color(value.color, path + "/color");
+        if (value.gradient) path_gradient(*value.gradient, path + "/gradient");
         enumeration(value.rule, FillRule::even_odd, path + "/rule");
     }
     void path_stroke(const PathStroke& value, const Path& path) {
         color(value.color, path + "/color");
+        if (value.gradient) path_gradient(*value.gradient, path + "/gradient");
         non_negative(value.width, path + "/width");
         enumeration(value.cap, StrokeCap::square, path + "/cap");
         enumeration(value.join, StrokeJoin::bevel, path + "/join");
@@ -336,11 +345,14 @@ private:
         if (value.stops.size() == 1)
             error("invalid_gradient_stops", path + "/stops",
                   "Supply at least two stops, or use the two-color shorthand.");
-        for (std::size_t i = 0; i < value.stops.size(); ++i) {
+        gradient_stops(value.stops, path);
+    }
+    void gradient_stops(const std::vector<GradientStop>& stops, const Path& path) {
+        for (std::size_t i = 0; i < stops.size(); ++i) {
             const Path at = path.at("/stops/", i);
-            range(value.stops[i].offset, at + "/offset", 0, 1, "an offset in [0, 1]");
-            color(value.stops[i].color, at + "/color");
-            if (i && value.stops[i].offset < value.stops[i - 1].offset)
+            range(stops[i].offset, at + "/offset", 0, 1, "an offset in [0, 1]");
+            color(stops[i].color, at + "/color");
+            if (i && stops[i].offset < stops[i - 1].offset)
                 error("invalid_gradient_stops", at + "/offset", "Keep stops in nondecreasing offset order.");
         }
     }

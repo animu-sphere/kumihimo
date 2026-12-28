@@ -2,10 +2,12 @@
 
 #include <kumihimo/layout/geometry.hpp>
 #include <kumihimo/style/color.hpp>
+#include <kumihimo/style/gradient.hpp>
 #include <kumihimo/ui/document.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -66,10 +68,22 @@ enum class StrokeCap : std::uint8_t { butt, round, square };
 // width becomes a bevel, as in SVG.
 enum class StrokeJoin : std::uint8_t { miter, round, bevel };
 
+// A linear gradient along the line from `start` to `end`, in the path's coordinates, and constant across it. As in SVG,
+// and unlike the gradients of a box, colors interpolate between their sRGB components and apart from alpha, and the
+// first and last stops continue beyond the line. Needs distinct ends and at least two stops of nondecreasing offsets
+// in [0, 1].
+struct PathGradient {
+    Point start;
+    Point end;
+    std::vector<GradientStop> stops;
+    bool operator==(const PathGradient&) const = default;
+};
+
 // Fill of every subpath, each implicitly closed.
 struct PathFill {
     Color color;
     FillRule rule = FillRule::nonzero;
+    std::optional<PathGradient> gradient; // Replaces color when present.
     bool operator==(const PathFill&) const = default;
 };
 // Uniform stroke centered on the outline, in the path's coordinates: a transform scales its width.
@@ -78,7 +92,8 @@ struct PathStroke {
     float width = 1;
     StrokeCap cap = StrokeCap::butt;
     StrokeJoin join = StrokeJoin::miter;
-    float miter_limit = 4; // At least 1.
+    float miter_limit = 4;                // At least 1.
+    std::optional<PathGradient> gradient; // Replaces color when present.
     bool operator==(const PathStroke&) const = default;
 };
 

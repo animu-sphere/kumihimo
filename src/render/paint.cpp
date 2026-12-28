@@ -4,6 +4,7 @@
 #include "../detail/checks.hpp"
 #include "../detail/layout_inputs.hpp"
 #include "../detail/layout_snapshot.hpp"
+#include "../detail/path_geometry.hpp"
 #include "../detail/vector_image_cache.hpp"
 #include "../detail/paint_order.hpp"
 #include "../detail/paint_pass.hpp"
@@ -41,10 +42,20 @@ std::size_t append_vector_image(const VectorImage& image, Rect viewport, Color c
     std::vector<DrawCommand> commands{PushClip{viewport}, PushTransform{*mapping}};
     std::size_t depth = 0, deepest = 0;
     bool painted = false;
-    const auto resolve = [&](const VectorPaint& paint) {
-        auto color = paint.color.value_or(current);
-        color.a *= paint.opacity * opacity;
-        return color;
+    const auto resolve = [&](const VectorPaint& paint, auto resolved) {
+        const auto shade = [&](const std::optional<Color>& given, float alpha) {
+            auto color = given.value_or(current);
+            color.a *= alpha * opacity;
+            return color;
+        };
+        if (paint.gradient) {
+            auto& gradient = resolved.gradient.emplace(PathGradient{paint.gradient->start, paint.gradient->end, {}});
+            for (const auto& stop : paint.gradient->stops)
+                gradient.stops.push_back({stop.offset, shade(stop.color, stop.opacity * paint.opacity)});
+        } else {
+            resolved.color = shade(paint.color, paint.opacity);
+        }
+        return detail::paints(resolved) ? std::optional(std::move(resolved)) : std::nullopt;
     };
     for (const auto& element : image.elements) {
         if (const auto* group = std::get_if<VectorGroup>(&element)) {
@@ -60,12 +71,11 @@ std::size_t append_vector_image(const VectorImage& image, Rect viewport, Color c
         } else {
             const auto& shape = std::get<VectorShape>(element);
             DrawPath path{shape.path};
-            if (shape.fill)
-                if (const auto color = resolve(*shape.fill); color.a > 0) path.fill = PathFill{color, shape.fill_rule};
+            if (shape.fill) path.fill = resolve(*shape.fill, PathFill{{}, shape.fill_rule});
             if (shape.stroke && shape.stroke_width > 0)
-                if (const auto color = resolve(*shape.stroke); color.a > 0)
-                    path.stroke =
-                        PathStroke{color, shape.stroke_width, shape.stroke_cap, shape.stroke_join, shape.miter_limit};
+                path.stroke =
+                    resolve(*shape.stroke,
+                            PathStroke{{}, shape.stroke_width, shape.stroke_cap, shape.stroke_join, shape.miter_limit});
             const auto& t = shape.transform;
             // A singular transform renders the element invisible, as in SVG.
             if ((!path.fill && !path.stroke) || double(t.a) * t.d - double(t.b) * t.c == 0) continue;

@@ -92,6 +92,15 @@ float pathCoverage(VertexOutput input) {
                                       : int4(w0 != 0) + int4(w1 != 0) + int4(w2 != 0) + int4(w3 != 0);
     return float(inside.x + inside.y + inside.z + inside.w) / 16;
 }
+float srgbToLinear(float v) { return v <= .04045 ? v / 12.92 : pow((v + .055) / 1.055, 2.4); }
+// A path's gradient at the pixel center: color holds how its progress changes with a pixel to the right and down, and
+// the progress at the tile's top left corner. widths.w stop records from record source.z hold straight sRGB colors,
+// which interpolate as they are, as in SVG.
+float4 pathGradient(VertexOutput input) {
+    float progress = dot(input.position.xy - input.source.xy, input.color.xy) + input.color.z;
+    float4 color = gradientStops(uint(input.source.z), uint(input.widths.w), progress);
+    return float4(srgbToLinear(color.r), srgbToLinear(color.g), srgbToLinear(color.b), color.a);
+}
 // Abramowitz and Stegun 7.1.26, the polynomial the CPU reference uses.
 float erfApprox(float x) {
     float a = abs(x), t = 1 / (1 + .3275911 * a);
@@ -123,7 +132,8 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
     if (input.params.y == 15) {
         float covered = pathCoverage(input);
         if (covered == 0) discard;
-        return float4(input.color.rgb, input.color.a * covered);
+        float4 color = input.widths.w == 0 ? input.color : pathGradient(input);
+        return float4(color.rgb, color.a * covered);
     }
     if (input.params.y == 11) {
         if (borderMisses(input, input.widths.xxxx)) discard; // Dashed or not, nothing lies inside the stroke.

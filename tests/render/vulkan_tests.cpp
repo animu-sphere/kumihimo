@@ -3181,8 +3181,35 @@ void path_fixtures(Host& host) {
     // An irrational rotation keeps samples off most edges, where float and double evaluations could disagree.
     const Affine2D rotated{.8253356f, .5646425f, -.5646425f, .8253356f, 14.3f, -4.1f};
     const DrawRect backdrop{{{0, 0}, {48, 48}}, {.92f, .9f, .85f, 1}};
+    // Gradients run along, across and beyond their paths, with a hard edge and a translucent stop.
+    const PathGradient warm{
+        {3, 4}, {20, 18}, {{0, {.9f, .2f, .1f, 1}}, {.6f, {1, .8f, .2f, 1}}, {1, {.2f, .1f, .4f, 1}}}};
+    const PathGradient cool{{2, 0},
+                            {24, 6},
+                            {{.1f, {.1f, .8f, .9f, 1}},
+                             {.5f, {.2f, .3f, .9f, .4f}},
+                             {.5f, {.9f, .9f, .2f, 1}},
+                             {.9f, {.1f, .4f, .1f, .8f}}}};
+    const auto shaded = [&](const VectorPath& shape, const PathGradient& gradient) {
+        PathFill fill{{}, FillRule::even_odd};
+        fill.gradient = gradient;
+        return DrawPath{shape, fill, {}};
+    };
+    const auto traced = [&](const VectorPath& shape, const PathGradient& gradient, float width) {
+        PathStroke stroke{{}, width, StrokeCap::round, StrokeJoin::round};
+        stroke.gradient = gradient;
+        return DrawPath{shape, {}, stroke};
+    };
     const UiDrawList scene{{
         backdrop,
+        PushTransform{{1, 0, 0, 1, 24.6f, 23.7f}},
+        shaded(ring, warm),
+        traced(squiggle, cool, 3.1f),
+        PopTransform{},
+        PushTransform{{.5f, .1f, -.2f, .6f, 5.2f, 30.4f}},
+        shaded(star, cool),
+        traced(star, warm, 2.3f),
+        PopTransform{},
         DrawPath{ring, PathFill{{.1f, .3f, .8f, 1}, FillRule::even_odd}, {}},
         DrawPath{star, PathFill{{.9f, .6f, .1f, .8f}},
                  PathStroke{{.2f, .1f, .1f, 1}, 1.3f, StrokeCap::butt, StrokeJoin::miter, 4}},
@@ -3198,6 +3225,8 @@ void path_fixtures(Host& host) {
         PopTransform{},
         PushLayer{.55f},
         PushTransform{{.7f, 0, .35f, 1.2f, 18.6f, 22.8f}},
+        shaded(star, warm),
+        traced(zigzag, cool, 1.4f),
         DrawPath{ring, PathFill{{.8f, .2f, .2f, 1}}, PathStroke{{.1f, .1f, .1f, 1}, 1.6f}},
         PopTransform{},
         PopLayer{},
@@ -3261,6 +3290,11 @@ void path_fixtures(Host& host) {
                   "geometry_overflow", "/commands/2/path") &&
                   gpu.pending_uploads() == pending,
               "A path beyond float range must reject before recording");
+        const PathGradient still{{1, 1}, {1, 1}, warm.stops};
+        check(has(gpu.submit({frame, {48, 48}, 1}, {{backdrop, shaded(ring, still)}}), "degenerate_gradient",
+                  "/commands/1/fill/gradient/end") &&
+                  gpu.pending_uploads() == pending,
+              "An invalid path gradient must reject before recording");
         VectorPath dense;
         dense.move_to({0, 0});
         for (int i = 0; i < 3000; ++i) dense.cubic_to({1e6f, -1e6f}, {-1e6f, 1e6f}, {0, 0});
