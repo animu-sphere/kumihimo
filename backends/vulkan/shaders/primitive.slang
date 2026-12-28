@@ -230,7 +230,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
             if (kind == 3) {
                 PixelSteps steps = pixelSteps(input);
                 float2 d = input.local - input.source.xy * input.rect.zw;
-                if (length(d) * min(1, 4 * min(t, 1 - t)) < pixelReach(steps)) {
+                if (any(d != 0) && length(d) * min(1, 4 * min(t, 1 - t)) < pixelReach(steps)) {
                     float4 jump = t < .5 ? input.widths - input.color : input.color - input.widths;
                     color += jump * min(.5, rayShare(d, input.source.z, steps));
                 }

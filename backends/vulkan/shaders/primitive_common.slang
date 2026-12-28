@@ -175,6 +175,7 @@ float4 sweepColor(float2 local, float2 size, float4 source, uint first, uint cou
     float4 color = stopColor(first, count, after, t);
     float2 d = local - source.xy * size;
     float reach = pixelReach(steps), distance = length(d);
+    if (distance == 0) return color; // The center has progress 0 and lies on no side of a ray.
     for (int side = 0; side < 2; ++side) {
         bool ahead = side == 0;
         uint from = ahead ? min(low, count - 1) : max(low, 1u) - 1;

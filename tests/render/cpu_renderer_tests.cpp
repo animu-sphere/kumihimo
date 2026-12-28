@@ -670,6 +670,7 @@ void conic_gradients() {
     rect.gradient = ConicGradient{.center = {.5625f, .5625f}, .start_color = {1, 0, 0, 1}, .end_color = {0, 0, 1, 1}};
     auto image = capture(frames, {{rect}});
     const std::array<std::uint8_t, 4> both{encode(.5), 0, encode(.5), 255};
+    check(pixel(image, 4, 4) == std::array<std::uint8_t, 4>{255, 0, 0, 255}, "The center must have progress 0");
     check(pixel(image, 4, 3) == both && pixel(image, 4, 0) == both && pixel(image, 3, 0)[0] < 128 &&
               pixel(image, 5, 0)[2] < 128,
           "A sweep must mix its last and first colors on the pixels that its start divides, and only there");

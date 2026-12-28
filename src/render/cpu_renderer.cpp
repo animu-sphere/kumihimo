@@ -166,6 +166,7 @@ private:
                      const detail::PixelSteps& steps) const {
         const double reach = (std::hypot(steps.x.x, steps.y.x) + std::hypot(steps.x.y, steps.y.y)) / 2;
         const double distance = std::hypot(dx, dy);
+        if (distance == 0) return; // The center has progress 0 and lies on no side of a ray.
         const std::size_t count = stops_.size();
         for (const bool ahead : {true, false}) {
             // The pair (from, to) of neighbouring stops, seen from the pixel; the last and first meet at the start.
