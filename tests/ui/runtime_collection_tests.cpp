@@ -887,8 +887,7 @@ void rows_wider_than_the_viewport() {
                                    {{"name", "Name", GridTrack::points(400)}, {"type", "Type", GridTrack::points(200)}},
                                    rows, {.node = {.id = "prims", .style = {.min_width = nested ? 600.f : 0.f}}});
             const Dimension height = Dimension::points(100);
-            return nested ? ScrollView({table}, {.id = "outer", .style = {.height = height}})
-                          : table.height(height);
+            return nested ? ScrollView({table}, {.id = "outer", .style = {.height = height}}) : table.height(height);
         }));
         const auto offset = [&] { return app.scroll(nested ? "outer" : "prims")->geometry.offset; };
         std::int64_t tick = 0;
