@@ -361,6 +361,8 @@ struct Lowerer {
                                                    const TableColumn&, const DataGridCell&, StyleDeclarations,
                                                    float before, std::string_view role,
                                                    const std::optional<SourceLocation>&);
+    // The Text a body cell shows without an editor, on one line in a column that does not wrap.
+    static Element cell_text(const TableColumn&, const std::string& text, Props);
     static std::shared_ptr<ElementData>
     collection_row(const std::string& prefix, const std::optional<SourceLocation>& source, const TreeItem& value,
                    std::string action, CommandArguments arguments, const std::string& toggle_action, std::size_t depth,
@@ -4011,6 +4013,8 @@ std::shared_ptr<detail::ElementData> detail::Lowerer::value_cell(const std::stri
                                                                  StyleDeclarations style, float before,
                                                                  std::string_view role,
                                                                  const std::optional<SourceLocation>& source) {
+    if (value.color) style.color = value.color;
+    if (value.weight) style.text.weight = value.weight;
     auto cell = table_cell(table_cell_id(prefix, row, column.key), std::move(style), source, before);
     cell->part = "cell";
     cell->properties["collection_role"] = std::string(role);
@@ -4018,6 +4022,21 @@ std::shared_ptr<detail::ElementData> detail::Lowerer::value_cell(const std::stri
     cell->properties["edit_value"] = value.text;
     if (!value.activate.empty()) cell->action = value.activate;
     return cell;
+}
+
+Element detail::Lowerer::cell_text(const TableColumn& column, const std::string& text, Props props) {
+    if (column.wrap) return Text(text, std::move(props));
+    std::string line;
+    line.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n') continue;
+        line += text[i] == '\n' || text[i] == '\r' ? ' ' : text[i];
+    }
+    auto shown = Text(std::move(line), std::move(props));
+    auto& defaults = std::const_pointer_cast<ElementData>(shown.data_)->defaults.edit();
+    defaults.width = Dimension::max_content();
+    defaults.shrink = 0.f;
+    return shown;
 }
 
 Element detail::Lowerer::table(std::string label, const std::vector<TableColumn>& columns,
@@ -4065,7 +4084,8 @@ Element detail::Lowerer::table(std::string label, const std::vector<TableColumn>
             const auto& value = record.cells[i];
             auto cell = value_cell(prefix, record.key, columns[i], value, props.cell, before,
                                    editable ? "grid_cell" : "cell", source);
-            cell->children.push_back(value.editor ? *value.editor : Text(value.text, {.source = source}));
+            cell->children.push_back(value.editor ? *value.editor
+                                                  : cell_text(columns[i], value.text, {.source = source}));
             row->children.push_back(Element(std::move(cell)));
         }
         return row;
@@ -4244,7 +4264,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
                     if (cell_value.editor)
                         cell->children.push_back(*cell_value.editor);
                     else
-                        cell->children.push_back(Text(cell_value.text, {.source = source}));
+                        cell->children.push_back(cell_text(columns[i], cell_value.text, {.source = source}));
                     row->children.push_back(Element(std::move(cell)));
                     continue;
                 }
@@ -4270,7 +4290,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, const 
                     line->children.push_back(Element(std::move(editor)));
                     name.style.display = Display::none;
                 }
-                line->children.push_back(Text(cell_value.text, std::move(name)));
+                line->children.push_back(cell_text(columns[i], cell_value.text, std::move(name)));
                 cell->children.push_back(Element(std::move(line)));
                 row->children.push_back(Element(std::move(cell)));
             }

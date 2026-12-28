@@ -97,6 +97,21 @@ const SemanticRecord* entry(const SemanticSnapshot& snapshot, std::string_view i
     return found == snapshot.nodes.end() ? nullptr : &*found;
 }
 
+// A name that does not wrap stays on its line beside the disclosure, at every level.
+void clipped_names() {
+    auto narrow = columns;
+    narrow[0].width = GridTrack::points(80);
+    narrow[0].wrap = false;
+    auto rows = stage_rows({});
+    rows[0].children[0].cells[0].text = "A very long name of a prim";
+    TableView view(ui::TreeTable("Stage", std::nullopt, narrow, rows, props));
+    check(view.box("stage-item-geo")->border_box.size == view.box("stage-item-lights")->border_box.size &&
+              view.box("stage-toggle-geo")->border_box.size == view.box("stage-toggle-lights")->border_box.size,
+          "A long name must neither wrap nor press its disclosure");
+    const auto snapshot = take(capture_semantics(view.semantic(), 1));
+    check(entry(snapshot, "stage-item-geo")->name == "A very long name of a prim", "The row keeps its whole name");
+}
+
 void structure() {
     TableView view(ui::TreeTable("Stage", ui::MultipleSelection{{"cube", "key"}}, columns, stage_rows({}), props));
     const auto snapshot = take(capture_semantics(view.semantic(), 1));
@@ -378,6 +393,7 @@ void divided_rows() {
 int main() {
     try {
         structure();
+        clipped_names();
         navigation();
         editing();
         invalid();
