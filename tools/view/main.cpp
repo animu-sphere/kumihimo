@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -24,7 +25,7 @@ constexpr std::string_view usage = R"(Usage:
   kumihimo_view format [--check | --write] <file.kumihimo>...
   kumihimo_view check [--json] [--root <folder>] [--shader <file>=<manifest>]...
                       [--shaped-fill <shape>+<fill>=<shape manifest>,<fill manifest>]...
-                      [--output <folder> [--depfile <file>]] <view.kumihimo>...
+                      [--output <folder> [--depfile <file>] [--list <file>]] <view.kumihimo>...
   kumihimo_view schema
 
 format writes each source in the canonical .kumihimo form: four spaces per level, one declaration,
@@ -59,7 +60,10 @@ check loads each view with the files it imports, .svg icons included, which reso
   --output, which needs --root, writes each view and every file it imports into the folder at its path within the
   root, when no view has problems; a build copies checked documents this way.
   --depfile writes a Makefile dependency file naming the first written view and every file the views read, so a
-  build reruns the check when a view or anything it imports changes.
+  build reruns the check when a view or anything it imports changes, or when the copy of an import is missing: the
+  copies of the imports are prerequisites too, and as old as the files they copy.
+  --list writes the path of each written file, one a line. Files an earlier list names that are not written any
+  more, such as the copy of a file no view imports now, are deleted first.
 
 schema prints the built-in element kinds as JSON on stdout: each kind's properties with their types, whether
   they are required or events, defaults, accepted states and what they take, and what the kind holds, then the
@@ -130,18 +134,58 @@ bool write_file(const std::filesystem::path& path, std::string_view text) {
     return false;
 }
 
-// Writes every read file under output at its identity, then the depfile, whose target is the first view's copy
-// and whose prerequisites are those files and the shader manifests the check read.
+// Deletes the files the earlier list names that `now`, the new one, does not, with the folders under output that
+// leaves empty, then writes the new list.
+bool replace_list(const std::filesystem::path& list, const std::set<std::u8string>& now) {
+    std::ifstream in(list, std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+        const std::u8string named(line.begin(), line.end());
+        if (named.empty() || now.contains(named)) continue;
+        const std::filesystem::path stale(named);
+        std::error_code error;
+        if (!stale.is_absolute() || !std::filesystem::is_regular_file(stale, error)) continue;
+        if (!std::filesystem::remove(stale, error)) {
+            std::cerr << stale.string() << ": cannot delete the file, which no view imports any more\n";
+            return false;
+        }
+        // remove() leaves a folder that holds anything.
+        for (auto folder = stale.parent_path(); std::filesystem::remove(folder, error); folder = folder.parent_path()) {
+        }
+    }
+    in.close();
+    std::string text;
+    for (const auto& path : now) text.append(path.begin(), path.end()) += '\n';
+    return write_file(list, text);
+}
+
+// Writes every read file under output at its identity, then the list and the depfile, whose target is the first
+// view's copy and whose prerequisites are those files, the shader manifests the check read and the copies of the
+// imports, which no build rule makes: a missing one has the check run again.
 bool write_documents(const std::filesystem::path& root, const std::filesystem::path& output,
-                     const std::optional<std::filesystem::path>& depfile, std::string_view first_view,
+                     const std::optional<std::filesystem::path>& depfile,
+                     const std::optional<std::filesystem::path>& list, std::string_view first_view,
+                     const std::set<std::string, std::less<>>& views,
                      const std::map<std::string, std::string, std::less<>>& files,
                      const std::vector<std::filesystem::path>& manifests) {
     bool written = true;
+    std::error_code error;
+    // Files written over their sources are no copies: none is stale and none is a prerequisite of itself.
+    const bool copies = !std::filesystem::equivalent(root, output, error);
     std::string rule;
+    std::set<std::u8string> now;
     for (const auto& [identity, text] : files) {
-        written = write_file(output / identity, text) && written;
+        const auto copy = output / identity;
+        written = write_file(copy, text) && written;
         rule += " \\\n  " + make_path(root / identity);
+        if (!copies) continue;
+        now.insert(std::filesystem::absolute(copy).lexically_normal().generic_u8string());
+        if (views.contains(identity)) continue;
+        // A copy newer than the outputs would have every build check again.
+        const auto changed = std::filesystem::last_write_time(root / identity, error);
+        if (!error) std::filesystem::last_write_time(copy, changed, error);
+        if (!error) rule += " \\\n  " + make_path(copy);
     }
+    if (list && copies) written = written && replace_list(*list, now);
     for (const auto& manifest : manifests) rule += " \\\n  " + make_path(manifest);
     if (depfile) written = write_file(*depfile, make_path(output / first_view) + ":" + rule + "\n") && written;
     return written;
@@ -149,7 +193,7 @@ bool write_documents(const std::filesystem::path& root, const std::filesystem::p
 
 int check(const std::vector<std::string_view>& args) {
     bool as_json = false;
-    std::optional<std::filesystem::path> root, output, depfile;
+    std::optional<std::filesystem::path> root, output, depfile, list;
     std::vector<std::filesystem::path> files;
     // Each --shader's declaration, by the shader's identity within the root, and each --shaped-fill's, by the
     // identities of its shape and its fill.
@@ -203,10 +247,13 @@ int check(const std::vector<std::string_view>& args) {
             pairs.insert_or_assign(
                 {std::string(given.substr(0, plus)), std::string(given.substr(plus + 1, equals - plus - 1))},
                 ShapedFillDeclaration{std::move(*shape), std::move(*fill)});
-        } else if (args[i] == "--root" || args[i] == "--output" || args[i] == "--depfile") {
+        } else if (args[i] == "--root" || args[i] == "--output" || args[i] == "--depfile" || args[i] == "--list") {
             const auto option = args[i];
             if (++i == args.size()) return usage_error(std::string(option) + " needs a path");
-            auto& path = option == "--root" ? root : option == "--output" ? output : depfile;
+            auto& path = option == "--root"      ? root
+                         : option == "--output"  ? output
+                         : option == "--depfile" ? depfile
+                                                 : list;
             path = std::filesystem::path(std::string(args[i]));
         } else if (args[i].starts_with("--"))
             return usage_error("unknown option " + std::string(args[i]));
@@ -216,11 +263,13 @@ int check(const std::vector<std::string_view>& args) {
     if (files.empty()) return usage_error("expected a .kumihimo view");
     if (output && !root) return usage_error("--output needs --root");
     if (depfile && !output) return usage_error("--depfile needs --output");
+    if (list && !output) return usage_error("--list needs --output");
     int status = 0;
     std::string views, problems;
     // Every file the views read, by identity within the root, for --output and --depfile.
     std::map<std::string, std::string, std::less<>> written;
     std::string first_view;
+    std::set<std::string, std::less<>> given; // The views' identities.
     for (const auto& path : files) {
         const auto folder = root ? *root : (path.has_parent_path() ? path.parent_path() : std::filesystem::path("."));
         std::error_code error;
@@ -302,9 +351,11 @@ int check(const std::vector<std::string_view>& args) {
             }))
             status = 1;
         if (first_view.empty()) first_view = identity;
+        given.insert(identity);
         written.merge(read_files);
     }
-    if (output && status == 0 && !write_documents(*root, *output, depfile, first_view, written, manifest_files))
+    if (output && status == 0 &&
+        !write_documents(*root, *output, depfile, list, first_view, given, written, manifest_files))
         status = 2;
     if (as_json)
         std::cout << "{\n  \"views\": [" << (views.empty() ? "" : "\n" + views + "\n  ") << "],\n  \"diagnostics\": ["

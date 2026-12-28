@@ -3917,6 +3917,87 @@ void number_blur() {
           "An input without a bound value must reject the option");
 }
 
+// Escape that closes the FloatingPanel or Dialog around an input with apply_on_blur takes back what was typed, whether
+// the host keeps the closed layer composed or not; every other way out applies it.
+void number_blur_escape() {
+    PlaceholderTextShaper text;
+    for (const bool dialog : {false, true})
+        for (const bool removed : {false, true}) {
+            Runtime app({.viewport = {400, 300}, .text = &text});
+            std::int64_t tick = 0;
+            const auto open = app.state("open", true), usable = app.state("usable", true);
+            const auto value = app.state("value", 5.);
+            const auto draft = app.state("draft", take(app.text_edit_state("5")));
+            const auto close = take(app.command(
+                Command("panel.close", "Close").enabled(usable).run([=](Change& change) { change.set(open, false); })));
+            take(app.mount([&] {
+                std::vector<Element> parts;
+                parts.push_back(Button("Other", close).id("other"));
+                if (open.read() || !removed) {
+                    std::vector<Element> body;
+                    body.push_back(NumberInput("Near", bind(draft), bind(value), NumberRange{0, 100, 1},
+                                               {.node = {.id = "near"}, .apply_on_blur = true}));
+                    body.push_back(Button("Done", close).id("done"));
+                    parts.push_back(
+                        dialog ? Dialog("Camera", std::move(body),
+                                        {.node = {.id = "panel"}, .open = open.read(), .close = close.id()})
+                               : FloatingPanel("Camera", std::move(body),
+                                               {.node = {.id = "panel"}, .open = open.read(), .close = close.id()}));
+                }
+                return Column(std::move(parts)).id("root");
+            }));
+            check(app.record().empty(), "The fixture must record");
+            const auto send = [&](auto data) {
+                return take(app.dispatch({std::chrono::microseconds{++tick}, data}, CommandSource::keyboard));
+            };
+            const auto type = [&](const char* written) {
+                (void)take(app.update([&](Change& change) {
+                    change.set(open, true);
+                    change.focus("near");
+                }));
+                (void)send(KeyDown{Key::a, {.control = true}});
+                if (*written)
+                    (void)send(kumihimo::TextInput{written});
+                else
+                    (void)send(KeyDown{Key::backspace});
+            };
+            const auto shows = [&](const char* expected, double number, const char* what) {
+                check(draft.read().text == expected && value.read() == number, what);
+            };
+            for (const auto* written : {"9", "abc", ""}) {
+                type(written);
+                check(send(KeyDown{Key::escape}).consumed && !open.read(), "Escape must close the layer");
+                shows("5", 5, "Escape that closes the layer must take back the draft");
+            }
+            type("9");
+            check(send(Cancel{}).consumed && !open.read(), "Cancel must close the layer");
+            shows("5", 5, "Cancel that closes the layer must take back the draft");
+
+            type("8");
+            (void)take(app.ime({ImeStep::Kind::start}));
+            (void)take(app.ime({ImeStep::Kind::update, "3", 1}));
+            (void)send(Cancel{});
+            check(!open.read() && !draft.read().composition, "Cancel must end a composition with the layer");
+            shows("5", 5, "Cancel must take back what was typed before a composition");
+
+            type("7");
+            (void)take(app.update([&](Change& change) { change.set(usable, false); }));
+            check(send(Cancel{}).consumed && open.read(), "A disabled close command must keep the layer open");
+            shows("7", 5, "A layer that stays open must keep the draft");
+            (void)take(app.update([&](Change& change) { change.set(usable, true); }));
+
+            (void)send(FocusNext{});
+            shows("7", 7, "Tab must still apply the draft");
+            type("6");
+            const auto done = center(app, "done");
+            (void)send(PointerDown{{1}, done});
+            (void)send(PointerUp{{1}, done});
+            check(!open.read(), "The button must close the layer");
+            shows("6", 6, "A press on a button that closes the layer must apply the draft");
+            check(bool(app.recording()), "Recording must follow a draft that Escape takes back");
+        }
+}
+
 // Up, Down, Enter and Escape on a focused NumberInput or VectorInput component, and a press on a NumberInput's step
 // part, request the field's command with Change::adjust() instead of an edit.
 void number_adjust() {
@@ -6575,6 +6656,7 @@ int main() {
         number_adjust();
         number_binding();
         number_blur();
+        number_blur_escape();
         kept_lists();
         typed_drag_drop();
         equal_updates();

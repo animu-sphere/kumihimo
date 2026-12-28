@@ -16,3 +16,5 @@ get_target_property(directory documents_host KUMIHIMO_DOCUMENT_DIR)
 if(NOT directory STREQUAL "${CMAKE_CURRENT_BINARY_DIR}/kumihimo/documents_host")
     message(FATAL_ERROR "KUMIHIMO_DOCUMENT_DIR is '${directory}'.")
 endif()
+# The documented way to install the views with what they import.
+install(DIRECTORY "$<TARGET_PROPERTY:documents_host,KUMIHIMO_DOCUMENT_DIR>/" DESTINATION share/documents)

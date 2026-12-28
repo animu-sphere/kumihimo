@@ -5,6 +5,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 ## Unreleased
 
 - A component of a view takes [host data, lists and host elements as props](docs/architecture/ui-model.md#implemented-kumihimo-views): `prop rows: list<Row>`, `list<string>`, `list<record>`, `data` or `element`. So a file says what it needs from the view, two uses of one component show different rows, and one that is missing or of another type is reported at the use. Components that read the view's names go on working ([#732](https://github.com/animu-sphere/kumihimo/issues/732)).
+- Escape and `Cancel` that close a [FloatingPanel](docs/guides/floating-panel.md), Dialog or Modal take back what was typed into the focused NumberInput with [`apply_on_blur`](docs/guides/text-number-input.md#apply-when-focus-leaves), where they applied it when the host kept the closed panel composed, and left it in the draft otherwise. The close button and every other way out still apply it ([#731](https://github.com/animu-sphere/kumihimo/issues/731)).
+- A host [installs its views with everything they import](docs/guides/development.md#install-checked-documents) by installing the directory `kumihimo_add_documents` writes, without naming the imports: the copy of a file no view imports any more is now deleted, and a missing copy of an import is written again. `kumihimo_view check` has the option `--list` for other build systems. Delete the directory once to be rid of copies that an earlier version left ([#733](https://github.com/animu-sphere/kumihimo/issues/733)).
 
 ## v0.11.10 — 2026-12-29
 

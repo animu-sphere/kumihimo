@@ -37,7 +37,7 @@ ui::Dialog("Reset settings?", std::move(content),
 The close command clears the open state, and the safe button can request the same one. The runtime then:
 
 - focuses the first control when the dialog opens, or the one the opening change names with `Change::focus`, and keeps focus, presses and the wheel inside it;
-- requests the close command for Escape and `Cancel`, with `Change::control()` naming the dialog, after any drag inside the dialog that Escape ends first. A press on the backdrop closes nothing;
+- requests the close command for Escape and `Cancel`, with `Change::control()` naming the dialog, after any drag inside the dialog that Escape ends first. What was typed into a focused input that [applies when focus leaves](text-number-input.md#apply-when-focus-leaves) is taken back before. A press on the backdrop closes nothing;
 - keeps the dialog open while that command is disabled, such as during a save;
 - returns focus to the control focused when it opened, whether the dialog stays composed with `open` false or is composed only while open;
 - requests the close command when the dialog's owner is hidden or disabled while it is open.
