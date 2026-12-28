@@ -648,6 +648,18 @@ void outlines() {
           "Outline expansion must preserve the clamped box radius, gap, pattern and inherited alpha");
     check(stroke.around == kumihimo::StrokeAround{{{0, 0}, {40, 20}}, 100, 3},
           "An outline must name the box it surrounds and its distance");
+    const kumihimo::Color red{1, 0, 0, 1}, clear{0, 0, 1, 0};
+    style.outline->gradient = kumihimo::LinearGradient{{0, 0}, {1, 0}, red, clear};
+    style.outline->color = clear;
+    const auto painted = f.paint();
+    const auto& ring = std::get<kumihimo::DrawStroke>(painted.commands.at(2));
+    check(ring.rect == stroke.rect && ring.around == stroke.around && ring.dash_length == 4 &&
+              std::get<kumihimo::LinearGradient>(*ring.gradient).start_color == kumihimo::Color{1, 0, 0, .5f},
+          "An outline's gradient must paint without a color, faded with its box");
+    style.outline->color = red;
+    style.outline->gradient = kumihimo::ConicGradient{.start_color = clear, .end_color = clear};
+    check(f.paint().commands.size() == 2, "A transparent gradient must not reveal the outline color it replaces");
+    style.outline->gradient.reset();
     style.background_shape = kumihimo::FillShape::ellipse;
     check(!std::get<kumihimo::DrawStroke>(f.paint().commands[2]).around,
           "An outline around an ellipse, which has no straight edges, must stay continuous");

@@ -196,6 +196,7 @@ std::vector<Diagnostic> detail::validate_commands(std::span<const DrawCommand> c
                     }
                     if constexpr (std::is_same_v<T, DrawStroke>) {
                         check.stroke(command.width, command.dash_length, command.gap_length, command.dash_offset, path);
+                        if (command.gradient) check.gradient(*command.gradient, path + "/gradient");
                         if (const auto& around = command.around) {
                             check.rect(around->box, path + "/around/box");
                             check.non_negative(around->corner_radius, path + "/around/corner_radius");

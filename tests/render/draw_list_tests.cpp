@@ -342,6 +342,10 @@ void strokes() {
               has(around, "out_of_range", "/commands/0/around/corner_radius") &&
               has(around, "invalid_number", "/commands/0/around/offset"),
           "The box a stroke surrounds must reject with exact locations");
+    outline.around.reset();
+    outline.gradient = kumihimo::LinearGradient{{0, 0}, {0, 0}, {1, 0, 0, 1}, {0, 0, 1, 1}};
+    check(has(kumihimo::validate(kumihimo::UiDrawList{{outline}}), "degenerate_gradient", "/commands/0/gradient/end"),
+          "A stroke's invalid gradient must be reported where it is");
 }
 
 void frame_info() {

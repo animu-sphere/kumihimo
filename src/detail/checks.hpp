@@ -162,6 +162,7 @@ public:
         stroke(value.width, value.dash_length, value.gap_length, value.dash_offset, path);
         non_negative(value.offset, path + "/offset");
         color(value.color, path + "/color");
+        if (value.gradient) gradient(*value.gradient, path + "/gradient");
     }
     void vector_path(const VectorPath& value, const Path& path) {
         std::size_t expected = 0;

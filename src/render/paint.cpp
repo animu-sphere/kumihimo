@@ -29,20 +29,7 @@ bool has_error(const std::vector<Diagnostic>& diagnostics) {
                        [](const Diagnostic& diagnostic) { return diagnostic.severity == Severity::error; });
 }
 
-Color faded(Color color, float opacity) {
-    color.a *= opacity;
-    return color;
-}
-Gradient faded(Gradient gradient, float opacity) {
-    std::visit(
-        [&](auto& g) {
-            g.start_color = faded(g.start_color, opacity);
-            g.end_color = faded(g.end_color, opacity);
-            for (auto& stop : g.stops) stop.color = faded(stop.color, opacity);
-        },
-        gradient);
-    return gradient;
-}
+using detail::faded;
 
 // Commands of a vector image fitted into `viewport` and clipped to it, painting currentColor with `current` and
 // fading every paint by `opacity`. Returns the deepest group nesting it emits; nothing when no paint is visible.
@@ -754,8 +741,8 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         if (bordered)
             commands.push_back(DrawBorder{box.border_box, box.border, border, style.corner_radius, antialias,
                                           std::move(border_gradient)});
-        if (style.outline && style.outline->width > 0 && style.outline->color.a > 0 && box.border_box.size.width > 0 &&
-            box.border_box.size.height > 0) {
+        if (style.outline && style.outline->width > 0 && detail::shows_paint(*style.outline) &&
+            box.border_box.size.width > 0 && box.border_box.size.height > 0) {
             const auto& outline = *style.outline;
             const double expansion = double(outline.offset) + outline.width;
             const auto rect = detail::expanded_stroke_bounds(box.border_box, expansion, expansion);
@@ -772,16 +759,17 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                                        {}});
             else {
                 DrawStroke stroke{*rect,
-                                  faded(outline.color, opacity),
+                                  outline.gradient ? Color{} : faded(outline.color, opacity),
                                   outline.width,
                                   float(radius),
                                   outline.dash_length,
                                   outline.gap_length,
                                   outline.dash_offset};
+                if (outline.gradient) stroke.gradient = faded(*outline.gradient, opacity);
                 // Renderers place the straight edges of a rectangular box on whole pixels, and its outline with them.
                 if (style.background_shape == FillShape::rectangle && !style.background_custom_shape)
                     stroke.around = StrokeAround{box.border_box, style.corner_radius, outline.offset};
-                commands.push_back(stroke);
+                commands.push_back(std::move(stroke));
             }
         }
         const auto color = faded(style.color, opacity);

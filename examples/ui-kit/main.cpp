@@ -671,6 +671,18 @@ private:
             gradient_border("gradient-ring", 4, 20, ConicGradient{.stops = {{0, accent}, {.5f, track}, {1, accent}}}));
         gradients.push_back(gradient_border("gradient-gauge", 5, 20, ConicGradient{.stops = gauge}));
 
+        // An outline's gradient spans its outer rectangle.
+        gradients.push_back(sample(
+            "gradient-outline",
+            {.border = all(1),
+             .background = control,
+             .border_color = edge,
+             .corner_radius = 8.f,
+             .outline =
+                 Outline{.width = 2,
+                         .offset = 1,
+                         .gradient = ConicGradient{.stops = {{0, accent}, {.5f, faded(accent, 0)}, {1, accent}}}}}));
+
         // Boxes that share an edge: a clip filled by its child, a clip inside a clip of the same shape, and siblings.
         const StyleDeclarations clip{.overflow = Overflow::clip,
                                      .width = Dimension::points(96),
@@ -724,8 +736,8 @@ private:
                            row("Border widths", std::move(borders)),
                            row("Quarter, half and three-quarter unit positions", std::move(positions)),
                            row("Translucent paint, shadows and a ring", std::move(paint)),
-                           row("Gradient borders", std::move(gradients)), row("Clips and overlaps", std::move(shared)),
-                           std::move(controls)},
+                           row("Gradient borders and an outline", std::move(gradients)),
+                           row("Clips and overlaps", std::move(shared)), std::move(controls)},
                           {.id = "edge-board",
                            .style = {.width = Dimension::percent(100),
                                      .height = Dimension::percent(100),

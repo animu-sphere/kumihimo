@@ -4,6 +4,8 @@
 #include <cmath>
 #include <limits>
 
+#include "../detail/gradient.hpp"
+
 namespace kumihimo {
 namespace {
 
@@ -91,12 +93,16 @@ std::vector<BoxShadow> mix(const std::vector<BoxShadow>& a, const std::vector<Bo
 }
 std::optional<Outline> mix(const std::optional<Outline>& a, const std::optional<Outline>& b, double t) {
     if (!a && !b) return std::nullopt;
-    auto from = a ? *a : Outline{b->width, b->offset, clear(b->color), b->dash_length, b->gap_length, b->dash_offset};
-    auto to = b ? *b : Outline{a->width, a->offset, clear(a->color), a->dash_length, a->gap_length, a->dash_offset};
+    auto from = a ? *a : *b, to = b ? *b : *a;
+    if (!a) from.color = clear(from.color);
+    if (!b) to.color = clear(to.color);
     const auto length = [&](float x, float y) { return std::max(0.f, mix(x, y, t)); };
     Outline result{length(from.width, to.width),           length(from.offset, to.offset),
                    mix(from.color, to.color, t),           length(from.dash_length, to.dash_length),
                    length(from.gap_length, to.gap_length), mix(from.dash_offset, to.dash_offset, t)};
+    // A gradient does not blend with other paint: it switches to the target's, or fades with its outline.
+    if (from.gradient && !to.gradient) result.color = to.color;
+    if (to.gradient) result.gradient = detail::faded(*to.gradient, !a ? unit(t) : !b ? unit(1 - t) : 1);
     // Dash lengths interpolate; a gap without a dash would be invalid, so it collapses with the dash.
     if (result.dash_length <= 0) result.gap_length = 0;
     return result;

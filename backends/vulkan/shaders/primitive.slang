@@ -127,6 +127,18 @@ float gaussianCoverage(float2 p, float2 size, float radius, float sigma) {
     }
     return saturate(sum * step / (sigma * 2.50662827 * .99730020));
 }
+// A stroke's color, or its gradient's at the pixel's center, over its share of the pixel.
+float4 strokeColor(VertexOutput input, float share) {
+    float4 color = input.color;
+    uint kind = uint(input.source.z);
+    if (kind != 0) {
+        uint record = uint(input.color.x);
+        color = gradientColor(pixelLocal(input, float2(0,0)), input.rect.zw, kumihimoFillData[2 * record], kind,
+                              record + 1, uint(input.color.y), pixelSteps(input));
+        color.rgb = color.a > 0 ? color.rgb / color.a : float3(0,0,0);
+    }
+    return float4(color.rgb, color.a * share);
+}
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target {
     if (input.params.y == 15) {
@@ -142,7 +154,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
             input.params.x = min(input.params.x, smaller);
             float share = input.widths.x > 0 ? borderCoverage(input, min(input.widths.x, smaller).xxxx) : 0;
             if (share == 0) discard;
-            return float4(input.color.rgb, input.color.a * share);
+            return strokeColor(input, share);
         }
         // Reconstruct from pixel centers, not raster-quantized quad interpolation.
         float covered = 0;
@@ -151,7 +163,8 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
                 float2 local = pixelLocal(input, (float2(x,y) + .5) / 4 - .5);
                 covered += strokeContains(local, input.rect.zw, input.params.x, input.widths) ? 1 : 0;
             }
-        return float4(input.color.rgb, input.color.a * covered / 16);
+        if (covered == 0) discard;
+        return strokeColor(input, covered / 16);
     }
     if (input.params.y == 9 || input.params.y == 10) {
         bool inset = input.params.y == 10, smooth = (uint(input.transform1.w) & 2u) != 0;

@@ -130,6 +130,7 @@ struct DrawStroke {
     float gap_length = 0;
     float dash_offset = 0;
     std::optional<StrokeAround> around;
+    std::optional<Gradient> gradient; // Replaces color when present, over the whole rect as in DrawRect.
     bool operator==(const DrawStroke&) const = default;
 };
 

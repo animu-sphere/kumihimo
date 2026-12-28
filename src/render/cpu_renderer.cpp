@@ -813,7 +813,8 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                          (std::abs(det) * frame.device_scale);
                     const auto steps = pixel_steps(t, frame.device_scale);
                     std::optional<GradientPaint> gradient;
-                    if constexpr (std::is_same_v<T, DrawRect> || std::is_same_v<T, DrawBorder>)
+                    if constexpr (std::is_same_v<T, DrawRect> || std::is_same_v<T, DrawBorder> ||
+                                  std::is_same_v<T, DrawStroke>)
                         if (cmd.gradient) gradient.emplace(*cmd.gradient, cmd.rect.size);
                     std::optional<GradientPaint> border_gradient; // Of the border drawn over this command later.
                     if constexpr (std::is_same_v<T, DrawRect> || std::is_same_v<T, DrawShadow>)
@@ -872,25 +873,35 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                             };
                             Pixel color;
                             bool premultiplied = false;
+                            // The command's gradient or color over its share of the pixel.
+                            [[maybe_unused]] const auto cover = [&](Color solid, double share) {
+                                premultiplied = gradient.has_value();
+                                color = premultiplied ? gradient->at(lx, ly, steps) : linear(solid);
+                                color[3] *= share;
+                                if (premultiplied)
+                                    for (unsigned c = 0; c < 3; ++c) color[c] *= share;
+                            };
                             if constexpr (std::is_same_v<T, DrawStroke>) {
                                 if (border_clears(lx, ly, box_width, box_height, cmd.corner_radius,
                                                   {cmd.width, cmd.width, cmd.width, cmd.width}, reach))
                                     continue;
-                                color = linear(cmd.color);
+                                double share = 0;
                                 if (cmd.gap_length == 0) {
                                     const float width =
                                         std::min(cmd.width, std::min(cmd.rect.size.width, cmd.rect.size.height) * .5f);
                                     const double radius =
                                         std::min(double(cmd.corner_radius), std::min(box_width, box_height) * .5);
-                                    color[3] *= width > 0 ? detail::border_share(lx, ly, box_width, box_height, radius,
-                                                                                 {width, width, width, width}, steps)
-                                                          : 0;
+                                    if (width > 0)
+                                        share = detail::border_share(lx, ly, box_width, box_height, radius,
+                                                                     {width, width, width, width}, steps);
                                 } else
-                                    color[3] *= coverage([&](double sx, double sy) {
+                                    share = coverage([&](double sx, double sy) {
                                         return detail::stroke_contains(
                                             sx, sy, cmd.rect.size.width, cmd.rect.size.height, cmd.corner_radius,
                                             cmd.width, cmd.dash_length, cmd.gap_length, cmd.dash_offset);
                                     });
+                                if (share == 0) continue;
+                                cover(cmd.color, share);
                             } else if constexpr (std::is_same_v<T, DrawShadow>) {
                                 double covered = 0;
                                 if (!hard_shadow || !smooth)
@@ -966,11 +977,7 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                         if (fill_coverage == 0) continue;
                                     }
                                 }
-                                premultiplied = gradient.has_value();
-                                color = premultiplied ? gradient->at(lx, ly, steps) : linear(cmd.color);
-                                color[3] *= fill_coverage;
-                                if (premultiplied)
-                                    for (unsigned c = 0; c < 3; ++c) color[c] *= fill_coverage;
+                                cover(cmd.color, fill_coverage);
                             }
                             paint(x, y, color, premultiplied);
                         }
