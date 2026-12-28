@@ -3,7 +3,7 @@
 // struct (see parameters.slang) and expands KUMIHIMO_PROCEDURAL_FILL once to define the fragment entry
 // point `proceduralMain`. A fill whose Parameters declare no ProceduralTexture field is fill-v1 and has
 // no image, sampler or storage access; one to three ProceduralTexture fields make it fill-texture-v1,
-// which samples those host-bound images and nothing else.
+// which samples those host-bound images and nothing else, with each image's own sampler or a ProceduralSampler.
 //
 // Coordinates: `position` is the pixel center in the fill box's local logical units, [0, size),
 // before the current transform; ellipse/antialiased fills sample with the built-in 4x4 coverage.
@@ -34,6 +34,15 @@ interface IProceduralFill {
 [[vk::binding(1, 2)]] SamplerState kumihimoSampler1;
 [[vk::binding(0, 3)]] Texture2D<float4> kumihimoTexture2;
 [[vk::binding(1, 3)]] SamplerState kumihimoSampler2;
+// The renderer's own samplers, one per ProceduralSampler in its order, beside the fill data.
+[[vk::binding(1, 1)]] SamplerState kumihimoNearestClamp;
+[[vk::binding(2, 1)]] SamplerState kumihimoNearestRepeat;
+[[vk::binding(3, 1)]] SamplerState kumihimoLinearClamp;
+[[vk::binding(4, 1)]] SamplerState kumihimoLinearRepeat;
+
+// How sample(uv, ...) filters texels and what it reads outside [0, 1]: `clamp` continues the image's edge
+// texels, `repeat` tiles the image. Both axes agree.
+enum ProceduralSampler { nearestClamp, nearestRepeat, linearClamp, linearRepeat };
 
 // One host image, requested by an ImageHandle parameter. Its slot holds the texture's binding number
 // (0-2, in parameter order) and 1 when the image is bound with premultiplied alpha.
@@ -46,12 +55,16 @@ struct ProceduralTexture {
     // images are filtered premultiplied, then divided by alpha; transparent texels read zero RGB.
     float4 sample(float2 uv) {
         uint i = uint(index);
-        float4 color;
-        if (i == 0) color = kumihimoTexture0.SampleLevel(kumihimoSampler0, uv, 0);
-        else if (i == 1) color = kumihimoTexture1.SampleLevel(kumihimoSampler1, uv, 0);
-        else color = kumihimoTexture2.SampleLevel(kumihimoSampler2, uv, 0);
-        if (premultiplied != 0) color.rgb = color.a > 0 ? color.rgb / color.a : float3(0);
-        return color;
+        if (i == 0) return straight(kumihimoTexture0.SampleLevel(kumihimoSampler0, uv, 0));
+        if (i == 1) return straight(kumihimoTexture1.SampleLevel(kumihimoSampler1, uv, 0));
+        return straight(kumihimoTexture2.SampleLevel(kumihimoSampler2, uv, 0));
+    }
+    // The same with the sampler the fill names, whatever the host bound the image with.
+    float4 sample(float2 uv, ProceduralSampler with) {
+        if (with == ProceduralSampler.nearestClamp) return filtered(kumihimoNearestClamp, uv);
+        if (with == ProceduralSampler.nearestRepeat) return filtered(kumihimoNearestRepeat, uv);
+        if (with == ProceduralSampler.linearClamp) return filtered(kumihimoLinearClamp, uv);
+        return filtered(kumihimoLinearRepeat, uv);
     }
     // Level-0 width and height in texels.
     float2 size() {
@@ -60,6 +73,17 @@ struct ProceduralTexture {
         else if (i == 1) kumihimoTexture1.GetDimensions(width, height);
         else kumihimoTexture2.GetDimensions(width, height);
         return float2(width, height);
+    }
+    // Used by sample().
+    float4 filtered(SamplerState with, float2 uv) {
+        uint i = uint(index);
+        if (i == 0) return straight(kumihimoTexture0.SampleLevel(with, uv, 0));
+        if (i == 1) return straight(kumihimoTexture1.SampleLevel(with, uv, 0));
+        return straight(kumihimoTexture2.SampleLevel(with, uv, 0));
+    }
+    float4 straight(float4 color) {
+        if (premultiplied != 0) color.rgb = color.a > 0 ? color.rgb / color.a : float3(0);
+        return color;
     }
 };
 

@@ -2925,6 +2925,130 @@ void texture_fill_fixtures(Host& host) {
         check(gpu.unbind_image({1}).empty() && gpu.unbind_image({3}).empty(), "Retired textures may be unbound");
     }
 }
+// The samplers a fill names itself: each filters and addresses like an independent evaluation, whatever sampler the
+// host bound the image with, and like the host's own sampler of the same modes.
+void fill_sampler_fixtures(Host& host) {
+    using namespace kumihimo;
+    const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
+               image = shader("primitive.image.spv"), batch = shader("primitive.batch.spv"),
+               artifact = shader("procedural.sampler.spv");
+    const auto declaration = parameters("procedural.sampler.parameters.json");
+    struct Samplers {
+        VkDevice device;
+        std::array<VkSampler, 4> all{}; // In the order of ProceduralSampler.
+        ~Samplers() {
+            for (auto sampler : all)
+                if (sampler) vkDestroySampler(device, sampler, nullptr);
+        }
+    } samplers{host.device};
+    const auto linear = [](int mode) { return mode >= 2; };
+    const auto repeats = [](int mode) { return mode % 2 == 1; };
+    for (int mode = 0; mode < 4; ++mode) {
+        VkSamplerCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        info.magFilter = info.minFilter = linear(mode) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+        info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        info.addressModeU = info.addressModeV = info.addressModeW =
+            repeats(mode) ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        require(vkCreateSampler(host.device, &info, nullptr, &samplers.all[mode]), "create fill comparison sampler");
+    }
+    const auto decode = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
+    // The filtered texel of the straight sRGB 4x2 image, or of the premultiplied UNORM 2x2 one, over black.
+    const auto expected = [&](bool premultiplied, int mode, double u, double v) {
+        const int width = premultiplied ? 2 : 4, height = 2;
+        const auto texel = [&](int x, int y, int channel) {
+            const auto wrap = [&](int i, int size) {
+                return repeats(mode) ? ((i % size) + size) % size : std::clamp(i, 0, size - 1);
+            };
+            const auto at = std::size_t(wrap(y, height) * width + wrap(x, width)) * 4 + channel;
+            if (premultiplied) return premultiplied_texels[at] / 255.0;
+            return channel == 3 ? wide_texels[at] / 255.0 : decode(wide_texels[at] / 255.0);
+        };
+        const double x = u * width - (linear(mode) ? .5 : 0), y = v * height - (linear(mode) ? .5 : 0);
+        const int left = int(std::floor(x)), top = int(std::floor(y));
+        std::array<double, 4> sample{};
+        for (int c = 0; c < 4; ++c) {
+            if (!linear(mode)) {
+                sample[c] = texel(left, top, c);
+                continue;
+            }
+            const double fx = x - left, fy = y - top;
+            sample[c] = (texel(left, top, c) * (1 - fx) + texel(left + 1, top, c) * fx) * (1 - fy) +
+                        (texel(left, top + 1, c) * (1 - fx) + texel(left + 1, top + 1, c) * fx) * fy;
+        }
+        // Blended over black: a straight sample is multiplied by its alpha, a premultiplied one already is.
+        if (!premultiplied)
+            for (int c = 0; c < 3; ++c) sample[c] *= sample[3];
+        return sample;
+    };
+    const Rect rect{{2, 2}, {28, 28}};
+    const Point scale{2.2f, 2.4f}, offset{-.6f, -.7f}; // Past both ends on each axis.
+    for (bool batched : {false, true}) {
+        VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
+                              vertex,        fragment,    image,     8};
+        if (batched) context.batch_vertex_spirv = batch;
+        VulkanRenderer gpu(context);
+        // The renderer's samplers end at set 1, binding 4.
+        auto stray = artifact;
+        for (std::size_t i = 5; i < stray.size(); i += stray[i] >> 16)
+            if ((stray[i] & 0xffff) == 71 && stray[i + 2] == 33 && stray[i + 3] == 4) stray[i + 3] = 5;
+        const auto rejected = gpu.register_procedural_fill({"test.sampler", stray, declaration});
+        check(has(rejected, "procedural_abi", "/fragment_spirv") &&
+                  rejected.front().message == "Descriptor set 1 binding 5 is not part of the profile's ABI.",
+              "Samplers outside the profile must be rejected");
+        check(gpu.register_procedural_fill({"test.sampler", artifact, declaration}).empty(),
+              "Sampler fill registration");
+        // Handles 1-4 are the straight image and 5-8 the premultiplied one, bound with each sampler.
+        for (std::uint64_t mode = 0; mode < 4; ++mode)
+            check(gpu.bind_image({1 + mode}, host.wide.view, samplers.all[mode]).empty() &&
+                      gpu.bind_image({5 + mode}, host.premultiplied.view, samplers.all[mode], ImageAlpha::premultiplied)
+                          .empty(),
+                  "Sampler fill image binding failed");
+        std::uint64_t frame = 1;
+        for (float device_scale : {1.0f, 1.5f}) {
+            const auto extent = *capture_extent({32, 32}, device_scale).value;
+            host.resize({extent.width, extent.height});
+            const auto render = [&](bool premultiplied, int bound, int with, const std::string& name) {
+                DrawRect fill{rect, {1, 0, 0, 1}};
+                fill.procedural =
+                    ProceduralFill{"test.sampler",
+                                   {ImageHandle{std::uint64_t(1 + bound)}, ImageHandle{std::uint64_t(5 + bound)},
+                                    premultiplied ? 1.f : 0.f, float(with), scale, offset}};
+                host.begin(gpu);
+                check(gpu.submit({frame, {32, 32}, device_scale}, {{DrawRect{{{0, 0}, {32, 32}}, {0, 0, 0, 1}}, fill}})
+                          .empty(),
+                      "Sampler fill scene rejected");
+                auto pixels = host.finish(("fill-sampler-" + name + "-" + (batched ? "batch" : "reference") + "-" +
+                                           std::to_string(extent.width) + ".ppm")
+                                              .c_str());
+                gpu.retire(frame++);
+                return pixels;
+            };
+            for (const bool premultiplied : {false, true})
+                for (int mode = 0; mode < 4; ++mode) {
+                    const auto name = std::to_string(mode) + (premultiplied ? "-premultiplied" : "-straight");
+                    // Bound with the other filter and the other addressing.
+                    const auto pixels = render(premultiplied, 3 - mode, mode, name);
+                    check(pixels == render(premultiplied, mode, -1, name + "-host"),
+                          "A named sampler must equal the host's sampler of its modes");
+                    for (unsigned py = unsigned(3 * device_scale); py < unsigned(29 * device_scale); ++py)
+                        for (unsigned px = unsigned(3 * device_scale); px < unsigned(29 * device_scale); ++px) {
+                            const double u = ((px + .5) / device_scale - 2) / 28 * scale.x + offset.x,
+                                         v = ((py + .5) / device_scale - 2) / 28 * scale.y + offset.y;
+                            const auto near_edge = [](double t) { return std::abs(t - std::round(t)) < .01; };
+                            if (!linear(mode) && (near_edge(u * (premultiplied ? 2 : 4)) || near_edge(v * 2))) continue;
+                            const auto want = expected(premultiplied, mode, u, v);
+                            for (int c = 0; c < 3; ++c) {
+                                // Linear light: filter weights have 8 bits, and the target rounds its encoding.
+                                const double got = decode(pixels[(py * extent.width + px) * 4 + c] / 255.0);
+                                check(std::abs(got - want[c]) <= .012,
+                                      "A named sampler must filter and address as its name says");
+                            }
+                        }
+                }
+        }
+    }
+}
 // Custom shapes: distance shaders equal to the built-in ellipse and rounded rectangle must reproduce
 // their coverage and paint; a probe shape reports the ABI's position, size, scale, time and parameters.
 // Offscreen layers against the scalar reference: group opacity over overlapping content, nested layers under
@@ -5004,6 +5128,7 @@ int main(int argc, char** argv) {
                 cpu_reference_fixtures(host);
                 procedural_fixtures(host);
                 texture_fill_fixtures(host);
+                fill_sampler_fixtures(host);
                 shader_reload_fixtures(host);
                 custom_shape_fixtures(host);
                 shaped_fill_fixtures(host);
