@@ -575,6 +575,13 @@ struct DialogProps {
     bool open = false;
     std::string close; // As ModalProps::close.
 };
+struct FloatingPanelProps {
+    Props node; // Required stable ID; compose it anywhere below the root. Its offsets say where it first opens.
+    bool open = false;
+    // The command the close button requests, as do Escape and Cancel while focus is inside; the host clears its open
+    // state. Empty for a panel without a close button.
+    std::string close;
+};
 struct CardProps {
     Props node;
     // Shown above the children as the card's `title` part, `<id>-title` when the card has an ID; none when absent.
@@ -1091,6 +1098,7 @@ private:
     friend Element DragPreview(Point, std::vector<Element>, DragPreviewProps);
     friend Element Modal(std::vector<Element>, ModalProps);
     friend Element Dialog(Value<std::string>, std::vector<Element>, DialogProps);
+    friend Element FloatingPanel(Value<std::string>, std::vector<Element>, FloatingPanelProps);
     friend Element CommandPalette(Value<std::string>, Value<TextEditState>, std::string,
                                   std::vector<CommandPaletteItem>, std::optional<std::string>, CommandPaletteProps);
     friend Element ListView(std::string, std::optional<std::string>, std::vector<ListItem>, CollectionProps);
@@ -1142,6 +1150,8 @@ Element reusable_element(Element element);
 // The name under which the runtime facade's scope holds Session::open_list_, so that a composition that keeps its
 // elements composes a ComboBox again when a list opens or closes; no view can write it.
 inline constexpr std::string_view open_list_name = "<open list>";
+// The same for Session::places_, where the floating panels are.
+inline constexpr std::string_view panel_places_name = "<panel places>";
 // This element with the rules of the loaded view it is the root of, which Presentation::sheets gives.
 Element styled_element(Element element, StyleSheet sheet);
 } // namespace detail
@@ -1492,6 +1502,12 @@ Element DragPreview(Point pointer, std::vector<Element> children, DragPreviewPro
 Element Modal(std::vector<Element> children, ModalProps = {});
 // Title-labelled Modal; generated IDs are <id>-panel and <id>-title.
 Element Dialog(Value<std::string> title, std::vector<Element> children, DialogProps = {});
+// Controlled panel that floats over the content without blocking it: a Portal named by its <id>-title, which the person
+// moves by dragging the <id>-header. The <id>-body holds the children and scrolls when they are taller than the panel;
+// the <id>-close button is there with FloatingPanelProps::close. What is beside the panel keeps taking input. It is
+// always inside the window, below open menus and popups. The runtime facade moves it and keeps where it is by ID, which
+// Runtime::panel_position gives and Change::place_panel sets; opening it leaves focus where it is.
+Element FloatingPanel(Value<std::string> title, std::vector<Element> children, FloatingPanelProps = {});
 // Controlled searchable command list: a Modal named by the display-none <id>-title, holding the
 // <id>-panel Column near the top with the <id>-search SearchBox (named by the title, showing the
 // placeholder), the <id>-list ListView named by the display-none <id>-list-title, the <id>-empty Text
@@ -1984,6 +2000,8 @@ struct Presentation {
     std::map<std::string, CommandPaletteActions, std::less<>> palettes;
     // The close command of each Modal and Dialog with one, whose input the runtime facade routes.
     std::map<std::string, std::string, std::less<>> modals;
+    // Each FloatingPanel under its author ID with its close command, empty without one, which the runtime facade routes.
+    std::map<std::string, std::string, std::less<>> floating_panels;
     // The row dragging of each ListView and TreeView with CollectionProps::reorder, under its author ID.
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace with DockSpaceProps::rearrange, under its author ID.
@@ -1998,6 +2016,7 @@ struct Presentation {
 };
 
 namespace detail {
+using PanelPlaces = std::map<std::string, Point, std::less<>>;
 // What an accepted lowering made, in preorder, for the next one to reuse. Its caller adds the document and what
 // eligibility changed in it.
 struct Lowered {
@@ -2054,6 +2073,8 @@ private:
     ReactiveRuntime runtime_;
     // The trigger's author ID of the ComboBox whose list the runtime facade keeps open; empty for none.
     std::optional<Signal<std::string>> open_list_;
+    // Where each floating panel that was moved or placed is, by author ID; the runtime facade keeps it.
+    std::optional<Signal<detail::PanelPlaces>> places_;
     friend class Runtime;
 };
 } // namespace kumihimo::authoring

@@ -269,6 +269,21 @@ inline constexpr P dialog_properties[] = {
      .event = true,
      .accepts = "a registered command without arguments, which clears what `open` reads"},
 };
+inline constexpr P floating_panel_properties[] = {
+    {.name = "title",
+     .type = text,
+     .required = true,
+     .accepts = "a string, an expression or a text the view follows, in the header"},
+    {.name = "open",
+     .type = boolean,
+     .required = true,
+     .accepts = "a bool, or a name or expression that reads one; true shows the panel"},
+    {.name = "close",
+     .type = command,
+     .event = true,
+     .accepts = "a registered command without arguments, which clears what `open` reads; without it there is no close "
+                "button"},
+};
 inline constexpr P tooltip_properties[] = {
     {.name = "anchor", .type = identifier, .required = true, .accepts = "the author ID of the control it explains"},
     {.name = "text",
@@ -850,6 +865,7 @@ inline constexpr P line_plot_properties[] = {
 // its widget. A part of a part is named by its path, such as `component::field`.
 inline constexpr std::string_view card_parts[] = {"title"};
 inline constexpr std::string_view dialog_parts[] = {"panel", "title"};
+inline constexpr std::string_view floating_panel_parts[] = {"header", "title", "close", "body"};
 inline constexpr std::string_view button_parts[] = {"icon", "label"};
 inline constexpr std::string_view checkbox_parts[] = {"marker", "label"};
 inline constexpr std::string_view switch_parts[] = {"track", "thumb", "label"};
@@ -890,6 +906,7 @@ inline constexpr W widgets[] = {
     {"Surface", container_properties, elements},
     {"Card", card_properties, elements, card_parts},
     {"Dialog", dialog_properties, elements, dialog_parts},
+    {"FloatingPanel", floating_panel_properties, elements, floating_panel_parts},
     {"Tooltip", tooltip_properties, elements},
     {"DragPreview", drag_preview_properties, elements},
     {"Toolbar", toolbar_properties, elements},

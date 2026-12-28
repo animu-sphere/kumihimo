@@ -89,11 +89,9 @@ constexpr CppWidget cpp_widgets[] = {
 };
 
 // The view widget kinds that lie over the screen, shown on the screen of the scenario that opens them.
-constexpr CppWidget view_overlays[] = {{"Dialog", "dialog"},
-                                       {"Tooltip", "overlays"},
-                                       {"DragPreview", "overlays"},
-                                       {"Menu", "overlays"},
-                                       {"ContextMenu", "overlays"}};
+constexpr CppWidget view_overlays[] = {{"Dialog", "dialog"},    {"FloatingPanel", "panel"},
+                                       {"Tooltip", "overlays"}, {"DragPreview", "overlays"},
+                                       {"Menu", "overlays"},    {"ContextMenu", "overlays"}};
 
 constexpr Size viewport{1360, 1540};
 
@@ -153,7 +151,7 @@ public:
     ui::Runtime& app() { return app_; }
     TextShaper& text() { return text_; }
     // Opens the named overlays: "overlays" for the anchored and floating ones, at most one of which is a menu at
-    // a position, "choices" for the choice lists and a submenu, or "modal", "dialog" or "palette" for one
+    // a position, "choices" for the choice lists and a submenu, or "modal", "dialog", "panel" or "palette" for one
     // Modal. A Popup's anchor and a pointer are positions on the accepted screen, so the overlays open
     // after it is laid out.
     void open(std::string overlays, Point context = {}, std::optional<Point> drag = {}) {
@@ -162,6 +160,7 @@ public:
             change.set(theme_open_, choices);
             change.set(density_open_, choices);
             change.set(dialog_open_, overlays == "dialog");
+            change.set(panel_open_, overlays == "panel");
             change.set(tooltip_open_, overlays == "overlays");
             change.set(open_menu_, choices || overlays == "overlays" ? "file"s : ""s);
             change.set(open_submenus_, choices ? std::vector{"recent"s} : std::vector<std::string>{});
@@ -208,6 +207,7 @@ private:
         state("density", std::string("standard"));
         density_open_ = state("density_open", false);
         dialog_open_ = state("dialog_open", false);
+        panel_open_ = state("panel_open", false);
         tooltip_open_ = state("tooltip_open", false);
         open_menu_ = state("open_menu", std::string());
         open_submenus_ = app_.state("open_submenus", std::vector<std::string>{});
@@ -382,7 +382,7 @@ private:
     ui::CommandHandle activate_, scroll_;
     Signal<TextEditState> notes_;
     Signal<std::string> overlay_;
-    Signal<bool> theme_open_, density_open_, dialog_open_, tooltip_open_;
+    Signal<bool> theme_open_, density_open_, dialog_open_, panel_open_, tooltip_open_;
     Signal<std::string> open_menu_;
     Signal<std::vector<std::string>> open_submenus_;
     Signal<Point> context_;
@@ -834,6 +834,16 @@ constexpr Scenario scenarios[] = {
      [](Kit& kit) { kit.open("choices"); }},
     {"modal", "A Modal over the screen: a progress card on the scrim", [](Kit& kit) { kit.open("modal"); }},
     {"dialog", "A Dialog over the screen: a title, a message and two buttons", [](Kit& kit) { kit.open("dialog"); }},
+    {"panel", "A FloatingPanel over the screen, dragged by its header: a title, a close button and a scrolling body",
+     [](Kit& kit) {
+         kit.open("panel");
+         auto& app = kit.app();
+         const auto from = center(app, "floating-panel-title");
+         const Point to{from.x - 240, from.y + 120};
+         take(app.dispatch({std::chrono::microseconds(1), PointerDown{{1}, from}}, CommandSource::pointer));
+         take(app.dispatch({std::chrono::microseconds(2), PointerMove{{1}, to}}, CommandSource::pointer));
+         take(app.dispatch({std::chrono::microseconds(3), PointerUp{{1}, to}}, CommandSource::pointer));
+     }},
     {"palette", "A CommandPalette over the screen: a search field, categories, shortcuts and an active row",
      [](Kit& kit) { kit.open("palette"); }},
 };

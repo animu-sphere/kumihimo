@@ -168,20 +168,23 @@ Result<NodeHandle> resolve_target(const InspectionSnapshot& snapshot, const Insp
                         *flag);
             });
         };
-        const auto modal = [](const InspectionElement& element) {
-            return std::any_of(element.properties.begin(), element.properties.end(), [](const auto& property) {
+        const auto marked = [](const InspectionElement& element, std::string_view name) {
+            return std::any_of(element.properties.begin(), element.properties.end(), [&](const auto& property) {
                 const auto* flag = property.value ? std::get_if<bool>(&*property.value) : nullptr;
-                return property.name == property_names::modal && flag && *flag;
+                return property.name == name && flag && *flag;
             });
         };
-        // Layers, and the preorder number of each element's nearest Modal, by which layers stack.
+        // Layers, and the detail::layer_key of each element's nearest one, by which layers stack.
         std::vector<bool> layers(elements.size());
-        std::vector<std::int32_t> levels(elements.size());
-        std::int32_t modals = 0;
+        std::vector<std::uint32_t> levels(elements.size());
+        std::uint32_t modals = 0;
         for (std::size_t i = 0; i < elements.size(); ++i) {
             layers[i] = layer(elements[i]);
             const auto above = elements[i].parent;
-            levels[i] = modal(elements[i]) ? ++modals : above != no_inspection_parent && above < i ? levels[above] : 0;
+            levels[i] = above != no_inspection_parent && above < i ? levels[above] : 0;
+            if (layers[i])
+                levels[i] = detail::layer_key(marked(elements[i], property_names::modal),
+                                              marked(elements[i], property_names::floating), levels[i], modals);
         }
         // Stacking follows presentation: a layer below the root is presented as a child of the root.
         const auto parent = [&](std::uint32_t i) {
@@ -191,7 +194,7 @@ Result<NodeHandle> resolve_target(const InspectionSnapshot& snapshot, const Insp
         const auto order = detail::stacking_order(elements.size(), parent, [&](std::uint32_t i) {
             const auto at = parent(i);
             return detail::stacking_key(at != detail::no_order_parent && elements[at].parent == no_inspection_parent,
-                                        layers[i], elements[i].style.z_index, levels[i]);
+                                        layers[i], elements[i].style.z_index, static_cast<std::int32_t>(levels[i]));
         });
         for (auto it = order.rbegin(); it != order.rend(); ++it) {
             const auto i = *it;

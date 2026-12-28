@@ -1,6 +1,6 @@
 # Portal
 
-A Portal declares content where it belongs in the tree and presents it in the root's overlay layer, outside the clips, transforms and opacity around it. [Popup and Tooltip](popup-tooltip.md), [Modal and Dialog](modal-dialog.md), [menus](menu-context.md), combo box lists, color picker panels and [drag previews](drag-preview.md) are Portals with their own placement, so each can be declared beside its trigger. [Layout](../architecture/layout.md#implemented-portals) owns the contract; [input](../architecture/input.md#implemented-popup-and-tooltip-interaction) and [semantics](../architecture/semantics.md#implemented-prototype-projection) own what follows the declaration.
+A Portal declares content where it belongs in the tree and presents it in the root's overlay layer, outside the clips, transforms and opacity around it. [Popup and Tooltip](popup-tooltip.md), [Modal and Dialog](modal-dialog.md), [menus](menu-context.md), combo box lists, color picker panels, [floating panels](floating-panel.md) and [drag previews](drag-preview.md) are Portals with their own placement, so each can be declared beside its trigger. [Layout](../architecture/layout.md#implemented-portals) owns the contract; [input](../architecture/input.md#implemented-popup-and-tooltip-interaction) and [semantics](../architecture/semantics.md#implemented-prototype-projection) own what follows the declaration.
 
 ## Declare a layer where it belongs
 
@@ -21,7 +21,7 @@ auto form = ui::Column({
 
 The Popup sits beside its trigger inside the scroll view, yet opens past the scroll view's edge. `Portal(children, props)` is a Column placed against the window's content area as an absolute child would be against its parent: `left`, `top`, `right` and `bottom` offsets, sizes and limits apply, and without offsets it starts at the top-left corner. It takes no space where it is declared. Hide it with an ordinary `display: none` style; it has no open state of its own.
 
-A Portal is presented above all ordinary content, ignoring `z_index`. Layers stack in tree preorder, except that a Modal and the layers declared inside it are presented above every layer outside it, wherever it is declared. Several Modals [stack](modal-dialog.md#stack-a-confirmation) in tree preorder.
+A Portal is presented above all ordinary content, ignoring `z_index`. Layers stack in tree preorder, except that floating panels are below the others and that a Modal and the layers declared inside it are presented above every layer outside it, wherever it is declared. Several Modals [stack](modal-dialog.md#stack-a-confirmation) in tree preorder.
 
 ## What follows the declaration
 

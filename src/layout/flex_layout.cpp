@@ -368,6 +368,10 @@ private:
         }
         if (!detail::popup_anchor(node)) {
             // A Portal sits against the boundary as an absolute child would against its containing box.
+            if (detail::floating(node)) {
+                place(child.index, 0, floating_box(child.index, node, boundary));
+                return;
+            }
             place(child.index, 0, absolute_box(child.index, boundary, boundary));
             return;
         }
@@ -416,6 +420,27 @@ private:
             static_cast<double>(along(origin, !horizontal)), cross_start,
             std::max(cross_start, cross_start + along(boundary.size, !horizontal) - along(size, !horizontal))));
         place(child.index, 0, {origin, size});
+    }
+
+    // A floating panel sits where a Portal would, or at floating_x and floating_y, no larger than the boundary allows
+    // and moved inside it, so that a window made smaller still shows the panel.
+    Rect floating_box(std::uint32_t index, const UiNode& node, const Rect& boundary) {
+        auto box = absolute_box(index, boundary, boundary);
+        const float width = limits(index, true).clamp(std::min(box.size.width, boundary.size.width));
+        if (width != box.size.width && declared(index, false).kind == Dimension::Kind::automatic)
+            box.size.height = basis(index, width).height;
+        box.size = {width, limits(index, false).clamp(std::min(box.size.height, boundary.size.height))};
+        for (const bool horizontal : {true, false}) {
+            const auto found =
+                node.properties.find(horizontal ? property_names::floating_x : property_names::floating_y);
+            const double start = along(boundary.origin, horizontal);
+            const double wanted =
+                found != node.properties.end() ? std::get<double>(found->second) : along(box.origin, horizontal);
+            along(box.origin, horizontal) = static_cast<float>(
+                std::clamp(wanted, start,
+                           std::max(start, start + along(boundary.size, horizontal) - along(box.size, horizontal))));
+        }
+        return box;
     }
 
     // A drag preview sits `drag_preview_offset` right of and below the pointer. On an axis where that

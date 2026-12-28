@@ -79,7 +79,7 @@ kumihimo::UiDocument document(kumihimo::NodeKind kind, std::string_view except) 
 
 void descriptor_table() {
     const auto descriptors = kumihimo::property_descriptors();
-    check(descriptors.size() == 36, "Descriptor vocabulary size differs");
+    check(descriptors.size() == 39, "Descriptor vocabulary size differs");
     std::set<std::string_view> names;
     for (const auto& descriptor : descriptors) {
         check(!descriptor.name.empty() && names.insert(descriptor.name).second, "Descriptor names must be unique");
@@ -165,6 +165,16 @@ void validation_and_encoding_agreement() {
                     auto& properties = candidate.root.children[child_index].properties;
                     for (const auto* name : {"drag_preview_x", "drag_preview_y"})
                         if (descriptor.name != name) properties[name] = 2.5;
+                }
+                if (kind == kumihimo::NodeKind::box && descriptor.name.starts_with("floating")) {
+                    // A floating panel is a Portal with an ID that pairs its coordinates.
+                    auto& node = candidate.root.children[child_index];
+                    if (!node.id) node.id = "floating-panel";
+                    node.properties["portal"] = true;
+                    if (descriptor.name != "floating") {
+                        node.properties["floating"] = true;
+                        node.properties[descriptor.name == "floating_x" ? "floating_y" : "floating_x"] = 2.5;
+                    }
                 }
                 auto value = sample(type);
                 auto encoding = encoded(type);

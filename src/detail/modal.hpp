@@ -20,6 +20,20 @@ inline bool portal(const UiNode& node) {
     return value && std::get_if<bool>(value) && std::get<bool>(*value);
 }
 
+// A Portal the person moves, which stays below the other layers of its Modal level, such as an open menu.
+inline bool floating(const UiNode& node) {
+    const auto* value = effective_property(node, property_names::floating);
+    return value && std::get_if<bool>(value) && std::get<bool>(*value);
+}
+
+// The place in the presentation order of a layer within a layer of key `enclosing`, 0 for none, by which layers stack
+// before tree preorder: twice the preorder number of its nearest Modal, itself included, and one more for a layer above
+// that Modal's floating panels. `modals` counts the Modals so far.
+inline std::uint32_t layer_key(bool modal, bool floating, std::uint32_t enclosing, std::uint32_t& modals) {
+    if (modal) return 2 * ++modals;
+    return floating ? enclosing : enclosing | 1u;
+}
+
 // A layer: a Portal, Popup, Modal or drag preview, presented in the root's overlay layer wherever it is declared.
 // Its box's presentation parent is the root box; its logical parent stays its tree parent.
 inline bool root_layer(const UiNode& node) {
@@ -44,12 +58,12 @@ struct DisplayedLayer {
 
 // The layers below displayed ancestors in presentation order. Modals stack in tree preorder, each with the layers whose
 // nearest Modal it is: a later Modal, or one declared inside another, stays above every earlier Modal's layers, and
-// all of them above the layers outside any Modal. Layers of one Modal keep tree preorder. A layer is presented only
+// all of them above the layers outside any Modal. Layers of one Modal keep tree preorder, its floating panels below the
+// others, except for one declared inside such another layer. A layer is presented only
 // while the layer around it is.
 inline std::vector<DisplayedLayer> displayed_layers(const UiTree& tree, StyleView styles) {
     std::vector<DisplayedLayer> layers;
-    std::vector<std::uint32_t>
-        levels; // The preorder number of each layer's nearest Modal, itself included; 0 for none.
+    std::vector<std::uint32_t> levels; // Each layer's layer_key.
     std::uint32_t modals = 0;
     if (styles.empty() || styles[0].display == Display::none) return layers;
     const auto visit = [&](const auto& self, NodeHandle node, std::uint32_t enclosing) -> void {
@@ -58,14 +72,15 @@ inline std::vector<DisplayedLayer> displayed_layers(const UiTree& tree, StyleVie
             auto inner = enclosing;
             if (const auto& item = *tree.get(child); root_layer(item)) {
                 inner = static_cast<std::uint32_t>(layers.size());
-                levels.push_back(modal(item) ? ++modals : enclosing != no_enclosing_layer ? levels[enclosing] : 0);
+                levels.push_back(layer_key(modal(item), floating(item),
+                                           enclosing != no_enclosing_layer ? levels[enclosing] : 0, modals));
                 layers.push_back({child.index, enclosing});
             }
             self(self, child, inner);
         }
     };
     visit(visit, tree.root(), no_enclosing_layer);
-    if (modals == 0) return layers;
+    if (std::ranges::is_sorted(levels)) return layers;
     std::vector<std::uint32_t> order(layers.size());
     std::iota(order.begin(), order.end(), std::uint32_t{0});
     std::ranges::stable_sort(order, {}, [&](std::uint32_t i) { return levels[i]; });

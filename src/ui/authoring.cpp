@@ -80,12 +80,14 @@ public:
 private:
     std::shared_ptr<StyleDeclarations> style_;
 };
-// What a deferred element composes from: the presentation's values, and the trigger's author ID of the ComboBox whose
-// list the runtime facade keeps open, or null without the facade.
+// What a deferred element composes from: the presentation's values, and, or null without the runtime facade, the
+// trigger's author ID of the ComboBox whose list it keeps open and where the floating panels are.
 struct Presenting {
     const ReactiveRuntime& runtime;
     const Signal<std::string>* open_list = nullptr;
-    Presenting(const ReactiveRuntime& values, const Signal<std::string>* open) : runtime(values), open_list(open) {}
+    const Signal<PanelPlaces>* places = nullptr;
+    Presenting(const ReactiveRuntime& values, const Signal<std::string>* open, const Signal<PanelPlaces>* placed)
+        : runtime(values), open_list(open), places(placed) {}
     operator const ReactiveRuntime&() const { return runtime; }
 };
 struct ElementData {
@@ -136,6 +138,7 @@ struct ElementData {
     bool menu_bar = false;                        // A MenuBar's bar, recorded under its author ID.
     std::optional<CommandPaletteActions> palette; // A routed CommandPalette's commands, under its author ID.
     std::string modal_close;                      // A routed Modal's or Dialog's close command, under its author ID.
+    std::optional<std::string> floating_close;    // A FloatingPanel's close command, maybe empty, under its author ID.
     std::optional<HsvColor> color_picker;         // A ColorPicker trigger's presented color, under its author ID.
     std::optional<CollectionReorder> reorder;     // A ListView's or TreeView's row dragging, under its author ID.
     std::optional<DockControl> dock;              // A DockSpace's tab dragging, under its author ID.
@@ -429,7 +432,7 @@ struct Lowerer {
         const auto again = detail::again(props, [=](P p) { return deferred(std::move(p), compose); });
         auto data = std::make_shared<ElementData>();
         data->props = props.node;
-        data->deferred = [compose, props](const Presenting& presenting) { return compose(presenting.runtime, props); };
+        data->deferred = [compose, props](const Presenting& presenting) { return compose(presenting, props); };
         return attach(again, Element(std::move(data)));
     }
     // A bound part of a composition that cannot be composed again, such as a ComboBox's field or list. Lowering
@@ -679,8 +682,8 @@ struct Lowerer {
         const auto& [kind, props, text, checked, checked_styles, checked_defaults, disabled, editing, edit_part,
                      presence_styles, edit_lines, action, events, properties, children, diagnostics, part, owns_parts,
                      part_classes, defaults, look, again, reusable, slider, scrollbar, column, split, combobox,
-                     searchable, menu, menu_bar, palette, modal_close, color_picker, reorder, dock, virtual_items,
-                     tooltip, arguments, sheet, bindings, deferred, extensions, loaded] = a;
+                     searchable, menu, menu_bar, palette, modal_close, floating_close, color_picker, reorder, dock,
+                     virtual_items, tooltip, arguments, sheet, bindings, deferred, extensions, loaded] = a;
         (void)children, (void)again, (void)reusable;
         return !deferred && !b.deferred && kind == b.kind && same(text, b.text) && action == b.action &&
                properties == b.properties && same(props, b.props) && same(checked, b.checked) &&
@@ -691,9 +694,10 @@ struct Lowerer {
                part_classes == b.part_classes && defaults == b.defaults && same(look, b.look) &&
                same(slider, b.slider) && same(scrollbar, b.scrollbar) && column == b.column && split == b.split &&
                combobox == b.combobox && searchable == b.searchable && same(menu, b.menu) && menu_bar == b.menu_bar &&
-               same(palette, b.palette) && modal_close == b.modal_close && color_picker == b.color_picker &&
-               same(reorder, b.reorder) && same(dock, b.dock) && same(virtual_items, b.virtual_items) &&
-               tooltip == b.tooltip && arguments == b.arguments && same(sheet, b.sheet) &&
+               same(palette, b.palette) && modal_close == b.modal_close && floating_close == b.floating_close &&
+               color_picker == b.color_picker && same(reorder, b.reorder) && same(dock, b.dock) &&
+               same(virtual_items, b.virtual_items) && tooltip == b.tooltip && arguments == b.arguments &&
+               same(sheet, b.sheet) &&
                std::ranges::equal(
                    bindings, b.bindings,
                    [](const auto& x, const auto& y) { return x.first == y.first && same(x.second, y.second); }) &&
@@ -879,10 +883,10 @@ struct Lowerer {
     // `path` gives the node's pointer, for an error.
     static bool registers(const ElementData& data) {
         return !data.bindings.empty() || data.tooltip || data.sheet ||
-               (data.props.id &&
-                (data.slider || data.scrollbar || data.column || data.split || data.combobox ||
-                 !data.searchable.empty() || data.menu || data.menu_bar || data.palette || !data.modal_close.empty() ||
-                 data.color_picker || data.reorder || data.dock || data.virtual_items || !data.arguments.empty()));
+               (data.props.id && (data.slider || data.scrollbar || data.column || data.split || data.combobox ||
+                                  !data.searchable.empty() || data.menu || data.menu_bar || data.palette ||
+                                  !data.modal_close.empty() || data.floating_close || data.color_picker ||
+                                  data.reorder || data.dock || data.virtual_items || !data.arguments.empty()));
     }
     template<class Path> void record(const ElementData& data, std::uint32_t index, const Path& path) {
         for (const auto& [action, command] : data.bindings) {
@@ -909,6 +913,7 @@ struct Lowerer {
             if (data.menu_bar) result.menu_bars.insert(*data.props.id);
             if (data.palette) result.palettes[*data.props.id] = *data.palette;
             if (!data.modal_close.empty()) result.modals[*data.props.id] = data.modal_close;
+            if (data.floating_close) result.floating_panels[*data.props.id] = *data.floating_close;
             if (data.color_picker) result.color_pickers[*data.props.id] = *data.color_picker;
             if (data.reorder) result.reorders.emplace(*data.props.id, *data.reorder);
             if (data.dock) result.docks.emplace(*data.props.id, *data.dock);
@@ -1317,6 +1322,12 @@ std::shared_ptr<const WidgetLook> popup_surface_look();
 std::shared_ptr<const WidgetLook> tooltip_look(bool routed);
 std::shared_ptr<const WidgetLook> panel_look();
 std::shared_ptr<const WidgetLook> dialog_panel_look();
+// A FloatingPanel, its header, title, close button and body.
+std::shared_ptr<const WidgetLook> floating_panel_look();
+std::shared_ptr<const WidgetLook> floating_header_look();
+std::shared_ptr<const WidgetLook> floating_title_look();
+std::shared_ptr<const WidgetLook> floating_body_look();
+std::shared_ptr<const WidgetLook> toast_dismiss_look();
 std::shared_ptr<const WidgetLook> dialog_title_look();
 std::shared_ptr<const WidgetLook> menu_trigger_look(bool open);
 std::shared_ptr<const WidgetLook> separator_look();
@@ -1739,6 +1750,72 @@ Element Dialog(Value<std::string> title, std::vector<Element> children, DialogPr
     data->owns_parts = true;
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
     return detail::Lowerer::attach(again, Element(std::move(data)));
+}
+Element FloatingPanel(Value<std::string> title, std::vector<Element> panel_children, FloatingPanelProps panel_props) {
+    return detail::Lowerer::deferred(std::move(panel_props), [title = std::move(title),
+                                                              panel_children = std::move(panel_children)](
+                                                                 const detail::Presenting& presenting,
+                                                                 FloatingPanelProps props) {
+        using L = detail::Lowerer;
+        const auto id = props.node.id.value_or("");
+        const auto source = props.node.source;
+        auto data = std::make_shared<detail::ElementData>();
+        if (id.empty())
+            data->diagnostics.push_back(
+                {"floating_panel_id", Severity::error, {}, "Give the FloatingPanel a stable nonempty author ID."});
+        const auto part = [&](const std::string& suffix, StyleDeclarations style) {
+            return Props{.id = id + suffix, .style = std::move(style), .source = source};
+        };
+        std::vector<Element> header;
+        // A long title wraps before it pushes the close button out.
+        header.push_back(L::part(L::looked(Text(title, part("-title", {.min_width = 0.f, .grow = 1.f, .shrink = 1.f})),
+                                           floating_title_look()),
+                                 "title"));
+        if (!props.close.empty()) {
+            // The button shows a multiplication sign and is named by its hidden Close Text.
+            auto close = std::make_shared<detail::ElementData>();
+            close->props = part(
+                "-close",
+                {.direction = FlexDirection::row, .justify = Justify::center, .align = Align::center, .shrink = 0.f});
+            close->part = "close";
+            close->look = toast_dismiss_look();
+            close->action = props.close;
+            close->children.push_back(Text("\xc3\x97", {.source = source})); // U+00D7
+            close->children.push_back(Text("Close", part("-close-label", {.display = Display::none})));
+            close->properties[std::string(property_names::labelled_by)] = NodeReference{id + "-close-label"};
+            header.push_back(Element(std::move(close)));
+        }
+        data->children.push_back(
+            L::part(L::looked(Row(std::move(header), part("-header", {.align = Align::center, .shrink = 0.f})),
+                              floating_header_look()),
+                    "header"));
+        data->children.push_back(L::part(
+            L::looked(
+                Column(panel_children,
+                       part("-body", {.overflow = Overflow::scroll, .min_height = 0.f, .grow = 1.f, .shrink = 1.f})),
+                floating_body_look()),
+            "body"));
+        data->props = std::move(props.node);
+        auto& style = data->props.style;
+        style.direction = FlexDirection::column;
+        if (!style.overflow) style.overflow = Overflow::clip;
+        if (!props.open) style.display = Display::none;
+        data->look = floating_panel_look();
+        data->defaults = StyleDeclarations{.max_width = 360.f};
+        data->owns_parts = true;
+        data->floating_close = std::move(props.close);
+        data->properties[std::string(property_names::portal)] = true;
+        data->properties[std::string(property_names::floating)] = true;
+        data->properties[std::string(property_names::labelled_by)] = NodeReference{id + "-title"};
+        if (presenting.places) {
+            const auto& places = presenting.runtime.snapshot(*presenting.places);
+            if (const auto place = places.find(id); place != places.end()) {
+                data->properties[std::string(property_names::floating_x)] = static_cast<double>(place->second.x);
+                data->properties[std::string(property_names::floating_y)] = static_cast<double>(place->second.y);
+            }
+        }
+        return Element(std::move(data));
+    });
 }
 Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std::string query_action,
                        std::vector<CommandPaletteItem> items, std::optional<std::string> active,
@@ -2404,6 +2481,27 @@ std::shared_ptr<const WidgetLook> dialog_panel_look() {
         result.variables.push_back(token_binding("gap", WidgetToken::gap));
         return std::make_shared<const WidgetLook>(std::move(result));
     }();
+    return look;
+}
+// A FloatingPanel: the floating card without padding of its own.
+std::shared_ptr<const WidgetLook> floating_panel_look() { return panel_look(); }
+// Its header: 8 units of padding, 16 before its title as the body has, the group gap between its title and close button, and a divider under
+// it.
+std::shared_ptr<const WidgetLook> floating_header_look() {
+    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{
+        .declarations = {.border = Edges{0, 0, 1, 0}, .padding = Edges{8, 8, 8, 16}},
+        .variables = {token_binding("gap", WidgetToken::gap), token_binding("border_color", WidgetToken::border)}});
+    return look;
+}
+// Its title: semibold body text.
+std::shared_ptr<const WidgetLook> floating_title_look() {
+    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{.declarations = {.text = {.weight = 600}}});
+    return look;
+}
+// Its body: surface_padding around the content and the group gap within it.
+std::shared_ptr<const WidgetLook> floating_body_look() {
+    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{
+        .variables = {token_binding("padding", WidgetToken::surface_padding), token_binding("gap", WidgetToken::gap)}});
     return look;
 }
 // A Dialog's title: the heading role's text size and weight.
@@ -7046,7 +7144,7 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
 Result<Presentation> Session::lower(const Element& element, const ValidationContext& context,
                                     const detail::Lowered* previous, detail::Lowered* lowered) {
     detail::Lowerer lowering;
-    lowering.presenting.emplace(runtime_, open_list_ ? &*open_list_ : nullptr);
+    lowering.presenting.emplace(runtime_, open_list_ ? &*open_list_ : nullptr, places_ ? &*places_ : nullptr);
     if (previous) {
         lowering.reuse(*previous);
         lowering.match(element);

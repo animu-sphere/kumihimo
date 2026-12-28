@@ -532,6 +532,22 @@ struct Runtime::View {
     std::map<std::string, ModalDispatcher, std::less<>> modals;
     std::map<std::string, authoring::CommandPaletteActions, std::less<>> palettes;
     std::map<std::string, std::string, std::less<>> dialogs;
+    // The close command of each floating panel by author ID, empty without one, and what had focus before it last moved
+    // into each: its author ID, empty for nothing or a control without one.
+    std::map<std::string, std::string, std::less<>> panels;
+    std::map<std::string, std::string, std::less<>> panel_origins;
+    bool in_panel(const std::string& id, std::optional<NodeHandle> node) const {
+        const auto panel = node ? tree->find(id) : std::nullopt;
+        return panel && kumihimo::detail::tree_descendant(*tree, *node, *panel);
+    }
+    // Notes, for each floating panel that focus moves into, where it comes from. `before` is the view that had it.
+    void enter_panels(const View& before, std::optional<NodeHandle> from) {
+        for (const auto& [id, close] : panels) {
+            if (!in_panel(id, focused) || (before.panels.contains(id) && before.in_panel(id, from))) continue;
+            const auto* node = from ? before.tree->get(*from) : nullptr;
+            panel_origins[id] = node && node->id ? *node->id : std::string();
+        }
+    }
     // The menus and Modals whose refresh found them open while their anchor or owner takes no input, with the command
     // that closes each.
     std::vector<std::pair<std::string, std::string>> stranded;
@@ -756,6 +772,7 @@ void Runtime::hold(const View& view, InteractionState& state) const {
     };
     if (slider_) active(slider_->id);
     if (column_) active(column_->id);
+    if (panel_) active(panel_->id + "-header");
     if (const auto scrubbed = scrub_.captured()) active(*scrubbed);
     for (const auto& [id, split] : view.splits)
         if (split.dragging()) active(id + "-handle");
@@ -799,9 +816,9 @@ Runtime::Tip Runtime::tip(const View& view, InteractionState& state) const {
             return view.box(popup) && !kumihimo::detail::tree_descendant(tree, node, popup);
         });
     };
-    if (anchor && (anchor == next.suppressed || slider_ || column_ || scrub_.pressed() || text_pointer_.pressed() ||
-                   held(node_drags_) || held(row_drags_) || held(tab_drags_) || dragged(view.splits) ||
-                   dragged(view.scrollbars) || dragged(view.pickers) || covered()))
+    if (anchor && (anchor == next.suppressed || slider_ || column_ || panel_ || scrub_.pressed() ||
+                   text_pointer_.pressed() || held(node_drags_) || held(row_drags_) || held(tab_drags_) ||
+                   dragged(view.splits) || dragged(view.scrollbars) || dragged(view.pickers) || covered()))
         anchor.reset();
     if (!anchor) {
         next.anchor.reset();
@@ -890,7 +907,8 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
         eased = std::move(built.value->eased);
     }
     view.focus = std::move(focus);
-    view.focused = focused;
+    const auto from = std::exchange(view.focused, focused);
+    if (from != focused) view.enter_panels(view, from);
     view.pointer = std::move(pointer);
     view.pointers = std::move(pointers);
     view.state = std::move(state);
@@ -937,8 +955,11 @@ Runtime::Runtime(RuntimeOptions options)
     : options_(options), sheet_(options.sheet ? options.sheet : &no_sheet), theme_(options.theme), host_sheet_(sheet_),
       shaders_(options.shaders), motion_(options.motion), viewport_(options.viewport) {
     auto& reactive = session_.runtime_;
-    session_.open_list_ = reactive.signal(reactive.owner(reactive.root(), "runtime"), "open_list", std::string());
+    const auto own = reactive.owner(reactive.root(), "runtime");
+    session_.open_list_ = reactive.signal(own, "open_list", std::string());
     names_.state(std::string(detail::open_list_name), *session_.open_list_);
+    session_.places_ = reactive.signal(own, "panel_places", detail::PanelPlaces());
+    names_.data(std::string(detail::panel_places_name), Value<detail::PanelPlaces>(*session_.places_));
     names_.scroll_boxes([this](std::string_view author_id) { return scroll(author_id); });
     names_.virtual_layouts([this](std::string_view author_id) { return virtual_layout(author_id); });
     // A view's shaped fills are checked against the catalog the composition is prepared with, a change's replacement
@@ -1194,6 +1215,11 @@ void Runtime::accept(std::unique_ptr<View> view) {
         const auto node = accepted_->columns.contains(column_->id) ? accepted_->tree->find(column_->id) : std::nullopt;
         if (!node || !accepted_->box(*node) || !accepted_->enabled(*node)) column_.reset();
     }
+    // And that of a floating panel.
+    if (panel_) {
+        const auto node = accepted_->panels.contains(panel_->id) ? accepted_->tree->find(panel_->id) : std::nullopt;
+        if (!node || !accepted_->box(*node) || !accepted_->enabled(*node)) panel_.reset();
+    }
 }
 
 // One composition laid out: lowering, eligibility, tree, styles and layout, with focus recovered and revealed.
@@ -1363,6 +1389,43 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         if (const auto& id = accepted_->tree->get(*accepted_->focused)->id) carried = view->tree->find(*id);
     auto focus = view->focus.refresh(view->hit());
     if (!focus) return reject(focus);
+    // Focus in a floating panel that closed or left returns to where it was before it moved into the panel, or to
+    // nothing. Without that control, what recovery chose stands.
+    view->panels = std::move(authored.value->floating_panels);
+    for (const auto& [id, close] : view->panels)
+        if (!close.empty() && !view->commands.lookup(close))
+            return fail<R>(error("runtime_floating_panel",
+                                 "Register the command '" + close + "' that FloatingPanel '" + id + "' requests."));
+    if (accepted_) {
+        view->panel_origins = accepted_->panel_origins;
+        std::vector<std::pair<std::uint32_t, std::string>> left; // The innermost first.
+        if (accepted_->focused)
+            for (const auto& [id, close] : accepted_->panels) {
+                if (!accepted_->in_panel(id, accepted_->focused)) continue;
+                const auto node = view->tree->find(id);
+                if (!node || !view->panels.contains(id) || !view->box(*node))
+                    left.emplace_back(accepted_->tree->find(id)->index, id);
+            }
+        std::ranges::sort(left, std::greater<>());
+        for (const auto& [index, id] : left) {
+            const auto origin = accepted_->panel_origins.find(id);
+            if (origin == accepted_->panel_origins.end()) continue;
+            if (origin->second.empty()) {
+                view->focus.reset();
+                focus.value->focused = std::nullopt;
+                break;
+            }
+            const auto node = view->tree->find(origin->second);
+            if (!node) continue;
+            auto candidate = view->focus;
+            auto returned = candidate.focus(view->hit(), *node);
+            if (!returned) continue;
+            view->focus = std::move(candidate);
+            focus = std::move(returned);
+            reveal = true;
+            break;
+        }
+    }
     // A ComboBox list that opened focuses its selected option, or its first eligible one, and a list that closed
     // focuses its trigger. The move is revealed, so a list a click opened still scrolls to the selected option.
     for (const auto& id : authored.value->comboboxes) {
@@ -1494,6 +1557,10 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                  "'" + *focus_request + "' names no control in the replacement that can take focus."));
     }
     view->focused = focus.value->focused;
+    if (accepted_)
+        view->enter_panels(*accepted_, accepted_->focused);
+    else
+        view->enter_panels(*view, std::nullopt);
     // Revealing changes offsets alone, so every text of the candidate's own layout stands.
     const kumihimo::detail::PriorLayout measured{view->tree.get(), view->styles, &view->layout, &view->pass};
     if (reveal) {
@@ -1902,6 +1969,16 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     // its command runs. What eases or fades from that look does so in playback only when playback shows it too.
     if (replay_ && unrecorded_ && replay_->recording().environment.animation == ReplayAnimation::clock)
         (void)catch_up();
+    if (!change.panels_.empty()) {
+        auto places = session_.places_->read();
+        for (const auto& [id, position] : change.panels_)
+            if (position)
+                places[id] = *position;
+            else
+                places.erase(id);
+        change.panels_.clear();
+        if (places != session_.places_->read()) change.set(*session_.places_, std::move(places));
+    }
     session_.update([&] {
         for (const auto& write : change.writes_) write.apply();
     });
@@ -2129,6 +2206,7 @@ std::optional<Result<RuntimeUpdate>> Runtime::capture(const InputEvent& event, C
     if (focus || !pointer_input(event)) {
         slider_.reset();
         column_.reset();
+        panel_.reset();
     }
     if (!action) return Result<RuntimeUpdate>{std::move(update), {}};
     const auto current = view.semantic();
@@ -2236,6 +2314,86 @@ std::optional<Result<RuntimeUpdate>> Runtime::resize(const InputEvent& event, Co
     const float next = std::max(*wanted, least);
     if (next == width) return Result<RuntimeUpdate>{std::move(taken), {}};
     return request_width(id, next, false);
+}
+
+// The header of a floating panel takes a primary press beside its close button and keeps that pointer until release or
+// cancellation, moving the panel by how far the pointer went and no further than the window. Focus stays where it is.
+std::optional<Result<RuntimeUpdate>> Runtime::carry(const InputEvent& event) {
+    auto& view = *accepted_;
+    RuntimeUpdate taken;
+    taken.consumed = true;
+    if (panel_) {
+        const auto drag = *panel_;
+        const auto release = [&]() -> Result<RuntimeUpdate> {
+            panel_.reset();
+            auto shown = show(view, view.focus, view.focused, view.pointer, view.pointers);
+            if (!shown) return fail<RuntimeUpdate>(shown);
+            taken.replaced = taken.replaced || *shown.value;
+            return {std::move(taken), {}};
+        };
+        const auto move_to = [&](Point position) -> Result<RuntimeUpdate> {
+            const auto& own = view.box(*view.tree->find(drag.id))->border_box;
+            const auto boundary = intersect({{}, viewport_}, view.shown_layout().boxes.front().content_box());
+            const auto within = [](float at, float start, float room, float size) {
+                return std::clamp(at, start, std::max(start, start + room - size));
+            };
+            const Point corner{within(drag.origin.x + (position.x - drag.from.x), boundary.origin.x,
+                                      boundary.size.width, own.size.width),
+                               within(drag.origin.y + (position.y - drag.from.y), boundary.origin.y,
+                                      boundary.size.height, own.size.height)};
+            if (corner == own.origin) return {std::move(taken), {}};
+            Change change;
+            change.place_panel(drag.id, corner);
+            return stage(change, viewport_, std::move(taken), false);
+        };
+        // The last place stays.
+        if (const auto* cancel = std::get_if<PointerCancel>(&event.data); cancel && cancel->pointer == drag.pointer)
+            return release();
+        if (const auto* move = std::get_if<PointerMove>(&event.data); move && move->pointer == drag.pointer)
+            return move_to(move->position);
+        if (const auto* up = std::get_if<PointerUp>(&event.data);
+            up && up->pointer == drag.pointer && up->button == PointerButton::primary) {
+            // Staging the move already shows the header without its active feedback.
+            panel_.reset();
+            auto moved = move_to(up->position);
+            if (!moved || moved.value->replaced) return moved;
+            taken = std::move(*moved.value);
+            return release();
+        }
+        if (!pointer_input(event) && !std::holds_alternative<Scroll>(event.data)) {
+            auto released = release();
+            if (!released || escape(event)) return released;
+            taken = {};
+        }
+    }
+    const auto* down = std::get_if<PointerDown>(&event.data);
+    if (view.panels.empty() || panel_ || !down || down->button != PointerButton::primary) return std::nullopt;
+    // hit_test applies clipping, inherited disabled state and occlusion.
+    auto hit = hit_test(view.hit(), down->position);
+    if (!hit) return fail<RuntimeUpdate>(hit);
+    if (!hit.value->target) return std::nullopt;
+    const auto target = *hit.value->target;
+    for (const auto& [id, close] : view.panels) {
+        const auto header = view.tree->find(id + "-header");
+        const auto button = view.tree->find(id + "-close");
+        if (!header || !kumihimo::detail::tree_descendant(*view.tree, target, *header) ||
+            (button && kumihimo::detail::tree_descendant(*view.tree, target, *button)))
+            continue;
+        // The drag holds the panel before its header is restyled, so the press already shows it active.
+        panel_ = PanelDrag{id, down->pointer, down->position, view.box(*view.tree->find(id))->border_box.origin};
+        auto grabbed = grab(view, std::nullopt);
+        if (!grabbed) {
+            panel_.reset();
+            return fail<RuntimeUpdate>(grabbed);
+        }
+        taken.replaced = *grabbed.value;
+        view.end_captures();
+        slider_.reset();
+        column_.reset();
+        text_pointer_.reset();
+        return Result<RuntimeUpdate>{std::move(taken), {}};
+    }
+    return std::nullopt;
 }
 
 // Moves focus from the focused column handle to the next or previous one of its header, or leaves it at the last.
@@ -2363,6 +2521,7 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
             taken.replaced = *grabbed.value;
             view.end_captures();
             column_.reset();
+            panel_.reset();
             text_pointer_.reset();
             return request_value(id, value_at(id, down->position), true);
         }
@@ -2549,6 +2708,7 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     if (auto captured = capture(event, source)) return after(std::move(popped.update), std::move(*captured));
     if (auto slid = slide(event, source)) return after(std::move(popped.update), std::move(*slid));
     if (auto resized = resize(event, source)) return after(std::move(popped.update), std::move(*resized));
+    if (auto carried = carry(event)) return after(std::move(popped.update), std::move(*carried));
     if (auto dismissed = dismiss(event, source)) return after(std::move(popped.update), std::move(*dismissed));
     if (auto stepped = step(event, source)) return after(std::move(popped.update), std::move(*stepped));
     if (auto placed = place(event, source)) return after(std::move(popped.update), std::move(*placed));
@@ -2941,6 +3101,26 @@ void Runtime::palette(const InputEvent& event, CommandSource source, Popped& pop
 // Modal's own command closes it: the runtime owns no open state.
 std::optional<Result<RuntimeUpdate>> Runtime::dismiss(const InputEvent& event, CommandSource source) {
     if (!escape(event)) return std::nullopt;
+    // Focus in a floating panel closes the innermost one that can close, unless it is in a Modal inside the panel.
+    if (accepted_->focused && !accepted_->panels.empty()) {
+        const auto focused = *accepted_->focused;
+        for (auto index = focused.index + 1; index-- > 0;) {
+            const NodeHandle at{focused.tree, index};
+            const auto& node = *accepted_->tree->get(at);
+            const bool modal = kumihimo::detail::modal(node);
+            const auto panel = node.id ? accepted_->panels.find(*node.id) : accepted_->panels.end();
+            if ((!modal && (panel == accepted_->panels.end() || panel->second.empty())) ||
+                !kumihimo::detail::tree_descendant(*accepted_->tree, focused, at))
+                continue;
+            if (modal) break;
+            RuntimeUpdate update;
+            update.consumed = true;
+            if (!accepted_->available(panel->second)) return Result<RuntimeUpdate>{std::move(update), {}};
+            // The command may replace the presentation that holds these names.
+            return request_palette(std::string(panel->first), std::string(panel->second), std::nullopt,
+                                   std::move(update), source);
+        }
+    }
     for (const auto& [id, close] : accepted_->dialogs) {
         auto result = accepted_->modals.at(id).dispatch(accepted_->hit(), event, accepted_->focused);
         if (!result) return fail<RuntimeUpdate>(result);
@@ -3155,6 +3335,7 @@ void Runtime::scrub(const InputEvent& event, CommandSource source, Popped& poppe
         text_pointer_.reset();
         slider_.reset();
         column_.reset();
+        panel_.reset();
     }
     if (result.started && result.input) {
         const auto& id = accepted_->tree->get(*result.input)->id;
@@ -3638,6 +3819,7 @@ std::optional<Result<RuntimeUpdate>> Runtime::step(const InputEvent& event, Comm
         text_pointer_.reset();
         slider_.reset();
         column_.reset();
+        panel_.reset();
         if (clears) {
             const auto state = view.edits.find(*node.id);
             // An open composition ends through the platform, not by losing the text around it.
@@ -3668,6 +3850,7 @@ std::optional<Result<RuntimeUpdate>> Runtime::place(const InputEvent& event, Com
         view.end_captures();
         slider_.reset();
         column_.reset();
+        panel_.reset();
     }
     if (!placed.input || !placed.value || !placed.point) return Result<RuntimeUpdate>{std::move(update), {}};
     const auto& id = view.tree->get(*placed.input)->id;
@@ -4405,6 +4588,16 @@ bool Runtime::catch_up() {
         ReplayReload reload{accepted_->tree->document(), {targets.begin(), targets.end()}};
         reload.offsets.emplace(accepted_->requested.begin(), accepted_->requested.end());
         reload.arguments = accepted_->arguments;
+        // Playback recovers focus near a control that left, where the runtime may keep none, as for a floating panel that
+        // took it from nothing. A view that shows the same and takes no input first clears it.
+        if (!accepted_->focused && replayed_focus()) {
+            auto idle = reload;
+            idle.document.root.properties[std::string(property_names::disabled)] = true;
+            if (auto cleared = replay_->apply(std::move(idle)); !cleared) {
+                fail_recording(cleared.diagnostics.front());
+                return false;
+            }
+        }
         // Playback eases to requested offsets. A box that is at its own, such as one whose thumb is dragged, first
         // takes it in a view that does not ease it.
         if (auto still = settled_scrolls(reload.styles); still != reload.styles) {
@@ -4489,6 +4682,12 @@ std::optional<ScrollBox> Runtime::scroll(std::string_view author_id) const {
     return ScrollBox{box->padding_box().size, *box->scroll};
 }
 
+std::optional<Point> Runtime::panel_position(std::string_view author_id) const {
+    const auto& places = session_.places_->read();
+    const auto found = places.find(author_id);
+    return found == places.end() ? std::nullopt : std::optional(found->second);
+}
+
 VirtualLayout Runtime::virtual_layout(std::string_view author_id) const {
     const auto& layouts = arranging_ ? *arranging_ : virtuals_;
     const auto found = layouts.find(author_id);
@@ -4559,6 +4758,7 @@ std::optional<std::string> Runtime::press_target(Point position) const {
 std::optional<std::string> Runtime::captured() const {
     if (slider_) return slider_->id;
     if (column_) return column_->id;
+    if (panel_) return panel_->id;
     if (const auto scrubbed = scrub_.captured()) return scrubbed;
     for (const auto& [command, drag] : node_drags_)
         if (const auto source = drag.dispatcher.source()) return source->id;

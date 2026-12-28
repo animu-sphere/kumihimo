@@ -44,7 +44,7 @@ template<class Parent, class Key> std::vector<std::uint32_t> stacking_order(std:
 }
 
 // Sort key of one child: root layers follow every ordinary root child in presentation order, ignoring z_index, by
-// ascending Modal level, 0 for a layer outside every Modal; other children order by ascending z_index.
+// ascending layer_key; other children order by ascending z_index.
 inline std::pair<bool, std::int32_t> stacking_key(bool root_child, bool layer, std::int32_t z_index,
                                                   std::int32_t level = 0) {
     const bool raised = root_child && layer;

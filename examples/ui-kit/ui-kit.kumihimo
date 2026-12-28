@@ -107,6 +107,7 @@ view UiKit {
     input virtual_assets: list<string>
     input frames: data
     input dialog_open: bool
+    input panel_open: bool
     input tooltip_open: bool
     input open_menu: string
     input open_submenus: list<string>
@@ -578,6 +579,24 @@ view UiKit {
         }
         // Shown by the overlays scenario, which stands in for a drag.
         DragPreview { id: "drag-preview"  drag: drag_at  style: Card  Text { text: "Cube" } }
+        // Floats over the screen without covering it; the panel scenario opens and drags it.
+        if panel_open {
+            FloatingPanel {
+                id: "floating-panel"
+                title: "Pass log"
+                open: true
+                width: 280
+                max_height: 160
+                top: 96
+                right: 48
+                on close: ui_kit.activate
+                Text { text: "Depth pre-pass: 0.4 ms" }
+                Text { text: "Shadow maps: 1.2 ms" }
+                Text { text: "Lighting: 2.6 ms" }
+                Text { text: "Post effects: 0.8 ms" }
+                Button { id: "panel-clear"  label: "Clear"  on activate: ui_kit.activate }
+            }
+        }
         // Covers the screen, so only the dialog scenario opens it.
         if dialog_open {
             Dialog {

@@ -4083,6 +4083,30 @@ struct detail::ViewLoader {
         return Dialog(*arguments.get<Value<std::string>>("title"), std::move(composed),
                       {.node = std::move(props), .open = *arguments.get<bool>("open"), .close = close.id()});
     }
+    std::optional<Element> lower_floating_panel(const Node& node, Props&& props, Arguments& arguments, bool root) {
+        std::vector<Element> composed;
+        children(node.children, composed);
+        // The runtime keeps where a FloatingPanel is, and finds its header and title, by its ID.
+        if (!identified(node, props)) return std::nullopt;
+        if (root) {
+            report("view_property", node.span,
+                   "A FloatingPanel is a layer above other content: make the view's root a container, such as a "
+                   "Stack.");
+            return std::nullopt;
+        }
+        if (!arguments.valid) return std::nullopt;
+        const auto* close = arguments.get<CommandHandle>("close");
+        if (close && !close->arguments().empty()) {
+            report("view_value", arguments["close"].property->value.span,
+                   "A FloatingPanel requests its close command without arguments; name one that needs none.");
+            return std::nullopt;
+        }
+        (void)scope(panel_places_name); // Where the panel is, is read when it is lowered.
+        return FloatingPanel(*arguments.get<Value<std::string>>("title"), std::move(composed),
+                             {.node = std::move(props),
+                              .open = *arguments.get<bool>("open"),
+                              .close = close ? close->id() : std::string()});
+    }
     std::optional<Element> lower_tooltip(const Node& node, Props&& props, Arguments& arguments, bool root) {
         std::vector<Element> composed;
         children(node.children, composed);
@@ -5021,6 +5045,7 @@ constexpr Lowering lowerings[] = {
     {"Surface", &Loader::lower_container},
     {"Card", &Loader::lower_card},
     {"Dialog", &Loader::lower_dialog},
+    {"FloatingPanel", &Loader::lower_floating_panel},
     {"Tooltip", &Loader::lower_tooltip},
     {"DragPreview", &Loader::lower_drag_preview},
     {"Toolbar", &Loader::lower_toolbar},
