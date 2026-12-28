@@ -150,6 +150,56 @@ void operations_alone() {
     expect(size(at(list, {"result", "tools"})) == 1, "The tools of a hidden UI must not be listed", list);
 }
 
+// A client that has no tool to call is told once the application answers, and another client's turn comes first.
+void tells() {
+    Host host(Access::none);
+    check(
+        host.session
+            .offer({.name = "scene.read",
+                    .description = "Reads.",
+                    .reads = true,
+                    .run = [](const JsonValue::Object&) { return Result<JsonValue::Object>{JsonValue::Object{}, {}}; }})
+            .empty(),
+        "The operation must be taken");
+    const auto own = name("late");
+    Client client(host, [own](agent::RequestQueue&, std::istream& in, std::ostream& out) {
+        check(agent_rpc::mcp::relay(own, in, out, {.ui_tools = false}).empty(), "The relay failed");
+    });
+    const std::string list = R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})";
+    const auto told_again = [](const JsonValue& notice) {
+        expect(at(notice, {"method"}) == text("notifications/tools/list_changed"), "The client must list again",
+               notice);
+    };
+    (void)client.ask(initialize_request(1));
+    expect(at(client.ask(list), {"result", "tools"}) == json("[]"), "The list without the application differs", {});
+    auto server = take(LocalServer::listen(client.queue, own));
+    told_again(client.next());
+    expect(size(at(client.ask(list), {"result", "tools"})) == 1, "The application's list differs", {});
+
+    // Again after the application ended, now with another client that keeps the application's one place.
+    server.reset();
+    expect(at(client.ask(list), {"result", "tools"}) == json("[]"), "The list after the end differs", {});
+    server = take(LocalServer::listen(client.queue, own));
+    auto other = std::make_unique<LocalClient>(server->address());
+    check(other->send(R"({"jsonrpc":"2.0","id":1,"method":"ui.wait","params":{"query":{"id":"absent"}}})"
+                      "\n"),
+          "The other client cannot ask");
+    // The relay may have been first for a moment, and then it has told its client.
+    client.waiting(1);
+    std::optional<std::string> early;
+    for (const auto until = Clock::now() + std::chrono::milliseconds(2500); Clock::now() < until && !early;) {
+        client.waiting(1);
+        early = client.line();
+    }
+    check(other->send(R"({"jsonrpc":"2.0","id":2,"method":"ui.cancel","params":{"request":1}})"
+                      "\n"),
+          "The other client must keep its place");
+    client.waiting(0);
+    other.reset();
+    told_again(early ? json(*early) : client.next());
+    expect(size(at(client.ask(list), {"result", "tools"})) == 1, "The list after the other client differs", {});
+}
+
 void waits() {
     Host host;
     Client client(host, relay(name("waits")));
@@ -214,6 +264,7 @@ int main() {
         operates();
         operations();
         operations_alone();
+        tells();
         waits();
         shares();
         ends();

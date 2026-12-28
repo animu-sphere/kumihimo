@@ -32,8 +32,9 @@ void serve_stdio(agent::RequestQueue&, const Identity& = {}, const Limits& = {})
 
 // Serves MCP for an application that listens at a name with LocalServer, which a client cannot start itself. It
 // connects for a call and disconnects soon after the last answer, so the application may start, end and serve others
-// meanwhile; a call it cannot reach says so. Blocks its caller until the input ends. The limits are for the client's
-// messages; the application's own apply to its answers. Fails with invalid_name.
+// meanwhile; a call it cannot reach says so. After a list of tools given without the application, it looks for it each
+// second and tells a client that began with initialize to list again. Blocks its caller until the input ends. The
+// limits are for the client's messages; the application's own apply to its answers. Fails with invalid_name.
 std::vector<Diagnostic> relay(std::string_view name, std::istream& in, std::ostream& out, const Identity& = {},
                               const Limits& = {});
 std::vector<Diagnostic> relay_stdio(std::string_view name, const Identity& = {}, const Limits& = {});
