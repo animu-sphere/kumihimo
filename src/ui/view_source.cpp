@@ -3572,7 +3572,6 @@ struct detail::ViewLoader {
         return Local{.name = property.name, .value = Scalar(*name), .record = record, .passes = declared.type};
     }
 
-<<<<<<< HEAD
     // The component an element of this kind invokes, in the file being composed, or null.
     const Component* component_of(const Node& node) const {
         const auto& visible = tree.visible[modules.back()];
@@ -3610,11 +3609,6 @@ struct detail::ViewLoader {
 
     // A component invocation that stands for an element. `inherited` is the ID it takes, without one of its own, as
     // the root of another component.
-=======
-    // A component invocation: its props evaluated where it stands, its children composed there for its Slot, and
-    // its element composed with only its props as local names.
-    // `inherited` is the ID it takes, without one of its own, as the root of another component.
->>>>>>> origin/main
     std::optional<Element> invoke(const Node& node, const Component& component,
                                   const std::optional<std::string>& inherited) {
         std::optional<Element> made;

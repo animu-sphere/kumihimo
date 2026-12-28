@@ -8499,7 +8499,6 @@ component Part {
           "format_view must write these props canonically");
 }
 
-<<<<<<< HEAD
 // A component stands for the entries its body writes, such as a Tab with its content or a group of columns, wherever
 // those entries may stand, and presents as they do in place.
 void entry_components() {
@@ -8686,8 +8685,6 @@ component Actions {
           "format_view must keep every entry of a component");
 }
 
-=======
->>>>>>> origin/main
 // The styles a view declares apply wherever its element is placed, for as long as it is and as it was loaded last.
 void placed_view_styles() {
     PlaceholderTextShaper text;
@@ -10155,10 +10152,7 @@ int main() {
         menu_parity();
         host_elements();
         passing_props();
-<<<<<<< HEAD
         entry_components();
-=======
->>>>>>> origin/main
         placed_view_styles();
         tree_view_parity();
         tree_tables();
