@@ -5,6 +5,7 @@
 #include <kumihimo/text/text_caret.hpp>
 #include <kumihimo/ui/property_metadata.hpp>
 #include <kumihimo/ui/tree.hpp>
+#include "../input/axis_adjustment.hpp"
 #include "../detail/checked_drag_drop.hpp"
 #include "../detail/collection.hpp"
 #include "../detail/layout_inputs.hpp"
@@ -267,7 +268,8 @@ template<class T> std::function<void(Change&)> set_stop(Signal<T> state, NumberR
 // field sets its state to the runtime's edit, and a request without one, such as a press on the field, changes
 // nothing. A Slider sets the stop a drag or key requested, or steps up one stop without one; a SplitPane sets the
 // size its handle requested. A ColorPicker's area and hue strip set the color they requested. A Dropdown option
-// selects its key, closes the choices and focuses the trigger. A selectable Table's row sets the key it requests.
+// selects its key, closes the choices and focuses the trigger. A selectable Table's row sets the key it requests. A
+// table's column handle sets the width it requested, or the one the request's `width` argument gives.
 Command bound_work(const std::string& action, const BoundCommand& bound) {
     // `state.<name>`, or `local.<instance>.<name>` for a component instance's.
     const auto first = action.find('.') + 1;
@@ -331,6 +333,19 @@ Command bound_work(const std::string& action, const BoundCommand& bound) {
         return Command(action, "Set " + name).run([state = *color](Change& change) {
             if (const auto requested = change.color()) change.set(state, *requested);
         });
+    if (const auto* widths = std::get_if<Signal<ColumnWidths>>(&bound.state))
+        return Command(action, "Resize a column of " + name)
+            .parameter({.name = "key", .type = CommandParameterType::string})
+            .parameter({.name = "width", .type = CommandParameterType::number, .required = false, .minimum = 0})
+            .run([state = *widths](Change& change) {
+                auto width = change.size();
+                if (const auto given = change.arguments().find("width"); !width && given != change.arguments().end())
+                    width = static_cast<float>(std::get<double>(given->second));
+                if (!width) return;
+                auto next = state.read();
+                next.points[std::get<std::string>(change.arguments().at("key"))] = *width;
+                change.set(state, std::move(next));
+            });
     if (const auto* size = std::get_if<Signal<float>>(&bound.state))
         return Command(action, "Set " + name).run([state = *size](Change& change) {
             if (const auto requested = change.size()) change.set(state, *requested);
@@ -477,6 +492,7 @@ struct Runtime::View {
     std::map<std::string, Point, std::less<>> requested;
     std::map<std::string, TextEditState, std::less<>> edits; // Text fields' presented states by author ID.
     std::map<std::string, SliderControl, std::less<>> sliders;
+    std::map<std::string, ColumnControl, std::less<>> columns; // By the author ID of each resize handle.
     std::map<std::string, ScrollbarControl, std::less<>> scrollbar_controls;
     std::map<std::string, VirtualControl, std::less<>> virtuals;
     // What each Button given a CommandHandle with arguments requests its command with, by author ID.
@@ -739,6 +755,7 @@ void Runtime::hold(const View& view, InteractionState& state) const {
         if (const auto node = view.tree->find(id)) state.active.push_back(*node);
     };
     if (slider_) active(slider_->id);
+    if (column_) active(column_->id);
     if (const auto scrubbed = scrub_.captured()) active(*scrubbed);
     for (const auto& [id, split] : view.splits)
         if (split.dragging()) active(id + "-handle");
@@ -782,7 +799,7 @@ Runtime::Tip Runtime::tip(const View& view, InteractionState& state) const {
             return view.box(popup) && !kumihimo::detail::tree_descendant(tree, node, popup);
         });
     };
-    if (anchor && (anchor == next.suppressed || slider_ || scrub_.pressed() || text_pointer_.pressed() ||
+    if (anchor && (anchor == next.suppressed || slider_ || column_ || scrub_.pressed() || text_pointer_.pressed() ||
                    held(node_drags_) || held(row_drags_) || held(tab_drags_) || dragged(view.splits) ||
                    dragged(view.scrollbars) || dragged(view.pickers) || covered()))
         anchor.reset();
@@ -1172,6 +1189,11 @@ void Runtime::accept(std::unique_ptr<View> view) {
         const auto node = accepted_->sliders.contains(slider_->id) ? accepted_->tree->find(slider_->id) : std::nullopt;
         if (!node || !accepted_->tree->find(slider_->id + "-track") || !accepted_->enabled(*node)) slider_.reset();
     }
+    // So does the drag of a column's handle.
+    if (column_) {
+        const auto node = accepted_->columns.contains(column_->id) ? accepted_->tree->find(column_->id) : std::nullopt;
+        if (!node || !accepted_->box(*node) || !accepted_->enabled(*node)) column_.reset();
+    }
 }
 
 // One composition laid out: lowering, eligibility, tree, styles and layout, with focus recovered and revealed.
@@ -1514,6 +1536,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     }
     view->edits = std::move(authored.value->edits);
     view->sliders = std::move(authored.value->sliders);
+    view->columns = std::move(authored.value->columns);
     view->tooltips = std::move(authored.value->tooltips);
     if (accepted_) view->tip = accepted_->tip;
     if (!view->tooltips.empty()) {
@@ -1591,6 +1614,11 @@ void Runtime::pin(const View& view, const std::string& id, const VirtualControl&
                    return kumihimo::detail::tree_descendant(*view.tree, within, *node);
                });
     };
+    // A column whose handle holds focus, which a drag's does.
+    if (control.table)
+        for (const auto column : control.realized_columns)
+            if (const auto& key = control.table->keys[column]; holds(id + "-resize-" + key))
+                layout.pinned_columns.push_back(key);
     const auto& rows = *control.rows;
     for (const auto line : control.lines)
         for (auto i = line * control.across; i < std::min(rows.items(), (line + 1) * control.across); ++i) {
@@ -1613,7 +1641,7 @@ bool Runtime::falls_short() const {
         const auto& [id, control] = entry;
         auto layout = control.layout;
         pin(*accepted_, id, control, layout);
-        if (layout.pinned.empty()) return false;
+        if (layout.pinned.empty() && layout.pinned_columns.empty()) return false;
         auto wanted = control;
         detail::arrange_virtual(wanted, std::move(layout));
         return !std::ranges::includes(control.lines, wanted.lines) ||
@@ -2095,13 +2123,112 @@ std::optional<Result<RuntimeUpdate>> Runtime::capture(const InputEvent& event, C
         view.end_captures(handled);
         text_pointer_.reset();
     }
-    if (focus || !pointer_input(event)) slider_.reset();
+    if (focus || !pointer_input(event)) {
+        slider_.reset();
+        column_.reset();
+    }
     if (!action) return Result<RuntimeUpdate>{std::move(update), {}};
     const auto current = view.semantic();
     auto invocation = view.commands.resolve_action(current, *action, view.commands.generation(),
                                                    view.arguments_for(*action), source, ++sequence_);
     // A drag leaves focus where the press put it; a key reveals the focused control as any command does.
     return execute(std::move(invocation), std::move(update), std::move(change), !pointer_input(event));
+}
+
+// The handle at the right of a table's header takes a primary press, keeps that pointer until release or cancellation
+// and requests the width its column had plus how far the pointer went, so that the width follows the pointer also where
+// the columns before it give way. Left, Right and Home, Navigate along the header and Activate move the focused handle
+// as they do a SplitPane's.
+std::optional<Result<RuntimeUpdate>> Runtime::resize(const InputEvent& event, CommandSource source) {
+    auto& view = *accepted_;
+    RuntimeUpdate taken;
+    taken.consumed = true;
+    const auto request_width = [&](const std::string& id, float width, bool pointer) -> Result<RuntimeUpdate> {
+        Change change;
+        change.size_ = width;
+        return request(*view.tree->find(id), std::move(taken), std::move(change), source, !pointer);
+    };
+    const auto header = [&](const std::string& id) {
+        const auto node = view.tree->find(view.columns.at(id).header);
+        return node ? view.box(*node) : nullptr;
+    };
+    if (column_) {
+        const auto drag = *column_;
+        // Ending the drag restyles the handle without its active feedback.
+        const auto release = [&]() -> Result<bool> {
+            column_.reset();
+            auto shown = show(view, view.focus, view.focused, view.pointer, view.pointers);
+            if (shown) taken.replaced = *shown.value;
+            return shown;
+        };
+        const auto width_at = [&](Point position) {
+            const auto* box = header(drag.id);
+            const float along = box ? box->transform.unmap(position).x : drag.from;
+            const float width = drag.width + (along - drag.from);
+            // A press that has not moved keeps the width, also one below the least.
+            return along == drag.from ? drag.width : std::max(width, view.columns.at(drag.id).min_width);
+        };
+        if (const auto* cancel = std::get_if<PointerCancel>(&event.data); cancel && cancel->pointer == drag.pointer) {
+            // The last accepted width stays.
+            if (auto released = release(); !released) return fail<RuntimeUpdate>(released);
+            return Result<RuntimeUpdate>{std::move(taken), {}};
+        }
+        if (const auto* move = std::get_if<PointerMove>(&event.data); move && move->pointer == drag.pointer) {
+            const float width = width_at(move->position);
+            if (width == drag.requested) return Result<RuntimeUpdate>{std::move(taken), {}};
+            column_->requested = width;
+            return request_width(drag.id, width, true);
+        }
+        if (const auto* up = std::get_if<PointerUp>(&event.data);
+            up && up->pointer == drag.pointer && up->button == PointerButton::primary) {
+            const float width = width_at(up->position);
+            if (auto released = release(); !released) return fail<RuntimeUpdate>(released);
+            if (width == drag.requested) return Result<RuntimeUpdate>{std::move(taken), {}};
+            return request_width(drag.id, width, true);
+        }
+        if (!pointer_input(event) && !std::holds_alternative<Scroll>(event.data)) {
+            if (auto released = release(); !released) return fail<RuntimeUpdate>(released);
+            if (escape(event)) return Result<RuntimeUpdate>{std::move(taken), {}};
+        }
+    }
+    if (view.columns.empty()) return std::nullopt;
+    if (const auto* down = std::get_if<PointerDown>(&event.data);
+        down && !column_ && down->button == PointerButton::primary) {
+        // hit_test applies clipping, inherited disabled state and occlusion.
+        auto hit = hit_test(view.hit(), down->position);
+        if (!hit) return fail<RuntimeUpdate>(hit);
+        const auto* node = hit.value->target ? view.tree->get(*hit.value->target) : nullptr;
+        if (!node || !node->id || !view.columns.contains(*node->id)) return std::nullopt;
+        const auto id = *node->id;
+        const auto* box = header(id);
+        if (!box) return std::nullopt;
+        // The drag holds the handle before it is restyled, so its press already shows it active.
+        const float width = box->border_box.size.width;
+        column_ = ColumnDrag{id, down->pointer, box->transform.unmap(down->position).x, width, width};
+        auto grabbed = grab(view, *hit.value->target);
+        if (!grabbed) {
+            column_.reset();
+            return fail<RuntimeUpdate>(grabbed);
+        }
+        taken.replaced = *grabbed.value;
+        view.end_captures();
+        slider_.reset();
+        text_pointer_.reset();
+        return Result<RuntimeUpdate>{std::move(taken), {}};
+    }
+    if (!view.focused) return std::nullopt;
+    const auto& focused = view.tree->get(*view.focused)->id;
+    if (!focused || !view.columns.contains(*focused)) return std::nullopt;
+    const auto id = *focused;
+    const auto* box = header(id);
+    if (!box) return std::nullopt;
+    const float width = box->border_box.size.width, least = view.columns.at(id).min_width;
+    // No width is the widest, so End stays where it is.
+    const auto wanted = kumihimo::detail::axis_adjustment(event, true, width, least, width, 8);
+    if (!wanted) return std::nullopt;
+    const float next = std::max(*wanted, least);
+    if (next == width) return Result<RuntimeUpdate>{std::move(taken), {}};
+    return request_width(id, next, false);
 }
 
 // A Slider takes a primary press on its track, keeps that pointer until release or cancellation and requests
@@ -2193,6 +2320,7 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
             }
             taken.replaced = *grabbed.value;
             view.end_captures();
+            column_.reset();
             text_pointer_.reset();
             return request_value(id, value_at(id, down->position), true);
         }
@@ -2378,6 +2506,7 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     if (popped.done) return std::move(*popped.done);
     if (auto captured = capture(event, source)) return after(std::move(popped.update), std::move(*captured));
     if (auto slid = slide(event, source)) return after(std::move(popped.update), std::move(*slid));
+    if (auto resized = resize(event, source)) return after(std::move(popped.update), std::move(*resized));
     if (auto dismissed = dismiss(event, source)) return after(std::move(popped.update), std::move(*dismissed));
     if (auto stepped = step(event, source)) return after(std::move(popped.update), std::move(*stepped));
     if (auto placed = place(event, source)) return after(std::move(popped.update), std::move(*placed));
@@ -2983,6 +3112,7 @@ void Runtime::scrub(const InputEvent& event, CommandSource source, Popped& poppe
         accepted_->end_captures();
         text_pointer_.reset();
         slider_.reset();
+        column_.reset();
     }
     if (result.started && result.input) {
         const auto& id = accepted_->tree->get(*result.input)->id;
@@ -3465,6 +3595,7 @@ std::optional<Result<RuntimeUpdate>> Runtime::step(const InputEvent& event, Comm
         view.end_captures();
         text_pointer_.reset();
         slider_.reset();
+        column_.reset();
         if (clears) {
             const auto state = view.edits.find(*node.id);
             // An open composition ends through the platform, not by losing the text around it.
@@ -3494,6 +3625,7 @@ std::optional<Result<RuntimeUpdate>> Runtime::place(const InputEvent& event, Com
         update.replaced = *grabbed.value;
         view.end_captures();
         slider_.reset();
+        column_.reset();
     }
     if (!placed.input || !placed.value || !placed.point) return Result<RuntimeUpdate>{std::move(update), {}};
     const auto& id = view.tree->get(*placed.input)->id;
@@ -4384,6 +4516,7 @@ std::optional<std::string> Runtime::press_target(Point position) const {
 
 std::optional<std::string> Runtime::captured() const {
     if (slider_) return slider_->id;
+    if (column_) return column_->id;
     if (const auto scrubbed = scrub_.captured()) return scrubbed;
     for (const auto& [command, drag] : node_drags_)
         if (const auto source = drag.dispatcher.source()) return source->id;

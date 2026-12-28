@@ -67,7 +67,7 @@ view Prims {
 }
 ```
 
-`rows` is host data of the type `SharedRows<TreeTableRow>`, which `share_rows` makes from a vector and [`edit_rows`](virtual-list.md#change-some-rows) from other rows of which some change. The cells of a row stand under the TableColumns in order, whatever the column keys are; a cell can name a command or hold a C++ editor, as in C++. For several selected rows, write `selection: chosen_prims`, a list of strings, with `on select` in place of `selected`. `virtual_rows` and the properties that go with it, `virtual_columns` included, are [as on a Table](table.md#write-a-table-in-a-view), and so are the parts a style restyles.
+`rows` is host data of the type `SharedRows<TreeTableRow>`, which `share_rows` makes from a vector and [`edit_rows`](virtual-list.md#change-some-rows) from other rows of which some change. The cells of a row stand under the TableColumns in order, whatever the column keys are; a cell can name a command or hold a C++ editor, as in C++. For several selected rows, write `selection: chosen_prims`, a list of strings, with `on select` in place of `selected`. `virtual_rows` and the properties that go with it, `virtual_columns` included, and `widths` are [as on a Table](table.md#write-a-table-in-a-view), and so are the parts a style restyles.
 
 ## Input and editing
 
@@ -85,6 +85,8 @@ Cells work as in [DataGrid](table.md): text, text with an `activate` command, or
 | Title | `<id>-title`, display-none |
 | Header row | `<id>-header` |
 | Column header | `<id>-column-<column>` |
+| Resize handle | `<id>-resize-<column>`, only with [`TreeTableProps::widths`](table.md#let-a-person-resize-columns) |
+| Resize handle name | `<id>-sizing-<column>`, display-none |
 | Row | `<id>-item-<key>` |
 | Name text | `<id>-label-<key>` |
 | Disclosure | `<id>-toggle-<key>`, branches only: a triangle icon that points right while collapsed and down while expanded |
@@ -97,4 +99,4 @@ The [Inspector's Items tab](inspector-hierarchy.md#edit-items-in-a-table) shows 
 
 ## Limits
 
-Column resizing, sorting, cell-level keyboard navigation within a row, type-ahead and lazy loading of children are not included.
+Sorting, cell-level keyboard navigation within a row, type-ahead and lazy loading of children are not included.

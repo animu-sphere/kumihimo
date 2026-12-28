@@ -111,13 +111,20 @@ private:
     friend struct detail::ViewLoader;
 };
 
+// The widths a person gave a table's columns, in logical units by column key. A column without one has the width its
+// TableColumn declares, and a key no column has is kept for when the column returns.
+struct ColumnWidths {
+    std::map<std::string, float, std::less<>> points;
+    bool operator==(const ColumnWidths&) const = default;
+};
+
 // The states a control can be bound to: a Checkbox's or Switch's checked value or a Dropdown's open state, a text
 // field's editing state, an integer or decimal Slider's value, a NumberInput's accepted number, a SplitPane's first-pane size, a Dropdown's or
-// Tabs' selected key and a ColorPicker's color.
+// Tabs' selected key, a ColorPicker's color and the widths of a table's columns.
 template<class T>
-concept BindableState =
-    std::is_same_v<T, bool> || std::is_same_v<T, TextEditState> || std::is_same_v<T, int> || std::is_same_v<T, float> ||
-    std::is_same_v<T, double> || std::is_same_v<T, std::string> || std::is_same_v<T, HsvColor>;
+concept BindableState = std::is_same_v<T, bool> || std::is_same_v<T, TextEditState> || std::is_same_v<T, int> ||
+                        std::is_same_v<T, float> || std::is_same_v<T, double> || std::is_same_v<T, std::string> ||
+                        std::is_same_v<T, HsvColor> || std::is_same_v<T, ColumnWidths>;
 namespace detail {
 // The generated action of the state at this reactive path, or the diagnostic that rejects binding it.
 Result<std::string> state_action(const std::string& path);
@@ -1285,6 +1292,8 @@ struct TableColumn {
     // False keeps the text of the column's body cells on one line, clipped by the cell, so that rows keep one height
     // whatever the text and the width. Line breaks in it show as spaces; the semantic value stays the whole text.
     bool wrap = true;
+    // The least width TableProps::widths gives the column, also of its fr share.
+    float min_width = 24;
 };
 struct TableRow {
     std::string key;
@@ -1313,6 +1322,11 @@ struct TableProps {
     // With virtual_rows, realizes only the columns near the viewport too, with the ones that keyboard navigation goes
     // to from a focused cell. Every column's width is then in points, and there may be 4096 of them instead of 256.
     bool virtual_columns = false;
+    // Lets a person drag the border at the right of each header, or move it by key, and holds the widths that gives:
+    // set the state to give the first widths or restore earlier ones, and read it to keep them. Each header then holds
+    // the handle <id>-resize-<key>, a separator named by the undisplayed <id>-sizing-<key>. The runtime facade routes
+    // its input. A column keeps its fr share until it has a width of its own.
+    std::optional<Binding<ColumnWidths>> widths;
 };
 // A labelled, scrollable table. Each row supplies one cell per column in column order.
 // Use point or fractional column widths so every row uses the same tracks.
@@ -1366,6 +1380,7 @@ struct TreeTableProps {
     bool virtual_columns = false; // As in TableProps; the first column, which names the row, is always realized.
     // What a row that names no `action`, and a branch that names no `toggle_action`, requests, as in CollectionProps.
     std::optional<CommandHandle> select, toggle;
+    std::optional<Binding<ColumnWidths>> widths; // As in TableProps.
 };
 // A TreeView whose rows are DataGrid rows: hierarchical data such as a scene's prims with a column per
 // property. Rows are tree items, so selection, Left/Right disclosure, Home/End, focus recovery,
@@ -1874,10 +1889,17 @@ struct DockControl {
     float handle_size = 8;
 };
 
+// The handle that resizes a table's column, whose drags and keys the runtime facade routes.
+struct ColumnControl {
+    std::string header;  // The author ID of the column's header, which is as wide as the column.
+    float min_width = 0; // The least width it gives.
+    bool operator==(const ColumnControl&) const = default;
+};
+
 // The command a bound control requests, as lowering presented it: the state it writes and what it writes there.
 struct BoundCommand {
     std::variant<Signal<bool>, Signal<TextEditState>, Signal<int>, Signal<float>, Signal<std::string>, Signal<HsvColor>,
-                 Signal<double>>
+                 Signal<double>, Signal<ColumnWidths>>
         state;
     std::optional<SliderRange> range; // A Slider's stops, for the step a request without a value takes.
     // A decimal Slider's range. Its presented stops, `range`, are the indices 0..n of minimum + index * step.
@@ -1938,6 +1960,8 @@ struct Presentation {
     std::map<std::string, SliderControl, std::less<>> sliders;
     std::set<std::string, std::less<>> splits;
     std::map<std::string, ScrollbarControl, std::less<>> scrollbars;
+    // The resize handle of each column of a table with TableProps::widths, under the handle's author ID.
+    std::map<std::string, ColumnControl, std::less<>> columns;
     // The trigger author ID of each ComboBox, whose list the runtime facade routes.
     std::set<std::string, std::less<>> comboboxes;
     // The field author ID of each SearchableComboBox with an active command, whose list the runtime facade routes,

@@ -178,7 +178,7 @@ public:
 
 private:
     using State = std::variant<Signal<bool>, Signal<TextEditState>, Signal<int>, Signal<float>, Signal<std::string>,
-                               Signal<HsvColor>, Signal<double>>;
+                               Signal<HsvColor>, Signal<double>, Signal<ColumnWidths>>;
     std::map<std::string, Value<std::string>, std::less<>> values_;
     std::map<std::string, State, std::less<>> states_;
     using List = std::variant<Value<std::vector<std::string>>, Value<std::vector<ViewRecord>>>;

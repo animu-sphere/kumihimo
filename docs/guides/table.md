@@ -37,11 +37,35 @@ const std::vector<ui::TableColumn> columns{
 
 When no column wraps, all rows with plain text of one font size have one height, whatever the text and the widths. Line breaks in the text show as spaces. The cell's semantic value stays the whole text. An `editor` is laid out as before.
 
+### Let a person resize columns
+
+Give `TableProps::widths`, or `TreeTableProps::widths`, a `ColumnWidths` state bound with `bind`:
+
+```cpp
+const auto widths = app.state("widths", ui::ColumnWidths{{{"type", 120.f}}});
+auto table = ui::Table("Prims", columns, rows, {.node = {.id = "prims"}, .widths = ui::bind(widths)});
+```
+
+A person then drags the border at the right of a header. It takes the pointer 8 units wide, however thin the line it draws, and neither the row nor a cell's command gets that press. The width follows the pointer, and the drag can leave the header and the table. Escape ends it at the last width.
+
+The state holds the widths in logical units by column key, for the columns that were resized. Read it to save them, give it an initial value or set it to restore them, and set it to `ColumnWidths{}` to return to the declared widths. A column it does not hold has its declared width, so an fr column keeps filling the table until a person changes it. A key that no column has stays in the state for when the column returns. `on_accept(widths, ...)` runs after each change, such as to save it; `validate` can round or limit a width.
+
+`TableColumn::min_width`, 24 units by default, is the least width of a resized column, and the least an fr column keeps when the others grow. A table whose columns no longer fit scrolls sideways where its style lets it, as one with point widths does. There is no greatest width, and a double press does not fit a column to its text.
+
+Each handle takes focus: Left and Right change the width by 8 units and Home goes to the least width. It works in a sticky header, with virtual rows and columns, and in every kind of table. An agent reads it as a `separator` named `Resize Type: 120 logical units`, or `Resize Type` while the column has an fr share, and can request `state.widths` with a `key` and a `width`.
+
+To show a resize cursor, ask the runtime which control holds the pointer or would take a press:
+
+```cpp
+const auto held = app.captured() ? app.captured() : app.press_target(pointer);
+const bool resizing = held && held->starts_with("prims-resize-");
+```
+
 ### Restyle its parts
 
 A Table, DataGrid or [TreeTable](tree-table.md) names what it generates as [parts](../architecture/styling.md#implemented-widget-parts) of its classes: `header_row`, each column `header` holding its `header_label`, and each body `row` holding its `cell`s. A sheet rule on `of_class("Dark::header")` styles the headers of every table with the class `Dark`, without listing generated column IDs. A header label stays on one line and its cell clips it, so a narrow column does not break a word. `TableProps::header` and `TableProps::cell` still give every header or body cell an instance style, above all rules.
 
-The default look reads by rows: each body row and the header row draw a thin `border` divider along their bottom, and nothing else draws a line. There are no stripes, column lines or cell borders. The headers have no fill; their `text_secondary` text at weight 600 sets them apart. A row fills with `control` under the pointer. These are [widget looks](../architecture/styling.md#implemented-widget-looks) that read the theme's tokens, so `dark_theme()` darkens them, and each decoration can be turned on or off without touching the others:
+The default look reads by rows: each body row and the header row draw a thin `border` divider along their bottom, and nothing else draws a line. There are no stripes, column lines or cell borders, except the line of a [resize handle](#let-a-person-resize-columns) at the right of each header. The headers have no fill; their `text_secondary` text at weight 600 sets them apart. A row fills with `control` under the pointer. These are [widget looks](../architecture/styling.md#implemented-widget-looks) that read the theme's tokens, so `dark_theme()` darkens them, and each decoration can be turned on or off without touching the others:
 
 - `TableProps::striped`, or `TreeTableProps::striped`, fills every second body row with `canvas`. It is off by default.
 - A rule on the `cell` part with a right border, such as `of_class("Ruled::cell")` with `border = Edges{0, 1, 0, 0}`, draws column lines; a full border draws cell borders.
@@ -51,7 +75,7 @@ A DataGrid or TreeTable cell can have a text color and weight of its own, over t
 
 A DataGrid cell can display text, display text with an `activate` command, or contain an editor. Activate a command cell with pointer input or ordinary keyboard activation. The host can replace it with an inline editor such as [TextInput](text-number-input.md), move focus to that editor and recompose from accepted edits. An embedded control such as Checkbox takes focus and dispatches its own commands. Tab visits actionable cells and controls in document order, and directional focus uses their layout geometry. Register actions through the same context and command registry as the rest of the application.
 
-The widget ID identifies the table or grid. Headers use `<id>-column-<key>`, rows use `<id>-row-<key>`, and `table_cell_id(id, row_key, column_key)` returns the stable ID of a cell. These IDs follow the data when rows are reordered. Cells expose the column name and the text supplied by the host as their semantic value, even while a child editor presents a draft. The standard [semantic and replay tooling](../architecture/semantics.md#implemented-prototype-projection) can inspect and target the resulting controls.
+The widget ID identifies the table or grid. Headers use `<id>-column-<key>`, their resize handles `<id>-resize-<key>`, rows use `<id>-row-<key>`, and `table_cell_id(id, row_key, column_key)` returns the stable ID of a cell. These IDs follow the data when rows are reordered. Cells expose the column name and the text supplied by the host as their semantic value, even while a child editor presents a draft. The standard [semantic and replay tooling](../architecture/semantics.md#implemented-prototype-projection) can inspect and target the resulting controls.
 
 For hierarchical rows, such as a scene's prims, use a [TreeTable](tree-table.md): the same columns and cells on rows that expand, collapse and select like TreeView items. The [Inspector's Items tab](inspector-hierarchy.md#edit-items-in-a-table) uses one to edit item names and enabled state. Its `items-grid` snapshot shows both kinds of edits.
 
@@ -84,7 +108,7 @@ Table {
 }
 ```
 
-Each TableColumn shows its `key` field of every record: a string as written and a number in its shortest decimal form. `row_key` names the field that tells rows apart, so a row keeps its IDs as the records change each frame. A record without a column's field is reported at `rows`. A column's `width` is points or an fr share, `1fr` by default; `auto` is rejected because every row shares the tracks. `striped: true` fills every second row, as `TableProps::striped` does. `virtual_rows: true` composes only the [rows near the viewport](virtual-list.md#virtual-rows), and `virtual_columns: true` with it only the [columns](virtual-list.md#virtual-columns) there.
+Each TableColumn shows its `key` field of every record: a string as written and a number in its shortest decimal form. `row_key` names the field that tells rows apart, so a row keeps its IDs as the records change each frame. A record without a column's field is reported at `rows`. A column's `width` is points or an fr share, `1fr` by default; `auto` is rejected because every row shares the tracks. `striped: true` fills every second row, as `TableProps::striped` does. `widths: bind(widths)` lets a person [resize the columns](#let-a-person-resize-columns), over a state the view declares as `binding widths: column_widths`, and a TableColumn's `min_width` is the least width in points. `virtual_rows: true` composes only the [rows near the viewport](virtual-list.md#virtual-rows), and `virtual_columns: true` with it only the [columns](virtual-list.md#virtual-columns) there.
 
 New records are all turned into rows again. Where a host changes one value of thousands many times a second, it can give `rows` the [shared rows](virtual-list.md#share-the-rows) a C++ Table takes, as host data of the type `SharedRows<TableRow>`, and make each new version of them with [`edit_rows`](virtual-list.md#change-some-rows). An update then costs about what it does in C++:
 

@@ -46,6 +46,7 @@ enum class ViewStateTypes : unsigned {
     string = 16,
     color = 32,
     real = 64, // A double.
+    column_widths = 128,
 };
 constexpr ViewStateTypes operator|(ViewStateTypes a, ViewStateTypes b) {
     return static_cast<ViewStateTypes>(static_cast<unsigned>(a) | static_cast<unsigned>(b));

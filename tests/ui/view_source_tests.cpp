@@ -2542,7 +2542,7 @@ void schema() {
               view_entry_properties()[1].required && view_entry_properties()[2].name == "disabled" &&
               view_entry_properties()[2].fallback == "false",
           "An entry must need its key and label, and be enabled unless `disabled` says otherwise");
-    check(view_column_properties().size() == 4 && view_column_properties()[2].fallback == "1fr" &&
+    check(view_column_properties().size() == 5 && view_column_properties()[2].fallback == "1fr" &&
               view_column_properties()[3].name == "wrap" && view_column_properties()[3].fallback == "true",
           "A TableColumn must default its width to one share and wrap its text");
     const auto names = [](std::span<const ViewPropertyDescriptor> properties) {
@@ -8356,6 +8356,7 @@ void tree_tables() {
         Signal<std::string> chosen = app.state("chosen", std::string("p2"));
         Signal<std::vector<std::string>> keys = app.state("keys", std::vector<std::string>{"p2", "p4"});
         Signal<bool> open = app.state("open", false);
+        Signal<ColumnWidths> widths = app.state("widths", ColumnWidths{});
         Computed<SharedRows<TreeTableRow>> prims = app.computed("prims", [this] {
             std::vector<TreeTableRow> rows;
             for (int i = 0; i < 300; ++i) {
@@ -8385,20 +8386,21 @@ void tree_tables() {
             (void)take(app.dispatch({std::chrono::microseconds(++time), PointerDown{{1}, at}}, CommandSource::pointer));
             (void)take(app.dispatch({std::chrono::microseconds(++time), PointerUp{{1}, at}}, CommandSource::pointer));
         }
-        void end() {
-            (void)take(app.dispatch({std::chrono::microseconds(++time), KeyDown{Key::end}}, CommandSource::keyboard));
+        void key(Key key) {
+            (void)take(app.dispatch({std::chrono::microseconds(++time), KeyDown{key}}, CommandSource::keyboard));
         }
     };
     for (const bool several : {false, true}) {
         Stage cpp(text), view(text);
         take(cpp.app.mount([&] {
             const std::vector<TableColumn> columns{{"name", "Prim Name", GridTrack::fraction(3)},
-                                                   {"type", "Type", GridTrack::fraction(1), false}};
+                                                   {"type", "Type", GridTrack::fraction(1), false, 30}};
             TreeTableProps props{.node = {.id = "prims", .style = {.height = Dimension::points(180)}},
                                  .indent = 12,
                                  .striped = true,
                                  .virtual_rows = VirtualRows{cpp.app.virtual_layout("prims"), 20, 3},
-                                 .toggle = cpp.toggle};
+                                 .toggle = cpp.toggle,
+                                 .widths = bind(cpp.widths)};
             if (several) props.select = cpp.select;
             return Column({several ? TreeTable("Prims", MultipleSelection{cpp.keys.read()}, columns, cpp.prims.read(),
                                                std::move(props))
@@ -8410,6 +8412,7 @@ view Prims {
     input prims: data
     input keys: list<string>
     binding chosen: string
+    binding widths: column_widths
     command prims.select
     command prims.toggle
     Column {
@@ -8424,11 +8427,12 @@ view Prims {
             striped: true
             indent: 12
             virtual_rows: true
+            widths: bind(widths)
             estimate: 20
             overscan: 3
             height: 180
             TableColumn { key: name  label: "Prim Name"  width: 3fr }
-            TableColumn { key: type  label: "Type"  width: 1fr  wrap: false }
+            TableColumn { key: type  label: "Type"  width: 1fr  wrap: false  min_width: 30 }
         }
     }
 }
@@ -8449,7 +8453,19 @@ view Prims {
         check(several ? view.keys.read() == std::vector<std::string>{"child"} : view.chosen.read() == "child",
               "A row must select through its binding or `on select`");
         check(take(view.app.semantic("prims-item-child")).selected == true, "The pressed row must show as selected");
-        both([](Stage& run) { run.end(); }, "A view's TreeTable must scroll alike");
+        both(
+            [](Stage& run) {
+                take(run.app.update([](Change& c) { c.focus("prims-resize-name"); }));
+                run.key(Key::home);
+                take(run.app.update([](Change& c) { c.focus("prims-resize-type"); }));
+                run.key(Key::home);
+            },
+            "A view's TreeTable must resize alike");
+        check(view.widths.read() == ColumnWidths{{{"name", 24.f}, {"type", 30.f}}},
+              "The state a view binds must hold the widths a person gives, down to `min_width`");
+        both([](Stage& run) { take(run.app.update([](Change& c) { c.focus("prims-item-p2"); })); },
+             "A view's TreeTable must take focus alike");
+        both([](Stage& run) { run.key(Key::end); }, "A view's TreeTable must scroll alike");
         check(view.app.focused() == "prims-item-p299", "The table must reach rows beyond the viewport");
     }
 
