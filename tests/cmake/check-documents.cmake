@@ -2,7 +2,8 @@ cmake_minimum_required(VERSION 3.21)
 # Builds tests/cmake/documents, a host whose view imports a component and a
 # shader, with kumihimo_add_documents and checks that the build checks the
 # documents only when a view, an import or the shader's manifest changes, writes
-# the checked copies, and fails at the line and column of a mistake in the
+# the checked copies, writes a missing one again, deletes that of a file no
+# longer imported, installs exactly the rest, and fails at the line and column of a mistake in the
 # import or of a value the edited manifest, or the shaped fill's own fill
 # manifest, no longer declares.
 #   cmake -DVIEW=<kumihimo_view> -DSOURCE=<repo> -DBINARY=<empty directory> -DCONFIG=<config>
@@ -164,4 +165,50 @@ build_host("Restored shaped fill parameter" pass ran)
 if(NOT ran)
     message(FATAL_ERROR "Restoring the shaped fill's manifest did not check the documents again.\n${build_output}")
 endif()
-message(STATUS "kumihimo_add_documents checked the documents only when a view, an import or a manifest changed.")
+# The copy of an import that went missing is written again, and that alone does not have later builds check.
+foreach(name IN ITEMS part.kumihimo mark.svg)
+    file(REMOVE "${copies}/${name}")
+    build_host("Missing copy of ${name}" pass ran)
+    if(NOT ran)
+        message(FATAL_ERROR "A missing copy did not check the documents again.\n${build_output}")
+    endif()
+    expect_copy(${name})
+    build_host("Unchanged build after ${name}" pass ran)
+    if(ran)
+        message(FATAL_ERROR "A build after a restored copy checked the documents again.\n${build_output}")
+    endif()
+endforeach()
+
+# Installing the directory installs the views and their imports at their paths, and nothing else.
+function(expect_installed step)
+    file(REMOVE_RECURSE "${BINARY}/prefix")
+    execute_process(COMMAND "${CMAKE_COMMAND}" --install "${build}" --config "${CONFIG}" --prefix "${BINARY}/prefix"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "${step}: installing failed (${result}).\n${output}")
+    endif()
+    file(GLOB_RECURSE installed LIST_DIRECTORIES true RELATIVE "${BINARY}/prefix/share/documents"
+        "${BINARY}/prefix/share/documents/*")
+    list(SORT installed)
+    if(NOT installed STREQUAL "${ARGN}")
+        message(FATAL_ERROR "${step}: installed '${installed}', not '${ARGN}'.")
+    endif()
+endfunction()
+expect_installed("Install" views views/main.kumihimo views/mark.svg views/part.kumihimo)
+
+# A file moved into a folder is imported there; when the import goes, so do its copy and the folder.
+file(MAKE_DIRECTORY "${project}/views/icons")
+file(RENAME "${icon}" "${project}/views/icons/mark.svg")
+edit_part("\"mark.svg\"" "\"icons/mark.svg\"")
+build_host("Moved import" pass ran)
+expect_copy(icons/mark.svg)
+expect_installed("Install after the move" views views/icons views/icons/mark.svg views/main.kumihimo
+    views/part.kumihimo)
+edit_part("import icon \"icons/mark.svg\" as Mark" "")
+build_host("Dropped import" pass ran)
+expect_installed("Install after the import is dropped" views views/main.kumihimo views/part.kumihimo)
+build_host("Unchanged build after the dropped import" pass ran)
+if(ran)
+    message(FATAL_ERROR "A build after a dropped import checked the documents again.\n${build_output}")
+endif()
+message(STATUS "kumihimo_add_documents checked the documents only when a view, an import, its copy or a manifest changed.")

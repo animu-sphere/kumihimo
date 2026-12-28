@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- A host [installs its views with everything they import](docs/guides/development.md#install-checked-documents) by installing the directory `kumihimo_add_documents` writes, without naming the imports: the copy of a file no view imports any more is now deleted, and a missing copy of an import is written again. `kumihimo_view check` has the option `--list` for other build systems. Delete the directory once to be rid of copies that an earlier version left ([#733](https://github.com/animu-sphere/kumihimo/issues/733)).
+
 ## v0.11.10 — 2026-12-29
 
 - A [FloatingPanel](docs/guides/floating-panel.md) stays open over a 3D viewport without taking its input, and the handles that [resize a table's columns](docs/guides/table.md#let-a-person-resize-columns) no longer stand between Tab and the rows. The entry marked **Behavior change** is what a person may notice; a host has nothing to adjust.
