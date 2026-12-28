@@ -963,6 +963,11 @@ private:
     Result<RuntimeUpdate> end_composition(Result<RuntimeUpdate>, CommandSource);
     // Applies or reverts the changed draft of a bound number input that the call took focus from, when it asks for it.
     Result<RuntimeUpdate> apply_on_blur(Result<RuntimeUpdate>, CommandSource);
+    struct BlurField;
+    std::optional<BlurField> blur_field(const std::string& id) const;
+    Result<RuntimeUpdate> adjust_draft(const BlurField&, NumberAdjust::Kind, RuntimeUpdate, CommandSource);
+    // Returns the focused one's draft to the value, before Escape closes the panel or Modal around it.
+    RuntimeUpdate revert_draft(RuntimeUpdate, CommandSource);
     Result<RuntimeUpdate> reveal(RuntimeUpdate);
     // Requests the VirtualLoading commands of the virtual collections shown near an end that has more rows.
     Result<RuntimeUpdate> load(Result<RuntimeUpdate>, CommandSource);
