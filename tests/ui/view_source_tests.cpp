@@ -2400,7 +2400,7 @@ void composition_diagnostics() {
     expect("view V { Column { } } view W { Column { } }", "view_syntax", "view", "A source must hold one view");
     expect("component C { Column { } } component C { Row { } } view V { C { } }", "view_syntax", "C",
            "A component must be defined once");
-    expect("component C { prop p: list Column { } } view V { C { } }", "view_syntax", "list",
+    expect("component C { prop p: size Column { } } view V { C { } }", "view_syntax", "size",
            "A prop must have a known type");
     expect("view V { Column { Text { text: \"a\" + 1 } } }", "view_value", "\"a\" + 1", "Only strings must join");
     expect("view V { Column { if count { Column { } } } }", "view_value", "count", "An `if` must test a bool");
@@ -8292,6 +8292,213 @@ view Window {
               (std::string("Must be rejected where it stands: ") + written).c_str());
 }
 
+// A component takes the host's lists, host data and elements as props, so two uses of it in a view show different ones,
+// as the same elements written in place do.
+void passing_props() {
+    PlaceholderTextShaper text;
+    const std::string part = R"view(
+record Row { name: string  note: optional<string> }
+component Names {
+    prop title: string
+    prop rows: list<Row>
+    prop chosen: binding<string>
+    Table {
+        label: title
+        rows: rows
+        row_key: name
+        selected: bind(chosen)
+        TableColumn { key: name  label: "Name" }
+    }
+}
+component Part {
+    prop title: string
+    prop rows: list<Row>
+    prop tags: list<string>
+    prop facts: data
+    prop panel: element
+    prop chosen: binding<string>
+    prop on keep: command
+    Column {
+        Names { id: names  title: title  rows: rows  chosen: bind(chosen) }
+        for row in rows { Text { key: row.name  text: row.name } }
+        VirtualGrid {
+            id: grid
+            label: title
+            height: 60
+            for tag in tags { Text { text: title + tag } }
+        }
+        Table { id: "facts"  label: title  rows: facts  TableColumn { key: fact  label: "Fact" } }
+        Button { id: "keep"  label: "Keep"  on activate: keep }
+        HostElement { element: panel }
+    }
+}
+)view";
+    auto written = part;
+    // A command prop is declared without `on`.
+    written.replace(written.find("prop on keep"), 12, "prop keep");
+    const std::string interface = R"view(
+    input a: list<Row>
+    input b: list<Row>
+    input warm: list<string>
+    input cold: list<string>
+    input first: data
+    input second: data
+    input one: element
+    input two: element
+    binding chosen: string
+    command app.keep(names: list<string>)
+)view";
+    const std::string parts = written + "view V {" + interface + R"view(
+    Column {
+        id: root
+        Part { id: x  title: "A"  rows: a  tags: warm  facts: first  panel: one  chosen: bind(chosen)  on keep: app.keep(names: warm) }
+        Part { id: y  title: "B"  rows: b  tags: cold  facts: second  panel: two  chosen: bind(chosen)  on keep: app.keep(names: cold) }
+    }
+}
+)view";
+    const auto in_place = [](std::string id, std::string title, std::string rows, std::string tags, std::string facts,
+                             std::string panel) {
+        return "Column { id: " + id + "\nTable { id: \"" + id + "/names\"  label: \"" + title + "\"  rows: " + rows +
+               "  row_key: name  selected: bind(chosen)  TableColumn { key: name  label: \"Name\" } }\nfor row in " +
+               rows + " { Text { key: row.name  text: row.name } }\nVirtualGrid { id: \"" + id + "/grid\"  label: \"" +
+               title + "\"  height: 60  for tag in " + tags + " { Text { text: \"" + title +
+               "\" + tag } } }\nTable { id: \"" + id + "/facts\"  label: \"" + title + "\"  rows: " + facts +
+               "  TableColumn { key: fact  label: \"Fact\" } }\nButton { id: \"" + id +
+               "/keep\"  label: \"Keep\"  on activate: app.keep(names: " + tags +
+               ") }\nHostElement { element: " + panel + " } }\n";
+    };
+    const std::string plain = "record Row { name: string  note: optional<string> }\nview V {" + interface +
+                              "Column { id: root\n" + in_place("x", "A", "a", "warm", "first", "one") +
+                              in_place("y", "B", "b", "cold", "second", "two") + "} }";
+    struct Host {
+        Runtime app;
+        Signal<std::vector<ViewRecord>> a, b;
+        Signal<std::vector<std::string>> warm, cold;
+        std::vector<std::string> kept;
+        Host(TextShaper& text, const std::string& source)
+            : app({.viewport = {400, 900}, .text = &text}),
+              a(app.state("a", std::vector<ViewRecord>{{{"name", "sun"}}, {{"name", "sky"}}})),
+              b(app.state("b", std::vector<ViewRecord>{{{"name", "sea"}}})),
+              warm(app.state("warm", std::vector<std::string>{"red"})),
+              cold(app.state("cold", std::vector<std::string>{"blue", "teal"})) {
+            (void)app.state("chosen", std::string("sky"));
+            const CommandParameter item{.name = "item", .type = CommandParameterType::string};
+            (void)take(app.command(
+                Command("app.keep", "Keep")
+                    .parameter({.name = "names", .type = CommandParameterType::list, .fields = {item}})
+                    .run([this](Change& change) {
+                        kept.clear();
+                        for (const auto& value : std::get<CommandList>(change.arguments().at("names")).items)
+                            kept.push_back(std::get<std::string>(value));
+                    })));
+            auto view = take(Runtime::load_view(source, "test.kumihimo"));
+            const auto found = check_view(view);
+            check(found.empty(), found.empty() ? "" : found.front().message.c_str());
+            view.data("first", Value<SharedRows<TableRow>>(share_rows(std::vector<TableRow>{{"p", {"prim"}}})))
+                .data("second", Value<SharedRows<TableRow>>(share_rows(std::vector<TableRow>{{"q", {"mesh"}}})))
+                .element("one", [] { return Text("One").id("one"); })
+                .element("two", [] { return Text("Two").id("two"); });
+            take(app.mount(view));
+        }
+    };
+    Host passed(text, parts), plainly(text, plain);
+    same(plainly.app, passed.app, "Lists, host data and elements must pass through props as they stand in place");
+    check(bool(passed.app.semantic("x/names-item-sky")) && bool(passed.app.semantic("y/names-item-sea")) &&
+              !passed.app.semantic("y/names-item-sky"),
+          "Two uses of a component must show different rows");
+    for (auto* host : {&passed, &plainly}) {
+        take(host->app.activate("y/keep"));
+        check(host->kept == std::vector<std::string>{"blue", "teal"}, "A command must take the list its use passes");
+        take(host->app.update([&](Change& change) {
+            change.set(host->b, std::vector<ViewRecord>{{{"name", "sea"}}, {{"name", "surf"}}});
+            change.set(host->warm, std::vector<std::string>{"red", "amber"});
+        }));
+    }
+    same(plainly.app, passed.app, "A list that changes must change the use that shows it alone");
+    check(bool(passed.app.semantic("y/names-item-surf")) && !passed.app.semantic("x/names-item-surf"),
+          "A changed list must stay with its use");
+
+    // A slot passes them to its content too.
+    const auto scope = ViewScope()
+                           .list("names", Value<std::vector<std::string>>({"a"}))
+                           .list("rows", Value<std::vector<ViewRecord>>(std::vector<ViewRecord>{{{"name", "a"}}}))
+                           .data("facts", Value<int>(1))
+                           .element("panel", [] { return Text("Host"); })
+                           .value("title", Value<std::string>(std::string("T")));
+    check(load("component C { prop all: list<string>  slot body(items: list<string>)\nColumn { Slot { name: body  "
+               "items: all } } }\nview V { C { all: names  slot body(items) { for item in items { Text { text: item } "
+               "} } } }",
+               scope)
+              .diagnostics.empty(),
+          "A slot must pass a list on");
+
+    const auto use = [&](const std::string& prop, const std::string& given) {
+        return "record Row { name: string }\nrecord Other { size: number }\ncomponent C { prop p: " + prop +
+               "  Column { } }\nview V { Column { C { " + given + " } } }";
+    };
+    const std::tuple<const char*, const char*, const char*, const char*> rejected[] = {
+        {"data", "", "view_property", "C {  }"},
+        {"data", "p: rows", "view_name", "rows"},
+        {"data", "p: missing", "view_name", "missing"},
+        {"data", "p: \"facts\"", "view_value", "\"facts\""},
+        {"data", "on p: facts", "view_property", "on p: facts"},
+        {"list<string>", "p: rows", "view_name", "rows"},
+        {"list<string>", "p: facts", "view_name", "facts"},
+        {"list<Row>", "p: names", "view_name", "names"},
+        {"list<record>", "p: title", "view_name", "title"},
+        {"element", "p: facts", "view_name", "facts"},
+        {"string", "p: names", "view_name", "names"},
+    };
+    for (const auto& [type, given, code, covered] : rejected) {
+        const auto source = use(type, given);
+        const auto found = load(source, scope);
+        const bool located = std::ranges::any_of(found.diagnostics, [&](const Diagnostic& d) {
+            const auto span = d.source ? d.source->location.span : SourceSpan{};
+            return d.code == code && source.substr(span.begin, span.end - span.begin).starts_with(covered);
+        });
+        check(located, ("Must be reported at the use: " + source +
+                        (found.diagnostics.empty() ? "" : " / " + found.diagnostics.front().message))
+                           .c_str());
+    }
+    const std::pair<const char*, std::pair<const char*, const char*>> wrong[] = {
+        // Passed on as another type, read as a value, or used as another kind.
+        {"component D { prop p: data  Column { } } component C { prop p: list<string>  D { p: p } } view V { C { p: "
+         "names } }",
+         {"view_value", "p"}},
+        {"component C { prop p: list<string>  Text { text: p } } view V { C { p: names } }", {"view_value", "p"}},
+        {"component C { prop p: data  Column { for x in p { Text { text: x } } } } view V { C { p: facts } }",
+         {"view_name", "p"}},
+        {"component C { prop p: element  Table { id: t  label: \"T\"  rows: p  row_key: name } } view V { C { p: panel "
+         "} }",
+         {"view_value", "p"}},
+        {"component C { prop p: data = facts  Column { } } view V { Column { } }", {"view_syntax", "="}},
+        {"component C { prop p: list<Nothing>  Column { } } view V { Column { } }", {"view_name", "Nothing"}},
+        {"component C { slot s(p: list<Nothing>)  Column { Slot { name: s  p: x } } } view V { Column { } }",
+         {"view_name", "Nothing"}},
+        {"component C { prop p: list<number>  Column { } } view V { Column { } }", {"view_syntax", "number"}},
+        {"component C { prop p: colour  Column { } } view V { Column { } }", {"view_syntax", "colour"}},
+        // The view's interface types what it passes.
+        {"record Row { name: string }\nrecord Other { size: number }\ncomponent C { prop p: list<Row>  Column { } }\n"
+         "view V { input rows: list<Other>  C { p: rows } }",
+         {"view_name", "rows"}},
+        {"component C { prop p: data  Column { } }\nview V { input facts: data  C { p: panel } }",
+         {"view_name", "panel"}},
+    };
+    for (const auto& [written, expected] : wrong) {
+        const auto found = load(written, scope);
+        check(reports(found, expected.first, written, expected.second),
+              (std::string("Must be rejected where it stands: ") + written +
+               (found.diagnostics.empty() ? "" : " / " + found.diagnostics.front().message))
+                  .c_str());
+    }
+    const std::string messy = "record Row { name: string }\ncomponent C { prop a:list < Row >\nprop b : data\n"
+                              "prop c: element\nColumn { } }";
+    check(take(format_view(messy, "c.kumihimo")) ==
+              "record Row {\n    name: string\n}\n\ncomponent C {\n    prop a: list<Row>\n    prop b: data\n"
+              "    prop c: element\n    Column { }\n}\n",
+          "format_view must write these props canonically");
+}
+
 // The styles a view declares apply wherever its element is placed, for as long as it is and as it was loaded last.
 void placed_view_styles() {
     PlaceholderTextShaper text;
@@ -9758,6 +9965,7 @@ int main() {
         viewport_input();
         menu_parity();
         host_elements();
+        passing_props();
         placed_view_styles();
         tree_view_parity();
         tree_tables();
