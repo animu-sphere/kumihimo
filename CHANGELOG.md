@@ -5,6 +5,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 ## Unreleased
 
 - A Slang fill [names the sampler](docs/architecture/rendering.md#implemented-texture-enabled-procedural-fills) it reads an image with: `tiles.sample(uv, ProceduralSampler.linearRepeat)`, or `nearestClamp`, `nearestRepeat` or `linearClamp`. Pixel art stays sharp and a pattern tiles whatever sampler the host bound the image with, and one binding serves fills that sample it differently. `sample(uv)` still takes the host's sampler, and compiled fills keep working.
+- Moving focus by key between rows wider than their table [keeps the horizontal offset](docs/architecture/input.md#implemented-scroll-routing), so the columns being read stay in view: `scroll_into_view` leaves a box alone that already covers all of the viewport on an axis, where it aligned its leading edge ([#719](https://github.com/animu-sphere/kumihimo/issues/719)).
 
 ## v0.11.8 — 2026-12-28
 

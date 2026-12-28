@@ -180,6 +180,13 @@ void reveal_minimal_nested_and_oversized() {
     f.compute();
     check(f.reveal(6) == std::vector<kumihimo::ScrollUpdate>{{f.node(1), {0, 40}}},
           "A target larger than a viewport must align its leading edge");
+    f.offsets[1] = {0, 50};
+    f.compute();
+    check(f.reveal(6).empty(), "A target that fills the viewport must stay where it was scrolled to");
+    f.offsets[1] = {0, 60};
+    f.compute();
+    check(f.reveal(6) == std::vector<kumihimo::ScrollUpdate>{{f.node(1), {0, 40}}},
+          "A larger target that leaves some of the viewport empty must align its leading edge");
 }
 
 // With fractional geometry the revealed edge lands within float rounding of the viewport edge; revealing
@@ -255,6 +262,7 @@ void reveal_clears_sticky_boxes() {
     check(table.reveal(1, {0, 100}) == Point{0, 100}, "A held header is in view");
     table.styles[5].height = Dimension::points(45);
     check(table.reveal(5, {0, 0}) == Point{0, 30}, "A row larger than the room must align its top below the header");
+    check(table.reveal(5, {0, 33}) == Point{0, 33}, "A row that fills the room below the header must stay");
     table.styles[1].height = Dimension::points(60);
     check(table.reveal(8, {0, 200}) == Point{0, 155}, "A header larger than the viewport must cover nothing");
     table.styles[1].height = Dimension::points(10);
