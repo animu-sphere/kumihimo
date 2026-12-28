@@ -4,6 +4,9 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+## v0.11.9 — 2026-12-28
+
+- A person can resize the [columns of tables](docs/guides/table.md#let-a-person-resize-columns), whose cells can stay on one line and have colors of their own, and a Slang fill names its [samplers](docs/architecture/rendering.md#implemented-texture-enabled-procedural-fills). A host has nothing to adjust.
 - A Slang fill [names the sampler](docs/architecture/rendering.md#implemented-texture-enabled-procedural-fills) it reads an image with: `tiles.sample(uv, ProceduralSampler.linearRepeat)`, or `nearestClamp`, `nearestRepeat` or `linearClamp`. Pixel art stays sharp and a pattern tiles whatever sampler the host bound the image with, and one binding serves fills that sample it differently. `sample(uv)` still takes the host's sampler, and compiled fills keep working.
 - Moving focus by key between rows wider than their table [keeps the horizontal offset](docs/architecture/input.md#implemented-scroll-routing), so the columns being read stay in view: `scroll_into_view` leaves a box alone that already covers all of the viewport on an axis, where it aligned its leading edge ([#719](https://github.com/animu-sphere/kumihimo/issues/719)).
 - The column of a Table, DataGrid or TreeTable can keep its text [on one line](docs/guides/table.md#keep-cells-on-one-line), clipped by the cell, so that long values do not make rows higher: `TableColumn::wrap` in C++ and `wrap: false` in a view ([#718](https://github.com/animu-sphere/kumihimo/issues/718)).

@@ -261,14 +261,14 @@ cmake --install build --config Debug --prefix C:/sdk/kumihimo
 The prefix receives the public headers under `include/kumihimo`, the library under `lib` (`kumihimo_cored.lib` for Debug), the `kumihimo::core` export targets under `lib/cmake/kumihimo` with their paths relative to the prefix, and `LICENSE` and `THIRD_PARTY_NOTICES.md` under `share/kumihimo`; directory names follow `GNUInstallDirs`. `lib/cmake/kumihimo` also holds `kumihimoConfig.cmake` and its version file, so a host finds the prefix through `CMAKE_PREFIX_PATH`:
 
 ```cmake
-find_package(kumihimo 0.11.8 EXACT CONFIG REQUIRED)
+find_package(kumihimo 0.11.9 EXACT CONFIG REQUIRED)
 target_link_libraries(my_app PRIVATE kumihimo::core)
 ```
 
 The version must match exactly: 0.x releases promise no compatibility between versions, and a request without a version accepts any. Core is always loaded and searches for no optional dependency. A configure with `KUMIHIMO_BUILD_VULKAN` or `KUMIHIMO_BUILD_FONTS` also installs that module as a package component, with its headers under `include/kumihimo/vulkan` or `include/kumihimo/fonts`:
 
 ```cmake
-find_package(kumihimo 0.11.8 EXACT CONFIG REQUIRED COMPONENTS vulkan fonts)
+find_package(kumihimo 0.11.9 EXACT CONFIG REQUIRED COMPONENTS vulkan fonts)
 target_link_libraries(my_app PRIVATE kumihimo::vulkan kumihimo::fonts)
 ```
 
@@ -277,7 +277,7 @@ Only a requested component searches for its dependencies. `vulkan` needs CMake 3
 The `vulkan` component also carries the backend's shader assets. The primitive SPIR-V a host loads into `RendererConfig` is installed under `share/kumihimo/shaders` (`primitive.vertex.spv`, `primitive.batch.spv`, `primitive.fragment.spv`, `primitive.image.spv`, `primitive.backdrop.spv`), and the component sets `kumihimo_VULKAN_SHADER_DIR` to that directory in the moved prefix; the host reads or copies the files from there. Requesting the component also defines the host shader functions of [KumihimoShaders.cmake](../../backends/vulkan/cmake/KumihimoShaders.cmake), `kumihimo_add_shader_set` for a host's [fills, shapes and their combinations](../architecture/rendering.md#implemented-shader-sets) and `kumihimo_add_procedural_fill`, `kumihimo_add_custom_shape` and `kumihimo_add_shaped_fill` for one artifact each, which compile the host's Slang modules against the shader ABI installed under `share/kumihimo/slang` and run the installed `kumihimo::shader_parameter_manifest` for editor metadata:
 
 ```cmake
-find_package(kumihimo 0.11.8 EXACT CONFIG REQUIRED COMPONENTS vulkan)
+find_package(kumihimo 0.11.9 EXACT CONFIG REQUIRED COMPONENTS vulkan)
 kumihimo_add_shader_set(my_shaders OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shaders"
     FILLS aurora.slang mosaic.slang SHAPES blob.slang IDENTITY_PREFIX my_app.
     CPP_NAMESPACE my_app::shaders)
@@ -318,7 +318,7 @@ In the loading code above, `read` returns a file's bytes as `std::optional<std::
 The `tools` component, and a source build with `KUMIHIMO_BUILD_TOOLS`, also define `kumihimo_add_documents` from [KumihimoDocuments.cmake](../../cmake/KumihimoDocuments.cmake), which checks a host's `.kumihimo` views at build time:
 
 ```cmake
-find_package(kumihimo 0.11.8 EXACT CONFIG REQUIRED COMPONENTS tools)
+find_package(kumihimo 0.11.9 EXACT CONFIG REQUIRED COMPONENTS tools)
 kumihimo_add_documents(my_app FILES ui/main.kumihimo ui/settings.kumihimo)
 target_compile_definitions(my_app PRIVATE MY_APP_VIEWS="$<TARGET_PROPERTY:my_app,KUMIHIMO_DOCUMENT_DIR>")
 ```
