@@ -4,6 +4,8 @@
 // own, except the Primary Button that shows an application's style: only the gallery's frame, its cards and
 // headings, is styled, and main.cpp's C++-only cards use the same classes.
 
+import icon "icons/plus.svg" as Plus
+
 // The widget tokens the frame reads, with the default look's values. The host's theme supplies the variables of
 // these names, the same ones the widgets read, so switching to the dark theme restyles the frame with them.
 token canvas: color = #F7F7F9
@@ -198,6 +200,11 @@ view UiKit {
                     }
                     Button { id: "button-primary"  label: "Publish"  on activate: ui_kit.activate  style: Primary }
                     Text { text: "Primary: an application style"  style: Note }
+                    Row {
+                        style: Inline
+                        Icon { id: icon  source: Plus }
+                        Text { text: "An icon beside a label"  style: Note }
+                    }
                 }
                 Column {
                     id: "card-toggles"

@@ -226,6 +226,18 @@ inline constexpr P text_properties[] = {
     {.name = "text", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     pointer_through,
 };
+inline constexpr P icon_properties[] = {
+    {.name = "source",
+     .type = string,
+     .required = true,
+     .accepts =
+         "SVG markup, an icon the file imports, or a name or expression that reads markup; empty paints nothing"},
+    {.name = "accessible_name",
+     .type = text,
+     .accepts = "a string, an expression or a text the view follows, which semantics give as an image's name; without "
+                "it the icon is decorative"},
+    pointer_through,
+};
 inline constexpr P card_properties[] = {
     {.name = "title",
      .type = text,
@@ -845,6 +857,7 @@ inline constexpr W widgets[] = {
     {"Menu", menu_properties, menu_items, menu_parts},
     {"ContextMenu", context_menu_properties, menu_items, menu_parts},
     {"Text", text_properties, none},
+    {"Icon", icon_properties, none},
     {"Button", button_properties, none, button_parts},
     {"Checkbox", checkbox_properties, none, checkbox_parts},
     {"Switch", switch_properties, none, switch_parts},

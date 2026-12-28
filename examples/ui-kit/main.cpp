@@ -110,7 +110,12 @@ class Kit {
 public:
     // The view's styles resolve after the runtime's sheet, so the C++ cards can use its classes too.
     explicit Kit(FrameProfiler* profiler = nullptr)
-        : view_(take(ui::Runtime::load_view(read_file(UI_KIT_VIEW), "ui-kit.kumihimo"))), sheet_(take(view_.sheet())),
+        : view_(take(ui::Runtime::load_view(read_file(UI_KIT_VIEW), "ui-kit.kumihimo",
+                                            [](std::string_view file) {
+                                                return file == "icons/plus.svg" ? std::optional(read_file(UI_KIT_PLUS))
+                                                                                : std::nullopt;
+                                            }))),
+          sheet_(take(view_.sheet())),
           app_({.viewport = viewport, .text = &text_, .sheet = &sheet_, .profiler = profiler}),
           // Every control's action: the screen shows the look, so its commands change nothing.
           activate_(take(app_.command(ui::Command("ui_kit.activate", "Activate").run([](ui::Change&) {})))),
@@ -315,12 +320,8 @@ private:
         };
 
         // The mark is decorative: the title beside it names the screen.
-        UiDocument mark;
-        mark.root.id = "kit-mark";
-        mark.root.classes = {style("Mark")};
-        mark.root.properties["vector_image"] = read_file(UI_KIT_MARK);
         std::vector<ui::Element> root{
-            ui::Row({ui::Document(std::move(mark)),
+            ui::Row({ui::Icon(read_file(UI_KIT_MARK), {.node = {.id = "kit-mark"}}).classes({style("Mark")}),
                      ui::Text("Kumihimo UI Kit",
                               {.id = "kit-title", .classes = {style("Title")}, .font_role = FontRole::heading})})
                 .id("kit-brand")

@@ -62,7 +62,7 @@ NodeFacts node_facts(const UiNode& node) {
     NodeFacts facts;
     std::string_view collection, toggle, edit;
     const std::string* live = nullptr;
-    bool separator = false, scrollbar = false, image = false, progress = false;
+    bool separator = false, scrollbar = false, image = false, progress = false, drawing = false, labelled = false;
     // One pass over the few properties a node declares. An absent one has the value the fields start with.
     for (const auto& [name, value] : node.properties) {
         const auto on = [&] {
@@ -104,10 +104,14 @@ NodeFacts node_facts(const UiNode& node) {
             image = true;
         else if (name == property_names::progress_bar)
             progress = on();
+        else if (name == property_names::vector_image)
+            drawing = true;
+        else if (name == property_names::labelled_by)
+            labelled = facts.described = true;
         else if (name == property_names::selected || name == property_names::edit_value ||
                  name == property_names::progress_value || name == property_names::item_count ||
                  name == property_names::item_position || name == property_names::multiselectable ||
-                 name == property_names::expanded || name == property_names::labelled_by)
+                 name == property_names::expanded)
             facts.described = true;
     }
     facts.layer = root_layer(node);
@@ -133,6 +137,8 @@ NodeFacts node_facts(const UiNode& node) {
         facts.role = *live == "alert" ? SemanticRole::alert : SemanticRole::status;
     else if (node.events.contains("activate"))
         facts.role = SemanticRole::button;
+    else if (drawing && labelled) // An icon that carries meaning; one without a name is decorative.
+        facts.role = SemanticRole::image;
     return facts;
 }
 

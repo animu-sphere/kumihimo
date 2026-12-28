@@ -4356,6 +4356,16 @@ struct detail::ViewLoader {
         }
         return static_cast<bool>(*parsed);
     }
+    std::optional<Element> lower_icon(const Node&, Props&& props, Arguments& arguments, bool) {
+        const auto* svg = arguments.get<std::string>("source");
+        const bool drawn = !svg || drawable(*arguments["source"].property, *svg);
+        const auto& given = arguments["accessible_name"];
+        const bool named = !given.property || labelled(*given.property, "accessible_name");
+        if (!arguments.valid || !named || !drawn) return std::nullopt;
+        IconProps icon{.node = std::move(props)};
+        if (const auto* name = arguments.get<Value<std::string>>("accessible_name")) icon.accessible_name = *name;
+        return Icon(*svg, std::move(icon));
+    }
     std::optional<Element> lower_button(const Node&, Props&& props, Arguments& arguments, bool) {
         std::optional<Value<std::string>> name;
         const auto* icon = arguments.get<std::string>("icon");
@@ -4955,6 +4965,7 @@ constexpr Lowering lowerings[] = {
     {"Menu", &Loader::lower_menu},
     {"ContextMenu", &Loader::lower_menu},
     {"Text", &Loader::lower_text},
+    {"Icon", &Loader::lower_icon},
     {"Button", &Loader::lower_button},
     {"Checkbox", &Loader::lower_checkbox},
     {"Switch", &Loader::lower_switch},
