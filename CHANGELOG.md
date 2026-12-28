@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- Escape and `Cancel` that close a [FloatingPanel](docs/guides/floating-panel.md), Dialog or Modal take back what was typed into the focused NumberInput with [`apply_on_blur`](docs/guides/text-number-input.md#apply-when-focus-leaves), where they applied it when the host kept the closed panel composed, and left it in the draft otherwise. The close button and every other way out still apply it ([#731](https://github.com/animu-sphere/kumihimo/issues/731)).
+
 ## v0.11.10 — 2026-12-29
 
 - A [FloatingPanel](docs/guides/floating-panel.md) stays open over a 3D viewport without taking its input, and the handles that [resize a table's columns](docs/guides/table.md#let-a-person-resize-columns) no longer stand between Tab and the rows. The entry marked **Behavior change** is what a person may notice; a host has nothing to adjust.
