@@ -13,7 +13,11 @@
 # <current binary dir>/kumihimo/<target>) at their paths within ROOT, and the
 # target's KUMIHIMO_DOCUMENT_DIR property names that directory. A dependency
 # file records the imports, so editing a view or anything it imports checks the
-# documents again and nothing else does. A problem fails the build with
+# documents again, as a missing copy does, and nothing else does. The copy of a
+# file no view imports any more is deleted, so the directory holds exactly the
+# documents and is installed as a whole:
+#   install(DIRECTORY "$<TARGET_PROPERTY:<target>,KUMIHIMO_DOCUMENT_DIR>/" DESTINATION <dir>)
+# Give no two targets the same OUTPUT_DIRECTORY. A problem fails the build with
 # <file>:<line>:<column>: <code>: <message>; a warning alone does not.
 #
 # SHADERS names, for a shader a view imports by its path within ROOT, the
@@ -111,13 +115,14 @@ function(kumihimo_add_documents target)
         list(APPEND shaders --shaped-fill "${shaders_of_pair}=${shape_manifest},${fill_manifest}")
         list(APPEND manifests "${shape_manifest}" "${fill_manifest}")
     endforeach()
-    # The imports are known only to the check, which names them in this file with
-    # absolute paths; CMP0116 has every generator read them so, whatever the
+    # The imports are known only to the check, which names them and their copies in
+    # this file with absolute paths; CMP0116 has every generator read them so, whatever the
     # policies of the caller.
     cmake_policy(SET CMP0116 NEW)
     set(depfile "${CMAKE_CURRENT_BINARY_DIR}/kumihimo/${target}.d")
+    set(list "${CMAKE_CURRENT_BINARY_DIR}/kumihimo/${target}.files")
     add_custom_command(OUTPUT ${copies}
-        COMMAND ${tool} check --root "${root}" --output "${output}" --depfile "${depfile}" ${shaders} ${views}
+        COMMAND ${tool} check --root "${root}" --output "${output}" --depfile "${depfile}" --list "${list}" ${shaders} ${views}
         DEPENDS ${views} ${manifests} ${tool}
         DEPFILE "${depfile}"
         COMMENT "Checking the .kumihimo documents of ${target}"
