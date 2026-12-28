@@ -872,6 +872,41 @@ void virtual_rows_under_a_sticky_header() {
     }
 }
 
+// Keys move focus between rows wider than the table's viewport without scrolling sideways, whichever box scrolls.
+void rows_wider_than_the_viewport() {
+    PlaceholderTextShaper text;
+    for (const bool nested : {false, true}) {
+        const std::string name = nested ? "A tree table in a ScrollView" : "A tree table that scrolls by itself";
+        Runtime app({.viewport = {300, 100}, .text = &text});
+        const auto chosen = app.state("chosen", std::string());
+        take(app.mount([&] {
+            std::vector<TreeTableRow> rows;
+            for (int i = 0; i < 20; ++i)
+                rows.push_back({.key = "r" + std::to_string(i), .cells = {{std::to_string(i)}, {"Mesh"}}});
+            auto table = TreeTable("Prims", bind(chosen),
+                                   {{"name", "Name", GridTrack::points(400)}, {"type", "Type", GridTrack::points(200)}},
+                                   rows, {.node = {.id = "prims", .style = {.min_width = nested ? 600.f : 0.f}}});
+            const Dimension height = Dimension::points(100);
+            return nested ? ScrollView({table}, {.id = "outer", .style = {.height = height}}) : table.height(height);
+        }));
+        const auto offset = [&] { return app.scroll(nested ? "outer" : "prims")->geometry.offset; };
+        std::int64_t tick = 0;
+        const auto send = [&](decltype(InputEvent::data) data) {
+            take(app.dispatch({std::chrono::microseconds{++tick}, std::move(data)}, CommandSource::keyboard));
+        };
+        send(Scroll{{150, 50}, {120, 0}});
+        send(PointerDown{{1}, {150, 45}, PointerButton::primary, {}});
+        send(PointerUp{{1}, {150, 45}, PointerButton::primary, {}});
+        check(app.focused() == "prims-item-r0" && offset() == Point{120, 0}, name + " must keep its place at a press");
+        for (int i = 0; i < 6; ++i) send(Navigate{Direction::down, false});
+        check(app.focused() == "prims-item-r6" && offset().x == 120 && offset().y > 0,
+              name + " must scroll down to the focused row and not sideways");
+        for (int i = 0; i < 6; ++i) send(Navigate{Direction::up, false});
+        check(app.focused() == "prims-item-r0" && offset().x == 120 && offset().y <= 31,
+              name + " must scroll up to the focused row and not sideways");
+    }
+}
+
 // A table with virtual columns shows and focuses what one that realizes every column does, however it is scrolled.
 enum class ColumnKind { table, selectable, grid, tree };
 void virtual_columns(ColumnKind kind) {
@@ -1353,6 +1388,7 @@ constexpr Group groups[] = {
          virtual_rows();
          virtual_rows_far_apart();
          virtual_rows_under_a_sticky_header();
+         rows_wider_than_the_viewport();
          virtual_loading();
          scroll_in_new_rows();
          shared_rows();

@@ -50,26 +50,39 @@ struct Span {
     // when it is larger than the room there. A misalignment within rounding of the offset arithmetic counts as none,
     // so revealing an already revealed span requests no change.
     double misalignment(Cover cover, float offset, float scale) const {
-        if (cover.lead >= view_size) cover.lead = 0;
-        if (cover.lead + cover.trail >= view_size) cover.trail = 0;
-        const double room_start = double(view_start) + cover.lead;
-        const double room_end = double(view_start) + view_size - cover.trail;
+        const auto [room_start, room_end] = room(cover);
         double delta = 0;
         if (size > room_end - room_start || start < room_start)
             delta = start - room_start;
         else if (double(start) + size > room_end)
             delta = double(start) + size - room_end;
-        const double magnitude = std::max({std::fabs(double(start)), std::fabs(double(start) + size),
-                                           std::fabs(double(view_start)), std::fabs(double(view_start) + view_size)}) +
-                                 double(offset) * scale;
-        return std::fabs(delta) <= reveal_rounding_steps * std::numeric_limits<float>::epsilon() * magnitude ? 0
-                                                                                                             : delta;
+        return std::fabs(delta) <= slack(offset, scale) ? 0 : delta;
+    }
+    // Whether the target covers all of the room, so that moving the content would only take away what is being looked
+    // at, such as the columns of a row wider than the viewport.
+    bool fills(Cover cover, float offset, float scale) const {
+        const auto [room_start, room_end] = room(cover);
+        const double within = slack(offset, scale);
+        return start <= room_start + within && double(start) + size >= room_end - within;
     }
     // Moves the offset by `delta` presented units as far as its limit allows, and `start` with the content.
     void move(float& offset, double delta, float limit, float scale) {
         const float next = float(std::clamp(offset + delta / scale, 0.0, double(limit)));
         start = float(start - (double(next) - offset) * scale);
         offset = next;
+    }
+
+private:
+    std::pair<double, double> room(Cover cover) const {
+        if (cover.lead >= view_size) cover.lead = 0;
+        if (cover.lead + cover.trail >= view_size) cover.trail = 0;
+        return {double(view_start) + cover.lead, double(view_start) + view_size - cover.trail};
+    }
+    double slack(float offset, float scale) const {
+        const double magnitude = std::max({std::fabs(double(start)), std::fabs(double(start) + size),
+                                           std::fabs(double(view_start)), std::fabs(double(view_start) + view_size)}) +
+                                 double(offset) * scale;
+        return reveal_rounding_steps * std::numeric_limits<float>::epsilon() * magnitude;
     }
 };
 
@@ -187,7 +200,8 @@ void reveal(float& offset, Span& span, float limit, float scale, const StickyBox
             float other, float other_size) {
     const float before = offset;
     const auto cover = [&] { return sticky.cover(horizontal, double(offset) - before, other, other_size); };
-    if (!sticky.empty() && span.misalignment(cover(), offset, scale) == 0) return;
+    const auto held = sticky.empty() ? Cover{} : cover();
+    if (span.fills(held, offset, scale) || (!sticky.empty() && span.misalignment(held, offset, scale) == 0)) return;
     // First to the edge of the viewport, where what covers it there can be told from what covers it here.
     span.move(offset, span.misalignment({}, offset, scale), limit, scale);
     for (int step = 0; !sticky.empty() && step < reveal_steps; ++step) {
