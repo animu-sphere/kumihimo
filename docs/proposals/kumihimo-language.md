@@ -1,6 +1,6 @@
 # `.kumihimo` source language
 
-> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets and LinePlot, published as widget descriptors, with layout and style properties, bindings, commands, `if`, `for` over lists of strings or keyed records, bounded expressions, commands requested with named arguments, string, bool, number, command and binding props, IDs qualified by an invocation's ID or key, default and named slots, slot props, and components imported from other files, all of them or those an import list names under aliases, with exports, whose names the host binds or a runtime resolves to its own, with its grammar, canonical formatter, typed view interface, host-free check and explicit reload of a mounted view, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract, and none of them runs on the current parser. Unscheduled work is in the [backlog](../roadmap/backlog.md#kumihimo-language-candidates), active scope in [current work](../roadmap/current.md).
+> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets and LinePlot, published as widget descriptors, with layout and style properties, bindings, commands, `if`, `for` over lists of strings or keyed records, bounded expressions, commands requested with named arguments, string, bool, number, command, binding, host data, list and host element props, IDs qualified by an invocation's ID or key, default and named slots, slot props, and components imported from other files, all of them or those an import list names under aliases, with exports, whose names the host binds or a runtime resolves to its own, with its grammar, canonical formatter, typed view interface, host-free check and explicit reload of a mounted view, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract, and none of them runs on the current parser. Unscheduled work is in the [backlog](../roadmap/backlog.md#kumihimo-language-candidates), active scope in [current work](../roadmap/current.md).
 
 ## Goal
 
@@ -183,7 +183,7 @@ view Settings {
 }
 ```
 
-A view that declares the read inputs, writable bindings, commands and command families it needs, checked before anything is composed, is [implemented](../architecture/ui-model.md#implemented-kumihimo-views); a view that declares nothing still resolves its names implicitly. Proposed: when, if ever, an interface becomes required, and interfaces for imported components; a command declared with parameters, `command settings.select(id: string)`, can stand in for a command family, as in the Settings starter.
+A view that declares the read inputs, writable bindings, commands and command families it needs, checked before anything is composed, is [implemented](../architecture/ui-model.md#implemented-kumihimo-views); a view that declares nothing still resolves its names implicitly. Proposed: when, if ever, an interface becomes required, and whether an imported component must declare the names it reads beyond its [props](#components-props-and-slots); a command declared with parameters, `command settings.select(id: string)`, can stand in for a command family, as in the Settings starter.
 
 ### Components, props and slots
 
@@ -210,7 +210,7 @@ SettingsRow {
 }
 ```
 
-Built-in elements and user components share one invocation shape. Prop types, whether a prop is required and its default, the count and type of children, and slot scope are checked. Components with `string`, `bool` and `number` props, defaults, command props, binding props, one default `Slot`, named slots and slot props are [implemented](../architecture/ui-model.md#implemented-kumihimo-views).
+Built-in elements and user components share one invocation shape. Prop types, whether a prop is required and its default, the count and type of children, and slot scope are checked. Components with `string`, `bool` and `number` props, defaults, command props, binding props, props that pass on host data, lists and host elements, one default `Slot`, named slots and slot props are [implemented](../architecture/ui-model.md#implemented-kumihimo-views).
 
 ```text
 component VolumeControl {

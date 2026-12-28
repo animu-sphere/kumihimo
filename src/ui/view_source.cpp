@@ -285,9 +285,11 @@ struct detail::ViewLoader {
         bool command = false;
         bool binding = false;
         CommandArguments arguments; // What a command prop's command is requested with.
-        // A `for` item of a list the interface declares as `list<Record>`: the record it is, whose fields alone it
-        // has.
+        // A `for` item of a list declared as `list<Record>`: the record it is, whose fields alone it has. For a prop
+        // that passes such a list on, the record its items are.
         const RecordDeclaration* record = nullptr;
+        // Set for a prop that passes on host data, a list or a host element, whose value is its name in the scope.
+        std::optional<Prop::Type> passes = std::nullopt;
     };
     std::vector<Local> locals; // Innermost last.
     // Each `for` being composed, innermost last: the element nesting it repeats elements at, whether it repeats over
@@ -442,6 +444,25 @@ struct detail::ViewLoader {
 
     // How a view uses a name it reaches, which its interface, if it declares one, must allow.
     enum class Reach { read, bind, list, data, command, element };
+    // The name the scope knows a list, host data or a host element by: what a prop of that type passes on, or the
+    // name itself unless it names another prop or an item.
+    std::optional<std::string> passed_on(const std::string& name, Reach reach) const {
+        if (const auto* entry = local_entry(name))
+            return entry->passes && reach_of(*entry->passes) == reach
+                       ? std::optional(std::get<std::string>(*entry->value))
+                       : std::nullopt;
+        if (record_of(name)) return std::nullopt;
+        return name;
+    }
+    static Reach reach_of(Prop::Type type) {
+        return type == Prop::Type::data ? Reach::data : type == Prop::Type::element ? Reach::element : Reach::list;
+    }
+    static const char* noun_of(Prop::Type type) {
+        return type == Prop::Type::data      ? "host data"
+               : type == Prop::Type::strings ? "a list of strings"
+               : type == Prop::Type::records ? "a list of records"
+                                             : "an element the host composes";
+    }
     // Whether the view may reach this name in this way: always when it declares no interface, otherwise when its
     // interface declares the name for it. Reports a use the interface does not declare.
     bool reaches(std::string_view name, SourceSpan span, Reach reach) {
@@ -779,6 +800,11 @@ struct detail::ViewLoader {
                 return std::nullopt;
             }
             if (found->binding) return read_scope(std::get<std::string>(*found->value), span);
+            if (found->passes) {
+                report("view_value", span,
+                       "'" + name + "' passes on " + noun_of(*found->passes) + ", which an expression does not read.");
+                return std::nullopt;
+            }
             if (found->value) return *found->value;
             report("view_value", span, "'" + name + "' is a record; read one of its fields as " + name + ".<field>.");
             return std::nullopt;
@@ -1004,39 +1030,40 @@ struct detail::ViewLoader {
     // Whether a property that reads a list or host data names host data.
     bool names_data(const Property& property) {
         const auto& written = property.value;
-        return written.form == Written::Form::name && !local(written.text) &&
-               scope(written.text).data_.contains(written.text);
+        const auto name = written.form == Written::Form::name ? passed_on(written.text, Reach::data) : std::nullopt;
+        return name && scope(*name).data_.contains(*name);
     }
     // The host data a property names, of any type; the widget that reads it checks its type.
     const ViewScope::Data* data(const Property& property, std::string_view type) {
         const auto& written = property.value;
-        if (written.form != Written::Form::name || local(written.text)) {
+        const auto name = written.form == Written::Form::name ? passed_on(written.text, Reach::data) : std::nullopt;
+        if (!name) {
             report("view_value", written.span,
                    "Name the host data `" + property.name + "` reads, a " + std::string(type) + ".");
             return nullptr;
         }
-        if (!reaches(written.text, written.span, Reach::data)) return nullptr;
-        const auto& names = scope(written.text);
-        if (const auto found = names.data_.find(written.text); found != names.data_.end()) return &found->second;
+        if (!reaches(*name, written.span, Reach::data)) return nullptr;
+        const auto& names = scope(*name);
+        if (const auto found = names.data_.find(*name); found != names.data_.end()) return &found->second;
         report("view_name", written.span,
-               names.contains(written.text) ? "'" + written.text + "' is not host data; `" + property.name +
-                                                  "` reads a " + std::string(type) + "."
-                                            : "No host data the view reaches is named '" + written.text + "'.");
+               names.contains(*name) ? "'" + written.text + "' is not host data; `" + property.name + "` reads a " +
+                                           std::string(type) + "."
+                                     : "No host data the view reaches is named '" + written.text + "'.");
         return nullptr;
     }
     // What composes the host element a property names.
     const std::function<Element()>* host_element(const Property& property) {
         const auto& written = property.value;
-        if (written.form != Written::Form::name || local(written.text)) {
+        const auto name = written.form == Written::Form::name ? passed_on(written.text, Reach::element) : std::nullopt;
+        if (!name) {
             report("view_value", written.span, "Name the element the host composes for `" + property.name + "`.");
             return nullptr;
         }
-        if (!reaches(written.text, written.span, Reach::element)) return nullptr;
-        const auto& names = scope(written.text);
-        if (const auto found = names.elements_.find(written.text); found != names.elements_.end())
-            return &found->second;
+        if (!reaches(*name, written.span, Reach::element)) return nullptr;
+        const auto& names = scope(*name);
+        if (const auto found = names.elements_.find(*name); found != names.elements_.end()) return &found->second;
         report("view_name", written.span,
-               names.contains(written.text)
+               names.contains(*name)
                    ? "'" + written.text + "' is not an element the host composes; `" + property.name + "` places one."
                    : "The host composes no element named '" + written.text + "'.");
         return nullptr;
@@ -1166,18 +1193,19 @@ struct detail::ViewLoader {
                     fields.emplace(it->name.substr(prefix.size()), *it->value);
             return record_argument(fields, p, "'" + name + "'", written.span, entry->record != nullptr);
         }
-        if (local(name)) {
+        const auto reached = passed_on(name, Reach::list);
+        if (!reached) {
             report("view_value", written.span,
                    "'" + name + "' is a prop or an item; give `" + argument.name + "` a list the view reaches.");
             return std::nullopt;
         }
-        if (!reaches(name, written.span, Reach::list)) return std::nullopt;
-        const auto& names = scope(name);
-        const auto found = names.lists_.find(name);
+        if (!reaches(*reached, written.span, Reach::list)) return std::nullopt;
+        const auto& names = scope(*reached);
+        const auto found = names.lists_.find(*reached);
         if (found == names.lists_.end()) {
             report("view_name", written.span,
-                   names.contains(name) ? "'" + name + "' is not a list; `" + argument.name + "` takes one."
-                                        : "No list the view reaches is named '" + name + "'.");
+                   names.contains(*reached) ? "'" + name + "' is not a list; `" + argument.name + "` takes one."
+                                            : "No list the view reaches is named '" + name + "'.");
             return std::nullopt;
         }
         Items items;
@@ -1507,7 +1535,7 @@ struct detail::ViewLoader {
         const auto& written = property.value;
         if (written.form == Written::Form::numbers && written.numbers.size() == 2 && !written.percent)
             return Point{written.numbers[0], written.numbers[1]};
-        if (written.form == Written::Form::name && !local(written.text))
+        if (written.form == Written::Form::name && passed_on(written.text, Reach::data))
             return host_data<Point>(property, "Point host data");
         report("view_value", written.span,
                "Give `" + property.name + "` a point: two numbers, such as `0.5 0.5`, or the name of Point host data.");
@@ -1518,7 +1546,7 @@ struct detail::ViewLoader {
     // images resolves no image and checks only that the name is imported.
     std::optional<ImageHandle> texture(const Property& property) {
         const auto& written = property.value;
-        if (written.form != Written::Form::name || local(written.text)) {
+        if (written.form != Written::Form::name || !passed_on(written.text, Reach::data)) {
             report("view_value", written.span,
                    "Give `" + property.name +
                        "` an image the file imports with `import image \"<file>\" as "
@@ -1526,7 +1554,7 @@ struct detail::ViewLoader {
             return std::nullopt;
         }
         const auto& imports = tree.images[modules.back()];
-        if (const auto import = imports.find(written.text); import != imports.end()) {
+        if (const auto import = imports.find(written.text); import != imports.end() && !local(written.text)) {
             ask_host();
             const auto& resolve = bound.images_ ? bound.images_ : fallback.images_;
             if (!resolve) {
@@ -3119,7 +3147,7 @@ struct detail::ViewLoader {
                 report("view_property", property.span,
                        "Slot `" + declared.name + "` declares no prop `" + property.name + "`.");
                 valid = false;
-            } else if (auto local = passed(property, *prop))
+            } else if (auto local = passed(property, *prop, modules.back()))
                 given.push_back(std::move(*local));
             else
                 valid = false;
@@ -3164,8 +3192,9 @@ struct detail::ViewLoader {
         slots.push_back(slotted);
     }
 
-    // The record a list the interface declares as `list<Record>` holds, for a name that reads no prop or item.
+    // The record a list holds that the interface, or the prop that passes it on, declares as `list<Record>`.
     const RecordDeclaration* typed_records(std::string_view name) const {
+        if (const auto* entry = local_entry(name)) return entry->passes ? entry->record : nullptr;
         if (local(name)) return nullptr;
         for (const auto& requirement : tree.interface)
             if (requirement.kind == Requirement::Kind::input && requirement.name == name && !requirement.record.empty())
@@ -3211,14 +3240,21 @@ struct detail::ViewLoader {
             return std::nullopt;
         }
         const auto& name = written.text;
-        if (!reaches(name, written.span, Reach::list)) return std::nullopt;
-        const auto& names = scope(name);
-        const auto found = names.lists_.find(name);
+        const auto reached = passed_on(name, Reach::list);
+        if (!reached) {
+            report("view_value", written.span,
+                   "'" + name + "' is a prop or an item that passes on no list of records; `" + property.name +
+                       "` reads one.");
+            return std::nullopt;
+        }
+        if (!reaches(*reached, written.span, Reach::list)) return std::nullopt;
+        const auto& names = scope(*reached);
+        const auto found = names.lists_.find(*reached);
         const auto* list =
             found == names.lists_.end() ? nullptr : std::get_if<Value<std::vector<ViewRecord>>>(&found->second);
         if (!list) {
             report("view_name", written.span,
-                   found != names.lists_.end() || names.contains(name)
+                   found != names.lists_.end() || names.contains(*reached)
                        ? "'" + name + "' is neither a list of records nor host data; `" + property.name +
                              "` reads one of them."
                        : "No list or host data the view reaches is named '" + name + "'.");
@@ -3234,19 +3270,20 @@ struct detail::ViewLoader {
     // The list of strings a property names, such as a TreeView's selected keys.
     std::optional<std::vector<std::string>> names(const Property& property) {
         const auto& written = property.value;
-        if (written.form != Written::Form::name || local(written.text)) {
+        const auto passed = written.form == Written::Form::name ? passed_on(written.text, Reach::list) : std::nullopt;
+        if (!passed) {
             report("view_value", written.span, "Name a list of strings for `" + property.name + "`.");
             return std::nullopt;
         }
         const auto& name = written.text;
-        if (!reaches(name, written.span, Reach::list)) return std::nullopt;
-        const auto& reached = scope(name);
-        const auto found = reached.lists_.find(name);
+        if (!reaches(*passed, written.span, Reach::list)) return std::nullopt;
+        const auto& reached = scope(*passed);
+        const auto found = reached.lists_.find(*passed);
         const auto* list =
             found == reached.lists_.end() ? nullptr : std::get_if<Value<std::vector<std::string>>>(&found->second);
         if (!list) {
             report("view_name", written.span,
-                   reached.contains(name)
+                   reached.contains(*passed)
                        ? "'" + name + "' is not a list of strings; `" + property.name + "` reads one."
                        : "No list the view reaches is named '" + name + "'.");
             return std::nullopt;
@@ -3277,15 +3314,14 @@ struct detail::ViewLoader {
         return found ? found->get() : nullptr;
     }
     std::optional<Items> list(const Node& node) {
-        if (!local(node.collection) && !reaches(node.collection, node.collection_span, Reach::list))
-            return std::nullopt;
-        const auto& names = scope(node.collection);
-        const auto found = local(node.collection) ? names.lists_.end() : names.lists_.find(node.collection);
+        const auto name = passed_on(node.collection, Reach::list);
+        if (name && !reaches(*name, node.collection_span, Reach::list)) return std::nullopt;
+        const auto& names = scope(name.value_or(node.collection));
+        const auto found = name ? names.lists_.find(*name) : names.lists_.end();
         if (found == names.lists_.end()) {
             report("view_name", node.collection_span,
-                   local(node.collection) || names.contains(node.collection)
-                       ? "'" + node.collection + "' is not a list; `for` repeats over one."
-                       : "No list the view reaches is named '" + node.collection + "'.");
+                   !name || names.contains(*name) ? "'" + node.collection + "' is not a list; `for` repeats over one."
+                                                  : "No list the view reaches is named '" + node.collection + "'.");
             return std::nullopt;
         }
         Items items;
@@ -3452,8 +3488,8 @@ struct detail::ViewLoader {
         return type == Prop::Type::string ? "a string" : type == Prop::Type::number ? "a number" : "a bool";
     }
     // What a property gives a component's prop or a slot prop, as the local name that reads it, or nothing where it
-    // does not fit and is reported.
-    std::optional<Local> passed(const Property& property, const Prop& declared) {
+    // does not fit and is reported. `module` is the file that declares the prop.
+    std::optional<Local> passed(const Property& property, const Prop& declared, std::size_t module) {
         const bool commanded = declared.type == Prop::Type::command;
         if (property.event != commanded) {
             report("view_property", property.span,
@@ -3476,6 +3512,10 @@ struct detail::ViewLoader {
                 return std::nullopt;
             return Local{property.name, Scalar(std::move(name)), false, true};
         }
+        using P = Prop::Type;
+        if (declared.type == P::data || declared.type == P::strings || declared.type == P::records ||
+            declared.type == P::element)
+            return passing_on(property, declared, module);
         auto value = scalar(property);
         if (!value) return std::nullopt;
         if (!matches(*value, declared.type)) {
@@ -3484,6 +3524,52 @@ struct detail::ViewLoader {
             return std::nullopt;
         }
         return Local{property.name, std::move(*value)};
+    }
+
+    // The local name of a prop that passes on host data, a list or a host element: what the property names, by its name
+    // in the scope, so a prop that passes on another prop's reaches the same.
+    std::optional<Local> passing_on(const Property& property, const Prop& declared, std::size_t module) {
+        const auto& written = property.value;
+        const auto reach = reach_of(declared.type);
+        const std::string noun = noun_of(declared.type);
+        const auto name = written.form == Written::Form::name ? passed_on(written.text, reach) : std::nullopt;
+        if (!name) {
+            report("view_value", written.span,
+                   written.form == Written::Form::name
+                       ? "'" + written.text + "' is a prop or an item that does not pass on " + noun + "; `" +
+                             property.name + "` takes one."
+                       : "Give `" + property.name + "` the name of " + noun + ".");
+            return std::nullopt;
+        }
+        if (!reaches(*name, written.span, reach)) return std::nullopt;
+        const auto& names = scope(*name);
+        const auto list = names.lists_.find(*name);
+        const bool fits = declared.type == Prop::Type::data ? names.data_.contains(*name)
+                          : declared.type == Prop::Type::element
+                              ? names.elements_.contains(*name)
+                              : list != names.lists_.end() &&
+                                    (declared.type == Prop::Type::strings) ==
+                                        std::holds_alternative<Value<std::vector<std::string>>>(list->second);
+        if (!fits) {
+            report("view_name", written.span,
+                   names.contains(*name)
+                       ? "'" + written.text + "' is not " + noun + "; `" + property.name + "` takes that."
+                       : "Nothing the view reaches is named '" + written.text + "'; `" + property.name + "` takes " +
+                             noun + ".");
+            return std::nullopt;
+        }
+        const RecordDeclaration* record = nullptr;
+        if (!declared.record.empty()) {
+            record = tree.visible_records[module].find(declared.record)->second;
+            const auto* given = typed_records(written.text);
+            if (given && given != record) {
+                report("view_name", written.span,
+                       "'" + written.text + "' is a list of " + given->name + "; `" + property.name +
+                           "` takes a list of " + record->name + ".");
+                return std::nullopt;
+            }
+        }
+        return Local{.name = property.name, .value = Scalar(*name), .record = record, .passes = declared.type};
     }
 
     // A component invocation: its props evaluated where it stands, its children composed there for its Slot, and
@@ -3527,7 +3613,7 @@ struct detail::ViewLoader {
                 valid = false;
                 continue;
             }
-            if (auto given = passed(property, *declared))
+            if (auto given = passed(property, *declared, component.module))
                 props.push_back(std::move(*given));
             else
                 valid = false;
@@ -4789,9 +4875,11 @@ struct detail::ViewLoader {
             locals.pop_back();
         };
         const auto* label_field = arguments.get<std::string>("item_label");
+        // Named by the list itself, so each use of a component keeps the items of its own.
+        const auto list_name = passed_on(loop->collection, Reach::list).value_or(loop->collection);
         const auto make = [&]() -> std::optional<std::vector<VirtualItem>> {
             // What follows is as true of the same list the next time, so it is checked only here.
-            (void)scope(loop->collection);
+            (void)scope(list_name);
             if (!distinct(*list_items, *loop) || (declared && !conforms(*records, *declared, *loop)))
                 return std::nullopt;
             const auto count = records ? records->size() : strings->size();
@@ -4828,8 +4916,9 @@ struct detail::ViewLoader {
             }
             return items;
         };
-        auto items =
-            rows_from<VirtualItem>(node, label_field ? std::vector{*label_field} : std::vector<std::string>{}, make);
+        std::vector<std::string> from{list_name};
+        if (label_field) from.push_back(*label_field);
+        auto items = rows_from<VirtualItem>(node, std::move(from), make);
         if (!items) return std::nullopt;
         VirtualGridProps grid{.node = std::move(props)};
         if (const auto* columns = arguments.get<int>("columns"))
@@ -4906,8 +4995,11 @@ struct detail::ViewLoader {
             report("view_value", span, "A record of `rows` has no `" + name + "` field.");
             return std::nullopt;
         };
+        // Named by the list itself, so each use of a component keeps the rows of its own.
+        const auto& written_rows = arguments["rows"].property->value.text;
+        const auto list_name = passed_on(written_rows, Reach::list).value_or(written_rows);
         const auto make = [&]() -> std::optional<std::vector<TableRow>> {
-            (void)scope(arguments["rows"].property->value.text);
+            (void)scope(list_name);
             std::vector<TableRow> made_rows;
             made_rows.reserve((*rows)->size());
             for (const auto& record : **rows) {
@@ -4923,7 +5015,7 @@ struct detail::ViewLoader {
             }
             return made_rows;
         };
-        std::vector<std::string> fields{key};
+        std::vector<std::string> fields{list_name, key};
         for (const auto& column : made_columns) fields.push_back(column.key);
         auto made_rows = rows_from<TableRow>(node, std::move(fields), make);
         if (!made_rows) return std::nullopt;
@@ -5581,15 +5673,24 @@ struct ImportLoader {
             tree.visible_records[module].emplace(stored.name, &stored);
         }
         loading.pop_back();
-        if (!imported) {
-            // The interface names records its file reaches.
-            const auto known = [&](const std::string& name, SourceSpan span) {
-                if (!tree.visible_records[module].contains(name))
-                    fail(file, span,
-                         "No record is named '" + name + "'; declare `record " + name +
-                             " { ... }` in this file or one it imports.",
-                         "view_name");
+        // The interface and the props of components name records their file reaches.
+        const auto known = [&](const std::string& name, SourceSpan span) {
+            if (!tree.visible_records[module].contains(name))
+                fail(file, span,
+                     "No record is named '" + name + "'; declare `record " + name +
+                         " { ... }` in this file or one it imports.",
+                     "view_name");
+        };
+        for (const auto& component : tree.components) {
+            if (component.module != module) continue;
+            const auto check = [&](const std::vector<Prop>& props) {
+                for (const auto& prop : props)
+                    if (!prop.record.empty()) known(prop.record, prop.record_span);
             };
+            check(component.props);
+            for (const auto& slot : component.slots) check(slot.props);
+        }
+        if (!imported) {
             const std::function<void(const TypeName&)> visit = [&](const TypeName& type) {
                 if (type.kind == TypeName::Kind::record) known(type.record, type.span);
                 for (const auto& item : type.item) visit(item);

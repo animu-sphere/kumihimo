@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- A component of a view takes [host data, lists and host elements as props](docs/architecture/ui-model.md#implemented-kumihimo-views): `prop rows: list<Row>`, `list<string>`, `list<record>`, `data` or `element`. So a file says what it needs from the view, two uses of one component show different rows, and one that is missing or of another type is reported at the use. Components that read the view's names go on working ([#732](https://github.com/animu-sphere/kumihimo/issues/732)).
+
 ## v0.11.10 — 2026-12-29
 
 - A [FloatingPanel](docs/guides/floating-panel.md) stays open over a 3D viewport without taking its input, and the handles that [resize a table's columns](docs/guides/table.md#let-a-person-resize-columns) no longer stand between Tab and the rows. The entry marked **Behavior change** is what a person may notice; a host has nothing to adjust.

@@ -214,13 +214,16 @@ struct Node {
     std::size_t open = 0;           // An element's `{`.
     std::vector<SourceSpan> blocks; // From `{` to `}` of each arm, or of a loop's body.
 };
-// `prop <name>: <string | bool | number> [= <value>]`, `prop <name>: command` or `prop <name>: binding<<type>>`
+// `prop <name>: <string | bool | number> [= <value>]`, or one that passes on what the caller reaches: `command`,
+// `binding<<type>>`, `data`, `list<string>`, `list<record>`, `list<<Record>>` or `element`.
 struct Prop {
-    enum class Type { string, boolean, number, command, binding } type = Type::string;
+    enum class Type { string, boolean, number, command, binding, data, strings, records, element } type = Type::string;
     std::string name;
     // For a binding prop: the state types it passes on and its type as written, such as `number`.
     ViewStateTypes states = ViewStateTypes::none;
     std::string state;
+    std::string record; // The record a `list<<Record>>` prop's items are; empty for `list<record>`.
+    SourceSpan record_span;
     std::optional<Written> fallback;
     SourceSpan span;
 };
@@ -738,6 +741,20 @@ private:
             fail(word.span, which);
         return made;
     }
+    // `<string>`, `<record>` or `<<Record>>` after `list`, for a declaration that keeps the record and ends there.
+    // Returns whether the items are strings.
+    bool list_items(auto& made) {
+        take(Token::less, "Write the list's item type in `< >`: `list<string>`, `list<record>` or `list<Item>`.");
+        constexpr const char* which = "Give the list's items a type: `string`, `record` or a record's name.";
+        const auto item = take(Token::name, which);
+        if (item.text != "string" && item.text != "record" && !record_name(item.text)) fail(item.span, which);
+        if (record_name(item.text)) {
+            made.record = item.text;
+            made.record_span = item.span;
+        }
+        made.span.end = take(Token::greater, "Close the list's item type with `>`.").span.end;
+        return item.text == "string";
+    }
     static bool requirement_keyword(std::string_view word) {
         return word == "input" || word == "binding" || word == "command";
     }
@@ -794,16 +811,7 @@ private:
                 known = true;
             }
         if (type.text == "list") {
-            take(Token::less, "Write the list's item type in `< >`: `list<string>`, `list<record>` or `list<Item>`.");
-            const auto item = take(Token::name, "Give the list's items a type: `string`, `record` or a record's name.");
-            if (item.text != "string" && item.text != "record" && !record_name(item.text))
-                fail(item.span, "Give the list's items a type: `string`, `record` or a record's name.");
-            made.type = item.text == "string" ? T::strings : T::records;
-            if (record_name(item.text)) {
-                made.record = item.text;
-                made.record_span = item.span;
-            }
-            made.span.end = take(Token::greater, "Close the list's item type with `>`.").span.end;
+            made.type = list_items(made) ? T::strings : T::records;
             known = true;
         }
         const bool input = made.kind == Requirement::Kind::input;
@@ -885,7 +893,9 @@ private:
         if (made.name == "id" || made.name == "key")
             fail(named.span, "`" + made.name + "` is the invocation's own; give the prop another name.");
         take(Token::colon, "Write `:` and the prop's type after its name.");
-        const auto type = take(Token::name, "Give the prop a type: string, bool, number, command or binding<type>.");
+        constexpr const char* types = "Give the prop a type: string, bool, number, command, binding<type>, data, "
+                                      "list<string>, list<record>, a list of a record's name or element.";
+        const auto type = take(Token::name, types);
         made.span = {begin, type.span.end};
         if (type.text == "string")
             made.type = Prop::Type::string;
@@ -895,6 +905,12 @@ private:
             made.type = Prop::Type::number;
         else if (type.text == "command")
             made.type = Prop::Type::command;
+        else if (type.text == "data")
+            made.type = Prop::Type::data;
+        else if (type.text == "element")
+            made.type = Prop::Type::element;
+        else if (type.text == "list")
+            made.type = list_items(made) ? Prop::Type::strings : Prop::Type::records;
         else if (type.text == "binding") {
             made.type = Prop::Type::binding;
             constexpr const char* which = "Give the binding a state type: `binding<bool>`, `binding<int>`, "
@@ -919,7 +935,7 @@ private:
             made.state = state.text;
             made.span.end = take(Token::greater, "Close the binding's state type with `>`.").span.end;
         } else
-            fail(type.span, "Give the prop a type: string, bool, number, command or binding<type>.");
+            fail(type.span, types);
         if (current_.token == Token::assign) {
             if (made.type == Prop::Type::command)
                 fail(current_.span, "Give a command prop no default; an invocation names its command with `on " +
@@ -927,6 +943,11 @@ private:
             if (made.type == Prop::Type::binding)
                 fail(current_.span, "Give a binding prop no default; an invocation passes its state with `" +
                                         made.name + ": bind(<state>)`.");
+            if (made.type == Prop::Type::data || made.type == Prop::Type::strings || made.type == Prop::Type::records ||
+                made.type == Prop::Type::element)
+                fail(current_.span, "Give a " + type.text +
+                                        " prop no default; an invocation names what it passes with `" + made.name +
+                                        ": <name>`.");
             advance();
             made.fallback = value();
             made.span.end = made.fallback->span.end;
