@@ -62,7 +62,8 @@ NodeFacts node_facts(const UiNode& node) {
     NodeFacts facts;
     std::string_view collection, toggle, edit;
     const std::string* live = nullptr;
-    bool separator = false, scrollbar = false, image = false, progress = false, drawing = false, labelled = false;
+    bool separator = false, scrollbar = false, image = false, progress = false, drawing = false, labelled = false,
+         floating = false;
     // One pass over the few properties a node declares. An absent one has the value the fields start with.
     for (const auto& [name, value] : node.properties) {
         const auto on = [&] {
@@ -84,6 +85,8 @@ NodeFacts node_facts(const UiNode& node) {
             facts.pointer_through = on();
         else if (name == property_names::modal)
             facts.modal = on();
+        else if (name == property_names::floating)
+            floating = on();
         else if (name == property_names::drag_preview_x)
             facts.drag_preview = true;
         else if (name == property_names::tree_parent)
@@ -115,7 +118,7 @@ NodeFacts node_facts(const UiNode& node) {
             facts.described = true;
     }
     facts.layer = root_layer(node);
-    if (facts.modal)
+    if (facts.modal || floating)
         facts.role = SemanticRole::dialog;
     else if (const auto role = collection_semantics(collection))
         facts.role = role;

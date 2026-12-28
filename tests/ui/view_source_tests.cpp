@@ -2476,6 +2476,7 @@ std::string smallest(std::string_view kind) {
         {"Icon", "id: w source: \"\""},
         {"Grid", "id: w grid_columns: auto grid_rows: auto"},
         {"Dialog", "id: w title: \"D\" open: on on close: app.press"},
+        {"FloatingPanel", "id: w title: \"F\" open: on"},
         {"Tooltip", "id: w anchor: root text: \"T\""},
         {"Toolbar", "id: w label: \"T\""},
         {"MenuBar", "id: w label: \"M\" MenuBarMenu { key: a label: \"A\" on activate: app.press "
@@ -2534,7 +2535,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 45 && find_view_widget("Box") == &view_widgets().front() &&
+    check(view_widgets().size() == 46 && find_view_widget("Box") == &view_widgets().front() &&
               find_view_widget("LinePlot") == &view_widgets().back() && find_view_widget("TreeTable") &&
               !find_view_widget("DataGrid") && !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
@@ -7023,6 +7024,92 @@ view Game {
           "A Dialog must reject a close command given arguments");
 }
 
+// A FloatingPanel composes with its parts: the runtime moves it, also when nothing else changes what the view composes,
+// and closes it as it does the C++ FloatingPanel.
+void floating_panel_parity() {
+    PlaceholderTextShaper text;
+    const Color red{1, 0, 0, 1};
+    const StyleSheet host{{{StyleSelector::of_class("Log::title"), {.color = red}, {}},
+                           {StyleSelector::of_class("Log::body"), {.gap = 3.f}, {}}}};
+    struct Run {
+        Runtime app;
+        Signal<bool> open = app.state("open", true);
+        CommandHandle close =
+            take(app.command(Command("log.close", "Close").run([this](Change& c) { c.set(open, false); })));
+        Run(PlaceholderTextShaper& text, const StyleSheet* sheet)
+            : app({.viewport = {480, 320}, .text = &text, .sheet = sheet}) {}
+    };
+    Run cpp(text, &host), view(text, nullptr);
+    take(cpp.app.mount([&] {
+        return Stack({Button("Scene", cpp.close).id("scene"),
+                      FloatingPanel("Pass log", {Text("Ready"), Button("Clear", cpp.close).id("clear")},
+                                    {.node = {.id = "log",
+                                              .classes = {"Log"},
+                                              .style = {.width = Dimension::points(200),
+                                                        .top = std::optional<float>{40.f},
+                                                        .right = std::optional<float>{12.f}}},
+                                     .open = cpp.open.read(),
+                                     .close = cpp.close.id()})})
+            .id("root");
+    }));
+    take(view.app.mount(take(Runtime::load_view(R"view(
+style Log {
+    part title { color: #FF0000 }
+    part body { gap: 3 }
+}
+view Tools {
+    input open: bool
+    command log.close
+    Stack {
+        id: root
+        Button { id: scene  label: "Scene"  on activate: log.close }
+        FloatingPanel {
+            id: log
+            style: Log
+            title: "Pass log"
+            width: 200
+            top: 40
+            right: 12
+            open: open
+            on close: log.close
+            Text { text: "Ready" }
+            Button { id: clear  label: "Clear"  on activate: log.close }
+        }
+    }
+}
+)view",
+                                                "tools.kumihimo"))));
+    same(cpp.app, view.app, "A FloatingPanel of a view must present what the C++ FloatingPanel presents");
+    const auto corner = [&] {
+        const auto& snapshot = view.app.inspection();
+        return snapshot.elements[take(resolve_target(snapshot, AuthorIdTarget{"log"})).index]
+            .geometry->border_box.origin;
+    };
+    check(corner() == Point{268, 40}, "A panel must open where its offsets say");
+    std::int64_t time = 0;
+    const auto both = [&](auto event, const char* message) {
+        ++time;
+        for (auto* run : {&cpp, &view})
+            (void)take(run->app.dispatch({std::chrono::microseconds(time), event}, CommandSource::pointer));
+        same(cpp.app, view.app, message);
+    };
+    both(PointerDown{{1}, {300, 52}}, "A press must take the header alike");
+    both(PointerMove{{1}, {200, 100}}, "A drag must move the panel alike");
+    both(PointerUp{{1}, {200, 100}}, "A release must leave the panel alike");
+    check(corner() == Point{168, 88}, "A view's panel must follow the pointer");
+    for (auto* run : {&cpp, &view}) take(run->app.update([](Change& c) { c.focus("clear"); }));
+    both(Cancel{}, "Cancel inside a panel must request its close command alike");
+    check(!view.open.read(), "The close command must clear the open state");
+
+    const auto expect = [&](const std::string& source, std::string_view covered, const char* message) {
+        check(reports(load(source), "view_property", source, covered), message);
+    };
+    const std::string unnamed = R"(FloatingPanel { title: "F" open: true })";
+    expect("view V { Column { " + unnamed + " } }", unnamed, "A FloatingPanel must need its ID");
+    const std::string named = R"(FloatingPanel { id: f title: "F" open: true })";
+    expect("view V { " + named + " }", named, "A FloatingPanel must not be a view's root");
+}
+
 // A Toolbar, MenuBar, Menu and ContextMenu written in a view present and route input as their C++ forms do: the view
 // places the bar's menus itself, and the host binds the open menu and submenu path.
 void menu_parity() {
@@ -9689,6 +9776,7 @@ int main() {
         accordion_parity();
         entry_flow();
         dialog_parity();
+        floating_panel_parity();
         reused_content();
         hidden_content();
         number_input_parity();

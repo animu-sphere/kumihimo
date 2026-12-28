@@ -369,6 +369,29 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
                 error("portal_action", path + "/events/activate",
                       "Put activate bindings on controls inside the Portal.");
         }
+        const bool floating_x = node.properties.contains(property_names::floating_x);
+        const bool floating_y = node.properties.contains(property_names::floating_y);
+        if (marked(property_names::floating)) {
+            if (!marked(property_names::portal)) error("floating_layer", path, "Make a floating panel a Portal.");
+            if (!node.id) error("floating_id", path + "/id", "Give the floating panel a stable author ID.");
+            if (node.properties.contains(property_names::collection_role) ||
+                node.properties.contains(property_names::toggle_role) ||
+                node.properties.contains(property_names::edit_role) ||
+                node.properties.contains(property_names::external_texture) || marked(property_names::separator) ||
+                marked(property_names::scrollbar) || marked(property_names::progress_bar))
+                error("floating_role", path,
+                      "A floating panel is a dialog: do not combine it with another semantic role.");
+        }
+        if ((floating_x || floating_y) && (!floating_x || !floating_y || !marked(property_names::floating)))
+            error("floating_position", path + "/properties",
+                  "Supply floating_x and floating_y together on a floating panel.");
+        for (const auto coordinate : {property_names::floating_x, property_names::floating_y}) {
+            const auto found = node.properties.find(coordinate);
+            const auto* number = found == node.properties.end() ? nullptr : std::get_if<double>(&found->second);
+            if (number && std::isfinite(*number) && std::abs(*number) > std::numeric_limits<float>::max())
+                error("floating_position", path + "/properties/" + std::string(coordinate),
+                      "Use a finite root-logical coordinate within float range.");
+        }
         if (depth == 1 && (marked(property_names::portal) || marked(property_names::modal) ||
                            node.properties.contains(property_names::popup_anchor) || preview_x || preview_y))
             error("layer_root", path,

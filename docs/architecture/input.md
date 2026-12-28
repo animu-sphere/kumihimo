@@ -274,6 +274,16 @@ Map gamepad input into logical navigation/activation/cancel actions at the host 
 
 Delivery scope is owned by [current](../roadmap/current.md) and [backlog](../roadmap/backlog.md).
 
+## Floating panels
+
+A [floating panel](layout.md#floating-panels) is not modal: it takes hits where it is and nothing else, so what is beside it stays eligible and [unclaimed](#sharing-input-with-a-world). The [runtime facade](ui-model.md#implemented-c-runtime-facade) routes it:
+
+- A primary press on `<id>-header`, outside `<id>-close`, captures the pointer until its release or cancellation. It ends other captures and presses and changes no focus. The panel's corner follows the pointer within the boundary; other keys and focus input end the drag where it is, and Escape is consumed by that.
+- Focus that moves into a panel from outside is remembered by the author ID of the control it left, or as none. When a panel that holds focus closes or leaves, focus returns there; without the control, ordinary recovery stands. With nested panels that close together, the innermost panel's origin that remains is used.
+- Escape and `Cancel` request the close command of the innermost panel around focus that has one, before a Modal around the panel and after a Modal inside it, and are consumed while that command is disabled. With focus outside every panel they are not taken.
+
+[Owner checks](../../tests/ui/floating_panel_tests.cpp). A panel is not a focus scope: Tab leaves it for the controls around its declaration.
+
 ## Proposed overlay interaction
 
 [Portals](layout.md#implemented-portals) target in presentation order and keep disabled state, Modal scope, containment and sequential focus order from their declaration. Additional focus scopes remain proposed under the [overlay model](../proposals/overlays-and-portals.md): each needs a bounded scope, a restoration target by logical identity restored only while eligible in the accepted generation, and ordinary actions and command scopes under the logical owner. Verify that relocated paint, clips, targeting, focus recovery, inspection, source mapping and replay agree for the same generation.

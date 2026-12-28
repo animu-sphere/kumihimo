@@ -23,6 +23,7 @@
 #include <kumihimo/style/shader_parameters.hpp>
 #include <kumihimo/style/style_transitions.hpp>
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <set>
@@ -164,6 +165,14 @@ public:
         placed_.insert(author_id);
         scrolls_[std::move(author_id)] = offset;
     }
+    // Moves the FloatingPanel with this author ID so that its top-left corner is there in the window, as a person
+    // dragging it does; nullopt returns it to where its offsets put it. The panel need not be open or composed, so a
+    // host can bring back a place it saved. Layout keeps the panel inside the window without forgetting the place.
+    void place_panel(std::string author_id, std::optional<Point> position) {
+        if (position && !(std::isfinite(position->x) && std::isfinite(position->y)))
+            return fail("runtime_panel_position", "Supply a finite position for panel '" + author_id + "'.");
+        panels_[std::move(author_id)] = position;
+    }
     // Focuses the control with this author ID in the replacement, for example a Dropdown's trigger when its
     // choices close; a command replacement then scrolls it into view unless the change also requests an offset.
     // The change fails with runtime_focus_target
@@ -208,7 +217,7 @@ private:
     // Whether it sets states and asks for nothing else of the replacement.
     bool only_writes() const {
         return !writes_.empty() && scrolls_.empty() && !focus_ && reveal_.empty() && items_.empty() &&
-               columns_.empty() && !sheet_ && !theme_ && !shaders_ && !motion_;
+               columns_.empty() && panels_.empty() && !sheet_ && !theme_ && !shaders_ && !motion_;
     }
     CommandArguments arguments_;
     CommandSource source_ = CommandSource::agent;
@@ -222,6 +231,7 @@ private:
     std::vector<std::string> reveal_;
     std::map<std::string, std::optional<std::string>> items_; // By virtual collection: the item to reveal, or its end.
     std::map<std::string, std::string> columns_;              // By table with virtual columns: the column to reveal.
+    std::map<std::string, std::optional<Point>> panels_;      // By FloatingPanel: where it goes.
     std::string control_;
     std::optional<StyleSheet> sheet_;
     std::optional<Theme> theme_;
@@ -766,6 +776,9 @@ public:
     // replacement again because a scrollbar did not match its target, this is the box the replacement laid
     // out, so compose scrollbars from it.
     std::optional<ScrollBox> scroll(std::string_view author_id) const;
+    // Where the FloatingPanel with this author ID was dragged or placed, for the host to save, also while it is closed;
+    // nullopt while it is where its offsets put it.
+    std::optional<Point> panel_position(std::string_view author_id) const;
     // How the virtual collection with this author ID was laid out, for VirtualGridProps::layout and VirtualRows::layout; empty for one not laid out
     // yet. While the runtime composes a replacement again because the grid realized other lines than it shows, this is
     // what the replacement measured, so pass it in a composition function.
@@ -846,6 +859,7 @@ private:
     std::optional<Result<RuntimeUpdate>> capture(const InputEvent&, CommandSource);
     std::optional<Result<RuntimeUpdate>> slide(const InputEvent&, CommandSource);
     std::optional<Result<RuntimeUpdate>> resize(const InputEvent&, CommandSource);
+    std::optional<Result<RuntimeUpdate>> carry(const InputEvent&);
     Result<RuntimeUpdate> beside_column(bool next, RuntimeUpdate);
     // What ComboBox lists made of an input: the commands they requested so far, an option the pointer hovers, which
     // ordinary routing focuses, and the finished update when a list took the input.
@@ -1043,6 +1057,13 @@ private:
         float from = 0, width = 0, requested = 0;
     };
     std::optional<ColumnDrag> column_;
+    // The floating panel a pointer moves, by author ID: where the press was and the panel's corner then.
+    struct PanelDrag {
+        std::string id;
+        PointerId pointer;
+        Point from, origin;
+    };
+    std::optional<PanelDrag> panel_;
     // The number field a pointer scrubs, and its draft text when the scrub started.
     NumberDragDispatcher scrub_;
     std::map<std::uint32_t, Held> held_; // By pointer.
