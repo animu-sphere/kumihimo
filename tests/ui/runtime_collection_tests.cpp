@@ -907,6 +907,63 @@ void rows_wider_than_the_viewport() {
     }
 }
 
+// The handles of one table are one Tab stop, Control with an arrow moves between them, and a dialog starts at what it
+// would without them.
+void handle_focus() {
+    PlaceholderTextShaper text;
+    for (const bool only : {false, true}) {
+        Runtime app({.viewport = {600, 400}, .text = &text});
+        const auto open = app.state("open", false);
+        const auto widths = app.state("widths", ColumnWidths{});
+        take(app.command(Command("app.press", "Press").run([](Change&) {})));
+        take(app.command(Command("app.close", "Close").run([=](Change& change) { change.set(open, false); })));
+        take(app.mount([=] {
+            std::vector<TreeTableRow> rows;
+            if (!only)
+                for (const auto* key : {"a", "b"})
+                    rows.push_back({.key = key, .cells = {{key}, {"On"}, {"1"}}, .action = "app.press"});
+            std::vector<Element> parts{Button("Open", "app.press").id("opener")};
+            if (open.read())
+                parts.push_back(Dialog("Flags",
+                                       {TreeTable("Flags", std::optional<std::string>{},
+                                                  {{"name", "Name"}, {"state", "State"}, {"count", "Count"}}, rows,
+                                                  {.node = {.id = "rows"}, .widths = bind(widths)})},
+                                       {.node = {.id = "dialog"}, .open = true, .close = "app.close"}));
+            return Column(std::move(parts), {.id = "root"});
+        }));
+        std::int64_t tick = 0;
+        const auto send = [&](decltype(InputEvent::data) data) {
+            const auto update =
+                take(app.dispatch({std::chrono::microseconds{++tick}, std::move(data)}, CommandSource::keyboard));
+            return std::pair{app.focused().value_or("-"), update.consumed};
+        };
+        using Seen = std::pair<std::string, bool>;
+        const KeyDown right{Key::right, {.control = true}}, left{Key::left, {.control = true}};
+        take(app.update([&](Change& change) { change.set(open, true); }));
+        if (only) {
+            check(app.focused() == "rows-resize-name", "A dialog with nothing else must focus a handle");
+            continue;
+        }
+        check(app.focused() == "rows-item-a", "A dialog must start at the first row, not at a column's handle");
+        check(send(FocusPrevious{}).first == "rows-resize-name", "Shift+Tab must go from the first row to one handle");
+        take(app.update([](Change& change) { change.focus("rows-item-b"); }));
+        check(send(FocusNext{}).first == "rows-resize-name", "Tab must enter the handles at the first one");
+        check(send(right) == Seen{"rows-resize-state", true} && send(right) == Seen{"rows-resize-count", true} &&
+                  send(right) == Seen{"rows-resize-count", true} && send(left) == Seen{"rows-resize-state", true} &&
+                  widths.read() == ColumnWidths{},
+              "Control with an arrow must move between the handles and stay at the last");
+        check(send(FocusNext{}).first == "rows-item-a", "Tab must leave all handles for the rows");
+        check(send(FocusPrevious{}).first == "rows-resize-name", "Shift+Tab must enter the handles once");
+        check(!send(KeyDown{Key::left, {.shift = true, .control = true}}).second,
+              "Other modifiers must stay the host's");
+        (void)send(right);
+        (void)send(KeyDown{Key::right});
+        check(widths.read().points.contains("state"), "A handle reached by key must resize its column");
+        (void)send(Cancel{});
+        take(app.update([](Change& change) { change.focus("opener"); }));
+    }
+}
+
 // A person drags the border at the right of a header, or moves it by key, and the state the table binds holds the width:
 // in every kind of table, with every row or virtual ones, while the other columns share what is left.
 enum class Resized { table, selectable, grid, tree, tree_bound };
@@ -1049,6 +1106,8 @@ void column_resizing() {
             check(width("type") == 90, name + " must take a width from a command");
         }
 
+    handle_focus();
+
     // A column near the far end of a table with virtual columns resizes as any other and stays while it is dragged.
     Runtime app({.viewport = {300, 160}, .text = &text});
     const auto widths = app.state("widths", ColumnWidths{{{"c3", 80.f}}});
@@ -1075,6 +1134,14 @@ void column_resizing() {
     check(before.name == "Resize C150: 50 logical units" && widths.read().points.at("c150") == 75 &&
               app.scroll("wide")->geometry.extent.width == 200 * 50 + 30 + 25,
           "A virtual column must resize where it is realized");
+    // Focus goes on from handle to handle past what is realized, and brings each into view.
+    for (int i = 151; i < 190; ++i) {
+        const auto id = "wide-resize-c" + std::to_string(i);
+        take(app.dispatch({std::chrono::microseconds(i), KeyDown{Key::right, {.control = true}}},
+                          CommandSource::keyboard));
+        const auto place = center(app, id);
+        check(app.focused() == id && place.x > 0 && place.x < 300, "Focus must reach the handle " + id);
+    }
 
     Session session;
     check(std::ranges::count(

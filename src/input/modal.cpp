@@ -37,12 +37,14 @@ ModalDispatchResult ModalDispatcher::update(const HitTestInput& input, std::opti
         if (!open_ && focused && !descendant(input, *focused, *node)) restore_ = input.tree->get(*focused)->id;
         const auto at = focused ? targeting.box(*focused) : no_layout_parent;
         if (result.active && (!entered_ || at == no_layout_parent || !targeting.focusable(at))) {
-            // The first focusable control in tree preorder; scope leaves only the Modal's own.
-            for (const auto i : targeting.logical_order())
-                if (targeting.focusable(i)) {
-                    result.focus = input.layout->boxes[i].node;
-                    break;
-                }
+            // The first focusable control in tree preorder; scope leaves only the Modal's own. What resizes a table's
+            // column comes before its rows, so it is taken only where there is nothing else.
+            for (const auto i : targeting.logical_order()) {
+                if (!targeting.focusable(i)) continue;
+                const bool handle = targeting.column_handle(i);
+                if (!handle || !result.focus) result.focus = input.layout->boxes[i].node;
+                if (!handle) break;
+            }
         }
     } else {
         if (open_) {

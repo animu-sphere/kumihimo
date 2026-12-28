@@ -1614,11 +1614,14 @@ void Runtime::pin(const View& view, const std::string& id, const VirtualControl&
                    return kumihimo::detail::tree_descendant(*view.tree, within, *node);
                });
     };
-    // A column whose handle holds focus, which a drag's does.
-    if (control.table)
-        for (const auto column : control.realized_columns)
-            if (const auto& key = control.table->keys[column]; holds(id + "-resize-" + key))
-                layout.pinned_columns.push_back(key);
+    // A column whose handle holds focus, which a drag's does, and the ones whose handles focus goes to from there.
+    if (control.table) {
+        const auto& keys = control.table->keys;
+        for (const std::size_t column : control.realized_columns)
+            if (holds(id + "-resize-" + keys[column]))
+                for (auto beside = column ? column - 1 : 0; beside < std::min(keys.size(), column + 2); ++beside)
+                    layout.pinned_columns.push_back(keys[beside]);
+    }
     const auto& rows = *control.rows;
     for (const auto line : control.lines)
         for (auto i = line * control.across; i < std::min(rows.items(), (line + 1) * control.across); ++i) {
@@ -2138,7 +2141,8 @@ std::optional<Result<RuntimeUpdate>> Runtime::capture(const InputEvent& event, C
 // The handle at the right of a table's header takes a primary press, keeps that pointer until release or cancellation
 // and requests the width its column had plus how far the pointer went, so that the width follows the pointer also where
 // the columns before it give way. Left, Right and Home, Navigate along the header and Activate move the focused handle
-// as they do a SplitPane's.
+// as they do a SplitPane's. Control+Left and Control+Right move focus to the handle beside it, as one Tab stop holds
+// them all.
 std::optional<Result<RuntimeUpdate>> Runtime::resize(const InputEvent& event, CommandSource source) {
     auto& view = *accepted_;
     RuntimeUpdate taken;
@@ -2220,6 +2224,9 @@ std::optional<Result<RuntimeUpdate>> Runtime::resize(const InputEvent& event, Co
     const auto& focused = view.tree->get(*view.focused)->id;
     if (!focused || !view.columns.contains(*focused)) return std::nullopt;
     const auto id = *focused;
+    if (const auto* key = std::get_if<KeyDown>(&event.data);
+        key && key->modifiers == Modifiers{.control = true} && (key->key == Key::left || key->key == Key::right))
+        return beside_column(key->key == Key::right, std::move(taken));
     const auto* box = header(id);
     if (!box) return std::nullopt;
     const float width = box->border_box.size.width, least = view.columns.at(id).min_width;
@@ -2229,6 +2236,41 @@ std::optional<Result<RuntimeUpdate>> Runtime::resize(const InputEvent& event, Co
     const float next = std::max(*wanted, least);
     if (next == width) return Result<RuntimeUpdate>{std::move(taken), {}};
     return request_width(id, next, false);
+}
+
+// Moves focus from the focused column handle to the next or previous one of its header, or leaves it at the last.
+Result<RuntimeUpdate> Runtime::beside_column(bool next, RuntimeUpdate update) {
+    // A virtual column beside the focused one may not be there yet.
+    const bool completed = falls_short();
+    if (completed) {
+        Change change;
+        auto staged = stage(change, viewport_, std::move(update), false);
+        if (!staged) return staged;
+        update = std::move(*staged.value);
+    }
+    auto& view = *accepted_;
+    if (!view.focused) return {std::move(update), {}};
+    const auto row = [&](NodeHandle handle) {
+        const auto* box = view.box(handle);
+        return view.shown_layout().boxes[box->parent].parent;
+    };
+    const auto from = *view.focused;
+    std::vector<NodeHandle> handles;
+    for (const auto& [id, control] : view.columns)
+        if (const auto node = view.tree->find(id); node && view.box(*node) && row(*node) == row(from) &&
+                                                   (next ? node->index > from.index : node->index < from.index))
+            handles.push_back(*node);
+    std::ranges::sort(handles, {}, [&](NodeHandle node) { return next ? node.index : from.index - node.index; });
+    for (const auto handle : handles) {
+        auto focus = view.focus;
+        auto moved = focus.focus(view.hit(), handle);
+        if (!moved) continue; // A handle that takes no focus is passed over.
+        auto shown = show(view, std::move(focus), moved.value->focused, view.pointer, view.pointers);
+        if (!shown) return fail<RuntimeUpdate>(shown);
+        update.replaced = update.replaced || *shown.value;
+        return reveal(std::move(update));
+    }
+    return {std::move(update), {}};
 }
 
 // A Slider takes a primary press on its track, keeps that pointer until release or cancellation and requests
