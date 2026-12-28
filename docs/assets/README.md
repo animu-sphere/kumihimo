@@ -7,7 +7,7 @@
 | File | Use |
 | --- | --- |
 | [kumihimo-mark.svg](logo/kumihimo-mark.svg), [kumihimo-mark.png](logo/kumihimo-mark.png) | The mark on a transparent background |
-| [kumihimo-mark-mono.svg](logo/kumihimo-mark-mono.svg) | The mark in the text color around it (`currentColor`), which [Kumihimo's own SVG icons](../guides/vector-image.md#supported-svg) can show: they take no gradients. The [UI Kit](../guides/ui-kit.md) shows it in the accent color |
+| [kumihimo-mark-mono.svg](logo/kumihimo-mark-mono.svg) | The mark in the text color around it (`currentColor`), for places that show it in one color. The [UI Kit](../guides/ui-kit.md) shows it in the accent color |
 | [kumihimo-icon.svg](logo/kumihimo-icon.svg), [kumihimo-icon.png](logo/kumihimo-icon.png) | The mark on a dark rounded tile |
 | [kumihimo.ico](logo/kumihimo.ico) | The tile at 16 to 256 pixels, with thinner cords at 32 and below |
 | [social-preview.png](logo/social-preview.png) | The card GitHub shows for a shared link, 1280 × 640 |

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
 // Backend-neutral geometry of DrawPath: curve flattening, stroke outlines and 4x4 sample coverage. Backends share it
@@ -94,6 +95,24 @@ enum class PathProblem { none, geometry_overflow, path_limit };
 // four times as many points or whose fill or stroke exceeds max_device_path_edges reports path_limit.
 PathProblem prepare_device_path(const VectorPath&, bool fill, const PathStroke* stroke, const PathTransform& device,
                                 PixelSpan region, DevicePath& out);
+
+// A gradient's progress at device pixel coordinates: a * x + b * y + c, zero at the gradient's start and one at its end.
+struct GradientProjection {
+    double a = 0, b = 0, c = 0;
+    double at(double x, double y) const { return a * x + b * y + c; }
+};
+// The progress of the line from `start` to `end`, whose coordinates `device` maps to pixels. Empty when that is not
+// finite, such as for a transform without an inverse.
+std::optional<GradientProjection> project_gradient(PathPoint start, PathPoint end, const PathTransform& device);
+// Whether anything a path paints with is visible.
+template<class Paint> bool paints(const Paint& paint) {
+    if (!paint.gradient) return paint.color.a > 0;
+    for (const auto& stop : paint.gradient->stops)
+        if (stop.color.a > 0) return true;
+    return false;
+}
+// The straight sRGB color at `progress`, before its components are decoded to linear light.
+Color gradient_color(const PathGradient&, double progress);
 
 // Tiles that let a backend evaluate coverage per pixel with only nearby edges. Each tile lists the edges that cross
 // its sample rows and are not wholly left or right of it, relative to its top left pixel. Edges left of every sample

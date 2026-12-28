@@ -58,7 +58,7 @@ Every widget has [public parts and a token-driven default look](../architecture/
 | Advanced strokes | Round dash caps and custom joins for [outlines](../architecture/rendering.md#implemented-outlines-and-dashed-strokes), outlines along arbitrary paths, dashed [vector paths](../architecture/rendering.md#implemented-vector-paths), variable-width strokes |
 | Shape boolean operations | Union, intersection, subtraction, XOR and smooth SDF composition with declared distance semantics |
 | Shape-aware hit testing | Opt-in CPU geometry for input, including input clipped to the shape that clips the content; never an implicit GPU shader for hit testing |
-| SVG features | Gradients, `use` and clip paths beyond the implemented [SVG subset](../architecture/rendering.md#implemented-vector-paths) |
+| SVG features | Radial and repeating gradients, gradients that share stops through `href`, `use` and clip paths beyond the implemented [SVG subset](../architecture/rendering.md#implemented-vector-paths) |
 
 ### Paint, images and color
 

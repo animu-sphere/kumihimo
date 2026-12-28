@@ -1665,15 +1665,17 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                     const detail::PixelSpan visible{std::uint32_t(clip->offset.x), std::uint32_t(clip->offset.y),
                                                     std::uint32_t(clip->offset.x) + clip->extent.width,
                                                     std::uint32_t(clip->offset.y) + clip->extent.height};
-                    const auto draw = [&](const std::vector<detail::PathEdge>& device, FillRule rule, Color color) {
-                        if (device.empty() || color.a == 0) return true;
+                    const auto draw = [&](const std::vector<detail::PathEdge>& device, FillRule rule, const auto& paint,
+                                          const std::string& at_paint) {
+                        if (device.empty() || !detail::paints(paint)) return true;
                         std::vector<detail::PathTile> tiles;
                         std::vector<detail::PathEdge> edges;
                         detail::tile_edges(device, visible, detail::max_path_tile_edges, tiles, edges);
                         if (tiles.empty()) return true;
-                        const std::size_t records = (edges.size() + 1) / 2;
+                        const std::size_t stops = paint.gradient ? paint.gradient->stops.size() : 0;
+                        const std::size_t records = (edges.size() + 1) / 2 + stops;
                         if (records > fill_capacity - gradient_stops.size() ||
-                            2 * gradient_stops.size() + edges.size() > (std::size_t(1) << 24)) {
+                            2 * (gradient_stops.size() + records) > (std::size_t(1) << 24)) {
                             errors.push_back(error("fill_data_limit", path,
                                                    "Frame fill data exceeds the device storage-buffer or exact-index "
                                                    "limit."));
@@ -1686,6 +1688,37 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         for (std::size_t e = 0; e < edges.size(); e += 2)
                             gradient_stops.push_back(
                                 {slot(edges[e]), e + 1 < edges.size() ? slot(edges[e + 1]) : std::array<float, 4>{}});
+                        // One record per stop: its straight sRGB color, then its offset.
+                        const auto first_stop = gradient_stops.size();
+                        std::optional<detail::GradientProjection> along;
+                        if (paint.gradient) {
+                            along = detail::project_gradient(
+                                {paint.gradient->start.x, paint.gradient->start.y},
+                                {paint.gradient->end.x, paint.gradient->end.y},
+                                {t.a * scale, t.b * scale, t.c * scale, t.d * scale, t.tx * scale, t.ty * scale});
+                            // The progress anywhere on the target bounds the one at each tile's corner.
+                            if (!along || !representable(along->a) || !representable(along->b) ||
+                                !representable(std::abs(along->a) * extent.width + std::abs(along->b) * extent.height +
+                                               std::abs(along->c))) {
+                                errors.push_back(error("geometry_overflow", at_paint,
+                                                       "Gradient projection exceeds representable coordinates."));
+                                return false;
+                            }
+                            float previous = 0;
+                            for (std::size_t s = 0; s < stops; ++s) {
+                                const auto& stop = paint.gradient->stops[s];
+                                const double gap = double(stop.offset) - previous;
+                                if (gap > 0 && gap < std::numeric_limits<float>::min()) {
+                                    errors.push_back(error(
+                                        "gradient_stop_precision", at_paint + "/stops/" + std::to_string(s) + "/offset",
+                                        "Stop offsets and nonzero gaps must not require subnormal shader arithmetic."));
+                                    return false;
+                                }
+                                previous = stop.offset;
+                                gradient_stops.push_back(
+                                    {{stop.color.r, stop.color.g, stop.color.b, stop.color.a}, {stop.offset, 0, 0, 0}});
+                            }
+                        }
                         for (const auto& tile : tiles) {
                             const auto& at = tile.pixels;
                             Packet packet;
@@ -1697,18 +1730,25 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             data.transform1 = {0, 1, 0, 0};
                             data.rect = {float(at.x0 / scale), float(at.y0 / scale), float((at.x1 - at.x0) / scale),
                                          float((at.y1 - at.y0) / scale)};
-                            data.color = {linear(color.r), linear(color.g), linear(color.b), color.a};
+                            const auto& color = paint.color;
+                            data.color = along ? std::array<float, 4>{float(along->a), float(along->b),
+                                                                      float(along->at(at.x0, at.y0)), 0}
+                                               : std::array<float, 4>{linear(color.r), linear(color.g), linear(color.b),
+                                                                      color.a};
                             data.widths = {float(base + tile.first), float(tile.count),
-                                           rule == FillRule::even_odd ? 1.f : 0.f, 0};
-                            data.source = {float(at.x0), float(at.y0), 0, 0};
+                                           rule == FillRule::even_odd ? 1.f : 0.f, float(stops)};
+                            data.source = {float(at.x0), float(at.y0), float(first_stop), 0};
                             data.params = {0, 15, float(extent.width), float(extent.height)};
                             open.back().packets.push_back(packet);
                         }
                         path_tiles += tiles.size();
                         return true;
                     };
-                    if (command.fill && !draw(prepared.fill, command.fill->rule, command.fill->color)) return;
-                    if (command.stroke) draw(prepared.stroke, FillRule::nonzero, command.stroke->color);
+                    if (command.fill &&
+                        !draw(prepared.fill, command.fill->rule, *command.fill, path + "/fill/gradient"))
+                        return;
+                    if (command.stroke)
+                        draw(prepared.stroke, FillRule::nonzero, *command.stroke, path + "/stroke/gradient");
                 } else if constexpr (std::is_same_v<T, DrawGlyphRun>) {
                     if (!p.placeholder_text) {
                         errors.push_back(

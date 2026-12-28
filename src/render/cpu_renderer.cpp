@@ -27,6 +27,11 @@ double encode(double c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * std::pow(c
 std::uint8_t quantize(double c) { return static_cast<std::uint8_t>(std::floor(std::clamp(c, 0.0, 1.0) * 255 + 0.5)); }
 using Pixel = std::array<double, 4>;
 Pixel linear(Color c) { return {decode(c.r), decode(c.g), decode(c.b), c.a}; }
+template<class T>
+std::optional<detail::GradientProjection> gradient_projection(const PathGradient& gradient, const T& t, double scale) {
+    return detail::project_gradient({gradient.start.x, gradient.start.y}, {gradient.end.x, gradient.end.y},
+                                    {t.a * scale, t.b * scale, t.c * scale, t.d * scale, t.tx * scale, t.ty * scale});
+}
 struct Transform {
     double a = 1, b = 0, c = 0, d = 1, tx = 0, ty = 0;
 };
@@ -563,6 +568,13 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                     else if (problem == detail::PathProblem::geometry_overflow)
                         check.error("geometry_overflow", path + "/path",
                                     "Transformed path exceeds safe numeric bounds.");
+                    const auto projectable = [&](const auto& paint, const char* name) {
+                        if (paint && paint->gradient && !gradient_projection(*paint->gradient, t, scale))
+                            check.error("geometry_overflow", path + name,
+                                        "Gradient projection exceeds safe numeric bounds.");
+                    };
+                    projectable(cmd.fill, "/fill/gradient");
+                    projectable(cmd.stroke, "/stroke/gradient");
                 } else if constexpr (std::is_same_v<T, DrawGlyphRun>) {
                     check.error(
                         "unsupported_command", path,
@@ -652,21 +664,28 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                     const auto& prepared = *paths[i];
                     // Fill, then stroke, each over the pixels its samples can reach.
                     const auto draw = [&](const std::vector<detail::PathEdge>& edges, detail::PathBounds b,
-                                          FillRule rule, Color color) {
-                        if (edges.empty() || color.a == 0) return;
+                                          FillRule rule, const auto& source) {
+                        if (edges.empty() || !detail::paints(source)) return;
                         const Bounds reach{b.left - .5, b.top - .5, b.right + .5, b.bottom + .5};
                         const auto span = pixels_in(intersection(s.clip, reach), target_.extent);
                         if (span.empty()) return;
-                        const auto base = linear(color);
-                        detail::rasterize_edges(edges, rule, {span.x0, span.y0, span.x1, span.y1},
-                                                [&](std::uint32_t x, std::uint32_t y, unsigned covered) {
-                                                    auto pixel = base;
-                                                    pixel[3] *= covered / 16.0;
-                                                    paint(x, y, pixel, false);
-                                                });
+                        const auto base = linear(source.color);
+                        const auto along = source.gradient
+                                               ? gradient_projection(*source.gradient, s.transform, frame.device_scale)
+                                               : std::nullopt;
+                        detail::rasterize_edges(
+                            edges, rule, {span.x0, span.y0, span.x1, span.y1},
+                            [&](std::uint32_t x, std::uint32_t y, unsigned covered) {
+                                // A gradient has one color in a pixel, its center's.
+                                auto pixel =
+                                    along ? linear(detail::gradient_color(*source.gradient, along->at(x + .5, y + .5)))
+                                          : base;
+                                pixel[3] *= covered / 16.0;
+                                paint(x, y, pixel, false);
+                            });
                     };
-                    if (cmd.fill) draw(prepared.fill, prepared.fill_bounds, cmd.fill->rule, cmd.fill->color);
-                    if (cmd.stroke) draw(prepared.stroke, prepared.stroke_bounds, FillRule::nonzero, cmd.stroke->color);
+                    if (cmd.fill) draw(prepared.fill, prepared.fill_bounds, cmd.fill->rule, *cmd.fill);
+                    if (cmd.stroke) draw(prepared.stroke, prepared.stroke_bounds, FillRule::nonzero, *cmd.stroke);
                 } else if constexpr (std::is_same_v<T, DrawRect> || std::is_same_v<T, DrawBorder> ||
                                      std::is_same_v<T, DrawImage> || std::is_same_v<T, DrawShadow> ||
                                      std::is_same_v<T, DrawStroke>) {

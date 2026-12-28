@@ -378,6 +378,28 @@ void rasterize_edges(const std::vector<PathEdge>& device, FillRule rule, PixelSp
     }
 }
 
+std::optional<GradientProjection> project_gradient(PathPoint start, PathPoint end, const PathTransform& t) {
+    const double x = end.x - start.x, y = end.y - start.y;
+    const double scale = (t.a * t.d - t.b * t.c) * (x * x + y * y);
+    GradientProjection result{(t.d * x - t.b * y) / scale, (t.a * y - t.c * x) / scale};
+    result.c = -result.at(t.a * start.x + t.c * start.y + t.tx, t.b * start.x + t.d * start.y + t.ty);
+    if (!std::isfinite(result.a) || !std::isfinite(result.b) || !std::isfinite(result.c)) return std::nullopt;
+    return result;
+}
+
+Color gradient_color(const PathGradient& gradient, double progress) {
+    const auto& stops = gradient.stops;
+    const auto upper = std::upper_bound(stops.begin(), stops.end(), progress,
+                                        [](double at, const GradientStop& stop) { return at < stop.offset; });
+    if (upper == stops.begin()) return upper->color;
+    const auto& from = *(upper - 1);
+    if (upper == stops.end()) return from.color;
+    const double share = (progress - from.offset) / (double(upper->offset) - from.offset);
+    const auto mix = [&](float a, float b) { return float(a + (double(b) - a) * share); };
+    return {mix(from.color.r, upper->color.r), mix(from.color.g, upper->color.g), mix(from.color.b, upper->color.b),
+            mix(from.color.a, upper->color.a)};
+}
+
 PathProblem prepare_device_path(const VectorPath& path, bool fill, const PathStroke* stroke,
                                 const PathTransform& device, PixelSpan region, DevicePath& out) {
     out = {};

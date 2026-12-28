@@ -1,10 +1,12 @@
 #include <kumihimo/style/vector_image.hpp>
+#include "../detail/path_geometry.hpp"
 #include "../detail/svg_syntax.hpp"
 #include "../detail/vector_image_cache.hpp"
 #include <array>
 #include <cmath>
 #include <limits>
 #include <list>
+#include <map>
 #include <mutex>
 #include <numbers>
 #include <span>
@@ -27,6 +29,9 @@ struct Paint {
     bool none = false;
     bool current = false; // currentColor, resolved against `color` where the shape paints.
     Color color;
+    // The ID of a gradient that paints in place of the members above, which then say what does when it cannot.
+    std::string server = {};
+    std::size_t offset = 0; // Of the reference.
 };
 
 // Inherited presentation state.
@@ -42,6 +47,7 @@ struct Inherited {
     float miter_limit = 4;
     std::optional<Color> current; // SVG `color`; empty: the host's color.
     bool visible = true;
+    bool linear_interpolation = false; // color-interpolation="linearRGB", which only a gradient would read.
 };
 
 // Properties that apply to one element only.
@@ -49,7 +55,87 @@ struct Local {
     float opacity = 1;
     Affine2D transform;
     bool display = true;
+    Paint stop{false, false, Color{0, 0, 0, 1}}; // stop-color and stop-opacity.
+    float stop_opacity = 1;
 };
+
+// A linearGradient as it is written.
+struct Gradient {
+    bool bounding_box = true; // Its coordinates are fractions of the painted shape's bounds.
+    double x1 = 0, y1 = 0, x2 = 1, y2 = 0;
+    Affine2D transform;
+    std::vector<VectorStop> stops;
+};
+// A paint that names a gradient, which can follow the shape in the document.
+struct Reference {
+    std::size_t element = 0; // The shape's index.
+    bool stroke = false;
+    bool fallback = false; // The paint holds one.
+    std::string id;
+    std::size_t offset = 0;
+};
+
+struct Box {
+    double left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
+    void add(double x, double y) {
+        left = std::min(left, x);
+        top = std::min(top, y);
+        right = std::max(right, x);
+        bottom = std::max(bottom, y);
+    }
+};
+// The bounds of what a path draws, by the extremes of its curves and not their control points.
+Box path_bounds(const VectorPath& path) {
+    Box box;
+    Point from, start;
+    std::size_t next = 0;
+    for (const auto verb : path.verbs) {
+        const auto* p = path.points.data() + next;
+        next += verb_points(verb);
+        if (verb == PathVerb::move) {
+            from = start = p[0];
+            continue;
+        }
+        box.add(from.x, from.y);
+        if (verb == PathVerb::close) {
+            from = start;
+            continue;
+        }
+        const auto curve = [&](const auto& at, std::initializer_list<double> shares) {
+            for (const double t : shares)
+                if (t > 0 && t < 1) box.add(at(t, &Point::x), at(t, &Point::y));
+        };
+        if (verb == PathVerb::quadratic) {
+            const auto at = [&](double t, float Point::* axis) {
+                const double u = 1 - t;
+                return u * u * from.*axis + 2 * u * t * p[0].*axis + t * t * p[1].*axis;
+            };
+            const auto extreme = [&](float Point::* axis) {
+                const double a = double(from.*axis) - p[0].*axis;
+                return a / (a - p[0].*axis + p[1].*axis);
+            };
+            curve(at, {extreme(&Point::x), extreme(&Point::y)});
+        } else if (verb == PathVerb::cubic) {
+            const auto at = [&](double t, float Point::* axis) {
+                const double u = 1 - t;
+                return u * u * u * from.*axis + 3 * u * u * t * p[0].*axis + 3 * u * t * t * p[1].*axis +
+                       t * t * t * p[2].*axis;
+            };
+            for (const auto axis : {&Point::x, &Point::y}) {
+                // The derivative over three: a t^2 + 2 b t + c.
+                const double d0 = double(p[0].*axis) - from.*axis, d1 = double(p[1].*axis) - p[0].*axis,
+                             d2 = double(p[2].*axis) - p[1].*axis;
+                const double a = d0 - 2 * d1 + d2, b = d1 - d0, c = d0;
+                const double root = std::sqrt(b * b - a * c); // NaN without an extreme.
+                const double q = -(b + std::copysign(root, b));
+                curve(at, {q / a, c / q});
+            }
+        }
+        from = p[verb_points(verb) - 1];
+        box.add(from.x, from.y);
+    }
+    return box;
+}
 
 Affine2D multiply(const Affine2D& m, const Affine2D& n) {
     const auto f = [](double v) { return float(v); };
@@ -99,6 +185,7 @@ public:
         if (!root()) return failure();
         if (!misc()) return failure();
         if (!scan_.done()) return fail("invalid_svg", "Expected the end of the document after the svg element.");
+        if (!paint_gradients()) return failure();
         return {std::move(image_), {}};
     }
 
@@ -406,7 +493,25 @@ private:
             out = {false, true, {}};
             return true;
         }
-        if (value.starts_with("url(")) return unsupported("Paint servers (url()) are not supported.", a.offset);
+        if (value.starts_with("url(")) {
+            const auto end = value.find(')');
+            if (end == std::string_view::npos) return invalid("Close the url() reference.", a.offset);
+            auto id = trim(value.substr(4, end - 4));
+            if (id.size() >= 2 && (id.front() == '"' || id.front() == '\'') && id.back() == id.front())
+                id = id.substr(1, id.size() - 2);
+            if (id.size() < 2 || id.front() != '#')
+                return unsupported("Use url(#id) with the ID of a gradient in this SVG.", a.offset);
+            Paint result{true, false, {}};
+            if (const auto rest = trim(value.substr(end + 1)); !rest.empty()) {
+                if (rest.starts_with("url("))
+                    return unsupported("Follow url() with none, currentColor or a color.", a.offset);
+                if (!paint({a.name, std::string(rest), a.offset}, result)) return false;
+            }
+            result.server = id.substr(1);
+            result.offset = a.offset;
+            out = std::move(result);
+            return true;
+        }
         Color c;
         if (!color(value, a.offset, c)) return false;
         out = {false, false, c};
@@ -547,14 +652,25 @@ private:
             state.visible = index == 0;
             return true;
         }
+        if (n == "color-interpolation") {
+            state.linear_interpolation = equals_ignoring_case(trim(a.value), "linearRGB");
+            return true;
+        }
+        if (n == "stop-color") {
+            const auto value = trim(a.value);
+            if (value == "none" || value.starts_with("url("))
+                return invalid("Use currentColor or a color for a stop.", a.offset);
+            return paint(a, local.stop);
+        }
+        if (n == "stop-opacity") return opacity(a, local.stop_opacity);
         if (n == "vector-effect") {
             if (trim(a.value) != "none") return unsupported("Only vector-effect none is supported.", a.offset);
             return true;
         }
         // Rendering hints and properties without effect on these shapes.
-        for (const auto ignored : {"shape-rendering", "color-rendering", "color-interpolation", "image-rendering",
-                                   "text-rendering", "clip-rule", "stroke-dashoffset", "enable-background", "overflow",
-                                   "font-family", "font-size", "font-weight"})
+        for (const auto ignored :
+             {"shape-rendering", "color-rendering", "image-rendering", "text-rendering", "clip-rule",
+              "stroke-dashoffset", "enable-background", "overflow", "font-family", "font-size", "font-weight"})
             if (n == ignored) return true;
         handled = false;
         return true;
@@ -800,6 +916,144 @@ private:
         return children(tag, state, local);
     }
 
+    static bool descriptive(const Tag& tag) {
+        return tag.name == "title" || tag.name == "desc" || tag.name == "metadata";
+    }
+    // Reads the element's content up to and including its end tag; `child` consumes each child element.
+    template<class Child> bool each_child(const Tag& tag, Child&& child) {
+        if (tag.empty) return true;
+        for (;;) {
+            if (!content_text()) return false;
+            if (scan_.consume("</")) {
+                const auto at = scan_.offset();
+                const auto closing = name();
+                scan_.skip_space();
+                if (closing != tag.name || !scan_.consume(">"))
+                    return invalid("Expected </" + std::string(tag.name) + ">.", at);
+                return true;
+            }
+            scan_.advance(); // '<'
+            Tag next;
+            if (!start_tag(next) || !child(next)) return false;
+        }
+    }
+
+    // ---- Gradients
+
+    // A number, or a percentage of `whole`.
+    bool coordinate(const Tag& tag, std::string_view name, double whole, double& value) {
+        const auto* a = find(tag, name);
+        if (!a) return true;
+        const auto text = trim(a->value);
+        if (!text.ends_with('%')) return length(*a, value);
+        if (!length({a->name, std::string(text.substr(0, text.size() - 1)), a->offset}, value)) return false;
+        value *= whole / 100;
+        return true;
+    }
+    bool gradient(const Tag& tag, const Inherited& parent) {
+        static constexpr std::string_view geometry[]{
+            "x1", "y1", "x2", "y2", "gradientUnits", "gradientTransform", "spreadMethod"};
+        Inherited state = parent;
+        Local local;
+        if (!presentation(tag, state, local, geometry)) return false;
+        for (const auto name : {"href", "xlink:href"})
+            if (const auto* a = find(tag, name))
+                return unsupported("A gradient cannot take another's stops with href.", a->offset);
+        if (state.linear_interpolation)
+            return unsupported("Gradients interpolate in sRGB, not in linearRGB.", tag.offset);
+        Gradient made;
+        std::size_t index = 0;
+        if (const auto* a = find(tag, "gradientUnits")) {
+            if (!enumerated(*a, {"objectBoundingBox", "userSpaceOnUse"}, index)) return false;
+            made.bounding_box = index == 0;
+        }
+        if (const auto* a = find(tag, "spreadMethod"); a && !enumerated(*a, {"pad"}, index)) return false;
+        if (const auto* a = find(tag, "gradientTransform"); a && !transform(*a, made.transform)) return false;
+        const double width = made.bounding_box ? 1 : image_.view_box.size.width;
+        const double height = made.bounding_box ? 1 : image_.view_box.size.height;
+        made.x2 = width;
+        if (!coordinate(tag, "x1", width, made.x1) || !coordinate(tag, "y1", height, made.y1) ||
+            !coordinate(tag, "x2", width, made.x2) || !coordinate(tag, "y2", height, made.y2))
+            return false;
+        const bool read = each_child(tag, [&](const Tag& child) {
+            if (descriptive(child) || child.name.find(':') != std::string_view::npos) return skip_element(child);
+            if (child.name != "stop")
+                return unsupported("Unsupported child " + std::string(child.name) + " of a gradient.", child.offset);
+            return stop(child, state, made);
+        });
+        if (!read) return false;
+        if (const auto* id = find(tag, "id")) gradients_.emplace(id->value, std::move(made)); // The first one counts.
+        return true;
+    }
+    bool stop(const Tag& tag, const Inherited& parent, Gradient& made) {
+        static constexpr std::string_view geometry[]{"offset"};
+        Inherited state = parent;
+        Local local;
+        if (!presentation(tag, state, local, geometry)) return false;
+        double offset = 0;
+        if (!coordinate(tag, "offset", 1, offset)) return false;
+        if (made.stops.size() >= max_vector_gradient_stops)
+            return error("svg_limit", "Use at most 64 stops in a gradient.", tag.offset);
+        // As in SVG, an offset lies in [0, 1] and not before the stop above.
+        const float at =
+            std::max(float(std::clamp(offset, 0.0, 1.0)), made.stops.empty() ? 0 : made.stops.back().offset);
+        made.stops.push_back(
+            {at, local.stop.current ? state.current : std::optional(local.stop.color), local.stop_opacity});
+        return each_child(tag, [&](const Tag& child) {
+            return descriptive(child)
+                       ? skip_element(child)
+                       : unsupported("Unsupported child " + std::string(child.name) + " of a stop.", child.offset);
+        });
+    }
+    // The paint of a gradient on one path: a solid color where the gradient has one, or nothing where it has none.
+    static std::optional<VectorPaint> gradient_paint(const Gradient& gradient, const VectorPath& path, float opacity,
+                                                     bool& bounded) {
+        if (gradient.stops.empty()) return std::nullopt;
+        const auto solid = [&] {
+            const auto& last = gradient.stops.back();
+            return VectorPaint{last.color, last.opacity * opacity, {}};
+        };
+        const auto& t = gradient.transform;
+        detail::PathTransform map{t.a, t.b, t.c, t.d, t.tx, t.ty};
+        if (gradient.bounding_box) {
+            const auto box = path_bounds(path);
+            const double w = box.right - box.left, h = box.bottom - box.top;
+            bounded = w > 0 && h > 0;
+            if (!bounded) return std::nullopt;
+            map = {map.a * w, map.b * h, map.c * w, map.d * h, map.tx * w + box.left, map.ty * h + box.top};
+        }
+        if (map.a * map.d - map.b * map.c == 0) return std::nullopt;
+        if (gradient.stops.size() == 1 || (gradient.x1 == gradient.x2 && gradient.y1 == gradient.y2)) return solid();
+        // The line whose crossings are the mapped gradient's lines of one color, which a transform can slant.
+        const auto along = detail::project_gradient({gradient.x1, gradient.y1}, {gradient.x2, gradient.y2}, map);
+        if (!along) return solid();
+        const double squared = along->a * along->a + along->b * along->b;
+        const double x = map.a * gradient.x1 + map.c * gradient.y1 + map.tx,
+                     y = map.b * gradient.x1 + map.d * gradient.y1 + map.ty;
+        const Point start{float(x), float(y)}, end{float(x + along->a / squared), float(y + along->b / squared)};
+        for (const float v : {start.x, start.y, end.x, end.y})
+            if (!std::isfinite(v)) return solid();
+        if (start == end) return solid();
+        return VectorPaint{{}, opacity, VectorGradient{start, end, gradient.stops}};
+    }
+    // Gives the paints that name a gradient theirs, once every gradient is read.
+    bool paint_gradients() {
+        for (const auto& reference : references_) {
+            auto& shape = std::get<VectorShape>(image_.elements[reference.element]);
+            auto& target = reference.stroke ? shape.stroke : shape.fill;
+            const auto found = gradients_.find(reference.id);
+            if (found == gradients_.end()) {
+                if (reference.fallback) continue;
+                return invalid("No gradient has the ID '" + reference.id + "'.", reference.offset);
+            }
+            bool bounded = true;
+            auto painted = gradient_paint(found->second, shape.path, target->opacity, bounded);
+            // A box without an area cannot hold the gradient, so the fallback paints.
+            if (bounded || !reference.fallback) target = std::move(painted);
+        }
+        return true;
+    }
+
     // Emits a group for opacity below one around the element's content.
     bool children(const Tag& tag, const Inherited& state, const Local& local) {
         if (local.opacity == 0) return skip_element(tag);
@@ -813,22 +1067,7 @@ private:
         }
         const auto saved = transform_;
         transform_ = multiply(transform_, transform);
-        if (!tag.empty) {
-            for (;;) {
-                if (!content_text()) return false;
-                if (scan_.consume("</")) {
-                    const auto at = scan_.offset();
-                    const auto closing = name();
-                    scan_.skip_space();
-                    if (closing != tag.name || !scan_.consume(">"))
-                        return invalid("Expected </" + std::string(tag.name) + ">.", at);
-                    break;
-                }
-                scan_.advance(); // '<'
-                Tag child;
-                if (!start_tag(child) || !element(child, state)) return false;
-            }
-        }
+        if (!each_child(tag, [&](const Tag& child) { return element(child, state); })) return false;
         transform_ = saved;
         if (grouped) {
             --depth_;
@@ -851,6 +1090,15 @@ private:
             if (!presentation(tag, state, local, {})) return false;
             if (!local.display) return skip_element(tag);
             return children(tag, state, local);
+        }
+        if (n == "linearGradient") return gradient(tag, state);
+        if (n == "defs") {
+            if (!presentation(tag, state, local, {})) return false;
+            return each_child(tag, [&](const Tag& child) {
+                if (descriptive(child) || child.name.find(':') != std::string_view::npos) return skip_element(child);
+                if (child.name == "linearGradient") return gradient(child, state);
+                return unsupported("Unsupported SVG element " + std::string(child.name) + " in defs.", child.offset);
+            });
         }
         static constexpr std::string_view path_geometry[]{"d"};
         static constexpr std::string_view rect_geometry[]{"x", "y", "width", "height", "rx", "ry"};
@@ -876,32 +1124,19 @@ private:
         if (!presentation(tag, state, local, geometry)) return false;
         VectorShape out;
         if (!shape(tag, out.path)) return false;
-        if (!tag.empty) {
-            // Shapes have no rendered children; descriptive children are ignored.
-            for (;;) {
-                if (!content_text()) return false;
-                if (scan_.consume("</")) {
-                    const auto at = scan_.offset();
-                    const auto closing = name();
-                    scan_.skip_space();
-                    if (closing != tag.name || !scan_.consume(">"))
-                        return invalid("Expected </" + std::string(tag.name) + ">.", at);
-                    break;
-                }
-                scan_.advance();
-                Tag child;
-                if (!start_tag(child)) return false;
-                if (child.name != "title" && child.name != "desc" && child.name != "metadata")
-                    return unsupported("Unsupported child " + std::string(child.name) + " of a shape.", child.offset);
-                if (!skip_element(child)) return false;
-            }
-        }
+        // Shapes have no rendered children; descriptive children are ignored.
+        if (!each_child(tag, [&](const Tag& child) {
+                return descriptive(child)
+                           ? skip_element(child)
+                           : unsupported("Unsupported child " + std::string(child.name) + " of a shape.", child.offset);
+            }))
+            return false;
         if (!local.display || !state.visible || out.path.verbs.empty() || local.opacity == 0) return true;
         points_ += out.path.points.size();
         if (points_ > max_vector_path_points) return error("svg_limit", "Use at most 65536 points.", tag.offset);
         const auto resolve = [&](const Paint& p, float opacity) -> std::optional<VectorPaint> {
-            if (p.none) return std::nullopt;
-            return VectorPaint{p.current ? state.current : std::optional<Color>(p.color), opacity};
+            if (p.none && p.server.empty()) return std::nullopt;
+            return VectorPaint{p.current ? state.current : std::optional<Color>(p.color), opacity, {}};
         };
         out.fill = resolve(state.fill, state.fill_opacity);
         if (state.stroke_width > 0) out.stroke = resolve(state.stroke, state.stroke_opacity);
@@ -922,6 +1157,11 @@ private:
             image_.elements.push_back(VectorGroup{local.opacity});
         }
         if (!element_limit(tag.offset)) return false;
+        const auto refer = [&](const Paint& p, bool stroke) {
+            if (!p.server.empty()) references_.push_back({image_.elements.size(), stroke, !p.none, p.server, p.offset});
+        };
+        if (out.fill) refer(state.fill, false);
+        if (out.stroke) refer(state.stroke, true);
         image_.elements.push_back(std::move(out));
         if (grouped) {
             if (!element_limit(tag.offset)) return false;
@@ -936,6 +1176,8 @@ private:
     Affine2D transform_;
     std::size_t depth_ = 0;
     std::size_t points_ = 0;
+    std::map<std::string, Gradient, std::less<>> gradients_;
+    std::vector<Reference> references_;
     std::optional<Diagnostic> error_;
 };
 

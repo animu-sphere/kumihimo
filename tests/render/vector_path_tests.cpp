@@ -168,8 +168,8 @@ void svg_images() {
 
     check(fails(parse_svg_image("<svg viewBox='0 0 1 1'><text>x</text></svg>"), "unsupported_svg"),
           "Unknown elements must be reported");
-    check(fails(parse_svg_image("<svg viewBox='0 0 1 1'><path d='M0 0h1' fill='url(#g)'/></svg>"), "unsupported_svg"),
-          "Paint servers must be reported");
+    check(fails(parse_svg_image("<svg viewBox='0 0 1 1'><path d='M0 0h1' fill='url(#g)'/></svg>"), "invalid_svg"),
+          "A reference without its gradient must be reported");
     check(fails(parse_svg_image("<svg viewBox='0 0 1 1'><path d='M0 0h1' stroke-dasharray='1 2'/></svg>"),
                 "unsupported_svg"),
           "Dashes must be reported");
@@ -195,6 +195,104 @@ void svg_images() {
     image = take(parse_svg_image("<svg viewBox='0 0 1 1'><path d='M0 0h1v1z' fill='&#x23;00f'/></svg>"));
     check(std::get<VectorShape>(image.elements[0]).fill->color == Color{0, 0, 1, 1},
           "Character references must decode in attribute values");
+}
+
+const VectorShape& shape(const VectorImage& image, std::size_t index = 0) {
+    return std::get<VectorShape>(image.elements[index]);
+}
+
+// A linearGradient reaches each shape's paint in the shape's own coordinates, wherever the document declares it.
+void svg_gradients() {
+    // As the Kumihimo mark: one gradient in the document's units over several paths, inherited from a group.
+    auto image = take(parse_svg_image(
+        R"svg(<svg viewBox="0 0 10 10"><defs><linearGradient id="cord" gradientUnits="userSpaceOnUse" x1="1" y1="2"
+            x2="9" y2="8"><stop offset="0" stop-color="#ff0000"/><stop offset="100%" style="stop-color:currentColor;
+            stop-opacity:.5"/></linearGradient></defs><g fill="url(#cord)" fill-opacity=".5"><path d="M0 0h5v5z"/>
+            <path d="M5 5h5v5z" transform="scale(2)"/></g></svg>)svg"));
+    const VectorGradient cord{{1, 2}, {9, 8}, {{0, Color{1, 0, 0, 1}, 1}, {1, {}, .5f}}};
+    check(image.elements.size() == 2 && shape(image).fill == VectorPaint{{}, .5f, cord} &&
+              shape(image, 1).fill == shape(image).fill && !shape(image).stroke,
+          "userSpaceOnUse must keep the gradient's coordinates in each shape's user space");
+
+    const auto painted = [](const std::string& gradient, const std::string& body) {
+        return take(parse_svg_image("<svg viewBox='0 0 20 10' color='#00ff00'>" + body + "<linearGradient id='g' " +
+                                    gradient + "</linearGradient></svg>"));
+    };
+    const std::string two = "><stop stop-color='red'/><stop offset='1' stop-color='blue'/>";
+    const std::string rect = "<rect x='2' y='4' width='8' height='4' fill='url(#g)'/>";
+    const auto line = [](const std::optional<VectorPaint>& paint, Point start, Point end) {
+        return paint && paint->gradient && near(paint->gradient->start, start) && near(paint->gradient->end, end);
+    };
+    check(line(shape(painted(two, rect)).fill, {2, 4}, {10, 4}),
+          "A gradient after its shape must run across the shape's bounds by default");
+    check(line(shape(painted("x1='25%' x2='.75'" + two, rect)).fill, {4, 4}, {8, 4}),
+          "Percentages must be shares of the bounds");
+    // Across the diagonal of a wide box, lines of one color run along its other diagonal, not square to the first.
+    const auto diagonal = *shape(painted("x2='1' y2='1'" + two, rect)).fill->gradient;
+    const auto progress = [&](Point p) {
+        const Point d{diagonal.end.x - diagonal.start.x, diagonal.end.y - diagonal.start.y};
+        return ((p.x - diagonal.start.x) * d.x + (p.y - diagonal.start.y) * d.y) / (d.x * d.x + d.y * d.y);
+    };
+    check(near(progress({2, 4}), 0) && near(progress({10, 8}), 1) && near(progress({10, 4}), .5f) &&
+              near(progress({2, 8}), .5f),
+          "A bounding box must slant the lines of one color with it");
+    check(line(shape(painted("gradientUnits='userSpaceOnUse' x1='50%' y1='10%' x2='100%' y2='10%'" + two, rect)).fill,
+               {10, 1}, {20, 1}) &&
+              line(shape(painted("gradientUnits='userSpaceOnUse' x2='4' gradientTransform='translate(1 2) rotate(90)'" +
+                                     two,
+                                 rect))
+                       .fill,
+                   {1, 2}, {1, 6}),
+          "View box percentages and gradientTransform differ");
+    // Curves count by their extremes: a circle of four cubics, a quadratic bulge and a stroke's path without its width.
+    check(line(shape(painted(two, "<circle cx='5' cy='5' r='3' fill='url(#g)'/>")).fill, {2, 2}, {8, 2}) &&
+              line(shape(painted("x2='0' y2='1'" + two, "<path d='M0 0Q4 8 8 0' fill='url(#g)'/>")).fill, {0, 0},
+                   {0, 4}) &&
+              line(shape(painted(two, "<path d='M1 1C1 9 9 -7 9 1' fill='none' stroke='url(#g)' stroke-width='3'/>"))
+                       .stroke,
+                   {1, -1.3094f}, {9, -1.3094f}),
+          "Bounds must follow what the path draws, without its control points or stroke width");
+    // Where SVG gives one color or none.
+    const Color blue{0, 0, 1, 1};
+    check(shape(painted("x2='0'" + two, rect)).fill == VectorPaint{blue, 1, {}} &&
+              shape(painted("><stop stop-color='blue' stop-opacity='.5'/>", rect)).fill == VectorPaint{blue, .5f, {}} &&
+              !shape(painted(">", rect)).fill && !shape(painted("gradientTransform='scale(0)'" + two, rect)).fill,
+          "Degenerate gradients must paint their last stop, or nothing without stops or an inverse");
+    const std::string flat = "<path d='M0 0h5' stroke='url(#g) currentColor' fill='url( \"#g\" )'/>";
+    check(!shape(painted(two, flat)).fill && shape(painted(two, flat)).stroke == VectorPaint{Color{0, 1, 0, 1}, 1, {}},
+          "Bounds without an area must leave the fallback, or nothing");
+    check(shape(take(parse_svg_image("<svg viewBox='0 0 1 1'><path d='M0 0h1v1' fill='url(#x) #00f'/></svg>"))).fill ==
+              VectorPaint{blue, 1, {}},
+          "A fallback must paint for a gradient that is not there");
+    // Stops keep within [0, 1] and in order.
+    const auto stops =
+        shape(painted("><stop offset='-1'/><stop offset='70%'/><stop offset='.4'/><stop offset='3'/>", rect))
+            .fill->gradient->stops;
+    check(stops.size() == 4 && stops[0].offset == 0 && stops[1].offset == .7f && stops[2].offset == .7f &&
+              stops[3].offset == 1 && stops[0].color == Color{0, 0, 0, 1},
+          "Offsets must be clamped and never fall; a stop is black by default");
+    // Opacity over a gradient fill and a stroke composes them as one group, whose shape still finds its gradient.
+    image = painted(two, "<rect width='4' height='4' fill='url(#g)' stroke='red' opacity='.5'/>");
+    check(image.elements.size() == 3 && line(shape(image, 1).fill, {0, 0}, {4, 0}), "A group must keep the reference");
+
+    const auto rejects = [&](const std::string& svg, std::string_view code, std::string_view at) {
+        const auto result = parse_svg_image(svg);
+        check(fails(result, code) && result.diagnostics[0].byte_offset == svg.find(at), "Must be reported: " + svg);
+    };
+    const auto within = [](const std::string& content) { return "<svg viewBox='0 0 1 1'>" + content + "</svg>"; };
+    rejects(within("<defs><radialGradient id='g'/></defs>"), "unsupported_svg", "<radialGradient");
+    rejects(within("<defs><clipPath id='g'/></defs>"), "unsupported_svg", "<clipPath");
+    rejects(within("<linearGradient id='g' xlink:href='#h'/>"), "unsupported_svg", "#h");
+    rejects(within("<linearGradient id='g' href='#h'/>"), "unsupported_svg", "#h");
+    rejects(within("<linearGradient spreadMethod='reflect'/>"), "unsupported_svg", "reflect");
+    rejects(within("<linearGradient color-interpolation='linearRGB'/>"), "unsupported_svg", "<linearGradient");
+    rejects(within("<linearGradient><rect/></linearGradient>"), "unsupported_svg", "<rect");
+    rejects(within("<linearGradient><stop stop-color='hotpink'/></linearGradient>"), "unsupported_svg", "hotpink");
+    rejects(within("<path d='M0 0h1' fill='url(other.svg#g)'/>"), "unsupported_svg", "url(");
+    rejects(within("<path d='M0 0h1' fill='url(#g'/>"), "invalid_svg", "url(");
+    std::string many = "<linearGradient>";
+    for (std::size_t i = 0; i <= max_vector_gradient_stops; ++i) many += "<stop/>";
+    check(fails(parse_svg_image(within(many + "</linearGradient>")), "svg_limit"), "Stops must be limited");
 }
 
 void image_transform() {
@@ -277,6 +375,91 @@ void cpu_fills() {
     image = capture(frames, {{filled("M1 1H7"), DrawPath{take(parse_svg_path("M1 1H7V7Z")), {}, {}}}});
     check(std::all_of(image.pixels.begin(), image.pixels.end(), [](auto v) { return v == 0; }),
           "Degenerate fills and paintless paths draw nothing");
+}
+
+// Path gradients against SVG's rule, evaluated here at the pixel's center: sRGB components and alpha interpolate
+// apart, in the path's coordinates under any transform.
+void cpu_gradients() {
+    CpuFrameCapture frames;
+    const Color from{1, .2f, 0, 1}, to{0, .6f, 1, 1};
+    const auto matches = [](const CapturedImage& image, unsigned x, unsigned y, const Color& a, const Color& b,
+                            double t) {
+        t = std::clamp(t, 0.0, 1.0);
+        const auto got = pixel(image, x, y);
+        const double want[]{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
+        for (int c = 0; c < 3; ++c)
+            if (std::abs(got[c] - want[c] * 255) > 1) return false;
+        return got[3] == 255;
+    };
+    const auto square = take(parse_svg_path("M0 0H8V8H0Z"));
+    const auto fill = [&](PathGradient gradient) {
+        PathFill result;
+        result.gradient = std::move(gradient);
+        return DrawCommand{DrawPath{square, result, {}}};
+    };
+    const auto everywhere = [&](const CapturedImage& image, unsigned size, const auto& progress) {
+        for (unsigned y = 0; y < size; ++y)
+            for (unsigned x = 0; x < size; ++x)
+                if (!matches(image, x, y, from, to, progress(x + .5, y + .5))) return false;
+        return true;
+    };
+    const std::vector<GradientStop> two{{0, from}, {1, to}};
+    check(everywhere(capture(frames, {{fill({{1, 3}, {7, 3}, two})}}), 8, [](double x, double) { return (x - 1) / 6; }),
+          "A horizontal gradient must interpolate in sRGB and continue beyond its ends");
+    check(everywhere(capture(frames, {{fill({{0, 0}, {4, 8}, two})}}), 8,
+                     [](double x, double y) { return (4 * x + 8 * y) / 80; }),
+          "A slanting gradient differs");
+    check(
+        everywhere(capture(frames, {{PushTransform{{0, 1, -1, 0, 8, 0}}, fill({{1, 3}, {7, 3}, two}), PopTransform{}}}),
+                   8, [](double, double y) { return (y - 1) / 6; }) &&
+            everywhere(capture(frames, {{fill({{1, 3}, {7, 3}, two})}}, {8, 8}, 2), 16,
+                       [](double x, double) { return (x / 2 - 1) / 6; }),
+        "A gradient must follow its path's transform and the device scale");
+    // Under a skew x' = x + y / 2, the lines of one color slant as the path does.
+    const auto skewed =
+        capture(frames, {{PushTransform{{1, 0, .5f, 1, 0, 0}}, fill({{0, 0}, {8, 0}, two}), PopTransform{}}});
+    check(matches(skewed, 6, 1, from, to, (6.5 - .75) / 8) && matches(skewed, 6, 5, from, to, (6.5 - 2.75) / 8),
+          "A gradient must stay constant along the path's own axis under a skew");
+
+    // Hard edges, unequal spans, and a stroke with its own gradient over a fill of one color.
+    const Color white{1, 1, 1, 1};
+    const auto steps = capture(frames, {{fill({{0, 0}, {8, 0}, {{.25f, from}, {.5f, to}, {.5f, white}, {1, white}}})}});
+    check(matches(steps, 0, 0, from, to, 0) && matches(steps, 2, 0, from, to, .25) &&
+              matches(steps, 3, 0, from, to, .75) && matches(steps, 4, 0, white, white, 0),
+          "Stops at one offset must make a hard edge");
+    PathStroke stroke{{0, 0, 0, 1}, 2};
+    stroke.gradient = PathGradient{{0, 0}, {8, 0}, two};
+    const auto both = capture(frames, {{DrawPath{take(parse_svg_path("M1 1H7V7H1Z")), PathFill{white}, stroke}}});
+    check(matches(both, 1, 0, from, to, 1.5 / 8) && matches(both, 7, 4, from, to, 7.5 / 8) &&
+              matches(both, 4, 4, white, white, 0),
+          "A stroke must paint its gradient");
+    // Alpha interpolates apart from the color.
+    const auto fading = capture(frames, {{fill({{0, 0}, {8, 0}, {{0, from}, {1, {from.r, from.g, from.b, 0}}}})}});
+    for (unsigned x = 0; x < 8; ++x)
+        check(std::abs(alpha(fading, x, 2) - 255 * (1 - (x + .5) / 8)) <= 1, "Gradient alpha differs");
+
+    // The CPU renderer rejects what it cannot evaluate, at the gradient.
+    std::vector<std::uint8_t> pixels(8 * 8 * 4);
+    const auto rejects = [&](PathGradient gradient, std::string_view path, float scale = 1) {
+        CpuRenderer renderer;
+        renderer.set_target({{8, 8}, pixels});
+        PathStroke bad;
+        bad.gradient = gradient;
+        for (const auto& [command, part] :
+             {std::pair{fill(gradient), "/fill"}, std::pair{DrawCommand{DrawPath{square, {}, bad}}, "/stroke"}}) {
+            const auto errors =
+                renderer.submit({1, {8, 8}, 1}, {{PushTransform{{scale, 0, 0, scale, 0, 0}}, command, PopTransform{}}});
+            if (errors.empty() || !errors[0].path.starts_with("/commands/1" + std::string(part) + std::string(path)))
+                return false;
+        }
+        return true;
+    };
+    const float infinity = std::numeric_limits<float>::infinity();
+    check(rejects({{1, 1}, {1, 1}, two}, "/gradient") && rejects({{0, 0}, {infinity, 1}, two}, "/gradient") &&
+              rejects({{0, 0}, {1, 1}, {{0, from}}}, "/gradient/stops") &&
+              rejects({{0, 0}, {1, 1}, {{.5f, from}, {.2f, to}}}, "/gradient/stops/1") &&
+              rejects({{0, 0}, {1, 1}, {{0, from}, {1, {2, 0, 0, 1}}}}, "/gradient/stops/1"),
+          "Invalid gradients must be rejected at the gradient");
 }
 
 void cpu_strokes() {
@@ -579,6 +762,25 @@ void paint_vector_images() {
                        [](const DrawCommand& c) { return std::holds_alternative<PushClip>(c); }),
           "An icon without visible paint emits nothing");
 
+    // A gradient takes the node's color where a stop says currentColor, and every opacity.
+    Fixture shaded(R"svg(<svg viewBox="0 0 10 10"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse">
+        <stop stop-color="currentColor" stop-opacity=".5"/><stop offset="1" stop-color="#00f"/></linearGradient></defs>
+        <path d="M0 0h9v9z" fill="url(#g)" fill-opacity=".5"/><path d="M0 0h9" stroke="url(#g)"/></svg>)svg");
+    shaded.styles[1].opacity = .5f;
+    list = shaded.paint();
+    std::vector<DrawPath> paths;
+    for (const auto& command : list.commands)
+        if (const auto* path = std::get_if<DrawPath>(&command)) paths.push_back(*path);
+    check(paths.size() == 2 && paths[0].fill &&
+              paths[0].fill->gradient == PathGradient{{0, 0}, {10, 0}, {{0, {1, 0, 0, .125f}}, {1, {0, 0, 1, .25f}}}} &&
+              paths[1].stroke && paths[1].stroke->gradient->stops[1].color == Color{0, 0, 1, .5f},
+          "A gradient's stops must resolve currentColor and opacity");
+    shaded.styles[1].opacity = 0;
+    list = shaded.paint();
+    check(std::none_of(list.commands.begin(), list.commands.end(),
+                       [](const DrawCommand& c) { return std::holds_alternative<DrawPath>(c); }),
+          "A gradient without visible stops paints nothing");
+
     // The CPU renderer draws the painted icon.
     Fixture drawn(R"svg(<svg viewBox="0 0 4 4"><path d="M0 0h4v4H0z" fill="currentColor"/></svg>)svg");
     drawn.styles[1].width = Dimension::points(8);
@@ -649,9 +851,11 @@ int main() {
     try {
         path_data();
         svg_images();
+        svg_gradients();
         image_transform();
         cpu_fills();
         cpu_strokes();
+        cpu_gradients();
         path_tiles();
         cpu_rejection();
         paint_vector_images();

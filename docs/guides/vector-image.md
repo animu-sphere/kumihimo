@@ -115,13 +115,14 @@ The subset covers what icon sets use:
 | Root | `svg` with `viewBox`, or numeric `width` and `height` alone; `preserveAspectRatio` (`none`, or `xMinYMin` to `xMaxYMax` with `meet` or `slice`) |
 | Elements | `g`, `path`, `rect` (with `rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`; `title`, `desc`, `metadata` and namespaced editor elements are skipped |
 | Paint | `fill`, `stroke`: `none`, `currentColor`, `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`/`rgba()` and the basic color keywords; `fill-opacity`, `stroke-opacity`, `opacity` |
+| Gradients | `url(#id)` as a `fill` or `stroke`, with an optional fallback paint after it, names a `linearGradient` in `defs` or beside the shapes, before or after its use: `x1`, `y1`, `x2`, `y2` as numbers or percentages, both `gradientUnits`, `gradientTransform`, and up to 64 `stop`s with `offset`, `stop-color` (also `currentColor`) and `stop-opacity` |
 | Stroke | `stroke-width`, `stroke-linecap` (`butt`, `round`, `square`), `stroke-linejoin` (`miter`, `round`, `bevel`), `stroke-miterlimit` |
 | Other | `fill-rule` (`nonzero`, `evenodd`), `transform` (`matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY`), `display="none"`, `visibility`, `style="prop: value; ..."`, XML character references |
 | Path data | All commands, absolute and relative: `M L H V C S Q T A Z` |
 
 Lengths are unitless or `px`. `id`, `class`, `xmlns`, `aria-*`, `data-*` and namespaced attributes are ignored.
 
-Anything else reports `unsupported_svg` instead of drawing something different: gradients and other `url()` paints, `<style>` sheets and class selectors, `use`, `text`, `image`, `clipPath`, `mask`, filters, dashes, percentages and other units, and any unknown attribute. Malformed markup reports `invalid_svg`. More than 4096 shapes and groups, 65536 points or four nested opacity groups report `svg_limit`.
+Anything else reports `unsupported_svg` instead of drawing something different: `radialGradient`, `pattern`, a gradient that takes another's stops with `href`, repeats (`spreadMethod`) or interpolates in `linearRGB`, `<style>` sheets and class selectors, `use`, `text`, `image`, `clipPath`, `mask`, filters, dashes, percentages and other units, and any unknown attribute. Malformed markup, and a `url(#id)` without that gradient or a fallback, reports `invalid_svg`. More than 4096 shapes and groups, 65536 points or four nested opacity groups report `svg_limit`.
 
 ## Draw paths directly
 
