@@ -19,6 +19,10 @@ struct Identity {
     std::string name = "kumihimo";
     std::string version = "0";
     std::string instructions; // What the application is for, told to the model after how to use the tools.
+    // Whether the ui_* tools are offered. Without them only the application's own operations are, and a call of a ui_*
+    // tool is refused as unknown. serve leaves the tools out by itself while the session exposes nothing of the UI; a
+    // relay knows that only once it has reached the application, so a program around it says so here.
+    bool ui_tools = true;
 };
 
 // As agent_rpc::serve and agent_rpc::serve_stdio, in MCP. Clients of 2026-07-28 are answered request by request, and

@@ -321,6 +321,19 @@ void relay_tools(const std::string& path, const std::string& relay) {
     check(client.process.wait() == 0, "The relay must end when its client closes the connection");
 }
 
+// The relay without the tools for the UI, which the application is not needed for.
+void relay_without_ui(const std::string& relay) {
+    Process process(relay, "--no-ui", unique_name());
+    process.write(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25",)"
+                  R"("capabilities":{},"clientInfo":{"name":"test","version":"1"}}})"
+                  "\n");
+    const auto opened = first_line(process);
+    check(opened.find("instructions") != std::string::npos && opened.find("ui_") == std::string::npos,
+          "The relay without the UI differs: " + opened);
+    process.close_input();
+    check(process.wait() == 0, "The relay must end");
+}
+
 // A client that disappears within a message, or without reading its answer, ends the host and nothing else.
 void disconnect(const std::string& path) {
     {
@@ -382,7 +395,10 @@ int main(int argc, char** argv) {
 #endif
         operate(argv[1]);
         serve_tools(argv[1]);
-        if (argc == 3) relay_tools(argv[1], argv[2]);
+        if (argc == 3) {
+            relay_tools(argv[1], argv[2]);
+            relay_without_ui(argv[2]);
+        }
         disconnect(argv[1]);
         connect_by_name(argv[1]);
         std::cout << "A client in another process operated the Settings form\n";

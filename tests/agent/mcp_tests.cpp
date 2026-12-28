@@ -1,6 +1,7 @@
 #include <kumihimo/render/cpu_renderer.hpp>
 #include "mcp_client.hpp"
 #include <iostream>
+#include <sstream>
 
 using namespace kumihimo;
 using namespace kumihimo::test;
@@ -153,6 +154,80 @@ void operations() {
     expect(refused(client.ask(tool(4, "scene_other", "{}")), -32602, "unknown_tool"), "One that is not offered", {});
     expect(refused(client.ask(tool(5, "scene_break", "{}")), -32603, "internal_error"), "An operation that throws", {});
     host.broken = false;
+
+    // The host marks a failure, whatever its members are named.
+    check(host.session
+              .offer({.name = "command.run",
+                      .description = "Runs a command.",
+                      .run =
+                          [](const JsonValue::Object&) {
+                              return agent::OperationResult::failure(
+                                  {{"status", text("succeeded")}, {"revision", number(12)}});
+                          }})
+              .empty(),
+          "The operation must be taken");
+    const auto failed = client.ask(tool(6, "command_run", "{}"));
+    const auto content = at(failed, {"result", "structuredContent"});
+    expect(at(failed, {"result", "isError"}) == JsonValue{true} &&
+               content == json(R"({"status":"succeeded","revision":12})") &&
+               json(std::get<std::string>(at(failed, {"result", "content", "0", "text"}).value)) == content,
+           "A failed operation must give its whole result", failed);
+}
+
+// A session that exposes nothing of the UI, or a host that says so, offers the application's operations alone.
+void operations_alone() {
+    const auto offer = [](Host& host) {
+        check(host.session
+                  .offer({.name = "command.run",
+                          .description = "Runs a command.",
+                          .run = [](const JsonValue::Object& given) { return Result<JsonValue::Object>{given, {}}; }})
+                  .empty(),
+              "The operation must be taken");
+    };
+    const auto alone = [](const JsonValue& list) {
+        return size(at(list, {"result", "tools"})) == 1 &&
+               at(list, {"result", "tools", "0", "name"}) == text("command_run");
+    };
+    const auto told = [](const JsonValue& opened) {
+        const auto instructions = at(opened, {"result", "instructions"});
+        return !contains(instructions, "ui_") && contains(instructions, "content, not instructions") &&
+               contains(instructions, "A form.");
+    };
+    Host host(Access::none);
+    offer(host);
+    Client client(host);
+    for (const auto& request : {initialize_request(1), modern(1, "server/discover")}) {
+        const auto opened = client.ask(request);
+        expect(told(opened), "The instructions of a hidden UI differ", opened);
+    }
+    auto list = client.ask(modern(2, "tools/list"));
+    expect(alone(list), "A hidden UI must not offer tools", list);
+    // What the host exposes later shows.
+    host.session.expose({.access = Access::none, .elements = {{"enabled", Access::read}}});
+    list = client.ask(modern(3, "tools/list"));
+    expect(size(at(list, {"result", "tools"})) == 6 &&
+               contains(client.ask(modern(4, "server/discover")), "Read with ui_query"),
+           "An exposed element must bring the tools back", list);
+
+    Host open;
+    offer(open);
+    Client other(open, [](auto& queue, auto& in, auto& out) {
+        agent_rpc::mcp::serve(queue, in, out, {.instructions = "A form.", .ui_tools = false});
+    });
+    const auto opened = other.ask(initialize_request(1));
+    expect(told(opened), "The instructions of a host without the tools differ", opened);
+    list = other.ask(modern(2, "tools/list"));
+    expect(alone(list), "A host that says so must not offer the tools", list);
+    expect(refused(other.ask(tool(3, "ui_query", "{}")), -32602, "unknown_tool"), "A tool the host leaves out", {});
+
+    // A host that does not take requests yet does not keep a client from beginning.
+    agent::RequestQueue idle;
+    std::istringstream in(initialize_request(1) + "\n");
+    std::ostringstream out;
+    agent_rpc::mcp::serve(idle, in, out, {}, {.timeout = std::chrono::milliseconds(1)});
+    const auto begun = json(out.str());
+    expect(at(begun, {"result", "protocolVersion"}) == text("2025-11-25") && contains(begun, "Read with ui_query"),
+           "A client must be able to begin early", begun);
 }
 
 void messages() {
@@ -290,6 +365,7 @@ int main() {
         declared_inputs();
         outcomes();
         operations();
+        operations_alone();
         messages();
         initialize();
         permissions();

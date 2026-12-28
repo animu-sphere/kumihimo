@@ -18,7 +18,7 @@ Every member of `params` is optional unless marked **required**.
 
 | Method | `params` | `result` |
 | --- | --- | --- |
-| `agent.capabilities` | None | `api_version`, `methods`, `actions`, `operations` (the [application's own](#operations-of-the-application)), `operate` (whether the host lets this session act on anything), `capture` (whether it lets this session take pictures), `record` (whether it lets this session record and play back) and `limits` (`message_bytes`, `response_bytes`, `batch`, `waits`, `wait_ms`) |
+| `agent.capabilities` | None | `api_version`, `methods`, `actions`, `operations` (the [application's own](#operations-of-the-application)), `ui` (whether the host exposes anything of the UI), `operate` (whether the host lets this session act on anything), `capture` (whether it lets this session take pictures), `record` (whether it lets this session record and play back) and `limits` (`message_bytes`, `response_bytes`, `batch`, `waits`, `wait_ms`) |
 | `ui.query` | `id`, `role`, `name`, `enabled`, `focused`, `selected`, `expanded`, `action`, `within` | `revision` and `nodes`, the matching entries in document order; without filters, the whole UI |
 | `ui.schema` | None | The `kumihimo-agent-schema` object: `revision`, `actions`, `commands` with their parameters, `objects` and `view` |
 | `ui.act` | Either `target` and `action`, with `value` for `set_value`, or `command`, with `arguments`; also `expected_revision` | `status` (`succeeded` or `failed`), `revision`, `changed`, `commands` that ran with their `results`, and `diagnostics` |
@@ -43,7 +43,7 @@ Every member of `params` is optional unless marked **required**.
 - **Waiting.** A wait ends at once when its state holds, and otherwise when a change of meaning makes it hold. With `query` it waits for a matching entry, or for none; with `revision`, for a change since it, within the scope if one is given. A wait whose time runs out gives `met: false`, which is not an error. A state that came and went between two updates of the host can be missed.
 - **Following changes.** Send `ui.wait` with the last revision read, then again with the `to` of each answer. Changes made in between are merged into the next answer, and nothing is stored for a client that is slow or gone. After `resync_required`, read the UI again and continue from its revision.
 - **Arguments.** An object ID is a string, a list an array and a record an object, as the schema's defaults show them.
-- **Ran or not.** An action that ran is a `result`, even when its command failed or its replacement was rejected. One that did not run is an `error`.
+- **Ran or not.** An action that ran is a `result`, even when its command failed or its replacement was rejected. One that did not run is an `error`. An [operation of the application](#operations-of-the-application) that ran and failed is an `error` of its own code.
 
 ## Operations of the application
 
@@ -51,6 +51,7 @@ A host can [offer operations of its own](../guides/agent-rpc.md#offer-operations
 
 - **Names.** Letters, digits, `.`, `_` and `-`. A `.` can be written as `_`. `agent.`, `ui.` and `rpc.` begin only Kumihimo's own.
 - **Refusals.** `-32003` with a `reason` of the application's. It can use the code of a method for something else, and `retryable` is `false`.
+- **Failures.** One that ran and did not succeed is an error too, `-32007` with the reason `operation_failed`, and `error.data.result` holds its whole result. The application marks it; no member of a result does.
 - **Answers.** `response_bytes` holds for them. When an operation that is not marked `reads` answers with more, the message of `response_too_large` says that it ran.
 
 ## Errors
@@ -72,6 +73,7 @@ A host can [offer operations of its own](../guides/agent-rpc.md#offer-operations
 | `-32004` | `timed_out`, `busy`, `closed` | The host did not take the request; it did not run. `busy` also tells of too many waits, and `closed` ends a wait |
 | `-32005` | `message_too_large` | The line is over `message_bytes`; answered with a `null` ID |
 | `-32006` | `response_too_large` | The answer is over `response_bytes`; ask for less |
+| `-32007` | `operation_failed` | One of the application's [operations](#operations-of-the-application) ran and failed; `data.result` holds its result |
 
 A `ui.act` whose answer would be too large still tells its `status`, `revision` and `changed`, with `truncated: true` in place of its commands and diagnostics.
 

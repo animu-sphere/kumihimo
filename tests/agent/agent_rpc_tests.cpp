@@ -116,6 +116,7 @@ void discover_query_act_diff() {
     const auto capabilities = host.call("agent.capabilities");
     check(at(capabilities, {"result", "api_version"}) == number(1) &&
               size(at(capabilities, {"result", "methods"})) == 11 &&
+              at(capabilities, {"result", "ui"}) == JsonValue{true} &&
               at(capabilities, {"result", "operate"}) == JsonValue{true} &&
               at(capabilities, {"result", "limits", "batch"}) == number(32),
           "Capabilities differ");
@@ -466,6 +467,16 @@ void operations() {
               string(at(refused, {"error", "message"})) == "The operation was refused",
           "A refusal must keep its diagnostics");
     expect_error(host.call("scene.silent"), -32003, "refused");
+    // One that ran and failed is an error of its own, with the whole result.
+    offer("scene.fail", true, [](const JsonValue::Object& arguments) {
+        return agent::OperationResult::failure({{"given", JsonValue{arguments}}, {"revision", number(12)}});
+    });
+    const auto failed = host.call("scene.fail", R"({"path":"/World"})");
+    expect_error(failed, -32007, "operation_failed");
+    check(at(failed, {"error", "data"}) == json(R"({"reason":"operation_failed","retryable":false,
+              "result":{"given":{"path":"/World"},"revision":12}})"),
+          "A failure must keep its result");
+    host.session.withdraw("scene.fail");
 
     // An exception, and an answer that is not JSON, are the host's to know.
     const auto thrown = [&](std::string_view name) {
@@ -488,8 +499,20 @@ void operations() {
         check(thrown(name), std::string("An answer that is not JSON must reach the host: ") + name);
     }
 
+    offer("fail.large", false, [](const JsonValue::Object&) {
+        return agent::OperationResult::failure({{"text", JsonValue{std::string(4000, 'x')}}});
+    });
+    // The deepest result that is taken is one a client can read.
+    offer("fail.deep", false, [](const JsonValue::Object&) {
+        JsonValue value;
+        for (int i = 0; i < 251; ++i) value = JsonValue{JsonValue::Array{value}};
+        return agent::OperationResult::failure({{"list", value}});
+    });
+    expect_error(host.call("fail.deep"), -32007, "operation_failed");
+
     // The limit on answers holds, and one that changed something is said to have run.
-    for (const auto& [name, ran] : {std::pair{"scene.large", false}, std::pair{"scene.write", true}}) {
+    for (const auto& [name, ran] :
+         {std::pair{"scene.large", false}, std::pair{"scene.write", true}, std::pair{"fail.large", true}}) {
         const auto large =
             host.ask(R"({"jsonrpc":"2.0","id":7,"method":")" + std::string(name) + "\"}", {.max_response_bytes = 1000});
         expect_error(large, -32006, "response_too_large");
@@ -509,7 +532,15 @@ void operations() {
         return Answer{JsonValue::Object{}, {}};
     });
     host.session.expose({.access = Access::none});
+    const auto exposes_ui = [&] { return at(host.call("agent.capabilities"), {"result", "ui"}) == JsonValue{true}; };
+    check(!exposes_ui(), "A hidden UI must be told");
     check(at(host.call("scene.once"), {"result"}) == json("{}"), "It must run without exposure");
+    host.session.expose({.access = Access::none, .elements = {{"enabled", Access::read}}});
+    check(exposes_ui(), "One element is enough to have a UI");
+    host.session.expose({.access = Access::none, .commands = {{"form.fail", Access::operate}}});
+    check(exposes_ui(), "So is one command");
+    host.session.expose({.access = Access::none, .elements = {{"enabled", Access::none}}});
+    check(!exposes_ui(), "Naming what is hidden exposes nothing");
     expect_error(host.call("scene.once"), -32601, "method_not_found");
 
     // Over a stream they run on the thread that drains, as every method does.

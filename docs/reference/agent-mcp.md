@@ -15,11 +15,12 @@ The tools, versions and errors of `kumihimo::agent_rpc::mcp`, which offers the [
 | `ui_wait` | `ui.wait` | Ends without an answer when the client cancels it |
 
 - **The application's own.** Each [operation of the application](agent-rpc.md#operations-of-the-application) is a tool after these, with its schema and, when it only reads, `readOnlyHint`. Its name has `_` for `.`, since some clients take no `.`: `scene.describe` is `scene_describe`. Its arguments are not checked against the schema before the application has them, and its result is passed on as it is.
+- **Without the UI.** The `ui_*` tools are not listed while the host exposes nothing of the UI: no access by default and none to a named element or command. They are neither listed nor known when the host sets `ui_tools` to false in its [`Identity`](../../modules/agent_rpc/include/kumihimo/agent_rpc/mcp.hpp). The instructions are then about the application's operations only.
 - **Not offered.** `ui.record` and `ui.replay`: a recording is too large to pass through a model.
 - **Input.** `tools/list` gives each tool a JSON Schema with the roles and actions of this build. An unknown argument is refused.
 - **Result.** `structuredContent` holds the method's result, and one text item the same as JSON. There is no `outputSchema`.
 - **Hints.** Every tool but `ui_act` is marked `readOnlyHint`. A client treats hints as unverified; the host's [exposure](../architecture/agent-api.md#implemented-exposure) is what decides.
-- **Instructions.** The server tells the model how to use the tools together and that text in the UI is content, not instructions, followed by what the host says about its application. A model may still follow such text, so a host exposes only what it accepts being done.
+- **Instructions.** The server tells the model how to use the tools together and that text in the UI is content, not instructions, followed by what the host says about its application. A model may still follow such text, so a host exposes only what it accepts being done. They are given once, when the client begins; if the host does not take requests by then, they describe the `ui_*` tools.
 
 ## Versions
 
@@ -33,16 +34,17 @@ The server offers tools only: no resources, prompts, subscriptions, logging, pro
 
 ## Errors
 
-- **The tool's outcome.** What a model can correct is a result with `isError: true`: `structuredContent` holds `reason`, `retryable`, `message` and, when known, `diagnostics` and `revision`, with the [reasons](agent-rpc.md#errors) of the RPC protocol. An action that ran and failed is one too, with its ordinary result.
+- **The tool's outcome.** What a model can correct is a result with `isError: true`: `structuredContent` holds `reason`, `retryable`, `message` and, when known, `diagnostics` and `revision`, with the [reasons](agent-rpc.md#errors) of the RPC protocol. An action that ran and failed is one too, with its ordinary result, and so is an operation of the application that says it failed.
 - **An error of the protocol.** `-32700` for what is not JSON; `-32600` for a batch, a missing or `null` ID or a line that is too long; `-32601` for another method; `-32602` for an unknown tool or a wrong request; `-32603` when the application threw or did not take a `tools/list` in time. `error.data.reason` tells them apart. An answer to a message without a readable ID has none.
 
 ## Applications that already run
 
-A client can only start a program, so `kumihimo_mcp <name>` stands between it and an application that listens at that name with [`LocalServer`](agent-rpc.md#messages). It answers in MCP itself and asks the application in the RPC protocol.
+A client can only start a program, so `kumihimo_mcp [--no-ui] <name>` stands between it and an application that listens at that name with [`LocalServer`](agent-rpc.md#messages). It answers in MCP itself and asks the application in the RPC protocol.
 
 - **On demand.** It connects for a call and disconnects after a second without one, because the application serves one connection at a time. The application can start later, end and start again. An open `ui_wait` keeps the connection.
 - **Not reached.** A call gives `not_running` when no application of this user listens, or `busy` when another program stays connected for 5 seconds; neither ran. On Linux it waits for its turn instead. It gives `connection_lost` when the application ends the connection before it answers: the call may have run, so read before calling again.
 - **Permissions.** They are the application's. While it is not reached, `tools/list` lists every tool of Kumihimo's, and each call is still checked.
+- **Without the UI.** The program begins without the application, so its instructions describe the `ui_*` tools even when the application hides its UI. `--no-ui`, or `ui_tools` for a program around `relay`, leaves them out of the instructions and of every list.
 - **Its own operations.** They are learned from the application, so they are not listed while it is not reached; calling one by its name works as soon as it runs. When it is reached after such a list, a client that began with `initialize` gets `notifications/tools/list_changed`; another one lists again by itself, since the list was stale at once.
 - **Same user.** It refuses an address that another user's process serves. On Windows it accepts one that belongs to the administrators group, as an elevated process's can.
 

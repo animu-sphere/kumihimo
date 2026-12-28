@@ -16,7 +16,8 @@ struct Error {
     std::string message;
     bool retryable = false; // Whether the same intent can succeed after reading the UI again.
     std::vector<Diagnostic> diagnostics;
-    std::optional<std::uint64_t> revision; // The present one, when the session was asked.
+    std::optional<std::uint64_t> revision;        // The present one, when the session was asked.
+    std::optional<JsonValue::Object> result = {}; // Of an operation that ran and failed.
 };
 
 struct Call;
@@ -28,7 +29,7 @@ public:
     virtual std::string error(const Call&, const Error&) const = 0;
 };
 // Turns a method's result into the one another protocol gives.
-using Shape = JsonValue::Object (*)(JsonValue::Object);
+using Shape = std::function<JsonValue::Object(JsonValue::Object)>;
 
 // One request of a message, or why it is not one.
 struct Call {
@@ -37,7 +38,7 @@ struct Call {
     std::string method;
     JsonValue::Object params;
     std::optional<Error> error; // Already refused.
-    Shape shape = nullptr;
+    Shape shape;
     std::shared_ptr<const Format> format; // Plain JSON-RPC when empty.
 };
 struct Message {
@@ -65,6 +66,9 @@ public:
     Message read(std::string_view line, const Limits&) override;
     Message refused(Error) override;
 };
+
+// The code of an operation that ran and failed, whose Error has its result.
+inline constexpr int operation_failed = -32007;
 
 // Reads a message without a session, so on any thread.
 Message parse(std::string_view, const Limits&);

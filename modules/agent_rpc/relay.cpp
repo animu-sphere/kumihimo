@@ -54,6 +54,7 @@ Error read_error(const Object& object) {
     if (!written.empty() &&
         std::from_chars(written.data(), written.data() + written.size(), revision).ec == std::errc{})
         error.revision = revision;
+    if (error.code == operation_failed) error.result = member<Object>(data, "result");
     return error;
 }
 
