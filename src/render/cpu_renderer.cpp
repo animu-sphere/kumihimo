@@ -135,24 +135,61 @@ public:
             },
             gradient);
     }
-    // The premultiplied linear color.
-    Pixel at(double x, double y) const {
+    // The premultiplied linear color of the pixel centered at (x, y).
+    Pixel at(double x, double y, const detail::PixelSteps& steps) const {
         const auto& g = geometry_;
         const double progress = kind_ == 1   ? std::min(std::hypot((x - g[0]) / g[2], (y - g[1]) / g[3]), 1.0)
                                 : kind_ == 2 ? conic_progress(x - g[0], y - g[1], g[2])
                                              : std::clamp(x * g[0] + y * g[1] + g[2], 0.0, 1.0);
         const auto upper = std::upper_bound(stops_.begin(), stops_.end(), progress,
                                             [](double offset, const auto& stop) { return offset < stop.first; });
-        if (upper == stops_.begin()) return upper->second;
-        if (upper == stops_.end()) return stops_.back().second;
-        const auto& lower = *(upper - 1);
-        const double fraction = (progress - lower.first) / (upper->first - lower.first);
         Pixel color;
-        for (unsigned c = 0; c < 4; ++c) color[c] = lower.second[c] * (1 - fraction) + upper->second[c] * fraction;
+        if (upper == stops_.begin()) {
+            color = upper->second;
+        } else if (upper == stops_.end()) {
+            color = stops_.back().second;
+        } else {
+            const auto& lower = *(upper - 1);
+            const double fraction = (progress - lower.first) / (upper->first - lower.first);
+            for (unsigned c = 0; c < 4; ++c) color[c] = lower.second[c] * (1 - fraction) + upper->second[c] * fraction;
+        }
+        if (kind_ == 2) smooth_rays(color, x - g[0], y - g[1], progress, upper - stops_.begin(), steps);
         return color;
     }
 
 private:
+    // Where a sweep's color jumps, at coincident stops and at the start, a pixel on the ray takes the share of each
+    // side. Walks from the pixel's own progress both ways, at most half a turn, until the rays miss the pixel. A share
+    // never exceeds that of a ray nearer the pixel, so the result stays a mix of the stops' colors. The Vulkan shader
+    // does the same in sweepColor.
+    void smooth_rays(Pixel& color, double dx, double dy, double progress, std::size_t upper,
+                     const detail::PixelSteps& steps) const {
+        const double reach = (std::hypot(steps.x.x, steps.y.x) + std::hypot(steps.x.y, steps.y.y)) / 2;
+        const double distance = std::hypot(dx, dy);
+        if (distance == 0) return; // The center has progress 0 and lies on no side of a ray.
+        const std::size_t count = stops_.size();
+        for (const bool ahead : {true, false}) {
+            // The pair (from, to) of neighbouring stops, seen from the pixel; the last and first meet at the start.
+            std::size_t from = ahead ? std::min(upper, count - 1) : std::max<std::size_t>(upper, 1) - 1;
+            double wrap = 0, share = .5;
+            for (std::size_t i = 0; i < count; ++i) {
+                const std::size_t to = ahead ? (from + 1 == count ? 0 : from + 1) : (from == 0 ? count - 1 : from - 1);
+                const bool start = ahead ? to == 0 : from == 0;
+                const double offset = start ? (ahead ? 1 : 0) : stops_[from].first;
+                const double away = ahead ? offset + wrap - progress : progress + wrap - offset;
+                // sin(2 pi a) >= 4 a up to a quarter turn, past which a ray is as far as the center.
+                if ((ahead ? away > .5 : away >= .5) || distance * std::min(1.0, 4 * away) >= reach) break;
+                if ((start || stops_[to].first == offset) && stops_[to].second != stops_[from].second) {
+                    share = std::min(share, detail::ray_share(dx, dy, offset + geometry_[2], steps));
+                    for (unsigned c = 0; c < 4; ++c)
+                        color[c] += (stops_[to].second[c] - stops_[from].second[c]) * share;
+                }
+                if (start) wrap = 1;
+                from = to;
+            }
+        }
+    }
+
     std::size_t kind_; // The Gradient alternative: linear, radial, conic.
     std::array<double, 4> geometry_{};
     std::vector<std::pair<double, Pixel>> stops_;
@@ -827,8 +864,9 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                             detail::border_share(lx, ly, box_width, box_height, cmd.corner_radius,
                                                                  cmd.border->widths, steps);
                                         return detail::coverage_beneath(box, ring,
-                                                                        border_gradient ? border_gradient->at(lx, ly)[3]
-                                                                                        : cmd.border->alpha);
+                                                                        border_gradient
+                                                                            ? border_gradient->at(lx, ly, steps)[3]
+                                                                            : cmd.border->alpha);
                                     }
                                 return box;
                             };
@@ -929,7 +967,7 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                     }
                                 }
                                 premultiplied = gradient.has_value();
-                                color = premultiplied ? gradient->at(lx, ly) : linear(cmd.color);
+                                color = premultiplied ? gradient->at(lx, ly, steps) : linear(cmd.color);
                                 color[3] *= fill_coverage;
                                 if (premultiplied)
                                     for (unsigned c = 0; c < 3; ++c) color[c] *= fill_coverage;

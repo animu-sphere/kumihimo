@@ -6,7 +6,7 @@ Make richer paint and reusable shader assets practical on the same runtime, with
 
 The [UI Kit](../guides/ui-kit.md) is the visual reference and the [Win32 Vulkan menu](../architecture/rendering.md#implemented-win32-vulkan-example-host) shows shaders and effects on screen. The [game UI](../integrations/game-ui.md#reference-application)'s HUD and the [Inspector](../guides/inspector-hierarchy.md) are the workloads. No slice adds a demo of its own. A slice that changes drawing compares its cost with the [recorded one](../architecture/rendering.md#recorded-frame-cost).
 
-- **Improve paint.** Arcs with smooth ends and the rings the UI Kit or the HUD needs, on [gradient borders](../architecture/rendering.md#implemented-gradient-borders), gradient outlines, and explicit samplers for [texture-enabled fills](../architecture/rendering.md#implemented-texture-enabled-procedural-fills).
+- **Improve paint.** The rings the UI Kit or the HUD needs, on [gradient borders](../architecture/rendering.md#implemented-gradient-borders), gradient outlines, and explicit samplers for [texture-enabled fills](../architecture/rendering.md#implemented-texture-enabled-procedural-fills).
 - **Extend layers.** After the measurements and budgets: alpha masks, a bounded foreground blur and color matrix, then one custom Slang effect on a subtree with declared inputs, output bounds and fallback.
 
 ### Exit criteria

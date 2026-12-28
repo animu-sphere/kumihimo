@@ -88,9 +88,9 @@ float4 shapeFragment<S : ICustomShape>(VertexOutput vertex) {
     // params.x: 0 solid color, 1 linear, 2 radial or 3 conic gradient stops at widths.xy.
     float4 color = vertex.color;
     if (samples.weights.x > 0 && vertex.params.x != 0) {
-        float t = gradientParameter(pixelLocal(vertex, float2(0, 0)), vertex.rect.zw, vertex.source,
-                                    uint(vertex.params.x));
-        float4 premultiplied = gradientStops(uint(vertex.widths.x), uint(vertex.widths.y), t);
+        float4 premultiplied = gradientColor(pixelLocal(vertex, float2(0, 0)), vertex.rect.zw, vertex.source,
+                                             uint(vertex.params.x), uint(vertex.widths.x), uint(vertex.widths.y),
+                                             pixelSteps(vertex));
         color = float4(premultiplied.a > 0 ? premultiplied.rgb / premultiplied.a : float3(0, 0, 0), premultiplied.a);
     }
     return samples.compose(color);

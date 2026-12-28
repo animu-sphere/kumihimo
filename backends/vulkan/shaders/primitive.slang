@@ -127,13 +127,6 @@ float gaussianCoverage(float2 p, float2 size, float radius, float sigma) {
     }
     return saturate(sum * step / (sigma * 2.50662827 * .99730020));
 }
-// A border's color at input.local, times the share it covers.
-float4 borderColor(VertexOutput input, float coverage) {
-    if (input.params.y == 1) return float4(input.color.rgb, input.color.a * coverage);
-    float t = gradientParameter(input.local, input.rect.zw, input.source, uint(input.params.y) - 17);
-    float4 color = gradientStops(uint(input.color.x), uint(input.color.y), t);
-    return float4(color.a > 0 ? color.rgb / color.a : float3(0,0,0), color.a * coverage);
-}
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target {
     if (input.params.y == 15) {
@@ -216,27 +209,40 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
         return input.color;
     }
     bool border = input.params.y == 1 || input.params.y >= 18;
+    float coverage;
     if (border && (uint(input.transform1.w) & 2u) != 0) {
         if (borderMisses(input, input.widths)) discard;
-        float covered = borderCoverage(input, input.widths);
-        if (covered == 0) discard;
+        coverage = borderCoverage(input, input.widths);
+        if (coverage == 0) discard;
         input.local = pixelLocal(input, float2(0,0));
-        return borderColor(input, covered);
+    } else {
+        coverage = fillCoverage(input);
+        if (border && borderClears(input.local, input.rect.zw, input.params.x, input.widths, 0)) discard;
     }
-    float coverage = fillCoverage(input);
-    if ((input.params.y >= 5 && input.params.y <= 8) || input.params.y == 16 || input.params.y == 17) {
-        uint kind = input.params.y >= 16 ? 3 : input.params.y >= 7 ? 2 : 1;
-        float t = gradientParameter(input.local, input.rect.zw, input.source, kind);
-        float4 color = input.params.y == 5 || input.params.y == 7 || input.params.y == 16
-            ? lerp(input.color, input.widths, t)
-            : gradientStops(uint(input.widths.x), uint(input.widths.y), t);
-        return float4(color.a > 0 ? color.rgb / color.a : float3(0,0,0), color.a * coverage);
+    float4 color = input.color;
+    if (input.params.y >= 5) {
+        // The kind of the gradient, and its stop records: a border's are in color, as widths holds its edges.
+        uint kind = border ? uint(input.params.y) - 17 : input.params.y >= 16 ? 3 : input.params.y >= 7 ? 2 : 1;
+        if (input.params.y == 5 || input.params.y == 7 || input.params.y == 16) {
+            float t = gradientParameter(input.local, input.rect.zw, input.source, kind);
+            color = lerp(input.color, input.widths, t);
+            // Two colors jump only at the start of a sweep; sweepColor does this for stop records.
+            if (kind == 3) {
+                PixelSteps steps = pixelSteps(input);
+                float2 d = input.local - input.source.xy * input.rect.zw;
+                if (length(d) * min(1, 4 * min(t, 1 - t)) < rayReach(d, steps)) {
+                    float4 jump = t < .5 ? input.widths - input.color : input.color - input.widths;
+                    color += jump * min(.5, rayShare(d, input.source.z, steps));
+                }
+            }
+        } else {
+            float2 stops = border ? input.color.xy : input.widths.xy;
+            color = gradientColor(input.local, input.rect.zw, input.source, kind, uint(stops.x), uint(stops.y),
+                                  pixelSteps(input));
+        }
+        color.rgb = color.a > 0 ? color.rgb / color.a : float3(0,0,0);
     }
-    if (border) {
-        if (borderClears(input.local, input.rect.zw, input.params.x, input.widths, 0)) discard;
-        return borderColor(input, coverage);
-    }
-    return float4(input.color.rgb, input.color.a * coverage);
+    return float4(color.rgb, color.a * coverage);
 }
 // Backdrop blur: set 0 holds the layer's foreground, set 2 the horizontally filtered backdrop and set 3 the copied
 // backdrop, all premultiplied linear surfaces on the target's pixel grid. params.x addresses six fill-data slots:

@@ -4,6 +4,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- The ends of an arc, a pie or a gauge are smooth: where a [conic gradient](docs/architecture/rendering.md#implemented-conic-gradients) jumps from one color to another, at a hard stop or at its start, each pixel on the line takes its share of both, in fills, borders and custom shapes. **Look change:** recorded images with such a gradient differ along those lines.
 - A border takes a [gradient](docs/architecture/rendering.md#implemented-gradient-borders): `border_gradient` in C++, and in a view `border_color: linear(...)`, `radial(...)` or `conic(...)`, also from a gradient token. It spans the whole box, and around a round element a conic one is a ring or the arc of a gauge. A host that draws its own borders gets the same with the new `DrawBorder::gradient`, and one that reads `kumihimo_view schema` sees `border_color` with the new type `paint`.
 
 ## v0.11.6 — 2026-12-28

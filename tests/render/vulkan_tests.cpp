@@ -1952,6 +1952,31 @@ void cpu_reference_fixtures(Host& host) {
                             kumihimo::ConicGradient{.center = {.47f, .53f},
                                                     .start_angle = 71,
                                                     .stops = {{.3f, {1, 0, 0, .5f}}, {.3f, {0, 0, 1, .75f}}}}}}};
+    // Turned arcs over a fill that gives way to them, a sector thinner than a pixel and the seam of two colors.
+    const kumihimo::ConicGradient gauge{
+        .start_angle = 23,
+        .stops = {{0, {1, .8f, 0, 1}}, {.7f, {1, .2f, 0, .8f}}, {.7f, {0, 1, 0, 0}}, {1, {0, 1, 0, 0}}}};
+    kumihimo::DrawRect gauge_fill{
+        {{2, 2}, {15, 15}}, {.1f, .1f, .4f, 1}, 100, {}, kumihimo::FillShape::rectangle, true};
+    gauge_fill.border = kumihimo::BorderOver{{3, 3, 3, 3}, 1, gauge};
+    const kumihimo::UiDrawList conic_edges{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
+         kumihimo::PushTransform{{.92f, .39f, -.39f, .92f, 4.3f, -2.1f}}, gauge_fill,
+         kumihimo::DrawBorder{gauge_fill.rect, {3, 3, 3, 3}, {}, 100, true, gauge}, kumihimo::PopTransform{},
+         kumihimo::DrawRect{{{17.31f, 1.13f}, {13, 13}},
+                            {},
+                            0,
+                            kumihimo::ConicGradient{.center = {.23f, .81f},
+                                                    .stops = {{0, {1, 1, 1, 1}},
+                                                              {.13f, {1, 1, 1, 1}},
+                                                              {.13f, {1, 0, 0, 1}},
+                                                              {.132f, {1, 0, 0, 1}},
+                                                              {.132f, {0, 0, 1, .5f}},
+                                                              {1, {0, 0, 1, .5f}}}}},
+         kumihimo::PushTransform{{1, .2f, -.3f, .9f, 12, 13}},
+         kumihimo::DrawRect{
+             {{4, 1}, {14, 12}}, {}, 0, kumihimo::ConicGradient{{.31f, .43f}, 77, {1, .5f, 0, 1}, {0, .5f, 1, .25f}}},
+         kumihimo::PopTransform{}}};
     const auto compare = [](const std::vector<std::uint8_t>& actual, const std::vector<std::uint8_t>& expected,
                             VkExtent2D extent, const char* name, float scale) {
         double error = 0;
@@ -2013,7 +2038,7 @@ void cpu_reference_fixtures(Host& host) {
             compare(actual, expected.value->pixels, {extent.width, extent.height}, batched ? "batch" : "reference",
                     scale);
             gpu.retire(frame++);
-            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 25> gradient_scenes{
+            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 26> gradient_scenes{
                 {{"gradient", &gradients},
                  {"multi-gradient", &multi_gradients},
                  {"hard-gradient", &hard_gradients},
@@ -2025,6 +2050,7 @@ void cpu_reference_fixtures(Host& host) {
                  {"conic-multi", &conic_multi},
                  {"conic-hard", &conic_hard},
                  {"conic-transform", &conic_transform},
+                 {"conic-edges", &conic_edges},
                  {"shadow", &shadows},
                  {"inset-shadow", &inset_shadows},
                  {"blurred-shadow", &blurred_shadows},

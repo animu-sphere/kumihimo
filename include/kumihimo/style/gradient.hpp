@@ -45,7 +45,8 @@ struct RadialGradient {
 // Sweeps one clockwise turn around `center` (fractions of the border box), starting `start_angle`
 // degrees clockwise from the box's up direction. Angles are measured in logical units, so a
 // nonsquare box keeps true angles. Progress rises from 0 at the start angle to 1 just before it;
-// the center itself has progress 0. Any finite angle is valid.
+// the center itself has progress 0. Any finite angle is valid. Where the color jumps, at stops that share
+// an offset and at the start, a pixel takes its share of each side.
 struct ConicGradient {
     Point center{.5f, .5f};
     float start_angle = 0;

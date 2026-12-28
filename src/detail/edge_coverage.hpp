@@ -3,6 +3,7 @@
 #include <kumihimo/layout/geometry.hpp>
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 // The share of a device pixel that straight edges and rounded boxes cover, without samples. The shader functions of
 // the same names in primitive_common.slang evaluate the same formulas.
@@ -46,6 +47,17 @@ inline double box_share(double x, double y, double w, double h, double radius, c
     const PixelStep step{nx * steps.x.x + ny * steps.y.x, nx * steps.x.y + ny * steps.y.y};
     const double arc = std::min(share, edge_share(length - r, step));
     return share + (arc - share) * std::min(1.0, r / std::hypot(step.x, step.y));
+}
+
+// The share of a pixel beyond a ray from a gradient's center, seen from the pixel's own center, which lies at (dx, dy)
+// from the gradient's: the pixel's part past the ray's line times its part ahead of the center. `turn` is the ray's
+// direction in turns clockwise from up. Exact away from the center, and there for upright pixels and upright rays.
+inline double ray_share(double dx, double dy, double turn, const PixelSteps& steps) {
+    const double angle = turn * 2 * std::numbers::pi, ux = std::sin(angle), uy = -std::cos(angle);
+    const auto along = [&](double x, double y) {
+        return PixelStep{x * steps.x.x + y * steps.y.x, x * steps.x.y + y * steps.y.y};
+    };
+    return edge_share(std::abs(dy * ux - dx * uy), along(-uy, ux)) * edge_share(-(dx * ux + dy * uy), along(ux, uy));
 }
 
 // The share of a pixel inside the box and outside the hole a border of these widths leaves; one that fills the box
