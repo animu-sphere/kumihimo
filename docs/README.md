@@ -22,6 +22,7 @@ One fact, one owner; many links. Each kind of information has one owning page, a
 | [Backlog](roadmap/backlog.md) | Unselected candidates and why they would be chosen | Detailed designs, promised dates |
 | [Proposals](proposals/) | Unadopted designs, options and adoption criteria | Another version of a current contract |
 | [Integrations](integrations/) | A consumer's requirements, its own responsibilities and how it connects | Shared runtime contracts |
+| [Images](assets/README.md) | The logo, the README screenshots, and how each was made | Design references of an example |
 | [Changelog](../CHANGELOG.md) | Dated history of delivered changes | A complete list of current capabilities |
 | [Releases](releases/README.md) | Per-version entry points, release-specific migration and distribution | A copy of the changelog |
 | Pull requests, CI and pinned commits | Checks that were run, their environment and results | Definitions of current behavior |
