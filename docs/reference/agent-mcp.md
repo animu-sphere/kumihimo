@@ -14,6 +14,7 @@ The tools, versions and errors of `kumihimo::agent_rpc::mcp`, which offers the [
 | `ui_capture` | `ui.capture` | Listed only while the host lets the session take pictures. The picture is an image item after the text, and `structuredContent` leaves out its `data` |
 | `ui_wait` | `ui.wait` | Ends without an answer when the client cancels it |
 
+- **The application's own.** Each [operation of the application](agent-rpc.md#operations-of-the-application) is a tool after these, with its schema and, when it only reads, `readOnlyHint`. Its name has `_` for `.`, since some clients take no `.`: `scene.describe` is `scene_describe`. Its arguments are not checked against the schema before the application has them, and its result is passed on as it is.
 - **Not offered.** `ui.record` and `ui.replay`: a recording is too large to pass through a model.
 - **Input.** `tools/list` gives each tool a JSON Schema with the roles and actions of this build. An unknown argument is refused.
 - **Result.** `structuredContent` holds the method's result, and one text item the same as JSON. There is no `outputSchema`.
@@ -28,7 +29,7 @@ The tools, versions and errors of `kumihimo::agent_rpc::mcp`, which offers the [
 | Begins with `initialize` | `2025-11-25` or `2025-06-18` as it asks, or `2025-11-25` when it asks for another |
 | Does neither | `-32602`, with a message that names the versions |
 
-The server offers tools only: no resources, prompts, subscriptions, logging, progress or requests to the client. The list of tools can change when the host changes the exposure; it is not announced, so the list is marked as stale at once.
+The server offers tools only: no resources, prompts, subscriptions, logging, progress or requests to the client. The list of tools can change when the host changes the exposure; it is not announced, so the list is marked as stale at once. `kumihimo_mcp` announces one change to a client that began with `initialize`, described [below](#applications-that-already-run).
 
 ## Errors
 
@@ -41,7 +42,8 @@ A client can only start a program, so `kumihimo_mcp <name>` stands between it an
 
 - **On demand.** It connects for a call and disconnects after a second without one, because the application serves one connection at a time. The application can start later, end and start again. An open `ui_wait` keeps the connection.
 - **Not reached.** A call gives `not_running` when no application of this user listens, or `busy` when another program stays connected for 5 seconds; neither ran. On Linux it waits for its turn instead. It gives `connection_lost` when the application ends the connection before it answers: the call may have run, so read before calling again.
-- **Permissions.** They are the application's. While it is not reached, `tools/list` lists every tool, and each call is still checked.
+- **Permissions.** They are the application's. While it is not reached, `tools/list` lists every tool of Kumihimo's, and each call is still checked.
+- **Its own operations.** They are learned from the application, so they are not listed while it is not reached; calling one by its name works as soon as it runs. When it is reached after such a list, a client that began with `initialize` gets `notifications/tools/list_changed`; another one lists again by itself, since the list was stale at once.
 - **Same user.** It refuses an address that another user's process serves. On Windows it accepts one that belongs to the administrators group, as an elevated process's can.
 
 The program ends when its input does. The exit status is 2 for a wrong name. A host's own instructions are not passed on.

@@ -611,12 +611,23 @@ Object capabilities(agent::Session& session, const Object& params, const Limits&
         return std::any_of(named.begin(), named.end(),
                            [](const auto& item) { return item.second == agent::Access::operate; });
     };
-    Array names, actions;
+    Array names, actions, operations;
     for (const auto& method : methods) names.push_back(text(method.name));
     for (const auto& action : agent::action_descriptors()) actions.push_back(text(action.name));
+    for (const auto& operation : session.operations()) {
+        const auto& schema = operation->input_schema;
+        operations.push_back(JsonValue{
+            Object{{"name", text(operation->name)},
+                   {"title", text(operation->title.empty() ? operation->name : operation->title)},
+                   {"description", text(operation->description)},
+                   {"input_schema",
+                    std::move(kumihimo::detail::parse_json(schema, schema.size(), schema.size()).value.value().root)},
+                   {"reads", JsonValue{operation->reads}}}});
+    }
     return {{"api_version", number(api_version)},
             {"methods", JsonValue{std::move(names)}},
             {"actions", JsonValue{std::move(actions)}},
+            {"operations", JsonValue{std::move(operations)}}, // The host's own, which are methods too.
             // Whether the host lets this session act on anything; entries list what each accepts.
             {"operate", JsonValue{exposure.access == agent::Access::operate || operates(exposure.elements) ||
                                   operates(exposure.commands)}},
@@ -746,12 +757,46 @@ Object error_data(const Error& error) {
     if (error.revision) data["revision"] = revision_text(*error.revision);
     return data;
 }
+namespace {
+// Whether a reader takes the value as JSON, within the nesting that Kumihimo's own reads around it.
+bool writable(const JsonValue& value, std::size_t depth = 4) {
+    if (depth > max_json_depth) return false;
+    if (const auto* amount = std::get_if<double>(&value.value)) return std::isfinite(*amount);
+    if (const auto* string = std::get_if<std::string>(&value.value)) return kumihimo::detail::valid_utf8(*string);
+    if (const auto* items = std::get_if<Array>(&value.value))
+        return std::all_of(items->begin(), items->end(), [&](const auto& item) { return writable(item, depth + 1); });
+    if (const auto* object = std::get_if<Object>(&value.value))
+        return std::all_of(object->begin(), object->end(), [&](const auto& member) {
+            return kumihimo::detail::valid_utf8(member.first) && writable(member.second, depth + 1);
+        });
+    return true;
+}
+Object run_operation(const agent::Operation& operation, const Object& arguments) {
+    auto result = operation.run(arguments);
+    if (!result) {
+        auto error = from_diagnostics(std::move(result.diagnostics));
+        // The host's codes are its own, whatever a request of the session means by them.
+        error.code = refused;
+        error.message = "The operation was refused";
+        throw error;
+    }
+    JsonValue value{std::move(*result.value)};
+    // The host's mistake, so it is told as an exception of its own is.
+    if (!writable(value))
+        throw std::runtime_error("The operation " + operation.name +
+                                 " returned a number that is not finite, text that is not UTF-8 or values nested too "
+                                 "deeply");
+    return std::move(std::get<Object>(value.value));
+}
+} // namespace
+
 Object run_method(std::string_view name, agent::Session& session, const Object& params, const Limits& limits) {
     const auto method =
         std::find_if(std::begin(methods), std::end(methods), [&](const Method& item) { return item.name == name; });
-    if (method == std::end(methods))
-        throw Error{method_not_found, "method_not_found", "agent.capabilities lists the methods", false, {}, {}};
-    return method->run(session, params, limits);
+    if (method != std::end(methods)) return method->run(session, params, limits);
+    // Held here, since it may withdraw itself.
+    if (const auto operation = session.operation(name)) return run_operation(*operation, params);
+    throw Error{method_not_found, "method_not_found", "agent.capabilities lists the methods", false, {}, {}};
 }
 
 Message JsonRpc::read(std::string_view line, const Limits& limits) {
@@ -844,6 +889,11 @@ Reply answer(agent::Session& session, const Message& message, const Limits& limi
                 result.erase("diagnostics");
                 result["truncated"] = JsonValue{true};
                 text_of_response = response(call, std::move(result));
+            } else if (const auto operation = call.error ? nullptr : session.operation(call.method);
+                       operation && !operation->reads) {
+                auto error = oversized();
+                error.message = "The operation ran, but its response has more bytes than the host allows";
+                text_of_response = response(call, error);
             } else
                 text_of_response = response(call, oversized());
         }

@@ -55,8 +55,11 @@ public:
     virtual Message read(std::string_view line, const Limits&) = 0;
     // A line that could not be kept.
     virtual Message refused(Error) = 0;
+    // A notice for the client that it was given a list of methods that is no longer right; empty when it takes none.
+    virtual std::string relist() const { return {}; }
 };
-std::unique_ptr<Protocol> mcp_protocol(const mcp::Identity&);
+// With `relists`, clients are told that relist() can come.
+std::unique_ptr<Protocol> mcp_protocol(const mcp::Identity&, bool relists = false);
 class JsonRpc final : public Protocol {
 public:
     Message read(std::string_view line, const Limits&) override;

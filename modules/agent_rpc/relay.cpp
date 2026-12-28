@@ -135,6 +135,8 @@ private:
             bool busy_there = false;
             const auto link = connected(id, call, busy_there);
             if (!link) return unreachable(call, busy_there);
+            // The application is reached, and it may offer more than the client was told without it.
+            if (std::exchange(listed_alone_, false) && call.method != "agent.capabilities") tell(protocol_.relist());
             const bool sent = link->write(text);
             {
                 const std::lock_guard lock(mutex_);
@@ -175,9 +177,12 @@ private:
     }
     void unreachable(const Call& call, bool busy_there) {
         // What the host permits is not known, so everything is listed; the application checks each call.
-        if (call.method == "agent.capabilities" && call.shape && call.format)
+        // Its own operations are not known either, so the client is told to list again once it is reached.
+        if (call.method == "agent.capabilities" && call.shape && call.format) {
+            listed_alone_ = true;
             return tell(
                 call.format->result(call, call.shape({{"operate", JsonValue{true}}, {"capture", JsonValue{true}}})));
+        }
         tell(refusal(call, busy_there
                                ? Error{not_run,
                                        "busy",
@@ -289,7 +294,8 @@ private:
     Channel& client_;
     Protocol& protocol_;
     const Limits limits_;
-    std::uint64_t last_ = 0; // The client's thread alone sends.
+    std::uint64_t last_ = 0;    // The client's thread alone sends.
+    bool listed_alone_ = false; // Likewise its: the last list of tools was given without the application.
     std::mutex writing_;
     std::mutex mutex_; // Guards what follows. A client's answer may be written while it is held, not the reverse.
     std::condition_variable changed_;
@@ -307,7 +313,7 @@ std::vector<Diagnostic> relay(std::string_view name, std::istream& in, std::ostr
                               const Limits& limits) {
     auto address = local_address(name);
     if (!address) return std::move(address.diagnostics);
-    const auto protocol = detail::mcp_protocol(identity);
+    const auto protocol = detail::mcp_protocol(identity, true);
     detail::Streams client(in, out);
     detail::Relay(std::move(*address.value), client, *protocol, limits).run();
     return {};

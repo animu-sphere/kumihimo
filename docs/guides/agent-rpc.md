@@ -266,4 +266,32 @@ Destroy the server before the queue. Any program of the same user can then conne
 
 To serve MCP instead of the plain protocol, call `agent_rpc::mcp::serve_stdio` from [mcp.hpp](../../modules/agent_rpc/include/kumihimo/agent_rpc/mcp.hpp) in place of `agent_rpc::serve_stdio`, with your application's name, its version and a sentence about what it is for.
 
+### Offer operations of your own
+
+What a client needs may not be in the UI, such as which objects a scene holds. Offer it as an operation, before the first client connects:
+
+```cpp
+const auto errors = session.offer({
+    .name = "scene.describe",
+    .title = "Describe an object",
+    .description = "Returns the type and the children of the object at a path, such as /World/Lamp.",
+    .input_schema = R"({"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}})",
+    .reads = true,
+    .run = [&scene](const JsonValue::Object& arguments) -> Result<JsonValue::Object> {
+        const auto path = arguments.find("path");
+        const auto* text = path == arguments.end() ? nullptr : std::get_if<std::string>(&path->second.value);
+        const auto* object = text ? scene.find(*text) : nullptr;
+        if (!object) return {std::nullopt, {{"no_such_object", Severity::error, "/path", "Give the path of an object.", {}}}};
+        return {JsonValue::Object{{"type", JsonValue{object->type}}}, {}};
+    },
+});
+```
+
+Every transport then has it: `call("scene.describe", path="/World")` in the client above, and a tool `scene_describe` for a model, also through `kumihimo_mcp`.
+
+- It runs in `drain`, on the UI thread, as every request does, so keep it short and give long answers in pages.
+- Check the arguments: the schema tells callers what to send and is not enforced. Refuse with a diagnostic whose code a client can branch on.
+- [Exposure](../architecture/agent-api.md#implemented-exposure) does not cover it. Offer only what any client of the connection may do, and set `reads` only when it changes nothing.
+- Text it returns is content that a model may follow, as [text in the interface](#text-in-the-interface) is.
+
 For another transport, pass streams to `agent_rpc::serve`, or messages to `agent_rpc::handle`.

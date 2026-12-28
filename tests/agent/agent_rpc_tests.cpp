@@ -416,6 +416,108 @@ std::string request(int id, std::string_view method = "agent.capabilities") {
     return "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) + ",\"method\":\"" + std::string(method) + "\"}";
 }
 
+// What the host answers itself is listed and called like a method, within the same limits.
+void operations() {
+    Host host;
+    check(size(at(host.call("agent.capabilities"), {"result", "operations"})) == 0, "No operation is offered yet");
+    expect_error(host.call("scene.describe"), -32601, "method_not_found");
+    std::size_t runs = 0;
+    const auto offer = [&](std::string name, bool reads, auto run) {
+        const auto errors = host.session.offer({.name = std::move(name),
+                                                .description = "A test.",
+                                                .input_schema = R"({"type":"object","properties":{"path":{}}})",
+                                                .reads = reads,
+                                                .run = [&runs, run](const JsonValue::Object& arguments) {
+                                                    ++runs;
+                                                    return run(arguments);
+                                                }});
+        check(errors.empty(), "The operation must be taken");
+    };
+    using Answer = Result<JsonValue::Object>;
+    offer("scene.describe", true, [](const JsonValue::Object& arguments) {
+        return Answer{JsonValue::Object{{"given", JsonValue{arguments}}, {"count", number(1000000)}}, {}};
+    });
+    offer("scene.refuse", false, [](const JsonValue::Object&) {
+        return Answer{std::nullopt, {{"stale_revision", Severity::error, "/path", "Not there.", {}}}};
+    });
+    offer("scene.silent", false, [](const JsonValue::Object&) { return Answer{}; });
+    offer("scene.throw", false,
+          [](const JsonValue::Object&) -> Answer { throw std::runtime_error(std::string(secret)); });
+    offer("scene.large", true, [](const JsonValue::Object&) {
+        return Answer{JsonValue::Object{{"text", JsonValue{std::string(4000, 'x')}}}, {}};
+    });
+    offer("scene.write", false, [](const JsonValue::Object&) {
+        return Answer{JsonValue::Object{{"text", JsonValue{std::string(4000, 'x')}}}, {}};
+    });
+
+    const auto listed = at(host.call("agent.capabilities"), {"result", "operations"});
+    check(size(listed) == 6 && at(listed, {"0"}) == json(R"({"name":"scene.describe","title":"scene.describe",
+              "description":"A test.","input_schema":{"type":"object","properties":{"path":{}}},"reads":true})") &&
+              at(listed, {"2", "reads"}) == JsonValue{false},
+          "agent.capabilities must describe the operations");
+    const auto told = host.call("scene.describe", R"({"path":"/World"})");
+    check(at(told, {"result"}) == json(R"({"given":{"path":"/World"},"count":1000000})") &&
+              at(host.call("scene_describe"), {"result", "given"}) == json("{}"),
+          "An operation must get its arguments and answer");
+    // Its reason is the host's own, and tells nothing about the UI's revision.
+    const auto refused = host.call("scene.refuse");
+    expect_error(refused, -32003, "stale_revision");
+    check(string(at(refused, {"error", "data", "diagnostics", "0", "path"})) == "/path" &&
+              string(at(refused, {"error", "message"})) == "The operation was refused",
+          "A refusal must keep its diagnostics");
+    expect_error(host.call("scene.silent"), -32003, "refused");
+
+    // An exception, and an answer that is not JSON, are the host's to know.
+    const auto thrown = [&](std::string_view name) {
+        const auto reply = agent_rpc::handle(
+            host.session, R"({"jsonrpc":"2.0","id":7,"method":")" + std::string(name) + "\"}", Limits{});
+        check(reply.text.find(secret) == std::string::npos, "An exception's text must stay");
+        expect_error(json(reply.text), -32603, "internal_error");
+        return bool(reply.thrown);
+    };
+    check(thrown("scene.throw"), "An exception must reach the host");
+    JsonValue deep;
+    for (int i = 0; i < 300; ++i) deep = JsonValue{JsonValue::Array{deep}};
+    for (const auto& [name, value] : std::initializer_list<std::pair<const char*, JsonValue>>{
+             {"bad.number", number(std::numeric_limits<double>::infinity())},
+             {"bad.text", JsonValue{std::string("\xff")}},
+             {"bad.depth", deep}}) {
+        offer(name, true, [value](const JsonValue::Object&) {
+            return Answer{JsonValue::Object{{"list", JsonValue{JsonValue::Array{value}}}}, {}};
+        });
+        check(thrown(name), std::string("An answer that is not JSON must reach the host: ") + name);
+    }
+
+    // The limit on answers holds, and one that changed something is said to have run.
+    for (const auto& [name, ran] : {std::pair{"scene.large", false}, std::pair{"scene.write", true}}) {
+        const auto large =
+            host.ask(R"({"jsonrpc":"2.0","id":7,"method":")" + std::string(name) + "\"}", {.max_response_bytes = 1000});
+        expect_error(large, -32006, "response_too_large");
+        check((string(at(large, {"error", "message"})).find("ran") != std::string::npos) == ran,
+              "The refusal must tell whether something may have changed");
+    }
+    // Batches and notifications are as for any method.
+    runs = 0;
+    const auto batch = host.ask(R"([{"jsonrpc":"2.0","id":1,"method":"scene.describe"},)"
+                                R"({"jsonrpc":"2.0","method":"scene.describe"},)"
+                                R"({"jsonrpc":"2.0","id":2,"method":"ui.query","params":{"id":"enabled"}}])");
+    check(size(batch) == 2 && at(batch, {"1", "id"}) == number(2) && runs == 1, "A batch with an operation differs");
+
+    // An operation can replace itself while it runs, and hiding the UI does not hide it.
+    offer("scene.once", false, [&host](const JsonValue::Object&) {
+        host.session.withdraw("scene.once");
+        return Answer{JsonValue::Object{}, {}};
+    });
+    host.session.expose({.access = Access::none});
+    check(at(host.call("scene.once"), {"result"}) == json("{}"), "It must run without exposure");
+    expect_error(host.call("scene.once"), -32601, "method_not_found");
+
+    // Over a stream they run on the thread that drains, as every method does.
+    const auto served = lines(serve(host, R"({"jsonrpc":"2.0","id":3,"method":"scene.describe"})"
+                                          "\n"));
+    check(served.size() == 1 && at(served[0], {"result", "count"}) == number(1000000), "serve must answer operations");
+}
+
 void framing() {
     Host host;
     // Requests sent ahead are answered in order; \r\n, empty lines and an oversized line do not lose the next one.
@@ -707,6 +809,7 @@ int main() {
         batches_and_limits();
         sensitive_values();
         pictures();
+        operations();
         framing();
         waits();
         wait_limits();
