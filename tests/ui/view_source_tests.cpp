@@ -8499,6 +8499,195 @@ component Part {
           "format_view must write these props canonically");
 }
 
+<<<<<<< HEAD
+// A component stands for the entries its body writes, such as a Tab with its content or a group of columns, wherever
+// those entries may stand, and presents as they do in place.
+void entry_components() {
+    PlaceholderTextShaper text;
+    struct Host {
+        Runtime app;
+        Host(TextShaper& text, const std::string& source, const ViewSources& sources = {})
+            : app({.viewport = {500, 700}, .text = &text}) {
+            (void)app.state("tab", std::string("stats"));
+            (void)app.state("choice", std::string("two"));
+            (void)app.state("mode", std::string("fast"));
+            (void)app.state("open", true);
+            (void)app.state("more", true);
+            (void)app.state("prims", std::vector<ViewRecord>{{{"name", "sun"}, {"kind", "light"}, {"size", 2.0}}});
+            (void)app.state("names", std::vector<std::string>{"one", "two"});
+            (void)app.state("x", take(make_text_edit_state(1, "1")));
+            (void)app.state("x_value", 1.f);
+            (void)app.state("y", take(make_text_edit_state(2, "2")));
+            (void)app.state("y_value", 2.f);
+            (void)take(app.command(Command("app.run", "Run").run([](Change&) {})));
+            auto view = take(Runtime::load_view(source, "test.kumihimo", sources));
+            const auto found = check_view(view);
+            check(found.empty(), found.empty() ? "" : found.front().message.c_str());
+            take(app.mount(view));
+        }
+    };
+    const std::string interface =
+        "view V {\n    binding tab: string\n    binding choice: string\n    binding mode: string\n    binding open: "
+        "bool\n    binding more: bool\n    binding x: text_edit\n    binding x_value: float\n    binding y: text_edit\n    binding y_value: float\n    input prims: "
+        "list<record>\n    input names: list<string>\n    command app.run\n";
+    const auto body = [&](const std::string& tabs, const std::string& columns, const std::string& section,
+                          const std::string& options, const std::string& modes, const std::string& axis,
+                          const std::string& menu, const std::string& items) {
+        return interface + "Column { id: root\nMenuBar { id: bar  label: \"Menu\"  " + menu +
+               " }\nTabs { id: tabs  label: \"T\"  selected: bind(tab)\n" + tabs +
+               "}\nTable { id: first  label: \"F\"  rows: prims  row_key: name\n" + columns +
+               "}\nTable { id: second  label: \"S\"  rows: prims  row_key: name\nTableColumn { key: size  label: "
+               "\"Size\" }\n" +
+               columns + "}\nAccordion { id: sections  " + section +
+               " }\nDropdown { id: choices  label: \"C\"  selected: bind(choice)  open: bind(open)  " + options +
+               " }\nRadioGroup { id: modes  label: \"M\"  selected: bind(mode)  " + modes +
+               " }\nVectorInput { id: at  label: \"At\"  " + axis + " }\n" + items + "} }\n";
+    };
+    const std::string files = R"view(
+export component Stats {
+    prop title: string
+    Tab {
+        key: stats
+        label: title
+        Text { id: "stats-title"  text: title }
+        Slot { }
+        Text { text: "Below" }
+    }
+}
+// Stands for what another component stands for.
+export component Quiet { prop title: string  Stats { title: title } }
+export component Named { prop name: string  Tab { key: name  label: name  Button { id: go  label: name  on activate: app.run } } }
+export component Common {
+    TableColumn { key: name  label: "Name"  width: 2fr }
+    TableColumn { key: kind  label: "Kind"  wrap: false }
+}
+export component Fold {
+    prop shown: binding<bool>
+    Section { key: fold  label: "Fold"  expanded: bind(shown)  Text { text: "Inside" } }
+}
+export component Choices { Option { key: one  label: "One" } Option { key: two  label: "Two" } }
+export component Mode { prop at: string  Option { key: at  label: at } }
+export component Axis {
+    prop at: string
+    prop draft: binding<text_edit>
+    prop value: binding<float>
+    Component { key: at  label: at  draft: bind(draft)  value: bind(value) }
+}
+export component FileMenu {
+    prop run: command
+    MenuBarMenu { key: file  label: "File"  on activate: run  Actions { run: run } }
+}
+component Actions {
+    prop run: command
+    MenuItem { key: "run"  label: "Run"  on activate: run }
+    MenuSeparator { }
+    MenuItem { key: stop  label: "Stop"  on activate: run }
+}
+)view";
+    auto imported = files;
+    imported.replace(imported.find("Actions { run: run }"), 20, "Actions { on run: run }");
+    const ViewSources sources = [&](std::string_view file) -> std::optional<std::string> {
+        return file == "parts.kumihimo" ? std::optional(imported) : std::nullopt;
+    };
+    const auto composed =
+        "import \"parts.kumihimo\"\n" +
+        body(
+            "if open { Quiet { title: \"Stats\" } }\nfor name in names { Named { key: name  name: name } }\n",
+            "Common { }\n", "Fold { shown: bind(more) }", "Choices { }",
+            "Option { key: slow  label: \"Slow\" }  Mode { at: \"fast\" }",
+            "Axis { at: \"x\"  draft: bind(x)  value: bind(x_value) } Axis { at: \"y\"  draft: bind(y)  value: bind(y_value) }",
+            "FileMenu { on run: app.run }", "");
+    const std::string columns = "TableColumn { key: name  label: \"Name\"  width: 2fr }\nTableColumn { key: kind  "
+                                "label: \"Kind\"  wrap: false }\n";
+    const auto tab = [](const std::string& name) {
+        return "Tab { key: " + name + "  label: \"" + name + "\"  Button { id: \"" + name + "/go\"  label: \"" + name +
+               "\"  on activate: app.run } }\n";
+    };
+    const auto plain = body(
+        "Tab { key: stats  label: \"Stats\"  Text { id: \"stats-title\"  text: \"Stats\" }  Text { text: \"Below\" "
+        "} }\n" +
+            tab("one") + tab("two"),
+        columns, "Section { key: fold  label: \"Fold\"  expanded: bind(more)  Text { text: \"Inside\" } }",
+        "Option { key: one  label: \"One\" } Option { key: two  label: \"Two\" }",
+        "Option { key: slow  label: \"Slow\" } Option { key: fast  label: \"fast\" }",
+        "Component { key: x  label: \"x\"  draft: bind(x)  value: bind(x_value) } Component { key: y  label: \"y\"  draft: bind(y)  value: bind(y_value) }",
+        "MenuBarMenu { key: file  label: \"File\"  on activate: app.run  MenuItem { key: run  label: \"Run\"  on "
+        "activate: app.run } MenuSeparator { } MenuItem { key: stop  label: \"Stop\"  on activate: app.run } }",
+        "");
+    Host parts(text, composed, sources), whole(text, plain);
+    same(whole.app, parts.app, "Entries of components must present as entries written in place");
+    for (auto* host : {&whole, &parts}) take(host->app.activate("tabs-tab-two"));
+    same(whole.app, parts.app, "Tabs of components must be selected alike");
+    check(bool(parts.app.semantic("two/go")), "An invocation's key must qualify the IDs its entry writes");
+    for (int i = 0; i < 24; ++i) {
+        for (auto* host : {&whole, &parts})
+            take(host->app.dispatch({std::chrono::microseconds(i + 1), FocusNext{}}, CommandSource::keyboard));
+        check(whole.app.focused() == parts.app.focused(), "Entries of components must keep the focus order");
+    }
+
+    // A Tab component keeps states of its own while it is not selected, and takes content for its Slot either way.
+    const std::string stateful =
+        "component Kept { Tab { key: kept  label: \"Kept\"  Flag { id: flag }  Slot { } } }\n"
+        "component Flag { state on: bool = false  Checkbox { id: \"box\"  label: \"On\"  checked: bind(on) } }\n" +
+        interface +
+        "Column { Tabs { id: tabs  label: \"T\"  selected: bind(tab)  Kept { id: part  Text { id: given  text: "
+        "\"Given\" } }  Tab { key: stats  label: \"Stats\" } } } }";
+    Host keeps(text, stateful);
+    check(!keeps.app.semantic("given"), "Content of a Tab that is not selected must not show");
+    take(keeps.app.activate("tabs-tab-kept"));
+    check(bool(keeps.app.semantic("given")), "A selected Tab must show what its component was given");
+    take(keeps.app.activate("part/flag/box"));
+    take(keeps.app.activate("tabs-tab-stats"));
+    take(keeps.app.activate("tabs-tab-kept"));
+    check(take(keeps.app.semantic("part/flag/box")).selected == true, "A hidden Tab must keep its component's states");
+
+    // Each is reported at the use, or where the component writes it.
+    const auto scope = ViewScope().state("tab", keeps.app.state("other", std::string("a")));
+    const std::string part = "component Part { Tab { key: a  label: \"A\" } }\n";
+    const std::string column = "component Col { TableColumn { key: a  label: \"A\" } }\n";
+    const auto tabs = [](const std::string& held) {
+        return "view V { Column { Tabs { id: t  label: \"T\"  selected: bind(tab)  " + held + " } } }";
+    };
+    const std::tuple<std::string, const char*, const char*> rejected[] = {
+        {part + "view V { Column { Part { } } }", "view_kind", "Part { }"},
+        {part + "view V { Part { } }", "view_kind", "Part { }"},
+        {part + "component Box2 { Part { } }\nview V { Column { Box2 { } } }", "view_kind", "Box2 { }"},
+        {column + tabs("Col { }"), "view_kind", "Col { }"},
+        {"component Plain { Text { text: \"a\" } }\n" + tabs("Plain { }"), "view_kind", "Plain { }"},
+        {"component Mixed { Tab { key: a  label: \"A\" } Text { text: \"b\" } }\n" + tabs("Mixed { }"), "view_kind",
+         "Text { text: \"b\" }"},
+        {part + tabs("Part { size: 1 }"), "view_property", "size: 1"},
+        {part + tabs("Part { key: b }"), "view_property", "key: b"},
+        {part + tabs("Part { Text { text: \"a\" } }"), "view_property", "Text { text: \"a\" }"},
+        {"component Bad { Tab { key: a } }\n" + tabs("Bad { }"), "view_property", "Tab { key: a }"},
+        {"component Loop { Loop { } }\n" + tabs("Loop { }"), "view_kind", "Loop { }"},
+        {"component Two { Text { text: \"a\" } Text { text: \"b\" } }\nview V { Two { } }", "view_syntax", "Text"},
+        // A component of the file's own that has an entry's name is an element, as it was.
+        {"component Section { Text { text: \"a\" } }\ncomponent Two { Section { } Section { } }\nview V { Column { "
+         "Two { } } }",
+         "view_syntax", "Section { }"},
+    };
+    for (const auto& [written, code, at] : rejected) {
+        const auto found = load(written, scope);
+        check(reports(found, code, written, at),
+              ("Must be rejected where it stands: " + written +
+               (found.diagnostics.empty() ? "" : " / " + found.diagnostics.front().message))
+                  .c_str());
+    }
+    check(load("component Section { Text { text: \"a\" } }\ncomponent One { Section { } }\nview V { Column { One { } "
+               "Section { } } }")
+              .diagnostics.empty(),
+          "A component may keep an entry's name");
+    const std::string group = "component Common {\n    TableColumn { key: a  label: \"A\" }\n"
+                              "    TableColumn { key: b  label: \"B\" }\n}\n";
+    check(take(format_view("component Common{TableColumn{key:a label:\"A\"}\nTableColumn{key:b label:\"B\"}}",
+                           "c.kumihimo")) == group &&
+              take(format_view(group, "c.kumihimo")) == group,
+          "format_view must keep every entry of a component");
+}
+
+=======
+>>>>>>> origin/main
 // The styles a view declares apply wherever its element is placed, for as long as it is and as it was loaded last.
 void placed_view_styles() {
     PlaceholderTextShaper text;
@@ -9966,6 +10155,10 @@ int main() {
         menu_parity();
         host_elements();
         passing_props();
+<<<<<<< HEAD
+        entry_components();
+=======
+>>>>>>> origin/main
         placed_view_styles();
         tree_view_parity();
         tree_tables();

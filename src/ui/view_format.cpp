@@ -55,6 +55,7 @@ public:
                 items = members(style->body);
             } else {
                 const Node* root = &parsed.root;
+                const std::vector<Node>* more = nullptr;
                 if (declaration.kind == Declaration::Kind::view)
                     for (const auto& requirement : parsed.interface) items.push_back({requirement.span, nullptr});
                 if (declaration.kind == Declaration::Kind::component) {
@@ -64,8 +65,11 @@ public:
                     for (const auto& state : component.states) items.push_back({state.span, nullptr});
                     for (const auto& slot : component.slots) items.push_back({slot.span, nullptr});
                     root = &component.root;
+                    more = &component.more;
                 }
                 items.push_back({root->span, root});
+                if (more)
+                    for (const auto& entry : *more) items.push_back({entry.span, &entry});
             }
             const auto close = declaration.span.end - 1;
             if (items.empty() && !comment_in(declaration.span)) {

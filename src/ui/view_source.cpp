@@ -3572,14 +3572,77 @@ struct detail::ViewLoader {
         return Local{.name = property.name, .value = Scalar(*name), .record = record, .passes = declared.type};
     }
 
+<<<<<<< HEAD
+    // The component an element of this kind invokes, in the file being composed, or null.
+    const Component* component_of(const Node& node) const {
+        const auto& visible = tree.visible[modules.back()];
+        const auto found = visible.find(node.kind);
+        return found == visible.end() ? nullptr : found->second;
+    }
+    // The kind of the entries a component stands for, such as a Tab, directly or as another component does, or null
+    // where it stands for an element.
+    const std::string* entries_of(const Component& component) const {
+        const auto* at = &component;
+        for (std::size_t steps = 0; steps <= tree.components.size(); ++steps) {
+            // A component the file calls by an entry's name is what the name means there.
+            const auto& visible = tree.visible[at->module];
+            const auto found = visible.find(at->root.kind);
+            if (found == visible.end()) return entry_kind(at->root.kind) ? &at->root.kind : nullptr;
+            at = found->second;
+        }
+        return nullptr; // Components that use each other.
+    }
+    // Where an entry of this kind stands.
+    static std::string place_of(std::string_view kind) {
+        return kind == "Option"        ? "inside a Dropdown, ComboBox or RadioGroup"
+               : kind == "Tab"         ? "inside Tabs"
+               : kind == "Component"   ? "inside a VectorInput"
+               : kind == "Section"     ? "inside an Accordion"
+               : kind == "TableColumn" ? "inside a Table or TreeTable"
+               : kind == "MenuBarMenu" ? "inside a MenuBar"
+               : kind == "MenuSeparator"
+                   ? "between the MenuItems of a menu"
+                   : "inside a MenuBarMenu, a Menu, a ContextMenu or another MenuItem of a MenuBar";
+    }
+    static std::string with_article(std::string_view kind) {
+        return (kind == "Option" ? "an " : "a ") + std::string(kind);
+    }
+
+    // A component invocation that stands for an element. `inherited` is the ID it takes, without one of its own, as
+    // the root of another component.
+=======
     // A component invocation: its props evaluated where it stands, its children composed there for its Slot, and
     // its element composed with only its props as local names.
     // `inherited` is the ID it takes, without one of its own, as the root of another component.
+>>>>>>> origin/main
     std::optional<Element> invoke(const Node& node, const Component& component,
                                   const std::optional<std::string>& inherited) {
+        std::optional<Element> made;
+        invocation(node, component, [&](const std::optional<std::string>& own) {
+            if (!component.more.empty()) {
+                report("view_syntax", component.more.front().span,
+                       "Close the component with `}` after its one element; '" + component.root.kind +
+                           "' is a component here, not an entry.");
+                return;
+            }
+            const bool root_named =
+                std::any_of(component.root.properties.begin(), component.root.properties.end(),
+                            [](const Property& property) { return !property.event && property.name == "id"; });
+            // The root takes the ID as if it wrote it, so a ComboBox names its parts by it.
+            if (!root_named) root_id = own ? own : inherited;
+            made = element(component.root);
+            if (made && inherited && !own && root_named) made = made->id(*inherited);
+        });
+        return made;
+    }
+
+    // A component invocation: its props evaluated where it stands, its children composed there for its Slot, and its
+    // body composed by `compose` with only its props as local names, unless a problem was found before. `compose` is
+    // given the ID the invocation writes, qualified, if any.
+    template<class Compose> void invocation(const Node& node, const Component& component, const Compose& compose) {
         if (std::find(active.begin(), active.end(), &component) != active.end()) {
             report("view_kind", node.span, "Component '" + component.name + "' uses itself.");
-            return std::nullopt;
+            return;
         }
         std::vector<Local> props;
         bool valid = true;
@@ -3645,32 +3708,26 @@ struct detail::ViewLoader {
         }
         std::vector<Element> content;
         Filling filled{&component, depth, {}, {}};
-        placed_slots(component.root, filled.declared);
+        placed_slots(component, filled.declared);
         const auto caller = std::exchange(filling, &filled);
         children(node.children, content);
         filling = caller;
-        if (!valid) return std::nullopt;
+        if (!valid) return;
         auto outer = std::exchange(locals, std::move(props));
         slots.push_back({&content, &filled.fills});
         active.push_back(&component);
         modules.push_back(component.module);
         const bool stated = local_states(node, component, owner);
-        const auto given = named ? std::optional(qualified(*owner)) : inherited;
-        const bool root_named =
-            std::any_of(component.root.properties.begin(), component.root.properties.end(),
-                        [](const Property& property) { return !property.event && property.name == "id"; });
+        const auto own = named ? std::optional(qualified(*owner)) : std::nullopt;
         if (owner) owners.push_back(*owner);
-        // The root takes the ID as if it wrote it, so a ComboBox names its parts by it.
-        if (stated && !root_named) root_id = given;
-        auto made = stated ? element(component.root) : std::nullopt;
+        if (stated) compose(own);
         if (owner) owners.pop_back();
-        if (made && inherited && !named && root_named) made = made->id(*inherited);
         modules.pop_back();
         active.pop_back();
         const bool placed = slots.back().placed;
         slots.pop_back();
         locals = std::move(outer);
-        if (!stated) return std::nullopt;
+        if (!stated) return;
         if (!content.empty() && !placed) {
             const auto first = std::find_if(node.children.begin(), node.children.end(),
                                             [](const Node& child) { return child.shape != Node::Shape::fill; });
@@ -3679,13 +3736,13 @@ struct detail::ViewLoader {
         for (const auto& [name, fill] : filled.fills)
             if (!fill.content.empty() && !fill.placed)
                 report("view_property", fill.span, component.name + " places no Slot named `" + name + "` here.");
-        return made;
     }
 
-    // Calls `work` with each entry of this kind among a widget's children, through `if` and `for`. Returns whether that
-    // found a problem in none of them itself.
+    // Calls `work` with each entry of this kind among a widget's children, through `if`, `for` and the components that
+    // stand for such entries, whose files and props the entry is read with. Returns whether that found a problem in
+    // none of them itself.
     template<class Work>
-    bool each_entry(const Node& widget, const std::vector<Node>& nodes, std::string_view kind, const Work& work) {
+    bool each_entry(const Node& widget, std::span<const Node> nodes, std::string_view kind, const Work& work) {
         bool settled = true;
         for (const auto& node : nodes) {
             if (expanded > max_document_nodes) return false;
@@ -3694,15 +3751,37 @@ struct detail::ViewLoader {
                     settled = each_entry(widget, within, kind, work) && settled;
                 })) {
                 settled = settled && errors.size() == before;
-            } else if (node.shape != Node::Shape::element ||
-                       (node.kind != kind && !(kind == "MenuItem" && node.kind == "MenuSeparator"))) {
+                continue;
+            }
+            const auto fits = [&](std::string_view found) {
+                return found == kind || (kind == "MenuItem" && found == "MenuSeparator");
+            };
+            const auto* component =
+                node.shape == Node::Shape::element && !fits(node.kind) ? component_of(node) : nullptr;
+            const auto* stands = component ? entries_of(*component) : nullptr;
+            if (node.shape != Node::Shape::element || !(fits(node.kind) || (stands && fits(*stands)))) {
                 report("view_kind", node.span,
-                       widget.kind + " holds only " + std::string(kind) + " elements, not '" + node.kind + "'.");
+                       widget.kind + " holds only " + std::string(kind) + " elements, not '" + node.kind + "'" +
+                           (stands ? ", which stands for " + with_article(*stands) : std::string()) + ".");
                 settled = false;
             } else if (++expanded > max_document_nodes) {
                 report("view_size", node.span,
                        "Keep the composed view within " + std::to_string(max_document_nodes) + " elements.");
                 settled = false;
+            } else if (component) {
+                // Its entries have keys of their own, so a `key` only names the invocation, as an `id` does.
+                accepted_key.reset();
+                if (std::ranges::any_of(node.properties, [](const Property& property) {
+                        return !property.event && property.name == "key";
+                    }))
+                    keyed(node);
+                ++depth; // A `for` around the invocation repeats it, not what it holds.
+                invocation(node, *component, [&](const std::optional<std::string>&) {
+                    settled = each_entry(widget, std::span(&component->root, 1), kind, work) && settled;
+                    settled = each_entry(widget, component->more, kind, work) && settled;
+                });
+                --depth;
+                settled = settled && errors.size() == before;
             } else {
                 work(node);
             }
@@ -3728,6 +3807,7 @@ struct detail::ViewLoader {
         bool separator = false;            // A MenuSeparator, which has none of the others.
         std::vector<Entry> items;          // The items of a MenuBarMenu or of a MenuItem's submenu.
         std::optional<SourceSpan> submenu; // The first thing a MenuItem holds.
+        std::size_t module = 0;            // The file that writes it.
     };
     // Marks the Slots written in content that is not composed as placed: they take what the invocation passes them
     // once the content shows.
@@ -3769,6 +3849,7 @@ struct detail::ViewLoader {
         bool made_disabled = false;
         bool valid = true;
         Entry made;
+        made.module = modules.back();
         std::set<std::string, std::less<>> seen;
         for (const auto& property : node.properties) {
             const auto name = (property.event ? "on " : "") + property.name;
@@ -4259,7 +4340,10 @@ struct detail::ViewLoader {
         };
         std::vector<MenuBarMenu> menus;
         for (auto& menu : *found) {
-            if (!bare(*menu.activate, menu.activated, "A MenuBarMenu requests its command")) return std::nullopt;
+            modules.push_back(menu.module); // Where a component that stands for it writes it.
+            const bool plain = bare(*menu.activate, menu.activated, "A MenuBarMenu requests its command");
+            modules.pop_back();
+            if (!plain) return std::nullopt;
             menus.push_back({.key = std::move(menu.key),
                              .label = std::move(menu.label),
                              .action = menu.activate->id(),
@@ -4310,7 +4394,9 @@ struct detail::ViewLoader {
                 continue;
             }
             if (item.submenu) {
+                modules.push_back(item.module);
                 report("view_property", *item.submenu, "Only a MenuItem of a MenuBar holds a submenu.");
+                modules.pop_back();
                 return std::nullopt;
             }
             items.push_back({.key = std::move(item.key),
@@ -5252,29 +5338,19 @@ std::optional<Element> detail::ViewLoader::compose(const Node& node, bool root) 
     } nested{depth};
     const auto* widget = widget_table::find(node.kind);
     if (!widget) {
-        const auto& visible = tree.visible[modules.back()];
-        if (const auto found = visible.find(node.kind); found != visible.end())
-            return invoke(node, *found->second, given_id);
+        if (const auto* component = component_of(node)) {
+            const auto* stands = entries_of(*component);
+            if (!stands) return invoke(node, *component, given_id);
+            report("view_kind", node.span,
+                   "'" + node.kind + "' stands for " + with_article(*stands) + "; write it " + place_of(*stands) + ".");
+            return std::nullopt;
+        }
         const auto& hidden = tree.hidden[modules.back()];
         std::string message;
         if (const auto reason = hidden.find(node.kind); reason != hidden.end())
             message = reason->second;
-        else if (node.kind == "Option")
-            message = "Write an Option inside a Dropdown, ComboBox or RadioGroup.";
-        else if (node.kind == "Tab")
-            message = "Write a Tab inside Tabs.";
-        else if (node.kind == "Component")
-            message = "Write a Component inside a VectorInput.";
-        else if (node.kind == "Section")
-            message = "Write a Section inside an Accordion.";
-        else if (node.kind == "TableColumn")
-            message = "Write a TableColumn inside a Table.";
-        else if (node.kind == "MenuBarMenu")
-            message = "Write a MenuBarMenu inside a MenuBar.";
-        else if (node.kind == "MenuItem")
-            message = "Write a MenuItem inside a MenuBarMenu, a Menu, a ContextMenu or another MenuItem of a MenuBar.";
-        else if (node.kind == "MenuSeparator")
-            message = "Write a MenuSeparator between the MenuItems of a menu.";
+        else if (entry_kind(node.kind))
+            message = "Write " + with_article(node.kind) + " " + place_of(node.kind) + ".";
         else {
             const auto kinds = view_widgets();
             message = "Use a component or";
