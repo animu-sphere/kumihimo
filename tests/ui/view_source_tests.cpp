@@ -2582,7 +2582,10 @@ void schema() {
                       property.type != ViewValueType::size,
                   named + " must use a type its lowering converts");
             check(!property.required || property.fallback.empty(), named + " must not both be required and default");
-            check((property.type == ViewValueType::state) == (property.states != ViewStateTypes::none),
+            // A Checkbox's `checked` and a Switch's `on` bind a state or read a bool.
+            const bool either = property.type == ViewValueType::boolean && property.required &&
+                                (kind == "Checkbox" || kind == "Switch");
+            check((property.type == ViewValueType::state || either) == (property.states != ViewStateTypes::none),
                   named + " must list the states it binds exactly when it binds one");
             check(property.event == (property.type == ViewValueType::command),
                   named + " must be an event if a command");
@@ -6471,6 +6474,108 @@ view Variants {
     rejected("selected: bind(key) open: bind(on) on select: a.b", "`selected` with `open`, which bind");
 }
 
+// A Checkbox and a Switch in a `for` show each record's value and request one command, without a state for each.
+void repeated_toggles() {
+    PlaceholderTextShaper text;
+    const auto loaded = take(Runtime::load_view(R"view(
+record Setting {
+    key: string
+    label: string
+    on: bool
+}
+view Settings {
+    input settings: list<Setting>
+    input locked: bool
+    binding bound: bool
+    command settings.set(key: string)
+    Column {
+        id: root
+        for setting in settings {
+            Checkbox {
+                key: setting.key
+                id: "setting-" + setting.key
+                label: setting.label
+                checked: setting.on
+                disabled: locked
+                on activate: settings.set(key: setting.key)
+            }
+        }
+        for setting in settings {
+            Switch {
+                key: setting.key
+                id: "switch-" + setting.key
+                label: setting.label
+                on: !setting.on
+                on activate: settings.set(key: setting.key)
+            }
+        }
+        Checkbox { id: own  label: "Own"  checked: bind(bound) }
+    }
+}
+)view",
+                                                "settings.kumihimo"));
+    const auto found = check_view(loaded);
+    check(found.empty(), "check_view must accept toggles that request a command" +
+                             (found.empty() ? "" : ": " + found[0].code + " " + found[0].message));
+    Runtime app({.viewport = {420, 400}, .text = &text});
+    const auto record = [](const char* key, bool on) {
+        return ViewRecord{{"key", std::string(key)}, {"label", std::string(key)}, {"on", on}};
+    };
+    const auto settings = app.state("settings", std::vector<ViewRecord>{record("near", false), record("far", true)});
+    const auto locked = app.state("locked", false);
+    const auto bound = app.state("bound", false);
+    bool refuse = false;
+    std::vector<std::string> asked;
+    take(app.command(Command("settings.set", "Set")
+                         .parameter({.name = "key", .type = CommandParameterType::string})
+                         .run([&](Change& change) {
+                             const auto& key = std::get<std::string>(change.arguments().at("key"));
+                             asked.push_back(key + "@" + change.control());
+                             if (refuse) return change.fail("setting_locked", "The setting is locked.");
+                             auto next = settings.read();
+                             for (auto& item : next)
+                                 if (item.at("key") == ViewField(key)) item.at("on") = !std::get<bool>(item.at("on"));
+                             change.set(settings, std::move(next));
+                         })));
+    take(app.mount(loaded));
+    const auto on = [&](const char* id) { return take(app.semantic(id)).selected.value(); };
+    check(!on("setting-near") && on("setting-far") && on("switch-near") && !on("switch-far"),
+          "Each toggle must show its record's value");
+    std::int64_t tick = 0;
+    const auto& inspection = app.inspection();
+    const auto box = inspection.elements[take(resolve_target(inspection, AuthorIdTarget{"setting-near"})).index]
+                         .geometry->border_box;
+    const Point at{box.origin.x + 4, box.origin.y + box.size.height / 2};
+    (void)take(app.dispatch({std::chrono::microseconds(++tick), PointerDown{{1}, at}}, CommandSource::pointer));
+    (void)take(app.dispatch({std::chrono::microseconds(++tick), PointerUp{{1}, at}}, CommandSource::pointer));
+    check(on("setting-near") && on("setting-far") && !on("switch-near") &&
+              asked == std::vector<std::string>{"near@setting-near"},
+          "A press must request the command with its record's argument");
+    (void)take(app.activate("switch-far"));
+    check(!on("setting-far") && on("switch-far") && asked.back() == "far@switch-far",
+          "A Switch must request its command alike");
+    refuse = true;
+    const auto refused = take(app.activate("setting-far"));
+    check(refused.executions.back().outcome.status == CommandOutcomeStatus::error && !on("setting-far"),
+          "A refused command must leave the value the host gives");
+    (void)take(app.activate("own"));
+    check(on("own") && bound.read(), "The bound form must still change its state");
+    take(app.update([&](Change& change) { change.set(locked, true); }));
+    check(!take(app.semantic("setting-far")).enabled && take(app.semantic("switch-far")).enabled,
+          "`disabled` must apply to a toggle that requests a command");
+
+    const auto rejected = [&](const std::string& element, const char* code, const char* message) {
+        const auto source = "view V { input shown: bool binding on: bool command a.b " + element + " }";
+        check(mentions(check_view(take(LoadedView::parse(source, "test.kumihimo"))), code, message),
+              element + " must be rejected");
+    };
+    rejected("Checkbox { id: w label: \"C\" checked: shown }", "view_value", "or give `on activate`");
+    rejected("Switch { id: w label: \"S\" on: true }", "view_value", "Bind `on` to a state");
+    rejected("Checkbox { id: w label: \"C\" checked: bind(on) on activate: a.b }", "view_property", "not both");
+    rejected("Switch { id: w label: \"S\" on: 1 on activate: a.b }", "view_value", "a bool");
+    rejected("Switch { id: w label: \"S\" on activate: a.b }", "view_property", "needs `on`");
+}
+
 void double_states() {
     PlaceholderTextShaper text;
     const auto loaded = take(Runtime::load_view(R"view(
@@ -9589,6 +9694,7 @@ int main() {
         number_input_parity();
         double_states();
         repeated_comboboxes();
+        repeated_toggles();
         vector_input_parity();
         line_plot_diagnostics();
         view_interface();

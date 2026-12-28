@@ -340,8 +340,8 @@ An element is a kind and a braced body of properties (`<name>: <value>`, optiona
 | Text | `text` | — |
 | [Icon](../guides/vector-image.md#show-an-icon-by-itself) | `source`, SVG markup or an icon the file imports; `accessible_name`, which makes the icon an image in semantics | — |
 | Button | `label`, `on activate`; [`icon`](../guides/vector-image.md#in-a-kumihimo-view), SVG markup shown before the label; `accessible_name` (as `label`), which names it in place of the label | — |
-| Checkbox | `label`, `checked: bind(<bool>)`; `accessible_name` | — |
-| Switch | `label`, `on: bind(<bool>)`; `accessible_name` | — |
+| Checkbox | `label`, `checked: bind(<bool>)`, or a `checked` that [reads a bool](../guides/checkbox-switch.md#in-a-kumihimo-view) with `on activate`; `accessible_name` | — |
+| Switch | `label`, `on` as a Checkbox's `checked`, also with `on activate`; `accessible_name` | — |
 | TextInput | `label`, `value: bind(<text edit>)` | — |
 | [SearchBox](../guides/search-box.md#in-a-kumihimo-view) | `label`, `value: bind(<text edit>)`; `placeholder` (a string, a name or an expression that reads one) | — |
 | NumberInput | `label`, `draft: bind(<text edit>)`, `value: bind(<float or double>)`; `min`, `max` and `step`, default 0, 100 and 1; [`apply_on_blur`](../guides/text-number-input.md#apply-when-focus-leaves) | — |

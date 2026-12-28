@@ -3867,7 +3867,10 @@ struct detail::ViewLoader {
                 if (const auto value = whole(property)) out = *value;
                 break;
             case ViewValueType::boolean:
-                if (const auto value = typed<bool>(property, "a bool")) out = *value;
+                if (descriptor.states != ViewStateTypes::none && property.value.form == Written::Form::bind) {
+                    if (const auto* found = state(property, descriptor.states, "a bool state")) out = found;
+                } else if (const auto value = typed<bool>(property, "a bool"))
+                    out = *value;
                 break;
             case ViewValueType::keyword:
                 if (auto value = word(property, descriptor.accepts)) out = std::move(*value);
@@ -4411,18 +4414,40 @@ struct detail::ViewLoader {
                        .icon = icon ? *icon : std::string(),
                        .accessible_name = std::move(name)});
     }
-    std::optional<Element> lower_checkbox(const Node&, Props&& props, Arguments& arguments, bool) {
+    // A Checkbox or Switch, whose `shown` property binds the state it changes or shows a value and requests a command.
+    std::optional<Element> toggle(Props&& props, Arguments& arguments, std::string_view shown, const auto& compose) {
         std::optional<Value<std::string>> name;
+        const auto *value = arguments[shown].property, *activate = arguments["activate"].property;
+        const bool binds = value && value->value.form == Written::Form::bind;
+        if (binds && activate) {
+            report("view_property", activate->span,
+                   "Bind `" + std::string(shown) +
+                       "` to the state a person changes, or give it a value with "
+                       "`on activate`, not both.");
+            return std::nullopt;
+        }
+        if (value && !binds && !activate) {
+            report("view_value", value->value.span,
+                   "Bind `" + std::string(shown) +
+                       "` to a state: `bind(<state>)`; or give `on activate`, the command "
+                       "that changes what it shows.");
+            return std::nullopt;
+        }
         if (!arguments.valid || !named(arguments, name)) return std::nullopt;
-        return Checkbox(
-            *arguments.get<Value<std::string>>("label"), bind(arguments.signal<bool>("checked")),
-            {.node = std::move(props), .disabled = disabled(arguments), .accessible_name = std::move(name)});
+        CheckboxProps control{
+            .node = std::move(props), .disabled = disabled(arguments), .accessible_name = std::move(name)};
+        const auto& label = *arguments.get<Value<std::string>>("label");
+        if (binds) return compose(label, bind(arguments.signal<bool>(shown)), std::move(control));
+        return compose(label, Value<bool>(*arguments.get<bool>(shown)), *arguments.get<CommandHandle>("activate"),
+                       std::move(control));
+    }
+    std::optional<Element> lower_checkbox(const Node&, Props&& props, Arguments& arguments, bool) {
+        return toggle(std::move(props), arguments, "checked",
+                      [](auto&&... given) { return Checkbox(std::forward<decltype(given)>(given)...); });
     }
     std::optional<Element> lower_switch(const Node&, Props&& props, Arguments& arguments, bool) {
-        std::optional<Value<std::string>> name;
-        if (!arguments.valid || !named(arguments, name)) return std::nullopt;
-        return Switch(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<bool>("on")),
-                      {.node = std::move(props), .disabled = disabled(arguments), .accessible_name = std::move(name)});
+        return toggle(std::move(props), arguments, "on",
+                      [](auto&&... given) { return Switch(std::forward<decltype(given)>(given)...); });
     }
     std::optional<Element> lower_text_input(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;

@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- A view's Checkbox and Switch can [show a given value and request a command](docs/guides/checkbox-switch.md#in-a-kumihimo-view), as in C++: `checked: setting.on`, or `on` for a Switch, with `on activate`, so that a `for` repeats them over host records without a state for each. The bound form is unchanged. `kumihimo_view schema` gives the two properties the type `boolean`, still with the `states` they bind ([#725](https://github.com/animu-sphere/kumihimo/issues/725)).
+
 ## v0.11.9 — 2026-12-28
 
 - A person can resize the [columns of tables](docs/guides/table.md#let-a-person-resize-columns), whose cells can stay on one line and have colors of their own, and a Slang fill names its [samplers](docs/architecture/rendering.md#implemented-texture-enabled-procedural-fills). A host has nothing to adjust.

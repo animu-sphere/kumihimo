@@ -357,7 +357,16 @@ inline constexpr P button_properties[] = {
 };
 inline constexpr P checkbox_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
-    {.name = "checked", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
+    {.name = "checked",
+     .type = boolean,
+     .required = true,
+     .accepts = "a bool state, which a person then changes, or with `on activate` a bool, or a name or expression that "
+                "reads one",
+     .states = S::boolean},
+    {.name = "activate",
+     .type = command,
+     .event = true,
+     .accepts = "a registered command that a person's change requests, with a `checked` that binds no state"},
     {.name = "accessible_name",
      .type = text,
      .accepts = "a string, an expression or a text the view follows, which names the control in place of its label"},
@@ -368,7 +377,16 @@ inline constexpr P checkbox_properties[] = {
 };
 inline constexpr P switch_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
-    {.name = "on", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
+    {.name = "on",
+     .type = boolean,
+     .required = true,
+     .accepts = "a bool state, which a person then changes, or with `on activate` a bool, or a name or expression that "
+                "reads one",
+     .states = S::boolean},
+    {.name = "activate",
+     .type = command,
+     .event = true,
+     .accepts = "a registered command that a person's change requests, with a `on` that binds no state"},
     {.name = "accessible_name",
      .type = text,
      .accepts = "a string, an expression or a text the view follows, which names the control in place of its label"},
