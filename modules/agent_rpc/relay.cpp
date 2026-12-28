@@ -23,6 +23,8 @@ using Object = JsonValue::Object;
 constexpr auto idle = 1s;
 // How long a call waits for the application's one place.
 constexpr auto patience = 5s;
+// How long after a list without the application, or after a look for it, the next look comes.
+constexpr auto look_again = 1s;
 constexpr int not_run = -32004;
 // The application bounds its own answers; this only keeps a broken one from filling the memory.
 constexpr std::size_t max_answer_bytes = std::size_t(1) << 26;
@@ -68,6 +70,7 @@ public:
             const std::lock_guard lock(mutex_);
             stopping_ = true;
             if (link_) link_->stop();
+            if (look_) look_->stop();
         }
         changed_.notify_all();
     }
@@ -137,7 +140,7 @@ private:
             const auto link = connected(id, call, busy_there);
             if (!link) return unreachable(call, busy_there);
             // The application is reached, and it may offer more than the client was told without it.
-            if (std::exchange(listed_alone_, false) && call.method != "agent.capabilities") tell(protocol_.relist());
+            if (const auto notice = stale_list(); call.method != "agent.capabilities") tell(notice);
             const bool sent = link->write(text);
             {
                 const std::lock_guard lock(mutex_);
@@ -180,9 +183,14 @@ private:
         // What the host permits is not known, so everything is listed; the application checks each call.
         // Its own operations are not known either, so the client is told to list again once it is reached.
         if (call.method == "agent.capabilities" && call.shape && call.format) {
-            listed_alone_ = true;
-            return tell(
-                call.format->result(call, call.shape({{"operate", JsonValue{true}}, {"capture", JsonValue{true}}})));
+            tell(call.format->result(call, call.shape({{"operate", JsonValue{true}}, {"capture", JsonValue{true}}})));
+            // The list may name nothing to call, so the application is also looked for without a call.
+            const std::lock_guard lock(mutex_);
+            relist_ = protocol_.relist();
+            if (relist_.empty()) return;
+            if (!watcher_.joinable()) watcher_ = std::jthread([this] { watch(); });
+            changed_.notify_all();
+            return;
         }
         tell(refusal(call, busy_there
                                ? Error{not_run,
@@ -197,6 +205,49 @@ private:
                                        true,
                                        {},
                                        {}}));
+    }
+
+    // Takes the notice that the last list was given without the application; empty when there is none to give.
+    std::string stale_list() {
+        const std::lock_guard lock(mutex_);
+        return std::exchange(relist_, {});
+    }
+    // Tells the client to list again as soon as the application answers.
+    void watch() {
+        std::unique_lock lock(mutex_);
+        for (;;) {
+            changed_.wait(lock, [&] { return stopping_ || !relist_.empty(); });
+            if (changed_.wait_for(lock, look_again, [&] { return stopping_ || relist_.empty(); })) {
+                if (stopping_) return;
+                continue; // A call has reached it.
+            }
+            lock.unlock();
+            if (answers()) tell(stale_list());
+            lock.lock();
+        }
+    }
+    // Whether the application takes requests now. It does not wait for the place of another client where the system
+    // tells that it is taken; elsewhere it stands in line, and leaves once it is answered.
+    bool answers() {
+        bool busy_there = false;
+        const std::shared_ptr<LocalConnection> link = connect(address_, busy_there);
+        if (!link) return false;
+        {
+            const std::lock_guard lock(mutex_);
+            if (stopping_) return false;
+            look_ = link;
+        }
+        std::optional<Input> answer;
+        if (link->write(line(1, "agent.capabilities", {}))) answer = Lines(*link).next(max_answer_bytes);
+        {
+            const std::lock_guard lock(mutex_);
+            look_.reset();
+        }
+        if (!answer || answer->too_large) return false;
+        const auto parsed =
+            kumihimo::detail::parse_json(answer->text, max_answer_bytes, std::numeric_limits<std::size_t>::max());
+        const auto* object = parsed ? std::get_if<Object>(&parsed.value->root.value) : nullptr;
+        return object && object->contains("result");
     }
 
     // Registers the call with a connection, a new one if there is none.
@@ -295,16 +346,17 @@ private:
     Channel& client_;
     Protocol& protocol_;
     const Limits limits_;
-    std::uint64_t last_ = 0;    // The client's thread alone sends.
-    bool listed_alone_ = false; // Likewise its: the last list of tools was given without the application.
+    std::uint64_t last_ = 0; // The client's thread alone sends.
     std::mutex writing_;
     std::mutex mutex_; // Guards what follows. A client's answer may be written while it is held, not the reverse.
     std::condition_variable changed_;
     std::map<std::uint64_t, Pending> pending_;
     std::shared_ptr<LocalConnection> link_; // Set by the client's thread and given up by the reader.
     bool broken_ = false;                   // It took no more from the client's thread.
+    std::string relist_;                    // Due since the last list was given without the application.
+    std::shared_ptr<LocalConnection> look_; // The watcher's own.
     bool stopping_ = false;
-    std::jthread reader_; // Last, so it ends before what it uses.
+    std::jthread reader_, watcher_; // Last, so they end before what they use.
 };
 } // namespace
 } // namespace kumihimo::agent_rpc::detail

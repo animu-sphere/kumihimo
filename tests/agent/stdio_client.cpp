@@ -321,15 +321,27 @@ void relay_tools(const std::string& path, const std::string& relay) {
     check(client.process.wait() == 0, "The relay must end when its client closes the connection");
 }
 
-// The relay without the tools for the UI, which the application is not needed for.
-void relay_without_ui(const std::string& relay) {
-    Process process(relay, "--no-ui", unique_name());
+// The relay without the tools for the UI, which the application is not needed for. It tells when that has started.
+void relay_without_ui(const std::string& path, const std::string& relay) {
+    const auto name = unique_name();
+    Process process(relay, "--no-ui", name);
     process.write(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25",)"
                   R"("capabilities":{},"clientInfo":{"name":"test","version":"1"}}})"
                   "\n");
     const auto opened = first_line(process);
     check(opened.find("instructions") != std::string::npos && opened.find("ui_") == std::string::npos,
           "The relay without the UI differs: " + opened);
+    process.write(R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})"
+                  "\n");
+    const auto listed = first_line(process);
+    check(listed.find("\"tools\":[]") != std::string::npos, "The list without the application differs: " + listed);
+    Process host(path, "--agent-local", name);
+    (void)first_line(host);
+    const auto notice = first_line(process);
+    check(notice.find("notifications/tools/list_changed") != std::string::npos,
+          "The client must be told to list again: " + notice);
+    host.close_input();
+    check(host.wait() == 0, "The host must end after the relay looked for it");
     process.close_input();
     check(process.wait() == 0, "The relay must end");
 }
@@ -397,7 +409,7 @@ int main(int argc, char** argv) {
         serve_tools(argv[1]);
         if (argc == 3) {
             relay_tools(argv[1], argv[2]);
-            relay_without_ui(argv[2]);
+            relay_without_ui(argv[1], argv[2]);
         }
         disconnect(argv[1]);
         connect_by_name(argv[1]);

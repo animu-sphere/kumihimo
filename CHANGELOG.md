@@ -5,6 +5,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 ## Unreleased
 
 - An outline takes a [gradient](docs/architecture/rendering.md#implemented-gradient-outlines): `Outline::gradient` in C++, and in a view `outline_color: linear(...)`, `radial(...)` or `conic(...)`, also from a gradient token. Around a round element it is a ring that takes no layout space. A theme binds it as `outline/gradient`, and a host that draws its own strokes gets the same with the new `DrawStroke::gradient`. `kumihimo_view schema` now gives `outline_color` the type `paint`.
+- An MCP client that starts before the application learns of its tools [without calling one](docs/reference/agent-mcp.md#applications-that-already-run): after a list given without the application, `mcp::relay` and `kumihimo_mcp` look for it each second and send `notifications/tools/list_changed` once it answers. With `--no-ui` or `Identity::ui_tools = false` the list was empty and stayed so ([#712](https://github.com/animu-sphere/kumihimo/issues/712)).
 
 ## v0.11.7 — 2026-12-28
 
