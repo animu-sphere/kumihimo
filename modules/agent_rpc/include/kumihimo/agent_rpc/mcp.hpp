@@ -7,7 +7,8 @@
 #include <vector>
 
 // Offers the operations of an agent::Session as tools of the Model Context Protocol (MCP), for a client that hosts an
-// AI model. The tools are the ui.* methods of server.hpp and mean the same. docs/reference/agent-mcp.md describes them.
+// AI model. The tools are the ui.* methods of server.hpp and the agent::Operations of the session, and mean the same.
+// docs/reference/agent-mcp.md describes them.
 namespace kumihimo::agent_rpc::mcp {
 
 // The protocol version in which each request names its own.

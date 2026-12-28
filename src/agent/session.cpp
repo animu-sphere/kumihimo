@@ -216,6 +216,53 @@ void Session::expose(Exposure exposure) {
     if (recording_ && withholds(options_.exposure)) (void)stop_recording();
 }
 
+namespace {
+std::string operation_key(std::string_view name) {
+    std::string key(name);
+    std::replace(key.begin(), key.end(), '.', '_');
+    return key;
+}
+} // namespace
+
+std::vector<Diagnostic> Session::offer(Operation operation) {
+    const auto invalid = [](const char* path, std::string message) {
+        return std::vector{error("invalid_operation", path, std::move(message))};
+    };
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    const auto& name = operation.name;
+    if (name.empty() || name.size() > 64 || !letter(name.front()) ||
+        !std::all_of(name.begin(), name.end(),
+                     [&](char c) { return letter(c) || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'; }))
+        return invalid("/name", "Use 1 to 64 letters, digits, '.', '_' and '-', beginning with a letter.");
+    auto key = operation_key(name);
+    for (const auto prefix : {"agent_", "ui_", "rpc_"})
+        if (key.starts_with(prefix)) return invalid("/name", "Names that begin with agent, ui or rpc are reserved.");
+    if (!detail::valid_utf8(operation.title)) return invalid("/title", "Use UTF-8.");
+    if (operation.description.empty() || !detail::valid_utf8(operation.description))
+        return invalid("/description", "Describe the operation in UTF-8.");
+    const auto& written = operation.input_schema;
+    const auto schema = detail::parse_json(written, written.size(), written.size());
+    const auto* object = schema ? std::get_if<JsonValue::Object>(&schema.value->root.value) : nullptr;
+    const auto type = object ? object->find("type") : JsonValue::Object::const_iterator{};
+    if (!object || type == object->end() || type->second != JsonValue{std::string("object")})
+        return invalid("/input_schema", "Give a JSON Schema object with \"type\": \"object\".");
+    if (!operation.run) return invalid("/run", "Give the function that runs the operation.");
+    if (operations_.contains(key))
+        return {error("duplicate_operation", "/name", "An operation has this name already.")};
+    operations_.emplace(std::move(key), std::make_shared<const Operation>(std::move(operation)));
+    return {};
+}
+bool Session::withdraw(std::string_view name) { return operations_.erase(operation_key(name)) != 0; }
+std::shared_ptr<const Operation> Session::operation(std::string_view name) const {
+    const auto found = operations_.find(operation_key(name));
+    return found == operations_.end() ? nullptr : found->second;
+}
+std::vector<std::shared_ptr<const Operation>> Session::operations() const {
+    std::vector<std::shared_ptr<const Operation>> result;
+    for (const auto& [key, operation] : operations_) result.push_back(operation);
+    return result;
+}
+
 std::vector<Diagnostic> Session::observe() {
     auto seen = see(*runtime_, options_.exposure);
     if (!seen) return std::move(seen.diagnostics);

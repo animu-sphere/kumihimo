@@ -66,6 +66,15 @@ Every request carries `CommandSource::agent` and is [recorded](ui-model.md#imple
 - **Sensitive.** `sensitive` names elements whose values are left out, with everything below them. Their entries are marked `withheld`; names read from content are empty and names from a label stay. The text can still be set, without reporting it or a change. A failed request on such a target keeps its diagnostic codes and paths but not its messages. A command's declared results are returned to whoever may see the command, so a host does not declare a secret there.
 - **Revisions.** Kept revisions hold only what was exposed. `expose()` drops them, so `changes_since` asks for a new read.
 
+## Implemented host operations
+
+A host answers what no control shows, such as a query of its data, by offering an `Operation` to the session: a name, a description, a JSON Schema of the arguments, whether it only reads, and a function from a JSON object to a JSON object or a refusal. The [guide](../guides/agent-rpc.md#offer-operations-of-your-own) shows one.
+
+- **Where.** `offer`, `withdraw`, `operation` and `operations` belong to the session, so every transport that serves the session offers the same ones without knowing them. An operation can be offered and withdrawn at any time, also while it runs.
+- **Names.** `agent`, `ui` and `rpc` before a `.` or `_` are Kumihimo's. `.` and `_` name the same operation, so a transport can spell a name for clients that take no `.` and still find it without keeping a table.
+- **What Kumihimo checks.** That the schema is an object schema, and that an answer is JSON: a number that is not finite, text that is not UTF-8 or nesting too deep for its own reader is the host's error, as an exception is. It does not check arguments against the schema.
+- **What the host decides.** What an operation permits. `Exposure` does not cover it, because the session cannot know what it reads. It is no command: it is not recorded, needs no mounted UI and advances the revision only when it changes the UI's meaning.
+
 ## Implemented request queue
 
 [request_queue.hpp](../../include/kumihimo/agent/request_queue.hpp) defines `agent::RequestQueue`, which carries requests from other threads, such as a transport's reader, to the UI thread. The host drains it at an update point; nothing blocks the UI thread, and the runtime keeps its [single-thread contract](overview.md#update-and-snapshot-rules).
@@ -77,7 +86,7 @@ Every request carries `CommandSource::agent` and is [recorded](ui-model.md#imple
 
 ## Implemented JSON-RPC adapter
 
-[server.hpp](../../modules/agent_rpc/include/kumihimo/agent_rpc/server.hpp) defines the optional `kumihimo::agent_rpc` library, which answers JSON-RPC 2.0 messages with the operations above and adds none. The [protocol reference](../reference/agent-rpc.md) owns the methods, errors and limits. Core never depends on it.
+[server.hpp](../../modules/agent_rpc/include/kumihimo/agent_rpc/server.hpp) defines the optional `kumihimo::agent_rpc` library, which answers JSON-RPC 2.0 messages with what the session above does and adds nothing. The [protocol reference](../reference/agent-rpc.md) owns the methods, errors and limits. Core never depends on it.
 
 - `handle` answers one message on the session's thread, for a host with its own transport. `serve` reads lines from a stream, posts each to a request queue, waits for its answer and writes it, so reading and writing never block the UI thread and one connection holds at most one place in the queue. A `ui.wait` becomes a watch and is answered when it ends, while later messages go on; when the connection ends, its watches are taken back. `serve_stdio` does so over standard input and output. Nothing is read until the host calls one of them.
 - [local.hpp](../../modules/agent_rpc/include/kumihimo/agent_rpc/local.hpp) defines `LocalServer`, which lets other processes connect by name to an application that is already running, over a named pipe on Windows and a Unix domain socket elsewhere.
@@ -90,7 +99,7 @@ Every request carries `CommandSource::agent` and is [recorded](ui-model.md#imple
 
 ## Implemented MCP adapter
 
-[mcp.hpp](../../modules/agent_rpc/include/kumihimo/agent_rpc/mcp.hpp) offers the same operations as tools of the Model Context Protocol, over standard input and output or a pair of streams. The [MCP server reference](../reference/agent-mcp.md) owns the tools, versions and errors.
+[mcp.hpp](../../modules/agent_rpc/include/kumihimo/agent_rpc/mcp.hpp) offers the same as tools of the Model Context Protocol, over standard input and output or a pair of streams. The [MCP server reference](../reference/agent-mcp.md) owns the tools, versions and errors.
 
 - It is part of `kumihimo::agent_rpc` and shares the reading, queueing, waits and limits of the JSON-RPC adapter. A tool call becomes a call of its method, so both mean the same and neither can do more.
 - `relay` serves the tools for an application that already runs and listens with `LocalServer`; the `kumihimo_mcp` program is that function over standard input and output. It speaks MCP to the client and the JSON-RPC methods to the application, so the application needs no MCP and its exposure holds as for any other connection. It connects for a call and leaves when idle, since one connection is served at a time, and it reports whether a call that failed on the way may have run.

@@ -71,6 +71,43 @@ void operates() {
            "A call after the application came back", {});
 }
 
+// The application's own operations are learned from it, also by a client that listed the tools before it ran.
+void operations() {
+    Host host;
+    check(
+        host.session
+            .offer({.name = "scene.describe",
+                    .description = "Describes.",
+                    .reads = true,
+                    .run = [](const JsonValue::Object& arguments) { return Result<JsonValue::Object>{arguments, {}}; }})
+            .empty(),
+        "The operation must be taken");
+    Client client(host, relay(name("own")));
+    const auto opened = client.ask(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":)"
+                                   R"("2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}})");
+    expect(at(opened, {"result", "capabilities"}) == json(R"({"tools":{"listChanged":true}})"), "Capabilities", opened);
+    const std::string list = R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})",
+                      call = R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"scene_describe",)"
+                             R"("arguments":{"path":"/"}}})";
+    expect(size(at(client.ask(list), {"result", "tools"})) == 7, "Tools without the application", {});
+    expect(told(client.ask(call), "not_running"), "An operation without the application", {});
+
+    const auto server = take(LocalServer::listen(client.queue, name("own")));
+    const auto notice = client.ask(call);
+    expect(at(notice, {"method"}) == text("notifications/tools/list_changed") && at(notice, {"id"}) == JsonValue{},
+           "The client must be told to list the tools again", notice);
+    const auto answer = client.next();
+    expect(at(answer, {"id"}) == number(3) && at(answer, {"result", "isError"}) == JsonValue{false} &&
+               at(answer, {"result", "structuredContent"}) == json(R"({"path":"/"})"),
+           "An operation through the relay differs", answer);
+    const auto listed = client.ask(list);
+    expect(size(at(listed, {"result", "tools"})) == 7 &&
+               at(listed, {"result", "tools", "6", "name"}) == text("scene_describe") &&
+               at(listed, {"result", "tools", "6", "annotations", "readOnlyHint"}) == JsonValue{true},
+           "The relay must list the application's tools", listed);
+    expect(refused(client.ask(tool(4, "scene_other", "{}")), -32602, "unknown_tool"), "One that is not offered", {});
+}
+
 void waits() {
     Host host;
     Client client(host, relay(name("waits")));
@@ -133,6 +170,7 @@ void ends() {
 int main() {
     try {
         operates();
+        operations();
         waits();
         shares();
         ends();

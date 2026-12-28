@@ -99,6 +99,62 @@ void outcomes() {
     expect(refused(threw, -32603, "internal_error"), "An exception differs", threw);
 }
 
+void operations() {
+    Host host;
+    Client client(host);
+    using Answer = Result<JsonValue::Object>;
+    check(host.session
+                  .offer({.name = "scene.describe",
+                          .title = "Describe an object",
+                          .description = "Returns what a path holds.",
+                          .input_schema =
+                              R"({"type":"object","required":["path"],"properties":{"path":{"type":"string"}}})",
+                          .reads = true,
+                          .run =
+                              [](const JsonValue::Object& arguments) {
+                                  if (!arguments.contains("path"))
+                                      return Answer{std::nullopt,
+                                                    {{"path_required", Severity::error, "/path", "Name one.", {}}}};
+                                  // Members that mean something in a result of Kumihimo's mean nothing here.
+                                  return Answer{JsonValue::Object{{"status", text("failed")},
+                                                                  {"image", json(R"({"data":"x","mime_type":"y"})")},
+                                                                  {"path", arguments.at("path")}},
+                                                {}};
+                              }})
+                  .empty() &&
+              host.session
+                  .offer({.name = "scene.break",
+                          .description = "Throws.",
+                          .run = [&host](const JsonValue::Object&) -> Answer {
+                              host.broken = true;
+                              throw std::runtime_error(std::string(secret));
+                          }})
+                  .empty(),
+          "The operations must be taken");
+    const auto list = client.ask(modern(1, "tools/list"));
+    expect(size(at(list, {"result", "tools"})) == 8 &&
+               at(list, {"result", "tools", "7"}) == json(R"({"name":"scene_describe","title":"Describe an object",
+                       "description":"Returns what a path holds.","annotations":{"readOnlyHint":true},
+                       "inputSchema":{"type":"object","required":["path"],"properties":{"path":{"type":"string"}}}})") &&
+               at(list, {"result", "tools", "6", "annotations", "readOnlyHint"}) == JsonValue{false},
+           "The application's tools differ", list);
+    const auto told_path = client.ask(tool(2, "scene_describe", R"({"path":"/World"})"));
+    expect(at(told_path, {"result", "isError"}) == JsonValue{false} &&
+               at(told_path, {"result", "structuredContent"}) ==
+                   json(R"({"status":"failed","image":{"data":"x","mime_type":"y"},"path":"/World"})") &&
+               size(at(told_path, {"result", "content"})) == 1,
+           "An operation's result must be passed on as it is", told_path);
+    const auto refusal = client.ask(tool(3, "scene_describe", "{}"));
+    expect(told(refusal, "path_required") &&
+               at(refusal, {"result", "structuredContent", "diagnostics", "0", "path"}) == text("/path"),
+           "A refused operation", refusal);
+    expect(refused(client.ask(tool(4, "scene.describe", "{}")), -32602, "unknown_tool"), "A name that is not listed",
+           {});
+    expect(refused(client.ask(tool(4, "scene_other", "{}")), -32602, "unknown_tool"), "One that is not offered", {});
+    expect(refused(client.ask(tool(5, "scene_break", "{}")), -32603, "internal_error"), "An operation that throws", {});
+    host.broken = false;
+}
+
 void messages() {
     Host host;
     Client client(host, {.max_message_bytes = 1000});
@@ -233,6 +289,7 @@ int main() {
         discover_and_operate();
         declared_inputs();
         outcomes();
+        operations();
         messages();
         initialize();
         permissions();

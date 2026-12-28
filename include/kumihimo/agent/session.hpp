@@ -6,7 +6,9 @@
 #include <kumihimo/ui/runtime.hpp>
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -181,6 +183,24 @@ struct Exposure {
     std::set<std::string, std::less<>> sensitive;
 };
 
+// Something the host answers itself, such as a query of data that no control shows. A transport offers it to its clients
+// beside the requests of the session.
+struct Operation {
+    // At most 64 ASCII letters, digits, '.', '_' and '-', beginning with a letter, such as "scene.describe". '.' and '_'
+    // name the same operation, since some clients take no '.'. Names that begin with agent, ui or rpc and one of them are
+    // Kumihimo's.
+    std::string name;
+    std::string title;       // For people; the name when empty.
+    std::string description; // Tells a caller, which can be a model, what it does and returns.
+    // A JSON Schema of the arguments, as JSON text: an object with "type": "object". Callers are shown it, and nothing
+    // checks the arguments against it before `run` does.
+    std::string input_schema = R"({"type":"object"})";
+    bool reads = false; // It changes nothing, which callers are told.
+    // Runs on the session's thread. Without a value it was refused, for the reason its first diagnostic's code gives.
+    // What it permits is the host's own to decide: Exposure does not cover it.
+    std::function<Result<JsonValue::Object>(const JsonValue::Object& arguments)> run;
+};
+
 // Lets a session record what happens to the UI and play recordings back.
 struct RecordingOptions {
     // What a recording declares and a played one must have been made with: the text service must be the same.
@@ -256,6 +276,15 @@ public:
     Outcome invoke(std::string_view command, CommandArguments arguments = {},
                    std::optional<std::uint64_t> expected_revision = {});
 
+    // Offers an operation of the host's from the next request on. Fails with invalid_operation at the member that is
+    // wrong, and with duplicate_operation at /name.
+    std::vector<Diagnostic> offer(Operation);
+    // False when none has the name.
+    bool withdraw(std::string_view name);
+    // By name; empty when none has it. It stays valid when it is withdrawn.
+    std::shared_ptr<const Operation> operation(std::string_view name) const;
+    std::vector<std::shared_ptr<const Operation>> operations() const; // Ordered by name.
+
 private:
     struct Revision {
         std::uint64_t number = 0;
@@ -278,6 +307,7 @@ private:
     std::size_t bytes_ = 0;
     bool recording_ = false; // The runtime's recording is this session's.
     std::uint64_t last_ = 0; // The last revision given, which survives expose().
+    std::map<std::string, std::shared_ptr<const Operation>, std::less<>> operations_; // By name with '_' for '.'.
 };
 
 } // namespace kumihimo::agent

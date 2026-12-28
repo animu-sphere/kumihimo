@@ -715,6 +715,49 @@ void parity() {
         check(played.generations.back().paint == form->app.frame(), "The recording must reach the last presentation");
     }
 }
+
+void operations() {
+    Form form;
+    const auto run = [](const JsonValue::Object& arguments) { return Result<JsonValue::Object>{arguments, {}}; };
+    const agent::Operation describe{.name = "scene.describe", .description = "Describes an object.", .run = run};
+    auto& session = form.session;
+    // They need no UI, since the host answers them itself.
+    check(session.offer(describe).empty() && session.operations().size() == 1 &&
+              session.operation("scene.describe") == session.operation("scene_describe") &&
+              session.operation("scene.describe")->name == "scene.describe" && !session.operation("scene"),
+          "An operation must be found by both spellings of its name");
+    const auto refuses = [&](auto&& change, const char* code, const char* path) {
+        auto operation = describe;
+        operation.name = "other";
+        change(operation);
+        return has(session.offer(operation), code, path) && session.operations().size() == 1;
+    };
+    for (const std::string name :
+         {"", "1st", ".a", "a b", "a/b", "caf\xc3\xa9", "ui.query", "ui_act", "agent.x", "rpc.x"})
+        check(refuses([&](auto& operation) { operation.name = name; }, "invalid_operation", "/name"),
+              "This name must be refused: " + name);
+    check(refuses([](auto& operation) { operation.name = std::string(65, 'a'); }, "invalid_operation", "/name") &&
+              refuses([](auto& operation) { operation.name = "scene_describe"; }, "duplicate_operation", "/name") &&
+              refuses([](auto& operation) { operation.title = "\xff"; }, "invalid_operation", "/title") &&
+              refuses([](auto& operation) { operation.description = ""; }, "invalid_operation", "/description") &&
+              refuses([](auto& operation) { operation.run = nullptr; }, "invalid_operation", "/run"),
+          "Incomplete operations must be refused");
+    for (const auto schema : {"", "{", "[]", "{}", R"({"type":"array"})", R"({"type":["object"]})"})
+        check(refuses([&](auto& operation) { operation.input_schema = schema; }, "invalid_operation", "/input_schema"),
+              std::string("This schema must be refused: ") + schema);
+    for (const std::string name : std::vector<std::string>{"uikit", "agents.list", std::string(64, 'b')}) {
+        auto more = describe;
+        more.name = name;
+        check(session.offer(more).empty() && session.withdraw(name), "This name must be taken: " + name);
+    }
+    auto early = describe;
+    early.name = "a";
+    check(session.offer(early).empty() && session.operations().front()->name == "a", "Operations are ordered by name");
+    const auto kept = session.operation("scene.describe");
+    check(session.withdraw("scene.describe") && !session.withdraw("scene.describe") &&
+              !session.operation("scene.describe") && kept->run({}),
+          "A withdrawn operation is gone, except for who holds it");
+}
 } // namespace
 
 int main() {
@@ -731,6 +774,7 @@ int main() {
         actions();
         refusals();
         parity();
+        operations();
         std::cout << "Agent session tests passed.\n";
     } catch (const std::exception& failure) {
         std::cerr << failure.what() << '\n';
