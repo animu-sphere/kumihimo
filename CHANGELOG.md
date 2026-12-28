@@ -4,6 +4,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- The [resize handles](docs/guides/table.md#let-a-person-resize-columns) of a table's columns are one Tab stop, where each was one of its own, and a dialog that opens starts at its first other control, such as a row. **Behavior change:** Control+Left and Control+Right move between the handles, in place of Tab ([#724](https://github.com/animu-sphere/kumihimo/issues/724)).
 - A view's Checkbox and Switch can [show a given value and request a command](docs/guides/checkbox-switch.md#in-a-kumihimo-view), as in C++: `checked: setting.on`, or `on` for a Switch, with `on activate`, so that a `for` repeats them over host records without a state for each. The bound form is unchanged. `kumihimo_view schema` gives the two properties the type `boolean`, still with the `states` they bind ([#725](https://github.com/animu-sphere/kumihimo/issues/725)).
 
 ## v0.11.9 — 2026-12-28

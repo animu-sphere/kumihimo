@@ -846,6 +846,7 @@ private:
     std::optional<Result<RuntimeUpdate>> capture(const InputEvent&, CommandSource);
     std::optional<Result<RuntimeUpdate>> slide(const InputEvent&, CommandSource);
     std::optional<Result<RuntimeUpdate>> resize(const InputEvent&, CommandSource);
+    Result<RuntimeUpdate> beside_column(bool next, RuntimeUpdate);
     // What ComboBox lists made of an input: the commands they requested so far, an option the pointer hovers, which
     // ordinary routing focuses, and the finished update when a list took the input.
     struct Popped {

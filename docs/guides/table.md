@@ -52,7 +52,7 @@ The state holds the widths in logical units by column key, for the columns that 
 
 `TableColumn::min_width`, 24 units by default, is the least width of a resized column, and the least an fr column keeps when the others grow. A table whose columns no longer fit scrolls sideways where its style lets it, as one with point widths does. There is no greatest width, and a double press does not fit a column to its text.
 
-Each handle takes focus: Left and Right change the width by 8 units and Home goes to the least width. It works in a sticky header, with virtual rows and columns, and in every kind of table. An agent reads it as a `separator` named `Resize Type: 120 logical units`, or `Resize Type` while the column has an fr share, and can request `state.widths` with a `key` and a `width`.
+The handles of a table are one Tab stop before its rows. Control+Left and Control+Right move between them; Left and Right change the focused column's width by 8 units and Home goes to the least width. A dialog that opens focuses what it would without them, such as the first row. Resizing works in a sticky header, with virtual rows and columns, and in every kind of table. An agent reads it as a `separator` named `Resize Type: 120 logical units`, or `Resize Type` while the column has an fr share, and can request `state.widths` with a `key` and a `width`.
 
 To show a resize cursor, ask the runtime which control holds the pointer or would take a press:
 

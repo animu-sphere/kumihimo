@@ -142,6 +142,14 @@ public:
     bool focusable(std::size_t box) const { return eligible(box) && facts(box).focusable; }
     // What the node of a box declares.
     const NodeFacts& facts(std::size_t box) const { return (*table_->facts_)[input_.layout->boxes[box].node.index]; }
+    // Whether the box is the handle that resizes a table's column: a separator with an action in a column header. The
+    // handles of one header row share a Tab stop, and are not where focus starts.
+    bool column_handle(std::size_t box) const {
+        if (facts(box).role != SemanticRole::separator || table_->logical_[box] == no_layout_parent) return false;
+        const auto& tree = *input_.tree;
+        return tree.get(input_.layout->boxes[box].node)->events.contains("activate") &&
+               collection_role(*tree.get(input_.layout->boxes[table_->logical_[box]].node)) == "column_header";
+    }
     // Box indices in tree preorder, so a layer's controls follow its declaration wherever it is presented.
     const std::vector<std::uint32_t>& logical_order() const { return table_->order_; }
     // The box of this box's tree parent, or no_layout_parent for the root's.

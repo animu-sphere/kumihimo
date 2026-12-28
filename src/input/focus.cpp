@@ -246,7 +246,8 @@ bool navigate_or_leave(const HitTestInput& input, const detail::Targeting& targe
 }
 
 // Sequential focus enters each roving group once. Radio groups and tab lists enter at their selected
-// focusable item, else their first one; toolbars at their first focusable control. The focused node's
+// focusable item, else their first one; toolbars and the resize handles of a table's header at their first
+// focusable control. The focused node's
 // own group contributes no stop, so Tab and Shift+Tab leave the group.
 std::vector<std::uint32_t> tab_stops(const HitTestInput& input, const std::vector<std::uint32_t>& candidates,
                                      std::optional<NodeHandle> focused, const detail::Targeting& targeting) {
@@ -254,7 +255,10 @@ std::vector<std::uint32_t> tab_stops(const HitTestInput& input, const std::vecto
     const auto group = [&](std::uint32_t box) {
         if (detail::roving_item(detail::collection_role(*input.tree->get(boxes[box].node))))
             return collection_owner(input, box);
-        return toolbar_owner(input, box);
+        const auto toolbar = toolbar_owner(input, box);
+        // The header row, which is the parent of the handle's column header.
+        if (toolbar == no_layout_parent && targeting.column_handle(box)) return boxes[boxes[box].parent].parent;
+        return toolbar;
     };
     const auto from = focused ? targeting.box(*focused) : no_layout_parent;
     const auto current = from != no_layout_parent ? group(from) : no_layout_parent;
@@ -436,7 +440,13 @@ Result<FocusDispatchResult> FocusDispatcher::dispatch(const HitTestInput& input,
                         return;
                     }
                     if (!focused) {
-                        if (!focusable.empty()) focused = boxes[focusable.front()].node;
+                        // A direction without focus starts at a control rather than at what resizes a column.
+                        const auto first = std::ranges::find_if_not(
+                            focusable, [&](std::uint32_t box) { return targeting.column_handle(box); });
+                        if (first != focusable.end())
+                            focused = boxes[*first].node;
+                        else if (!focusable.empty())
+                            focused = boxes[focusable.front()].node;
                     } else if (const auto next = neighbor_through_scrolls(*input.layout, reachable,
                                                                           targeting.box(*focused), data.direction)) {
                         focused = boxes[*next].node;
