@@ -669,16 +669,18 @@ void conic_gradients() {
     rect.rect.size = {8, 8};
     rect.gradient = ConicGradient{.center = {.5625f, .5625f}, .start_color = {1, 0, 0, 1}, .end_color = {0, 0, 1, 1}};
     auto image = capture(frames, {{rect}});
-    check(pixel(image, 4, 4) == std::array<std::uint8_t, 4>{255, 0, 0, 255} && pixel(image, 4, 3) == pixel(image, 4, 4),
-          "The center and the start direction must have progress 0");
+    const std::array<std::uint8_t, 4> both{encode(.5), 0, encode(.5), 255};
+    check(pixel(image, 4, 3) == both && pixel(image, 4, 0) == both && pixel(image, 3, 0)[0] < 128 &&
+              pixel(image, 5, 0)[2] < 128,
+          "A sweep must mix its last and first colors on the pixels that its start divides, and only there");
     check(pixel(image, 4, 5) == std::array<std::uint8_t, 4>{encode(.5), 0, encode(.5), 255},
           "The direction opposite the start must have progress one half");
     auto& conic = std::get<ConicGradient>(*rect.gradient);
     conic.stops = {{.25f, {1, 0, 0, 1}}, {.25f, {0, 0, 1, 1}}};
     image = capture(frames, {{rect}});
-    check(pixel(image, 4, 3)[0] == 255 && pixel(image, 5, 4)[2] == 255 && pixel(image, 3, 4)[2] == 255 &&
+    check(pixel(image, 7, 4) == both && pixel(image, 4, 0) == both && pixel(image, 3, 4)[2] == 255 &&
               pixel(image, 7, 0)[0] == 255,
-          "Conic stops must clamp and the last coincident color must win at an exact angle");
+          "Conic stops must clamp, and a pixel that a hard stop or the start halves must take both colors");
     conic = ConicGradient{{.5f, .5f}, 0, {1, 0, 0, 1}, {0, 0, 1, 1}};
     rect.corner_radius = 3;
     image = capture(frames, {{rect, DrawBorder{rect.rect, {1, 1, 1, 1}, {0, 1, 0, 1}, 3}}});
@@ -694,6 +696,76 @@ void conic_gradients() {
     conic = ConicGradient{{.5f, .5f}, 0, {1, 0, 0, 1}, {0, 0, 1, 1}};
     rect.rect.size.width = 0;
     check(pixel(capture(frames, {{rect}}), 0, 0)[3] == 0, "Zero-area conic fills must paint nothing");
+}
+
+// Hard stops of a sweep, against the share of 32x32 points of each pixel.
+void conic_edges() {
+    CpuFrameCapture frames;
+    const Color red{1, 0, 0, 1}, clear{0, 0, 1, 0};
+    constexpr double side = 20, cx = .47 * side, cy = .55 * side;
+    const auto draw = [&](double from, double to, Affine2D t, float scale, bool ring) {
+        const float a = float(from), b = float(to);
+        const ConicGradient sweep{.center = {.47f, .55f},
+                                  .start_angle = 17,
+                                  .stops = {{0, clear}, {a, clear}, {a, red}, {b, red}, {b, clear}}};
+        const Rect box{{0, 0}, {float(side), float(side)}};
+        const DrawCommand command = ring ? DrawCommand{DrawBorder{box, {10, 10, 10, 10}, {}, 0, true, sweep}}
+                                         : DrawCommand{DrawRect{box, {}, 0, sweep, FillShape::rectangle, true}};
+        return capture(frames, {{PushTransform{t}, command, PopTransform{}}}, {32, 32}, scale);
+    };
+    const auto turned = [](double degrees) {
+        const float c = float(std::cos(degrees * std::numbers::pi / 180)),
+                    s = float(std::sin(degrees * std::numbers::pi / 180));
+        return Affine2D{c, s, -s, c, 16 - 10 * c + 10 * s, 16 - 10 * s - 10 * c};
+    };
+    const std::array transforms{Affine2D{1, 0, 0, 1, 6, 6}, Affine2D{-1, 0, 0, 1, 26, 6}, turned(33),
+                                Affine2D{1, .2f, .3f, .8f, 3, 6}};
+    // An arc of less than half a turn, one of more, one that ends where the sweep starts, and one thinner than a pixel.
+    for (const auto& [from, to] : {std::pair{.1, .35}, {.2, .85}, {0., .4}, {.6, .602}})
+        for (const auto& t : transforms)
+            for (const float scale : {1.f, 1.25f, 2.f}) {
+                const auto fill = draw(from, to, t, scale, false);
+                check(fill == draw(from, to, t, scale, false), "Smooth arc ends must be deterministic");
+                const double det = double(t.a) * t.d - double(t.b) * t.c;
+                double worst = 0, worst_center = 0;
+                for (unsigned y = 0; y < fill.extent.height; ++y)
+                    for (unsigned x = 0; x < fill.extent.width; ++x) {
+                        const auto local = [&](double px, double py) {
+                            const double ox = px / scale - t.tx, oy = py / scale - t.ty;
+                            return std::array{(t.d * ox - t.c * oy) / det, (t.a * oy - t.b * ox) / det};
+                        };
+                        // Pixels wholly inside the box.
+                        bool inside = true;
+                        for (const double px : {0., 1.})
+                            for (const double py : {0., 1.}) {
+                                const auto p = local(x + px, y + py);
+                                inside = inside && p[0] >= 0 && p[1] >= 0 && p[0] < side && p[1] < side;
+                            }
+                        if (!inside) continue;
+                        int covered = 0;
+                        for (int j = 0; j < 32; ++j)
+                            for (int i = 0; i < 32; ++i) {
+                                const auto p = local(x + (i + .5) / 32, y + (j + .5) / 32);
+                                double turn = std::atan2(p[0] - cx, cy - p[1]) / (2 * std::numbers::pi) - 17. / 360;
+                                turn -= std::floor(turn);
+                                covered += turn >= from && turn < to;
+                            }
+                        const auto middle = local(x + .5, y + .5);
+                        auto& error = std::hypot(middle[0] - cx, middle[1] - cy) * scale < 1.5 ? worst_center : worst;
+                        error = std::max(error, std::abs(covered / 1024. - pixel(fill, x, y)[3] / 255.));
+                    }
+                check(worst < .02, "A hard stop of a sweep must share each pixel it crosses by area");
+                check(worst_center < .3, "Pixels at a sweep's center must stay near the shares of its sectors");
+            }
+    const auto fill = draw(.2, .85, transforms[0], 1, false), ring = draw(.2, .85, transforms[0], 1, true);
+    for (std::size_t i = 0; i < fill.pixels.size(); ++i)
+        check(std::abs(int(fill.pixels[i]) - int(ring.pixels[i])) <= 1,
+              "Fills and borders must smooth a sweep's hard stops alike");
+    // Two jumps on one ray, back to the same color, leave no line.
+    const ConicGradient full{.start_angle = 40, .stops = {{0, clear}, {0, red}, {1, red}, {1, clear}}};
+    const auto whole = capture(frames, {{DrawRect{{{0, 0}, {16, 16}}, {}, 0, full}}}, {16, 16}, 1.25f);
+    for (std::size_t i = 3; i < whole.pixels.size(); i += 4)
+        check(whole.pixels[i] == 255, "A full gauge must have no seam");
 }
 
 void box_shadows() {
@@ -1594,6 +1666,7 @@ int main() {
         border_gradients();
         radial_gradients();
         conic_gradients();
+        conic_edges();
         box_shadows();
         inset_shadows();
         blurred_shadows();

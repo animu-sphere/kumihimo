@@ -89,18 +89,26 @@ float gradientParameter(float2 local, float2 size, float4 source, uint kind) {
     return kind == 2 ? saturate(length(clamp((uv - source.xy) * source.zw, -1.0, 1.0)))
                      : saturate(dot(uv, source.xy) + source.z);
 }
-// Premultiplied color of `count` stop records starting at record `first`, clamped at both ends.
-float4 gradientStops(uint first, uint count, float t) {
-    uint end = first + count, low = first, high = end;
+// The first of `count` stop records from `first` whose offset is past `t`, or the record after them.
+uint stopAfter(uint first, uint count, float t) {
+    uint low = first, high = first + count;
     while (low < high) {
         uint middle = low + (high - low) / 2;
         if (kumihimoFillData[2 * middle + 1].x <= t) low = middle + 1;
         else high = middle;
     }
+    return low;
+}
+// Premultiplied color of those records at `t`, clamped at both ends; `low` is their stopAfter.
+float4 stopColor(uint first, uint count, uint low, float t) {
+    uint end = first + count;
     if (low == first) return kumihimoFillData[2 * first];
     if (low == end) return kumihimoFillData[2 * (end - 1)];
     float a = kumihimoFillData[2 * (low - 1) + 1].x, b = kumihimoFillData[2 * low + 1].x;
     return lerp(kumihimoFillData[2 * (low - 1)], kumihimoFillData[2 * low], (t - a) / (b - a));
+}
+float4 gradientStops(uint first, uint count, float t) {
+    return stopColor(first, count, stopAfter(first, count, t), t);
 }
 // Whether the smooth fill's sample at this pixel offset lies inside the half-open box and its shape.
 bool fillSample(VertexOutput input, float2 offset, bool ellipse) {
@@ -148,6 +156,53 @@ float edgeShare(float distance, float2 change) {
     }
     return distance < 0 ? 1 - beyond : beyond;
 }
+// The share of the pixel beyond a ray at `turn` from a gradient's center, `d` from it: detail::ray_share.
+float rayShare(float2 d, float turn, PixelSteps steps) {
+    float angle = (turn - floor(turn + .5)) * (2 * 3.14159265358979);
+    float2 u = float2(sin(angle), -cos(angle));
+    return edgeShare(abs(d.y * u.x - d.x * u.y), u.x * steps.y - u.y * steps.x) *
+           edgeShare(-dot(d, u), u.x * steps.x + u.y * steps.y);
+}
+// How far from the pixel's center a line can lie and still cross the pixel, at most.
+float pixelReach(PixelSteps steps) {
+    return .5 * (length(float2(steps.x.x, steps.y.x)) + length(float2(steps.x.y, steps.y.y)));
+}
+// A sweep's premultiplied color at `local`, whose pixel takes the share of each side where the color jumps, at
+// coincident stops and at the start: the CPU reference's smooth_rays says how.
+float4 sweepColor(float2 local, float2 size, float4 source, uint first, uint count, PixelSteps steps) {
+    float t = gradientParameter(local, size, source, 3);
+    uint after = stopAfter(first, count, t), low = after - first;
+    float4 color = stopColor(first, count, after, t);
+    float2 d = local - source.xy * size;
+    float reach = pixelReach(steps), distance = length(d);
+    for (int side = 0; side < 2; ++side) {
+        bool ahead = side == 0;
+        uint from = ahead ? min(low, count - 1) : max(low, 1u) - 1;
+        float wrap = 0, share = .5;
+        for (uint i = 0; i < count; ++i) {
+            uint to = ahead ? (from + 1 == count ? 0 : from + 1) : (from == 0 ? count - 1 : from - 1);
+            bool start = ahead ? to == 0 : from == 0;
+            float offset = start ? (ahead ? 1 : 0) : kumihimoFillData[2 * (first + from) + 1].x;
+            float away = ahead ? offset + wrap - t : t + wrap - offset;
+            if ((ahead ? away > .5 : away >= .5) || distance * min(1, 4 * away) >= reach) break;
+            if (start || kumihimoFillData[2 * (first + to) + 1].x == offset) {
+                float4 jump = kumihimoFillData[2 * (first + to)] - kumihimoFillData[2 * (first + from)];
+                if (any(jump != 0)) {
+                    share = min(share, rayShare(d, offset + source.z, steps));
+                    color += jump * share;
+                }
+            }
+            if (start) wrap = 1;
+            from = to;
+        }
+    }
+    return color;
+}
+// The premultiplied color of a gradient of `kind` with `count` stop records from `first`, for the pixel centered at `local`.
+float4 gradientColor(float2 local, float2 size, float4 source, uint kind, uint first, uint count, PixelSteps steps) {
+    if (kind == 3) return sweepColor(local, size, source, first, count, steps);
+    return gradientStops(first, count, gradientParameter(local, size, source, kind));
+}
 float boxShare(float2 p, float2 size, float radius, PixelSteps steps) {
     if (any(size <= 0)) return 0;
     float share = max(0, edgeShare(-p.x, steps.x) + edgeShare(p.x - size.x, steps.x) - 1) *
@@ -186,9 +241,8 @@ float fillCoverage(inout VertexOutput input) {
                 // Its alpha; or the kind, first stop and stop count of its gradient, whose geometry is in the next record.
                 float4 paint = kumihimoFillData[2 * (border - 1) + 1];
                 if (paint.y != 0)
-                    paint.x = gradientStops(uint(paint.z), uint(paint.w),
-                                            gradientParameter(input.local, input.rect.zw, kumihimoFillData[2 * border],
-                                                              uint(paint.y))).a;
+                    paint.x = gradientColor(input.local, input.rect.zw, kumihimoFillData[2 * border], uint(paint.y),
+                                            uint(paint.z), uint(paint.w), pixelSteps(input)).a;
                 float ring = borderCoverage(input, kumihimoFillData[2 * (border - 1)]) * paint.x;
                 coverage = max(0, (coverage - ring) / (1 - ring));
             }
