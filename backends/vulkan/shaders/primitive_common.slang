@@ -163,9 +163,10 @@ float rayShare(float2 d, float turn, PixelSteps steps) {
     return edgeShare(abs(d.y * u.x - d.x * u.y), u.x * steps.y - u.y * steps.x) *
            edgeShare(-dot(d, u), u.x * steps.x + u.y * steps.y);
 }
-// How far from the pixel's center a line can lie and still cross the pixel, at most.
-float pixelReach(PixelSteps steps) {
-    return .5 * (length(float2(steps.x.x, steps.y.x)) + length(float2(steps.x.y, steps.y.y)));
+// How far from the pixel's center, `d` from a gradient's, a ray can lie and still divide the pixel, at most: none does
+// at the gradient's center itself, which has progress 0 and lies on no side of a ray.
+float rayReach(float2 d, PixelSteps steps) {
+    return all(d == 0) ? 0 : .5 * (length(float2(steps.x.x, steps.y.x)) + length(float2(steps.x.y, steps.y.y)));
 }
 // A sweep's premultiplied color at `local`, whose pixel takes the share of each side where the color jumps, at
 // coincident stops and at the start: the CPU reference's smooth_rays says how.
@@ -174,8 +175,7 @@ float4 sweepColor(float2 local, float2 size, float4 source, uint first, uint cou
     uint after = stopAfter(first, count, t), low = after - first;
     float4 color = stopColor(first, count, after, t);
     float2 d = local - source.xy * size;
-    float reach = pixelReach(steps), distance = length(d);
-    if (distance == 0) return color; // The center has progress 0 and lies on no side of a ray.
+    float reach = rayReach(d, steps), distance = length(d);
     for (int side = 0; side < 2; ++side) {
         bool ahead = side == 0;
         uint from = ahead ? min(low, count - 1) : max(low, 1u) - 1;
