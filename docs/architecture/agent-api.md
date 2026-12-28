@@ -68,11 +68,12 @@ Every request carries `CommandSource::agent` and is [recorded](ui-model.md#imple
 
 ## Implemented host operations
 
-A host answers what no control shows, such as a query of its data, by offering an `Operation` to the session: a name, a description, a JSON Schema of the arguments, whether it only reads, and a function from a JSON object to a JSON object or a refusal. The [guide](../guides/agent-rpc.md#offer-operations-of-your-own) shows one.
+A host answers what no control shows, such as a query of its data, by offering an `Operation` to the session: a name, a description, a JSON Schema of the arguments, whether it only reads, and a function from a JSON object to a JSON object, which it can mark as a failure, or to a refusal. The [guide](../guides/agent-rpc.md#offer-operations-of-your-own) shows one.
 
 - **Where.** `offer`, `withdraw`, `operation` and `operations` belong to the session, so every transport that serves the session offers the same ones without knowing them. An operation can be offered and withdrawn at any time, also while it runs.
 - **Names.** `agent`, `ui` and `rpc` before a `.` or `_` are Kumihimo's. `.` and `_` name the same operation, so a transport can spell a name for clients that take no `.` and still find it without keeping a table.
 - **What Kumihimo checks.** That the schema is an object schema, and that an answer is JSON: a number that is not finite, text that is not UTF-8 or nesting too deep for its own reader is the host's error, as an exception is. It does not check arguments against the schema.
+- **Outcomes.** A refusal did not run. A failure ran, and its whole result goes to the caller. The mark is beside the result, not in it, because every member of the result is the host's.
 - **What the host decides.** What an operation permits. `Exposure` does not cover it, because the session cannot know what it reads. It is no command: it is not recorded, needs no mounted UI and advances the revision only when it changes the UI's meaning.
 
 ## Implemented request queue
@@ -102,6 +103,7 @@ A host answers what no control shows, such as a query of its data, by offering a
 [mcp.hpp](../../modules/agent_rpc/include/kumihimo/agent_rpc/mcp.hpp) offers the same as tools of the Model Context Protocol, over standard input and output or a pair of streams. The [MCP server reference](../reference/agent-mcp.md) owns the tools, versions and errors.
 
 - It is part of `kumihimo::agent_rpc` and shares the reading, queueing, waits and limits of the JSON-RPC adapter. A tool call becomes a call of its method, so both mean the same and neither can do more.
+- While the session exposes nothing of the UI, only the host's operations are offered. The session is asked when a client begins and lists the tools; a relay cannot ask before the application runs, so its program can say it instead.
 - `relay` serves the tools for an application that already runs and listens with `LocalServer`; the `kumihimo_mcp` program is that function over standard input and output. It speaks MCP to the client and the JSON-RPC methods to the application, so the application needs no MCP and its exposure holds as for any other connection. It connects for a call and leaves when idle, since one connection is served at a time, and it reports whether a call that failed on the way may have run.
 - A server keeps nothing between requests but whether the client opened with `initialize`, which earlier protocol versions require. The session and its revisions are the host's.
 

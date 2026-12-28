@@ -199,6 +199,13 @@ inline std::string modern(int id, std::string_view method, std::string_view para
 inline std::string tool(int id, std::string_view name, std::string_view arguments) {
     return modern(id, "tools/call", R"("name":")" + std::string(name) + R"(","arguments":)" + std::string(arguments));
 }
+inline std::string initialize_request(int id) {
+    return R"({"jsonrpc":"2.0","id":)" + std::to_string(id) + R"(,"method":"initialize","params":{"protocolVersion":)" +
+           R"("2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}})";
+}
+inline bool contains(const JsonValue& answer, std::string_view part) {
+    return detail::write_json_value(answer).find(part) != std::string::npos;
+}
 inline bool refused(const JsonValue& answer, double code, std::string_view reason) {
     return at(answer, {"error", "code"}) == number(code) && at(answer, {"error", "data", "reason"}) == text(reason);
 }

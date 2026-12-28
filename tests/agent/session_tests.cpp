@@ -757,6 +757,12 @@ void operations() {
     check(session.withdraw("scene.describe") && !session.withdraw("scene.describe") &&
               !session.operation("scene.describe") && kept->run({}),
           "A withdrawn operation is gone, except for who holds it");
+    // What it returns tells a success, a refusal and a failure apart.
+    const auto failure = agent::OperationResult::failure({{"revision", JsonValue{12.}}});
+    const agent::OperationResult refusal(std::nullopt, {{"no_such_object", Severity::error, "/path", "No.", {}}});
+    check(!kept->run({}).failed && failure && failure.failed && failure.value->contains("revision") && !refusal &&
+              !refusal.failed && refusal.diagnostics.size() == 1,
+          "The outcomes of an operation differ");
 }
 } // namespace
 

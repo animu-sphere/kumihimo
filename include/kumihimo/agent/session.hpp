@@ -183,6 +183,22 @@ struct Exposure {
     std::set<std::string, std::less<>> sensitive;
 };
 
+// How a host's operation ended. A Result, which also converts to one, tells of success or of a refusal: without a value it
+// did not run, for the reason its first diagnostic's code gives.
+struct OperationResult : Result<JsonValue::Object> {
+    OperationResult() = default;
+    OperationResult(Result<JsonValue::Object> result) : Result(std::move(result)) {}
+    OperationResult(std::optional<JsonValue::Object> value, std::vector<Diagnostic> diagnostics)
+        : Result{std::move(value), std::move(diagnostics)} {}
+    // It ran, and what it was asked for did not work. Callers get the whole result, marked as a failure.
+    static OperationResult failure(JsonValue::Object value) {
+        OperationResult result(std::move(value), {});
+        result.failed = true;
+        return result;
+    }
+    bool failed = false; // Means nothing without a value.
+};
+
 // Something the host answers itself, such as a query of data that no control shows. A transport offers it to its clients
 // beside the requests of the session.
 struct Operation {
@@ -196,9 +212,9 @@ struct Operation {
     // checks the arguments against it before `run` does.
     std::string input_schema = R"({"type":"object"})";
     bool reads = false; // It changes nothing, which callers are told.
-    // Runs on the session's thread. Without a value it was refused, for the reason its first diagnostic's code gives.
+    // Runs on the session's thread. It may return a Result<JsonValue::Object> when it has no failure to tell.
     // What it permits is the host's own to decide: Exposure does not cover it.
-    std::function<Result<JsonValue::Object>(const JsonValue::Object& arguments)> run;
+    std::function<OperationResult(const JsonValue::Object& arguments)> run;
 };
 
 // Lets a session record what happens to the UI and play recordings back.

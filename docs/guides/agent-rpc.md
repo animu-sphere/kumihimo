@@ -291,7 +291,18 @@ Every transport then has it: `call("scene.describe", path="/World")` in the clie
 
 - It runs in `drain`, on the UI thread, as every request does, so keep it short and give long answers in pages.
 - Check the arguments: the schema tells callers what to send and is not enforced. Refuse with a diagnostic whose code a client can branch on.
+- When it ran and did not succeed, return `agent::OperationResult::failure` with what the client needs to know, such as the outcome and messages, from a function declared `-> agent::OperationResult`. The client gets the whole object, marked as failed. A refusal says that it did not run.
 - [Exposure](../architecture/agent-api.md#implemented-exposure) does not cover it. Offer only what any client of the connection may do, and set `reads` only when it changes nothing.
 - Text it returns is content that a model may follow, as [text in the interface](#text-in-the-interface) is.
+
+### Offer only your own operations
+
+An agent that could operate or read your UI may have to be kept from it, for example when a person approves its requests there. Expose nothing, and offer the operations:
+
+```cpp
+agent::Session session(app, {.exposure = {.access = agent::Access::none}});
+```
+
+A model is then offered your tools alone. For an application that already runs, start `kumihimo_mcp --no-ui <name>`, so that this also holds before the application is reached.
 
 For another transport, pass streams to `agent_rpc::serve`, or messages to `agent_rpc::handle`.

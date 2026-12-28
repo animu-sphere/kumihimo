@@ -607,9 +607,12 @@ constexpr Method methods[]{
 Object capabilities(agent::Session& session, const Object& params, const Limits& limits) {
     Reader(params, "").done();
     const auto& exposure = session.exposure();
-    const auto operates = [](const auto& named) {
-        return std::any_of(named.begin(), named.end(),
-                           [](const auto& item) { return item.second == agent::Access::operate; });
+    // Whether anything is exposed at least this far.
+    const auto exposes = [&](agent::Access least) {
+        const auto any = [&](const auto& named) {
+            return std::any_of(named.begin(), named.end(), [&](const auto& item) { return item.second >= least; });
+        };
+        return exposure.access >= least || any(exposure.elements) || any(exposure.commands);
     };
     Array names, actions, operations;
     for (const auto& method : methods) names.push_back(text(method.name));
@@ -628,9 +631,9 @@ Object capabilities(agent::Session& session, const Object& params, const Limits&
             {"methods", JsonValue{std::move(names)}},
             {"actions", JsonValue{std::move(actions)}},
             {"operations", JsonValue{std::move(operations)}}, // The host's own, which are methods too.
+            {"ui", JsonValue{exposes(agent::Access::read)}},  // Whether the host exposes anything of the UI.
             // Whether the host lets this session act on anything; entries list what each accepts.
-            {"operate", JsonValue{exposure.access == agent::Access::operate || operates(exposure.elements) ||
-                                  operates(exposure.commands)}},
+            {"operate", JsonValue{exposes(agent::Access::operate)}},
             {"capture", JsonValue{session.captures()}}, // Whether the host lets this session take pictures.
             {"record", JsonValue{session.records()}},   // And record and play back.
             {"limits", JsonValue{Object{{"message_bytes", number(limits.max_message_bytes)},
@@ -755,6 +758,7 @@ Object error_data(const Error& error) {
     Object data{{"reason", text(error.reason)}, {"retryable", JsonValue{error.retryable}}};
     if (!error.diagnostics.empty()) data["diagnostics"] = diagnostics_json(error.diagnostics);
     if (error.revision) data["revision"] = revision_text(*error.revision);
+    if (error.result) data["result"] = JsonValue{*error.result};
     return data;
 }
 namespace {
@@ -786,7 +790,12 @@ Object run_operation(const agent::Operation& operation, const Object& arguments)
         throw std::runtime_error("The operation " + operation.name +
                                  " returned a number that is not finite, text that is not UTF-8 or values nested too "
                                  "deeply");
-    return std::move(std::get<Object>(value.value));
+    auto& object = std::get<Object>(value.value);
+    // A result has no place for a mark of ours, since every member of it is the host's.
+    if (result.failed)
+        throw Error{operation_failed, "operation_failed", "The operation ran and failed", false, {}, {},
+                    std::move(object)};
+    return std::move(object);
 }
 } // namespace
 

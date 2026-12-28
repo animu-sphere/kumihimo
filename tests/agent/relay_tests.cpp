@@ -108,6 +108,48 @@ void operations() {
     expect(refused(client.ask(tool(4, "scene_other", "{}")), -32602, "unknown_tool"), "One that is not offered", {});
 }
 
+// A program around the relay can leave the UI out, also before the application is reached.
+void operations_alone() {
+    Host host(Access::none);
+    check(host.session
+              .offer({.name = "command.run",
+                      .description = "Runs a command.",
+                      .run =
+                          [](const JsonValue::Object&) {
+                              return agent::OperationResult::failure(
+                                  {{"status", text("refused")}, {"messages", json(R"(["No."])")}});
+                          }})
+              .empty(),
+          "The operation must be taken");
+    const auto own = name("alone");
+    Client client(host, [own](agent::RequestQueue&, std::istream& in, std::ostream& out) {
+        check(agent_rpc::mcp::relay(own, in, out, {.instructions = "A stage.", .ui_tools = false}).empty(),
+              "The relay failed");
+    });
+    const auto opened = client.ask(initialize_request(1));
+    const auto instructions = at(opened, {"result", "instructions"});
+    expect(!contains(instructions, "ui_") && contains(instructions, "A stage."), "The instructions differ", opened);
+    auto list = client.ask(modern(2, "tools/list"));
+    expect(at(list, {"result", "tools"}) == json("[]"), "The list without the application differs", list);
+    expect(refused(client.ask(tool(3, "ui_wait", "{}")), -32602, "unknown_tool"), "A tool that is left out", {});
+
+    const auto server = take(LocalServer::listen(client.queue, own));
+    const auto notice = client.ask(tool(4, "command_run", "{}"));
+    expect(at(notice, {"method"}) == text("notifications/tools/list_changed"), "The client must list again", notice);
+    const auto failed = client.next();
+    expect(at(failed, {"id"}) == number(4) && at(failed, {"result", "isError"}) == JsonValue{true} &&
+               at(failed, {"result", "structuredContent"}) == json(R"({"status":"refused","messages":["No."]})"),
+           "A failed operation must arrive whole", failed);
+    list = client.ask(modern(5, "tools/list"));
+    expect(size(at(list, {"result", "tools"})) == 1, "The application's list differs", list);
+
+    // Without being told, the relay learns from the application that its UI is hidden.
+    Client other(host, relay(own));
+    other.send(modern(1, "tools/list"));
+    list = client.drain_until([&] { return other.line(); });
+    expect(size(at(list, {"result", "tools"})) == 1, "The tools of a hidden UI must not be listed", list);
+}
+
 void waits() {
     Host host;
     Client client(host, relay(name("waits")));
@@ -171,6 +213,7 @@ int main() {
     try {
         operates();
         operations();
+        operations_alone();
         waits();
         shares();
         ends();
