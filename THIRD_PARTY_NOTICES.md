@@ -11,7 +11,14 @@ Kumihimo does not vendor or redistribute these dependencies, except stb_truetype
 - HarfBuzz 10.2.0 (optional fonts module): [Old MIT license](https://github.com/harfbuzz/harfbuzz/blob/10.2.0/COPYING), copyright Google, Red Hat, Behdad Esfahbod, and the other holders listed there. Distributed binaries must include that copyright and permission notice.
 - FreeType 2.13.3 (linked directly by the optional fonts module and by the installed HarfBuzz library): used under the [FreeType License](https://gitlab.freedesktop.org/freetype/freetype/-/blob/VER-2-13-3/docs/FTL.TXT), one of its `FTL OR GPL-2.0-or-later` choices. Documentation of distributed binaries must state: "Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org). All rights reserved."
 
-The primitive shader and procedural 2x2 pixel fixture are Kumihimo source/test data. No external icon, texture, or image asset is introduced.
+The primitive shader and procedural 2x2 pixel fixture are Kumihimo source/test data. No external icon, texture, or image asset is introduced except in the [README screenshot](#readme-screenshot).
+
+## README screenshot
+
+[docs/assets/readme/kumi-usd.png](docs/assets/readme/kumi-usd.png) is a resized screenshot of [KumiUSD](https://github.com/animu-sphere/kumi-usd) and shows:
+
+- The Open Chess Set, by Moeen Sayed and Mujtaba Sayed, contributed to the MaterialX project by SideFX, with a glTF and MaterialX conversion by Chris Rydalch and Jonathan Stone and USD refinements by Pablo Delgado. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) by the Academy Software Foundation. [Source](https://github.com/usd-wg/assets/tree/92aa79e8a81ed05d89003b70df0e7daec7cb16b5/full_assets/OpenChessSet). Changes: a camera and a sky were added, and a piece is highlighted by the selection.
+- San Giuseppe Bridge, an environment image from [Poly Haven](https://polyhaven.com/a/san_giuseppe_bridge), [CC0](https://polyhaven.com/license).
 
 ## Default fonts
 
