@@ -42,6 +42,7 @@ target_compile_definitions(kumihimo_ui_kit PRIVATE
     UI_KIT_APP_VIEW="${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.kumihimo"
     UI_KIT_APP_STYLES="${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.style.kumihimo"
     UI_KIT_PLUS="${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/icons/plus.svg"
+    UI_KIT_MARK="${CMAKE_CURRENT_SOURCE_DIR}/docs/assets/logo/kumihimo-mark-mono.svg"
     UI_KIT_THEMES="${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/themes.kumihimo")
 if(WIN32)
     target_link_libraries(kumihimo_ui_kit PRIVATE user32 gdi32 imm32)

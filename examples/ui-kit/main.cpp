@@ -95,7 +95,7 @@ constexpr CppWidget view_overlays[] = {{"Dialog", "dialog"},
                                        {"Menu", "overlays"},
                                        {"ContextMenu", "overlays"}};
 
-constexpr Size viewport{1360, 1500};
+constexpr Size viewport{1360, 1540};
 
 std::string read_file(const char* path) {
     std::ifstream file(path, std::ios::binary);
@@ -314,8 +314,18 @@ private:
                 .classes({style("Lanes")}),
         };
 
-        std::vector<ui::Element> root{ui::Text("Kumihimo UI Kit: the default look").classes({style("Heading")}),
-                                      std::move(view)};
+        // The mark is decorative: the title beside it names the screen.
+        UiDocument mark;
+        mark.root.id = "kit-mark";
+        mark.root.classes = {style("Mark")};
+        mark.root.properties["vector_image"] = read_file(UI_KIT_MARK);
+        std::vector<ui::Element> root{
+            ui::Row({ui::Document(std::move(mark)),
+                     ui::Text("Kumihimo UI Kit",
+                              {.id = "kit-title", .classes = {style("Title")}, .font_role = FontRole::heading})})
+                .id("kit-brand")
+                .classes({style("Brand")}),
+            std::move(view)};
         for (auto& element : cpp) root.push_back(std::move(element));
         root.push_back(ui::StatusBar("Status",
                                      {{"widgets", "Default look"}, {"theme", "Light", ui::StatusPlacement::trailing}},

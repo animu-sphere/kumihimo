@@ -29,6 +29,24 @@ style Kit {
     font_size: 14
 }
 
+// The Kumihimo mark beside the screen's title, which main.cpp shows: its paths take the accent as currentColor.
+style Mark {
+    width: 32
+    height: 32
+    color: token(accent)
+}
+
+// The mark and the title side by side.
+style Brand {
+    gap: 12
+    align: center
+}
+
+// The screen's title, whose weight comes from the theme's heading font role.
+style Title {
+    font_size: 20
+}
+
 // A section of the screen: a heading over its lanes.
 style Section {
     gap: token(gap_large)

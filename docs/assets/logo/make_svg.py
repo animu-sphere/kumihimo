@@ -65,6 +65,13 @@ def grad(): return (f'<linearGradient id="cord" gradientUnits="userSpaceOnUse" x
   </g>
 </svg>
 ''')
+# One color, the text color of whatever shows it: the form Kumihimo's own icons support, which take no gradients.
+(here / 'kumihimo-mark-mono.svg').write_text(newline='\n', data=f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <g fill="currentColor">
+{paths}
+  </g>
+</svg>
+''')
 k = 256/1.36/240; o = 256*(1-k)
 (here / 'kumihimo-icon.svg').write_text(newline='\n', data=f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>{grad()}<linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#222331"/><stop offset="1" stop-color="#11131b"/></linearGradient></defs>

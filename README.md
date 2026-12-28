@@ -10,6 +10,8 @@
 
 Build tools, editors and game UI in C++ or in `.kumihimo` files. Your application keeps its state, window, GPU device and frame loop. People, tests and agents inspect and operate the same UI, and a recorded session can be replayed.
 
+The name comes from *kumihimo* (組紐), the Japanese craft of braiding threads into cords. Here, layout, input, meaning and drawing are braided into one runtime. The logo shows three loops woven so that all three hold together, though no two of them are linked.
+
 ## In action
 
 ![KumiUSD showing a chess set with the white king selected: a prim tree on the left, the king's properties and composition arcs below, and a timeline at the bottom](docs/assets/readme/kumi-usd.png)

@@ -4,6 +4,7 @@ The [UI Kit](../../examples/ui-kit/main.cpp) is a reference application that sho
 
 ## What the screen shows
 
+- **Title.** The [Kumihimo mark](../assets/README.md#logo) stands beside the screen's name. It is an [SVG icon](vector-image.md) in the accent color, so it changes with the theme.
 - **View widgets.** [ui-kit.kumihimo](../../examples/ui-kit/ui-kit.kumihimo) shows every widget kind that `kumihimo_view schema` lists, grouped into cards by family. Each kind's sample has the kind's name in kebab case as its ID, such as `combo-box` for ComboBox. An open Dialog covers the screen, and a Tooltip, a DragPreview, a Menu and a ContextMenu lie over it, so their samples are composed only on the screens of the `dialog` and `overlays` [scenarios](#snapshot-scenarios), which the `view_overlays` table names.
 - **C++-only widgets.** The cards below the view show the public widgets of the [C++ authoring API](../architecture/ui-model.md#implemented-c-form-authoring) that a view cannot write, such as ListView, DataGrid, Breadcrumb and StatusBar. The host composes them with the same runtime, beside the composed view, and they use the view's card styles. The `cpp_widgets` table in `main.cpp` lists them. The overlays are composed only while open, so each is shown on the screen of the [snapshot scenario](#snapshot-scenarios) that opens it, which the table names: Popup and Portal in `overlays`, and Modal and CommandPalette, which each cover the screen, in `modal` and `palette`.
 
@@ -62,7 +63,7 @@ Then it switches the running application screen from `Brand` to `BrandDark` and 
 | `edges` | The [edge board](#edge-board) in the default theme, at scales 1, 1.25, 1.5, 2 and 3 |
 | `edges-dark` | The edge board in the dark theme, at the same scales |
 
-The gallery is 1360 by 1500 logical units at scale 1, the application screen is the size its scenario names, and the edge board is 640 by 672. Text uses the placeholder shaper's metrics. On Windows, the glyphs come from installed fixed-pitch fonts, as in the [Inspector's bundles](inspector-hierarchy.md#snapshot-bundles); elsewhere they are synthetic marks. Equal builds write byte-identical bundles. Usage and exit statuses are in `kumihimo_ui_kit --help`.
+The gallery is 1360 by 1540 logical units at scale 1, the application screen is the size its scenario names, and the edge board is 640 by 672. Text uses the placeholder shaper's metrics. On Windows, the glyphs come from installed fixed-pitch fonts, as in the [Inspector's bundles](inspector-hierarchy.md#snapshot-bundles); elsewhere they are synthetic marks. Equal builds write byte-identical bundles. Usage and exit statuses are in `kumihimo_ui_kit --help`.
 
 ### Edge board
 
