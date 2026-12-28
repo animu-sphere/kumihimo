@@ -44,7 +44,8 @@ enum class SemanticRole : std::uint8_t {
     color_picker, // A color trigger; `value` is its #RRGGBB color, `expanded` its panel state.
     text_editor,  // A Box with edit_role=text_editor; `value` is its presented multiple-line text.
     search_input, // A Box with edit_role=search_input; `value` is its presented query text.
-    image,        // A Box with an external_texture; labelled_by names it and its children are separate entries.
+    image,        // A Box with an external_texture; labelled_by names it and its children are separate entries. Also a
+                  // Box whose vector_image a labelled_by names and that has no other role.
     progress_bar, // A Box with progress_bar=true; `value` is its completed percentage, absent while indeterminate.
     menu_bar,     // A Box with collection_role=menu_bar holding menu triggers: buttons with `expanded`.
     status,       // A Box with live_region=status: a polite notice, such as an operation's result.

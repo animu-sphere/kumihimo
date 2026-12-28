@@ -214,6 +214,12 @@ struct ButtonProps {
     // stable node ID; the generated <id>-name Text that holds the name is not displayed.
     std::optional<Value<std::string>> accessible_name;
 };
+struct IconProps {
+    Props node;
+    // What the icon says in semantics, as an `image`, when it carries meaning by itself. Without it the icon is
+    // decorative and has no entry. It needs a stable node ID, as ButtonProps::accessible_name does.
+    std::optional<Value<std::string>> accessible_name;
+};
 struct CheckboxProps {
     Props node;
     Value<bool> disabled = false;
@@ -1046,6 +1052,7 @@ private:
     friend Element Document(SourcedDocument);
     friend Element Text(Value<std::string>, Props);
     friend Element Label(Value<std::string>, std::string, Props);
+    friend Element Icon(std::string, IconProps);
     friend Element Spacer(Props);
     friend Element HorizontalSeparator(Props);
     friend Element VerticalSeparator(Props);
@@ -1142,6 +1149,10 @@ Element RichText(std::vector<RichContent> content, RichTextProps = {});
 // document. Hosts focus the target on a primary press through label_target(); the Label adds no
 // activation, focus stop or semantic name of its own and leaves the target's name unchanged.
 Element Label(Value<std::string> text, std::string target, Props = {});
+// SVG markup in the vector_image subset, painted in a Box of its own: 16 by 16 units and not shrinking, unless the sheet
+// or Props::style says otherwise. currentColor is the Box's text color, which it inherits. It takes no action and, without
+// IconProps::accessible_name, has no semantic entry. Empty markup paints nothing, has no entry and keeps the Box.
+Element Icon(std::string svg, IconProps = {});
 // An empty Box taking the remaining main-axis space of its Row or Column: grow 1 unless Props::style
 // sets grow. It is transparent to pointer hits and has no semantics. Set grow 0 with a width or
 // height for a fixed space; Grid and Stack ignore grow.

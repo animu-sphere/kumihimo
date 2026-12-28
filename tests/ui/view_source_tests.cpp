@@ -2473,6 +2473,7 @@ struct SchemaRun {
 std::string smallest(std::string_view kind) {
     const std::map<std::string_view, std::string> bodies{
         {"Text", "text: \"T\""},
+        {"Icon", "id: w source: \"\""},
         {"Grid", "id: w grid_columns: auto grid_rows: auto"},
         {"Dialog", "id: w title: \"D\" open: on on close: app.press"},
         {"Tooltip", "id: w anchor: root text: \"T\""},
@@ -2533,7 +2534,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 44 && find_view_widget("Box") == &view_widgets().front() &&
+    check(view_widgets().size() == 45 && find_view_widget("Box") == &view_widgets().front() &&
               find_view_widget("LinePlot") == &view_widgets().back() && find_view_widget("TreeTable") &&
               !find_view_widget("DataGrid") && !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
@@ -5168,6 +5169,94 @@ view Transport {
     expect("svg", "", "");
     expect("\"<svg viewBox='0 0 8 8'>\" + svg", "", "");
     expect(R"("<svg viewBox=\"0 0 8 8\"><text/></svg>")", "unsupported_svg", "<text/>");
+}
+
+// An Icon is SVG markup in a Box of its own: 16 units unless a style says otherwise, in the color of the text around
+// it, and an image in semantics only under a name.
+void icon_elements() {
+    PlaceholderTextShaper text;
+    const std::string mark = "<svg viewBox='0 0 8 8'><rect width='8' height='8' fill='currentColor'/></svg>";
+    const auto sources = [&](std::string_view file) { return file == "mark.svg" ? std::optional(mark) : std::nullopt; };
+    const auto loaded = take(Runtime::load_view(R"view(
+import icon "mark.svg" as Mark
+style Large { width: 32  height: 24  color: #ff0000 }
+view V {
+    input state: string
+    input meaning: string
+    Row {
+        id: root
+        color: #00ff00
+        Icon { source: Mark }
+        Icon { id: large  style: Large  source: Mark }
+        Icon { id: wide  source: Mark  width: 40 }
+        Icon { id: state  source: state  accessible_name: meaning }
+    }
+}
+)view",
+                                                "test.kumihimo", sources));
+    check(check_view(loaded).empty(), "The view check must accept Icons");
+    StyleSheet sheet;
+    sheet.rules.push_back({.selector = StyleSelector::of_class("Large"),
+                           .declarations = {.width = Dimension::points(32),
+                                            .height = Dimension::points(24),
+                                            .color = Color{1, 0, 0, 1}}});
+    Runtime cpp({.viewport = {320, 240}, .text = &text, .sheet = &sheet}),
+        view({.viewport = {320, 240}, .text = &text});
+    std::vector<Signal<std::string>> states, meanings;
+    for (auto* app : {&cpp, &view}) {
+        states.push_back(app->state("state", mark));
+        meanings.push_back(app->state("meaning", std::string("Saved")));
+    }
+    take(view.mount(loaded));
+    take(cpp.mount([&] {
+        return Row({Icon(mark), Icon(mark, {.node = {.id = "large"}}).classes({"Large"}),
+                    Icon(mark, {.node = {.id = "wide", .style = {.width = Dimension::points(40)}}}),
+                    Icon(states[0].read(), {.node = {.id = "state"}, .accessible_name = meanings[0]})},
+                   {.id = "root", .style = {.color = Color{0, 1, 0, 1}}});
+    }));
+    same(cpp, view, "A view's Icons must be the C++ ones");
+    const auto size = [&](std::string_view id) {
+        for (const auto& element : view.inspection().elements)
+            if (element.id == id) return element.geometry->border_box.size;
+        return Size{};
+    };
+    check(size("large") == Size{32, 24} && size("wide") == Size{40, 16} && size("state") == Size{16, 16},
+          "A style must replace each side of an Icon's size on its own");
+    std::vector<Color> fills;
+    for (const auto& command : view.frame().commands)
+        if (const auto* path = std::get_if<DrawPath>(&command)) fills.push_back(path->fill->color);
+    check(fills == std::vector<Color>{{0, 1, 0, 1}, {1, 0, 0, 1}, {0, 1, 0, 1}, {0, 1, 0, 1}},
+          "currentColor must be the text color an Icon inherits or a style gives it");
+    const auto entries = semantics(view).nodes;
+    check(entries.size() == 2 && entries[1].id == "state" && entries[1].role == SemanticRole::image &&
+              entries[1].name == "Saved" && !entries[1].focusable && entries[1].actions.empty(),
+          "Only a named Icon must have an entry, as an image that takes no action");
+    const auto both = [&](const std::vector<Signal<std::string>>& read, const std::string& next, const char* message) {
+        for (std::size_t i = 0; i < 2; ++i) take((i ? view : cpp).update([&](Change& c) { c.set(read[i], next); }));
+        same(cpp, view, message);
+    };
+    both(meanings, "Not saved", "Both must follow the name they read");
+    check(take(view.semantic("state")).name == "Not saved", "A changed name must reach semantics");
+    both(states, "", "Both must follow the markup they read");
+    check(semantics(view).nodes.size() == 1 && size("state") == Size{16, 16},
+          "Empty markup must keep the Icon's place, and say nothing where it shows nothing");
+
+    Runtime unnamed({.text = &text});
+    const auto refused = unnamed.mount([&] { return Column({Icon(mark, {.accessible_name = "Mark"})}); });
+    check(!refused && refused.diagnostics.front().code == "accessible_name", "A named Icon must need an ID");
+    const auto expect = [&](const std::string& body, std::string_view code, std::string_view covered) {
+        const auto source = "view V { command app.press Column { id: root " + body + " } }";
+        const Result<bool> checked{std::nullopt, check_view(take(LoadedView::parse(source, "test.kumihimo")))};
+        check(reports(checked, code, source, covered.substr(0, 1)) &&
+                  checked.diagnostics.front().byte_offset == source.find(covered),
+              "The view check must report: " + body);
+    };
+    expect(R"(Icon { source: "<svg viewBox='0 0 8 8'><text/></svg>" })", "unsupported_svg", "<text/>");
+    const auto empty_name = std::string("Icon { id: a source: \"\" accessible_name: \"\" }");
+    const auto source = "view V { command app.press Column { id: root " + empty_name + " } }";
+    check(reports(Result<bool>{std::nullopt, check_view(take(LoadedView::parse(source, "test.kumihimo")))},
+                  "accessible_name", source, "\"\""),
+          "An empty name must be reported");
 }
 
 // `import icon` gives a file's name to an .svg file's markup, read through the view's sources and parsed with the view.
@@ -9364,6 +9453,7 @@ int main() {
         tooltips();
         accessible_names();
         button_icons();
+        icon_elements();
         imported_icons();
         drag_previews();
         virtual_grids();

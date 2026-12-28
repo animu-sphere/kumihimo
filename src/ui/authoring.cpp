@@ -1831,6 +1831,19 @@ Element detail::Lowerer::icon_box(std::string svg, std::optional<std::string> id
     return Element(std::move(data));
 }
 
+Element Icon(std::string svg, IconProps props) {
+    // The size is a widget default, below the sheet's rules, unlike that of an icon a control generates.
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.declarations = {.width = Dimension::points(16), .height = Dimension::points(16), .shrink = 0.f}});
+    const auto again = detail::again(props, [=](IconProps p) { return Icon(svg, std::move(p)); });
+    auto data = std::make_shared<detail::ElementData>();
+    data->props = std::move(props.node);
+    data->look = look;
+    if (!svg.empty()) data->properties[std::string(property_names::vector_image)] = std::move(svg);
+    if (props.accessible_name) detail::Lowerer::name_control(*data, std::string(), std::move(props.accessible_name));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
+}
+
 namespace {
 // Disclosure marks in a 16-unit box, painted in the box's text color: filled triangles for tree branches and
 // stroked chevrons for sections and choice lists.

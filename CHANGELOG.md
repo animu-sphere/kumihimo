@@ -2,6 +2,10 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
+## Unreleased
+
+- `Icon` shows an [SVG icon by itself](docs/guides/vector-image.md#show-an-icon-by-itself), outside a control, in C++ and in a view: 16 units unless a style says otherwise, in the text color, and an `image` in semantics when it has an `accessible_name`. In a UI document, a Box with `vector_image` and `labelled_by` and no other role now has that entry too ([#699](https://github.com/animu-sphere/kumihimo/issues/699)).
+
 ## v0.11.5 — 2026-12-28
 
 - `edit_rows` changes [some rows of a large collection](docs/guides/virtual-list.md#change-some-rows) without making the others again, an external texture is shown at [one texel per pixel](docs/guides/external-texture.md#one-texel-on-one-pixel) in views of fractional size, and [`Key` names punctuation](docs/architecture/input.md#punctuation-keys). Smooth edges are more accurate and cheaper to draw. The entries marked **Behavior change** and **Look change** are what a host may need to adjust: the requested extent of an external texture at fractional scales, and recorded images.

@@ -4,7 +4,38 @@ A Box can show a vector icon written in SVG. The icon scales to the Box without 
 
 [vector_image.hpp](../../include/kumihimo/style/vector_image.hpp) and [vector_path.hpp](../../include/kumihimo/style/vector_path.hpp) hold the parsers; the [rendering contract](../architecture/rendering.md#implemented-vector-paths) states how paths are drawn. The CPU and Vulkan renderers draw icons alike, sample for sample. An icon's markup is parsed once and cached, so an unchanged icon costs no parsing per frame.
 
+## Show an icon by itself
+
+`Icon` shows SVG markup beside other elements: a mark in an application's header, a picture in an empty state or a sign beside a status.
+
+```cpp
+ui::Row({ui::Icon(svg, {.node = {.id = "mark"}}).classes({"Mark"}), ui::Text("My application")});
+```
+
+A view writes the same element, usually with an [imported file](#import-an-svg-file):
+
+```text
+import icon "mark.svg" as Mark
+
+view Header {
+    Row {
+        Icon { source: Mark  width: 32  height: 32  color: token(accent) }
+        Text { text: "My application" }
+    }
+}
+```
+
+- It is 16 by 16 units and does not shrink. A style, or `width` and `height` on the element, replaces each side on its own.
+- `currentColor` is its text color, which it inherits unless a style or `color` sets it.
+- It is decorative: it takes no action and has no semantic entry. Give an icon that says something by itself an `accessible_name`, which needs an ID, and it becomes an `image` with that name: `Icon { id: sync  source: Failed  accessible_name: "Sync failed" }`.
+- `source` can be a name or an expression that reads markup, so the icon follows a state. Empty markup paints nothing, has no entry and keeps the element's place.
+
+In a control, use its own [`icon`](#icons-in-buttons-and-collections) instead, which its label already names.
+
 ## Put an icon in a Box
+
+An `Icon` is a Box with SVG markup, which a UI document can also write.
+
 
 Set the Box-only string property `vector_image` to the SVG markup:
 
@@ -18,11 +49,11 @@ Set the Box-only string property `vector_image` to the SVG markup:
 }
 ```
 
-In C++, set the same property in a `UiNode`'s `properties`. Give the Box a size with style, such as `width` and `height` of 16 or 24 units: the icon does not size its Box. It fills the Box's content box, keeping its aspect ratio and centered unless the SVG's `preserveAspectRatio` says otherwise, and is clipped to it. It paints above the Box's background and below its border, outline and children.
+In C++, set the same property in a `UiNode`'s `properties`. Give such a Box a size with style, such as `width` and `height` of 16 or 24 units: the icon does not size its Box. It fills the Box's content box, keeping its aspect ratio and centered unless the SVG's `preserveAspectRatio` says otherwise, and is clipped to it. It paints above the Box's background and below its border, outline and children.
 
 - `currentColor` is the Box's resolved `color`, so the icon follows whatever color the style rules give the Box, for example on hover. The color is inherited, so an icon Box inside a button takes the button's text color unless a rule sets its own. A `color` attribute in the SVG overrides it for its subtree.
 - The Box's opacity fades every paint. `opacity` on an SVG group, or on a shape with both fill and stroke, composes that part as one [layer](../architecture/rendering.md#implemented-offscreen-layers).
-- The icon has no semantic entry, takes no input and does not change layout. Name the control that contains it, as for any decoration.
+- The icon takes no input and does not change layout. It has no semantic entry unless `labelled_by` names the Box, which is then an `image` when it has no other role. Otherwise name the control that contains it, as for any decoration.
 
 Document validation reports an SVG the parser cannot use at `/.../properties/vector_image`, with the SVG's byte offset in the message.
 
@@ -59,11 +90,11 @@ Button {
 - `icon` can also be a name or an expression, so a string the host binds as `toggle_icon` turns one Button from play to pause: `icon: toggle_icon`. An empty string shows no icon.
 - A style's `part icon { ... }` block styles the icon.
 
-`kumihimo_view check` reports an SVG written as one string that the parser cannot use at its line and column, with the codes [below](#supported-svg). Markup read from a name or an expression is checked when the view is composed and reported at the property's value.
+`kumihimo_view check` reports an SVG written as one string, here and as an Icon's `source`, that the parser cannot use at its line and column, with the codes [below](#supported-svg). Markup read from a name or an expression is checked when the view is composed and reported at the property's value.
 
 ### Import an `.svg` file
 
-`import icon` names a file's markup, so an icon stays the file a design tool wrote and several Buttons share it:
+`import icon` names a file's markup, so an icon stays the file a design tool wrote and several Buttons and Icons share it:
 
 ```text
 import icon "../icons/play.svg" as Play
@@ -73,7 +104,7 @@ view Transport {
 }
 ```
 
-The path is relative to the importing file. The host supplies the markup through the same `ViewSources` as imported views, so `kumihimo_view check` and `kumihimo_add_documents` read, copy and watch `.svg` files without more options. An SVG the parser cannot use rejects the view and is reported at its line and column in the `.svg` file. Give the markup `currentColor` paints to have it follow the Button's text color; a color the design tool wrote stays as it is. The [views contract](../architecture/ui-model.md#implemented-kumihimo-views) owns the rules.
+The path is relative to the importing file. The host supplies the markup through the same `ViewSources` as imported views, so `kumihimo_view check` and `kumihimo_add_documents` read, copy and watch `.svg` files without more options. An SVG the parser cannot use rejects the view and is reported at its line and column in the `.svg` file. Give the markup `currentColor` paints to have it follow the text color; a color the design tool wrote stays as it is. The [views contract](../architecture/ui-model.md#implemented-kumihimo-views) owns the rules.
 
 ## Supported SVG
 
