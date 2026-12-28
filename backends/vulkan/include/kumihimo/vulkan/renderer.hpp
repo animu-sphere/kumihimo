@@ -78,7 +78,7 @@ inline constexpr std::size_t max_vulkan_shaped_fills = 64;
 // A build-time compiled fill-v1 or fill-texture-v1 artifact and its reflected parameter manifest (see
 // kumihimo_add_procedural_fill and load_shader_parameters). Spans are borrowed for the call; the host
 // trusts the artifact's code, which is not sandboxed, and pairs it with its own manifest. Texture
-// parameters name images bound with bind_image, sampled with the sampler bound to each.
+// parameters name images bound with bind_image, sampled with the sampler bound to each unless the shader names one.
 struct VulkanProceduralFill {
     std::string_view shader;                       // Logical identity matched by ProceduralFill::shader.
     std::span<const std::uint32_t> fragment_spirv; // Must expose fragment entry point proceduralMain.

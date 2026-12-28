@@ -394,9 +394,9 @@ struct App {
     std::string rejection; // What the latest frame was rejected for; empty after a presented one.
     // Smoke-only: submits more layers than the renderer takes, in the menu's list or the performance view's.
     enum class Overload : std::uint8_t { none, menu, view } overload = Overload::none;
-    std::uint64_t overload_from = 0; // Presentations when the overload began.
-    bool overload_dirty = false;     // Recreate the swapchain after the overload's first rejection.
-    VkSampler glyph_sampler = VK_NULL_HANDLE;
+    std::uint64_t overload_from = 0;    // Presentations when the overload began.
+    bool overload_dirty = false;        // Recreate the swapchain after the overload's first rejection.
+    VkSampler sampler = VK_NULL_HANDLE; // Linear and clamped, for every image the host binds.
     // The emblem's tile image: uploaded once, recorded into the first frame's transfer buffer, and bound to the
     // renderer as Menu::mosaic_tiles for the renderer's lifetime.
     struct MosaicImage {
@@ -405,7 +405,6 @@ struct App {
         VkImageView view = VK_NULL_HANDLE;
         VkBuffer staging = VK_NULL_HANDLE; // Kept until shutdown; the first frame's fence covers its copy.
         VkDeviceMemory staging_memory = VK_NULL_HANDLE;
-        VkSampler sampler = VK_NULL_HANDLE;
         bool recorded = false;
     } mosaic;
 
@@ -677,6 +676,12 @@ struct App {
         // The view's shader imports resolve to the registered declarations, which the menu read from the build output
         // at construction.
         if (shaders->declarations() != menu.declarations) menu.declare(shaders->declarations());
+        VkSamplerCreateInfo smooth{};
+        smooth.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        smooth.magFilter = smooth.minFilter = VK_FILTER_LINEAR;
+        smooth.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        smooth.addressModeU = smooth.addressModeV = smooth.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        require(vkCreateSampler(device, &smooth, nullptr, &sampler), "create image sampler");
         create_mosaic();
         if (menu.glyph_cache || profiler) {
             VkFormatProperties properties;
@@ -686,12 +691,6 @@ struct App {
                                       VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
             if ((properties.optimalTilingFeatures & features) != features)
                 throw std::runtime_error("Menu glyph pages require linearly sampled RGBA8 UNORM transfer destinations");
-            VkSamplerCreateInfo sampler{};
-            sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-            sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
-            sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-            sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-            require(vkCreateSampler(device, &sampler, nullptr, &glyph_sampler), "create glyph sampler");
         }
     }
     // ---- Shader artifacts and hot reload --------------------------------------------------
@@ -822,14 +821,8 @@ struct App {
         view.format = image.format;
         view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         require(vkCreateImageView(device, &view, nullptr, &mosaic.view), "create mosaic view");
-        // The fill samples texel centers, so nearest and linear filtering agree.
-        VkSamplerCreateInfo sampler{};
-        sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-        sampler.magFilter = sampler.minFilter = VK_FILTER_NEAREST;
-        sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-        sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        require(vkCreateSampler(device, &sampler, nullptr, &mosaic.sampler), "create mosaic sampler");
-        const auto diagnostics = renderer->bind_image(Menu::mosaic_tiles, mosaic.view, mosaic.sampler);
+        // The fill names the nearest sampler itself.
+        const auto diagnostics = renderer->bind_image(Menu::mosaic_tiles, mosaic.view, sampler);
         if (!diagnostics.empty()) {
             print(diagnostics);
             throw std::runtime_error("Mosaic tile image binding rejected");
@@ -953,7 +946,7 @@ struct App {
             barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
             vkCmdPipelineBarrier(slot.layers, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
                                  0, nullptr, 0, nullptr, 1, &barrier);
-            const auto diagnostics = renderer->bind_image(page.handle, page.view, glyph_sampler);
+            const auto diagnostics = renderer->bind_image(page.handle, page.view, sampler);
             if (!diagnostics.empty()) {
                 print(diagnostics);
                 throw std::runtime_error("Menu glyph image binding rejected");
@@ -1080,8 +1073,7 @@ struct App {
                 renderer.reset();
             }
             for (auto& slot : slots) clear_atlas(slot, false);
-            if (glyph_sampler) vkDestroySampler(device, glyph_sampler, nullptr);
-            if (mosaic.sampler) vkDestroySampler(device, mosaic.sampler, nullptr);
+            if (sampler) vkDestroySampler(device, sampler, nullptr);
             if (mosaic.view) vkDestroyImageView(device, mosaic.view, nullptr);
             if (mosaic.image) vkDestroyImage(device, mosaic.image, nullptr);
             if (mosaic.memory) vkFreeMemory(device, mosaic.memory, nullptr);
@@ -1273,7 +1265,7 @@ struct App {
                 return errors.size() == 1 && errors[0].code == "resource_in_use";
             };
             if (!in_use(renderer->unbind_image(Menu::mosaic_tiles)) ||
-                !in_use(renderer->bind_image(Menu::mosaic_tiles, mosaic.view, mosaic.sampler)))
+                !in_use(renderer->bind_image(Menu::mosaic_tiles, mosaic.view, sampler)))
                 fail("Live mosaic texture was not protected through completion");
             if (stats.custom_shapes != 1 || stats.custom_shape_fallbacks != 0 || stats.shaped_fills != 1)
                 fail("Menu badge did not execute its registered shaped fill");
@@ -1281,7 +1273,7 @@ struct App {
                 fail("Menu preview pill and glass did not record their layer passes and blurred backdrop");
             for (const auto& page : slot.atlas) {
                 const auto unbound = renderer->unbind_image(page.handle);
-                const auto rebound = renderer->bind_image(page.handle, page.view, glyph_sampler);
+                const auto rebound = renderer->bind_image(page.handle, page.view, sampler);
                 const auto live = [](const auto& errors) {
                     return errors.size() == 1 && errors[0].code == "resource_in_use";
                 };

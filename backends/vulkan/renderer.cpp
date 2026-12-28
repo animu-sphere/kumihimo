@@ -157,13 +157,31 @@ constexpr Profile shaped_profile{ShaderProfile::sdf_v1,
                                  "Unregister a retired shaped fill first.",
                                  "Shaped fill is not registered with this renderer.",
                                  "shapedFillEffectsMain"};
+// The samplers a fill can name, in the order of ProceduralSampler (procedural.slang), at set 1 from binding 1.
+constexpr std::pair<VkFilter, VkSamplerAddressMode> fill_sampler_modes[]{
+    {VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE},
+    {VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT},
+    {VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE},
+    {VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT}};
+constexpr std::uint32_t fill_sampler_count = std::uint32_t(std::size(fill_sampler_modes));
+VkSampler create_sampler(VkDevice device, VkFilter filter, VkSamplerAddressMode address) {
+    VkSamplerCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    info.magFilter = info.minFilter = filter;
+    info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    info.addressModeU = info.addressModeV = info.addressModeW = address;
+    VkSampler sampler = VK_NULL_HANDLE;
+    require(vkCreateSampler(device, &info, nullptr, &sampler), "vkCreateSampler");
+    return sampler;
+}
 // Shaped fills are keyed by both identities; neither contains a space.
 std::string shaped_key(std::string_view shape, std::string_view fill) {
     return std::string(shape) + ' ' + std::string(fill);
 }
 // Host artifacts expose the profile's fragment entry point and bind only the profile's resources: the fill
 // data at set 1 binding 0 and, for fill-texture-v1 (`textured`), sampled 2D images and samplers at bindings
-// 0 and 1 of sets 0, 2 and 3. Other profiles declare no image or sampler types.
+// 0 and 1 of sets 0, 2 and 3 and the renderer's samplers after the fill data. Other profiles declare no image or
+// sampler types.
 std::optional<std::string> abi_problem(std::span<const std::uint32_t> code, const Profile& profile, bool textured,
                                        bool& shape_effects) {
     bool legacy_entry = false;
@@ -202,7 +220,9 @@ std::optional<std::string> abi_problem(std::span<const std::uint32_t> code, cons
                (profile.effects_entry ? profile.effects_entry : profile.entry) + " (" + profile.macro + ").";
     for (const auto& [id, set] : sets) {
         const auto binding = bindings.contains(id) ? bindings.at(id) : 0;
-        if (!(set == 1 && binding == 0) && !(textured && set != 1 && set <= 3 && binding <= 1))
+        const bool data = set == 1 && binding == 0;
+        const bool sampling = textured && set <= 3 && binding <= (set == 1 ? fill_sampler_count : 1);
+        if (!data && !sampling)
             return "Descriptor set " + std::to_string(set) + " binding " + std::to_string(binding) +
                    " is not part of the profile's ABI.";
     }
@@ -218,6 +238,7 @@ struct VulkanRenderer::Impl {
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkDescriptorSetLayout image_layout = VK_NULL_HANDLE;
     VkDescriptorSetLayout gradient_layout = VK_NULL_HANDLE;
+    std::array<VkSampler, fill_sampler_count> fill_samplers{}; // Immutable in gradient_layout.
     VkDescriptorPool pool = VK_NULL_HANDLE;
     VkPipeline solid = VK_NULL_HANDLE, textured = VK_NULL_HANDLE;
     VkPipeline batch_solid = VK_NULL_HANDLE, batch_textured = VK_NULL_HANDLE;
@@ -584,6 +605,8 @@ struct VulkanRenderer::Impl {
         if (pool) vkDestroyDescriptorPool(device, pool, nullptr);
         if (image_layout) vkDestroyDescriptorSetLayout(device, image_layout, nullptr);
         if (gradient_layout) vkDestroyDescriptorSetLayout(device, gradient_layout, nullptr);
+        for (auto sampler : fill_samplers)
+            if (sampler) vkDestroySampler(device, sampler, nullptr);
     }
     VkShaderModule shader(std::span<const std::uint32_t> code) const {
         if (code.size() < 5 || code[0] != 0x07230203)
@@ -648,11 +671,13 @@ struct VulkanRenderer::Impl {
         vkUnmapMemory(device, result->memory);
         require(flushed, "vkFlushMappedMemoryRanges");
         if (!stops.empty()) {
-            const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1};
+            const VkDescriptorPoolSize sizes[]{{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
+                                               {VK_DESCRIPTOR_TYPE_SAMPLER, fill_sampler_count}};
             VkDescriptorPoolCreateInfo pool_info{};
             pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-            pool_info.maxSets = pool_info.poolSizeCount = 1;
-            pool_info.pPoolSizes = &size;
+            pool_info.maxSets = 1;
+            pool_info.poolSizeCount = std::uint32_t(std::size(sizes));
+            pool_info.pPoolSizes = sizes;
             require(vkCreateDescriptorPool(device, &pool_info, nullptr, &result->pool), "vkCreateDescriptorPool");
             VkDescriptorSetAllocateInfo sets{};
             sets.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
@@ -973,10 +998,16 @@ VulkanRenderer::VulkanRenderer(const VulkanContext& context) : impl_(std::make_u
     descriptors.pBindings = bindings;
     require(vkCreateDescriptorSetLayout(p.device, &descriptors, nullptr, &p.image_layout),
             "vkCreateDescriptorSetLayout");
-    const VkDescriptorSetLayoutBinding gradient_binding{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
-                                                        VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-    descriptors.bindingCount = 1;
-    descriptors.pBindings = &gradient_binding;
+    // Set 1 is bound for every draw, so the samplers a fill names need no set of their own.
+    std::array<VkDescriptorSetLayoutBinding, 1 + fill_sampler_count> fill_bindings{};
+    fill_bindings[0] = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    for (std::uint32_t i = 0; i < fill_sampler_count; ++i) {
+        p.fill_samplers[i] = create_sampler(p.device, fill_sampler_modes[i].first, fill_sampler_modes[i].second);
+        fill_bindings[i + 1] = {i + 1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+                                &p.fill_samplers[i]};
+    }
+    descriptors.bindingCount = std::uint32_t(fill_bindings.size());
+    descriptors.pBindings = fill_bindings.data();
     require(vkCreateDescriptorSetLayout(p.device, &descriptors, nullptr, &p.gradient_layout),
             "vkCreateDescriptorSetLayout");
     const VkDescriptorPoolSize sizes[]{{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, context.max_images},
@@ -1094,12 +1125,7 @@ VulkanRenderer::VulkanRenderer(const VulkanContext& context) : impl_(std::make_u
     p.render_pass = context.render_pass;
     p.vertex_module = vertex;
     p.batch_module = batch;
-    VkSamplerCreateInfo sampler{};
-    sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-    sampler.magFilter = sampler.minFilter = VK_FILTER_NEAREST;
-    sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    require(vkCreateSampler(p.device, &sampler, nullptr, &p.layer_sampler), "vkCreateSampler");
+    p.layer_sampler = create_sampler(p.device, VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
     const VkDescriptorPoolSize layer_sizes[]{{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, std::uint32_t(max_vulkan_layers)},
                                              {VK_DESCRIPTOR_TYPE_SAMPLER, std::uint32_t(max_vulkan_layers)}};
     pool.maxSets = std::uint32_t(max_vulkan_layers);

@@ -18,7 +18,7 @@ struct MosaicFill : IProceduralFill {
         float edge = parameters.joint.value * 0.5;
         if (any(within < edge) || any(within > 1 - edge)) return parameters.grout.value;
         float2 center = (index + 0.5) / cells;
-        float4 tile = parameters.tiles.sample(center);
+        float4 tile = parameters.tiles.sample(center, ProceduralSampler.nearestClamp);
         float sweep = pow(saturate(sin(3.14159265 * (center.x + center.y) - input.time)), 8);
         float4 glint = parameters.glint.value;
         return float4(tile.rgb + glint.rgb * glint.a * sweep, tile.a);
