@@ -311,6 +311,7 @@ struct Requirement {
         font,    // `input <name>: font`: a font the host registered under the name.
         element, // `input <name>: element`: an element the host composes.
         real,    // A double.
+        widths,  // The ColumnWidths of a table.
         command
     } type = Type::command;
     std::string name;    // The name, the command ID, or a family's prefix without `.*`.
@@ -782,9 +783,10 @@ private:
         made.span = {keyword.span.begin, type.span.end};
         using T = Requirement::Type;
         const std::pair<std::string_view, T> words[] = {
-            {"string", T::string}, {"bool", T::boolean},        {"int", T::integer},     {"float", T::decimal},
-            {"number", T::number}, {"text_edit", T::text_edit}, {"color", T::color},     {"data", T::data},
-            {"image", T::image},   {"font", T::font},           {"element", T::element}, {"double", T::real}};
+            {"string", T::string},       {"bool", T::boolean},        {"int", T::integer},     {"float", T::decimal},
+            {"number", T::number},       {"text_edit", T::text_edit}, {"color", T::color},     {"data", T::data},
+            {"image", T::image},         {"font", T::font},           {"element", T::element}, {"double", T::real},
+            {"column_widths", T::widths}};
         bool known = false;
         for (const auto& [word, value] : words)
             if (type.text == word) {
@@ -805,13 +807,14 @@ private:
             known = true;
         }
         const bool input = made.kind == Requirement::Kind::input;
-        if (!known || (input && (made.type == T::text_edit || made.type == T::color)) ||
+        if (!known || (input && (made.type == T::text_edit || made.type == T::color || made.type == T::widths)) ||
             (!input && (made.type == T::strings || made.type == T::records || made.type == T::data ||
                         made.type == T::image || made.type == T::font || made.type == T::element)))
             fail(type.span,
                  input ? "Give an input a type: string, bool, int, float, double, number, list<string>, "
                          "list<record>, data, image, font or element."
-                       : "Give a binding a type: bool, int, float, double, number, string, text_edit or color.");
+                       : "Give a binding a type: bool, int, float, double, number, string, text_edit, color or "
+                         "column_widths.");
         return made;
     }
 
@@ -896,15 +899,20 @@ private:
             made.type = Prop::Type::binding;
             constexpr const char* which = "Give the binding a state type: `binding<bool>`, `binding<int>`, "
                                           "`binding<float>`, `binding<double>`, `binding<number>`, "
-                                          "`binding<string>`, `binding<text_edit>` or `binding<color>`.";
+                                          "`binding<string>`, `binding<text_edit>`, `binding<color>` or "
+                                          "`binding<column_widths>`.";
             take(Token::less, which);
             const auto state = take(Token::name, which);
             using S = ViewStateTypes;
-            const std::pair<std::string_view, S> words[] = {
-                {"bool", S::boolean},  {"int", S::integer},
-                {"float", S::decimal}, {"number", S::integer | S::decimal | S::real},
-                {"string", S::string}, {"text_edit", S::text_edit},
-                {"color", S::color},   {"double", S::real}};
+            const std::pair<std::string_view, S> words[] = {{"bool", S::boolean},
+                                                            {"int", S::integer},
+                                                            {"float", S::decimal},
+                                                            {"number", S::integer | S::decimal | S::real},
+                                                            {"string", S::string},
+                                                            {"text_edit", S::text_edit},
+                                                            {"color", S::color},
+                                                            {"double", S::real},
+                                                            {"column_widths", S::column_widths}};
             for (const auto& [word, types] : words)
                 if (state.text == word) made.states = types;
             if (made.states == S::none) fail(state.span, which);

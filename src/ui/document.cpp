@@ -469,9 +469,11 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             error("table_action", path, "Put interactive controls and actions in DataGrid cells or tree table rows.");
         if (((detail::table_owner_role(parent_role) && role != "table_row") ||
              (parent_role == "tree_table" && role != "table_row" && role != "tree_item") ||
-             parent_role == "column_header" || parent_role == "cell") &&
+             (parent_role == "column_header" && !marked(property_names::separator)) || parent_role == "cell") &&
             (node.kind != NodeKind::text || interactive))
-            error("table_child", path, "Use table rows and noninteractive Text in tables, and Text in static cells.");
+            error("table_child", path,
+                  "Use table rows and noninteractive Text in tables, Text in static cells, and Text and the separator "
+                  "that resizes the column in column headers.");
         if (role == "table_row") {
             const std::string_view cell_role = parent_role == "data_grid"    ? "grid_cell"
                                                : parent_role == "tree_table" ? "column_header"

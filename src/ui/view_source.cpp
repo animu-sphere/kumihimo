@@ -59,9 +59,9 @@ std::optional<std::string> resource_path(std::string_view path, std::string_view
 }
 
 // The type a state of the scope holds, in the order of ViewScope::State's alternatives.
-constexpr ViewStateTypes state_types[] = {ViewStateTypes::boolean, ViewStateTypes::text_edit, ViewStateTypes::integer,
-                                          ViewStateTypes::decimal, ViewStateTypes::string,    ViewStateTypes::color,
-                                          ViewStateTypes::real};
+constexpr ViewStateTypes state_types[] = {
+    ViewStateTypes::boolean, ViewStateTypes::text_edit, ViewStateTypes::integer, ViewStateTypes::decimal,
+    ViewStateTypes::string,  ViewStateTypes::color,     ViewStateTypes::real,    ViewStateTypes::column_widths};
 
 } // namespace
 
@@ -507,7 +507,7 @@ struct detail::ViewLoader {
             if (requirement.family) continue;
             const auto& names = scope(requirement.name);
             const auto state = names.states_.find(requirement.name);
-            // The state's alternative: bool, text edit, int, float, string, color, double.
+            // The state's alternative: bool, text edit, int, float, string, color, double, column widths.
             const int held = state == names.states_.end() ? -1 : static_cast<int>(state->second.index());
             const auto list = names.lists_.find(requirement.name);
             const int listed = list == names.lists_.end() ? -1 : static_cast<int>(list->second.index());
@@ -529,6 +529,8 @@ struct detail::ViewLoader {
                         return held == 4;
                     case T::color:
                         return held == 5;
+                    case T::widths:
+                        return held == 7;
                     default:
                         return false;
                 }
@@ -570,6 +572,7 @@ struct detail::ViewLoader {
                                          "a font registered under the name",
                                          "an element the host composes",
                                          "a double",
+                                         "a column_widths",
                                          ""};
             const std::string type = types[static_cast<int>(requirement.type)];
             const auto need = requirement.kind == K::command   ? std::string("a registered command")
@@ -821,6 +824,8 @@ struct detail::ViewLoader {
                 report("view_name", span,
                        std::holds_alternative<Signal<HsvColor>>(found->second)
                            ? "'" + declared_name(name) + "' is a color state, which only a ColorPicker binds."
+                       : std::holds_alternative<Signal<ColumnWidths>>(found->second)
+                           ? "'" + declared_name(name) + "' is a column_widths state, which only a table binds."
                            : "'" + declared_name(name) + "' is a text edit state, which only a TextInput binds.");
                 return std::nullopt;
             }
@@ -3627,6 +3632,7 @@ struct detail::ViewLoader {
         const ViewScope::State* expanded = nullptr;
         GridTrack width = GridTrack::fraction();
         bool wrap = true;
+        float min_width = TableColumn{}.min_width;
         bool disabled = false;
         std::optional<CommandHandle> activate; // A menu's or a menu item's command.
         SourceSpan activated;                  // Where it is named.
@@ -3706,6 +3712,10 @@ struct detail::ViewLoader {
             } else if (name == "wrap") {
                 const auto value = typed<bool>(property, "a bool");
                 made.wrap = value.value_or(true);
+                valid = valid && value;
+            } else if (name == "min_width") {
+                const auto value = number(property);
+                made.min_width = value.value_or(made.min_width);
                 valid = valid && value;
             } else if (name == "expanded") {
                 toggled = state(property, descriptor->states, descriptor->accepts);
@@ -4822,13 +4832,15 @@ struct detail::ViewLoader {
         if (!arguments.valid || !columns || (!rows && !host_rows)) return std::nullopt;
         std::vector<TableColumn> made_columns;
         for (auto& column : *columns)
-            made_columns.push_back({std::move(column.key), std::move(column.label), column.width, column.wrap});
+            made_columns.push_back(
+                {std::move(column.key), std::move(column.label), column.width, column.wrap, column.min_width});
         const auto* striped = arguments.get<bool>("striped");
         const auto& label = *arguments.get<std::string>("label");
         TableProps table{.node = std::move(props), .striped = striped && *striped};
         if (const auto* near = arguments.get<bool>("virtual_rows"); near && *near)
             realize_near(table.virtual_rows.emplace(), table.node.id, arguments);
         if (const auto* columns_near = arguments.get<bool>("virtual_columns")) table.virtual_columns = *columns_near;
+        if (arguments["widths"].property) table.widths = bind(arguments.signal<ColumnWidths>("widths"));
         const auto compose = [&](SharedRows<TableRow> shown_rows) {
             if (arguments["selected"].property)
                 return Table(label, bind(arguments.signal<std::string>("selected")), std::move(made_columns),
@@ -4918,10 +4930,12 @@ struct detail::ViewLoader {
         if (!selects(node, arguments) || !arguments.valid || !columns || !rows) return std::nullopt;
         std::vector<TableColumn> made_columns;
         for (auto& column : *columns)
-            made_columns.push_back({std::move(column.key), std::move(column.label), column.width, column.wrap});
+            made_columns.push_back(
+                {std::move(column.key), std::move(column.label), column.width, column.wrap, column.min_width});
         TreeTableProps table{.node = std::move(props), .disabled = disabled(arguments)};
         if (const auto* indent = arguments.get<float>("indent")) table.indent = *indent;
         if (const auto* near = arguments.get<bool>("virtual_columns")) table.virtual_columns = *near;
+        if (arguments["widths"].property) table.widths = bind(arguments.signal<ColumnWidths>("widths"));
         return lower_tree(std::move(table), arguments, [&](auto selection, TreeTableProps tree) {
             return TreeTable(*arguments.get<std::string>("label"), std::move(selection), std::move(made_columns), *rows,
                              std::move(tree));
@@ -5762,6 +5776,9 @@ std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& sh
                     break;
                 case T::color:
                     scope.state(name, probe.state(name, HsvColor{}));
+                    break;
+                case T::widths:
+                    scope.state(name, probe.state(name, ColumnWidths{}));
                     break;
                 case T::strings:
                     scope.list(name, Value<std::vector<std::string>>(std::vector<std::string>{"item"}));

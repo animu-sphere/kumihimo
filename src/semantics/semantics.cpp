@@ -25,10 +25,15 @@ void append(std::string& name, std::string_view run) {
     name += run;
 }
 
-// Explicit references include hidden and display-none content and never follow nested labelled_by.
+// Explicit references include hidden and display-none content and never follow nested labelled_by. A separator that
+// takes input, such as the one that resizes a table's column in its header, is a control with a name of its own.
 void subtree_text(const UiNode& node, std::string& out) {
     if (const auto* text = text_of(node)) append(out, *text);
-    for (const auto& child : node.children) subtree_text(child, out);
+    for (const auto& child : node.children) {
+        const auto* separator = effective_property(child, property_names::separator);
+        if (separator && std::get<bool>(*separator) && child.events.contains("activate")) continue;
+        subtree_text(child, out);
+    }
 }
 
 class Projection {

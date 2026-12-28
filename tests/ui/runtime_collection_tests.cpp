@@ -907,6 +907,183 @@ void rows_wider_than_the_viewport() {
     }
 }
 
+// A person drags the border at the right of a header, or moves it by key, and the state the table binds holds the width:
+// in every kind of table, with every row or virtual ones, while the other columns share what is left.
+enum class Resized { table, selectable, grid, tree, tree_bound };
+void column_resizing() {
+    PlaceholderTextShaper text;
+    for (const auto kind : {Resized::table, Resized::selectable, Resized::grid, Resized::tree, Resized::tree_bound})
+        for (const bool near : {false, true}) {
+            const auto name = "Table kind " + std::to_string(int(kind)) + (near ? " with virtual rows" : "");
+            StyleSheet sheet;
+            sheet.rules = {{StyleSelector::of_class("Held::header_row"),
+                            {.background = Color{1, 1, 1, 1}, .position = Position::sticky, .top = 0.f, .z_index = 1}}};
+            Runtime app({.viewport = {400, 200}, .text = &text, .sheet = &sheet});
+            const auto widths = app.state("widths", ColumnWidths{});
+            const auto chosen = app.state("chosen", std::string());
+            int pressed = 0;
+            take(app.command(Command("app.press", "Press").run([&](Change&) { ++pressed; })));
+            take(app.mount([&] {
+                const std::vector<TableColumn> columns{{"name", "Name", GridTrack::fraction(3)},
+                                                       {.key = "type", .label = "Type", .width = GridTrack::points(80)},
+                                                       {.key = "mode", .label = "Mode", .min_width = 40}};
+                const Props node{.id = "t", .classes = {"Held"}, .style = {.height = Dimension::points(150)}};
+                TableProps props{.node = node, .widths = bind(widths)};
+                TreeTableProps tree{.node = node, .widths = bind(widths)};
+                if (near) props.virtual_rows = tree.virtual_rows = VirtualRows{app.virtual_layout("t")};
+                std::vector<TableRow> rows;
+                std::vector<DataGridRow> cells;
+                std::vector<TreeTableRow> items;
+                for (int i = 0; i < 30; ++i) {
+                    const auto key = "r" + std::to_string(i);
+                    rows.push_back({key, {key, "Mesh", "Full"}});
+                    cells.push_back({key, {{key}, {"Mesh", "app.press"}, {"Full"}}});
+                    items.push_back({.key = key,
+                                     .cells = {{key}, {"Mesh", "app.press"}, {"Full"}},
+                                     .action = kind == Resized::tree ? "app.press" : ""});
+                }
+                auto table = kind == Resized::table        ? Table("T", columns, rows, props)
+                             : kind == Resized::selectable ? Table("T", bind(chosen), columns, rows, props)
+                             : kind == Resized::grid       ? DataGrid("T", columns, cells, props)
+                             : kind == Resized::tree
+                                 ? TreeTable("T", std::optional<std::string>(), columns, items, tree)
+                                 : TreeTable("T", bind(chosen), columns, items, tree);
+                return Column({std::move(table)}).id("root");
+            }));
+            const auto box = [&](const std::string& id) {
+                for (const auto& element : app.inspection().elements)
+                    if (element.id == id && element.geometry) return element.geometry->border_box;
+                throw std::runtime_error(name + ": " + id + " is not displayed");
+            };
+            const auto width = [&](const std::string& column) { return box("t-column-" + column).size.width; };
+            const auto shared = [&](const std::string& when) {
+                for (const auto* row : {"r0", "r1"})
+                    for (const auto* column : {"name", "type", "mode"}) {
+                        const auto cell = box(table_cell_id("t", row, column)),
+                                   header = box("t-column-" + std::string(column));
+                        check(cell.origin.x == header.origin.x && cell.size.width == header.size.width,
+                              name + " must keep its cells under their headers " + when);
+                    }
+            };
+            std::int64_t tick = 0;
+            const auto send = [&](decltype(InputEvent::data) data) {
+                return take(app.dispatch({std::chrono::microseconds{++tick}, std::move(data)}, CommandSource::pointer));
+            };
+            check(width("name") == 240 && width("type") == 80 && width("mode") == 80 && widths.read() == ColumnWidths{},
+                  name + " must have its declared widths until a person changes them");
+            const auto type = box("t-resize-type");
+            check(type.size.width == 8 && type.origin.x + 8 == box("t-column-type").origin.x + 80 &&
+                      type.size.height >= 30 && app.press_target({type.origin.x + 1, 10}) == "t-resize-type",
+                  name + " must take a press beside the line at a header's right");
+
+            // Beside the line, past the least width and back; the others share what is left and fill the table.
+            const Point grip{type.origin.x + 1, 10};
+            send(PointerDown{{1}, grip, PointerButton::primary, {}});
+            check(app.captured() == "t-resize-type" && app.focused() == "t-resize-type" && widths.read().points.empty(),
+                  name + " must hold the handle a press takes without moving it");
+            check(send(PointerMove{{1}, {grip.x + 40, 100}}).consumed && widths.read().points.at("type") == 120 &&
+                      width("type") == 120 && width("name") == 210 && width("mode") == 70,
+                  name + " must follow the pointer, also over its rows");
+            shared("during a drag");
+            send(PointerMove{{1}, {grip.x - 300, 100}});
+            check(width("type") == 24 && widths.read().points.at("type") == 24, name + " must keep a least width");
+            send(PointerUp{{1}, {grip.x + 20, 100}, PointerButton::primary, {}});
+            check(width("type") == 100 && !app.captured() && pressed == 0 && chosen.read().empty() &&
+                      app.focused() == "t-resize-type",
+                  name + " must end the drag where the pointer lets go, without a row or cell taking the press");
+            send(PointerMove{{1}, {grip.x + 90, 100}});
+            check(width("type") == 100, name + " must not follow the pointer after its release");
+
+            // A cancelled drag keeps what was accepted last, and Escape ends one too.
+            const auto wide = box("t-resize-name");
+            send(PointerDown{{1}, {wide.origin.x + 4, 10}, PointerButton::primary, {}});
+            send(PointerMove{{1}, {wide.origin.x - 6, 10}});
+            send(KeyDown{Key::escape});
+            send(PointerMove{{1}, {wide.origin.x - 60, 10}});
+            const auto held = widths.read().points.at("name");
+            check(!app.captured() && std::abs(held - 215) < .01f && std::abs(width("mode") - 85) < .01f,
+                  name + " must give an fr column the width it had, less the drag, and leave the drag at Escape");
+
+            // By key, on the focused handle.
+            take(app.update([](Change& c) { c.focus("t-resize-mode"); }));
+            const float mode = width("mode");
+            send(KeyDown{Key::right});
+            check(std::abs(width("mode") - mode - 8) < .01f, name + " must widen a column by a step");
+            send(Navigate{Direction::left, false});
+            check(std::abs(width("mode") - mode) < .01f, name + " must narrow a column by a step");
+            send(KeyDown{Key::home});
+            check(width("mode") == 40 && width("name") == held, name + " must narrow a column to its least width");
+            send(KeyDown{Key::end});
+            check(width("mode") == 40, name + " has no widest width to go to");
+            shared("after keys");
+
+            // The state restores widths, within what the table takes, and gives the fr shares back.
+            take(app.update([&](Change& change) {
+                change.set(widths, ColumnWidths{{{"name", 600.f}, {"type", 3.f}, {"gone", 5.f}}});
+                change.scroll("t", {});
+            }));
+            check(width("name") == 600 && width("type") == 24 && width("mode") == 40 &&
+                      app.scroll("t")->geometry.extent.width == 664 && box("t-header").size.width == 664,
+                  name + " must scroll sideways rather than squeeze an fr column below its least width");
+            const float past = box("t-resize-type").origin.x + 4;
+            take(app.update([&](Change& change) { change.scroll("t", {250, 60}); }));
+            check(app.press_target({past - 250, 10}) == "t-resize-type",
+                  name + " must have handles in its sticky header");
+            send(PointerDown{{1}, {past - 250, 10}, PointerButton::primary, {}});
+            send(PointerUp{{1}, {past - 240, 10}, PointerButton::primary, {}});
+            check(width("type") == 34 && app.scroll("t")->geometry.offset == Point{250, 60},
+                  name + " must resize where it is scrolled to");
+            take(app.update([&](Change& change) { change.set(widths, ColumnWidths{}); }));
+            check(width("name") == 240 && width("type") == 80 && width("mode") == 80,
+                  name + " must take its declared widths back");
+
+            // What an agent and assistive technology see: a control beside the header's name, whose command takes a width.
+            const auto handle = take(app.semantic("t-resize-type"));
+            check(handle.role == SemanticRole::separator && handle.name == "Resize Type: 80 logical units" &&
+                      handle.focusable && handle.actions == std::vector<SemanticAction>{{"activate", "state.widths"}} &&
+                      take(app.semantic("t-resize-name")).name == "Resize Name" &&
+                      take(app.semantic("t-column-type")).name == "Type" &&
+                      take(app.semantic(table_cell_id("t", "r1", "type"))).name == "Type",
+                  name + " must name its handles apart from its headers and cells");
+            take(app.invoke("state.widths", {{"key", CommandValue("type")}, {"width", CommandValue(90.)}}));
+            check(width("type") == 90, name + " must take a width from a command");
+        }
+
+    // A column near the far end of a table with virtual columns resizes as any other and stays while it is dragged.
+    Runtime app({.viewport = {300, 160}, .text = &text});
+    const auto widths = app.state("widths", ColumnWidths{{{"c3", 80.f}}});
+    take(app.mount([&] {
+        std::vector<TableColumn> columns;
+        TableRow row{"row", {}};
+        for (int i = 0; i < 200; ++i) {
+            columns.push_back({"c" + std::to_string(i), "C" + std::to_string(i), GridTrack::points(50)});
+            row.cells.push_back(std::to_string(i));
+        }
+        return Column({Table("Wide", columns, {row},
+                             {.node = {.id = "wide", .style = {.height = Dimension::points(120)}},
+                              .virtual_rows = VirtualRows{app.virtual_layout("wide")},
+                              .virtual_columns = true,
+                              .widths = bind(widths)})})
+            .id("root");
+    }));
+    take(app.update([](Change& change) { change.reveal_column("wide", "c150"); }));
+    const auto before = take(app.semantic("wide-resize-c150"));
+    const auto at = center(app, "wide-resize-c150");
+    take(app.dispatch({1us, PointerDown{{1}, at}}, CommandSource::pointer));
+    take(app.dispatch({2us, PointerMove{{1}, {at.x + 25, at.y}}}, CommandSource::pointer));
+    take(app.dispatch({3us, PointerUp{{1}, {at.x + 25, at.y}}}, CommandSource::pointer));
+    check(before.name == "Resize C150: 50 logical units" && widths.read().points.at("c150") == 75 &&
+              app.scroll("wide")->geometry.extent.width == 200 * 50 + 30 + 25,
+          "A virtual column must resize where it is realized");
+
+    Session session;
+    check(std::ranges::count(
+              session.lower(Table("T", {{.key = "a", .label = "A", .min_width = -1}}, {}, {.node = {.id = "t"}}))
+                  .diagnostics,
+              "table_column_min_width", &Diagnostic::code) == 1,
+          "A negative least width must be refused");
+}
+
 // A table with virtual columns shows and focuses what one that realizes every column does, however it is scrolled.
 enum class ColumnKind { table, selectable, grid, tree };
 void virtual_columns(ColumnKind kind) {
@@ -1399,6 +1576,7 @@ constexpr Group groups[] = {
          virtual_columns(ColumnKind::table);
          virtual_column_limits();
      }},
+    {"column-resizing", column_resizing},
     {"selectable-columns", [] { virtual_columns(ColumnKind::selectable); }},
     {"grid-columns", [] { virtual_columns(ColumnKind::grid); }},
     {"tree-columns", [] { virtual_columns(ColumnKind::tree); }},

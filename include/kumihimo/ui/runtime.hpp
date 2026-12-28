@@ -110,8 +110,8 @@ public:
     // The stop a Slider drag or key requested, within the Slider's range; absent for other requests, such as
     // Activate on the Slider. Set it on the Slider's value to accept it.
     std::optional<int> value() const noexcept { return value_; }
-    // The first-pane size a SplitPane drag or key requested, within the pane minima; absent for other
-    // requests. Set it on the size the SplitPane is composed from to accept it.
+    // The first-pane size a SplitPane drag or key requested, within the pane minima, or the width a table's column
+    // handle did; absent for other requests. Set it on the size the SplitPane is composed from to accept it.
     std::optional<float> size() const noexcept { return size_; }
     // The color a ColorPicker's area or hue strip requested by pointer or key, within the picker's ranges; absent for
     // other requests, such as Activate on the area. Set it on the picker's color to accept it.
@@ -751,6 +751,7 @@ public:
     // such a field or when its value Text is not laid out.
     std::optional<Rect> caret() const;
     // Author ID of the Slider, SplitPane, scrollbar, reordering collection or DockSpace whose drag holds a pointer, of
+    // the column handle a drag holds, <table>-resize-<key>, of
     // the source of a typed drag, or of the NumberInput or VectorInput component a scrub holds from its press, for example to keep a resize cursor
     // while the pointer leaves the handle; absent when no drag is in progress.
     std::optional<std::string> captured() const;
@@ -844,6 +845,7 @@ private:
     Result<RuntimeUpdate> request(NodeHandle, RuntimeUpdate, Change, CommandSource, bool reveal = true);
     std::optional<Result<RuntimeUpdate>> capture(const InputEvent&, CommandSource);
     std::optional<Result<RuntimeUpdate>> slide(const InputEvent&, CommandSource);
+    std::optional<Result<RuntimeUpdate>> resize(const InputEvent&, CommandSource);
     // What ComboBox lists made of an input: the commands they requested so far, an option the pointer hovers, which
     // ordinary routing focuses, and the finished update when a list took the input.
     struct Popped {
@@ -1032,6 +1034,14 @@ private:
         PointerId pointer;
     };
     std::optional<SliderDrag> slider_;
+    // The table column a pointer resizes, by its handle's author ID: where the press was along the header, the width the
+    // column had then and the one requested last.
+    struct ColumnDrag {
+        std::string id;
+        PointerId pointer;
+        float from = 0, width = 0, requested = 0;
+    };
+    std::optional<ColumnDrag> column_;
     // The number field a pointer scrubs, and its draft text when the scrub started.
     NumberDragDispatcher scrub_;
     std::map<std::uint32_t, Held> held_; // By pointer.

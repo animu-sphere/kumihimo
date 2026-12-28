@@ -179,6 +179,10 @@ inline constexpr P column_properties[] = {
      .fallback = "true",
      .accepts = "a bool, or a name or expression that reads one; false keeps the text of the column's cells on one "
                 "line, clipped by the cell"},
+    {.name = "min_width",
+     .type = number,
+     .fallback = "24",
+     .accepts = "points, the least width a person gives the column through the table's `widths`"},
 };
 
 inline constexpr P menu_bar_menu_properties[] = {
@@ -578,6 +582,11 @@ inline constexpr P table_properties[] = {
      .accepts =
          "a bool, or a name or expression that reads one; with virtual_rows, true composes only the columns near "
          "the viewport, whose widths are then all in points"},
+    {.name = "widths",
+     .type = state,
+     .accepts = "a column_widths state; a person can then drag the border at the right of each header, and the state "
+                "holds the widths",
+     .states = S::column_widths},
 };
 inline constexpr P search_box_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
@@ -720,6 +729,11 @@ inline constexpr P tree_table_properties[] = {
      .type = boolean,
      .fallback = "false",
      .accepts = "a bool, or a name or expression that reads one; true disables the control"},
+    {.name = "widths",
+     .type = state,
+     .accepts = "a column_widths state; a person can then drag the border at the right of each header, and the state "
+                "holds the widths",
+     .states = S::column_widths},
 };
 inline constexpr P virtual_grid_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
@@ -826,7 +840,8 @@ inline constexpr std::string_view accordion_parts[] = {"section", "header", "mar
 inline constexpr std::string_view dropdown_parts[] = {"trigger", "label", "value", "marker"};
 inline constexpr std::string_view combobox_parts[] = {"value", "marker", "list", "option", "check", "label"};
 inline constexpr std::string_view slider_parts[] = {"caption", "label", "value", "track", "fill", "thumb", "rail"};
-inline constexpr std::string_view table_parts[] = {"header_row", "header", "header_label", "row", "cell"};
+inline constexpr std::string_view table_parts[] = {"header_row", "header",        "header_label",
+                                                   "row",        "resize_handle", "cell"};
 inline constexpr std::string_view color_picker_parts[] = {"swatch", "value"};
 inline constexpr std::string_view split_pane_parts[] = {"first", "handle", "second"};
 inline constexpr std::string_view scrollbar_parts[] = {"thumb"};
