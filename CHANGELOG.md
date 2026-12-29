@@ -4,6 +4,9 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+## v0.11.12 — 2026-12-29
+
+- Loading or checking a `.kumihimo` view [warns](docs/guides/menu-context.md#in-a-kumihimo-view) of a menu, tooltip or scrollbar that names no element because its `anchor` or `target` was meant to read a string. A host has nothing to adjust; one that prints the diagnostics of `Runtime::load_view` only for a rejected view can print them for a loaded one too.
 - A `.kumihimo` view [warns](docs/guides/menu-context.md#in-a-kumihimo-view) when a bare `anchor` or `target` is taken as an ID that no element has but is the name of a string its interface declares, where the menu closed at once without a diagnostic: `element_name`, from `kumihimo_view check`, `check_view` and in the diagnostics `Runtime::load_view` returns beside the view. `anchor: (cell)` reads the string, as it did before ([#741](https://github.com/animu-sphere/kumihimo/issues/741)).
 
 ## v0.11.11 — 2026-12-29
