@@ -2,8 +2,9 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
-## Unreleased
+## v0.12.1 — 2026-12-29
 
+- Text and wrapping rows no longer break in a box that was sized to hold them on one line, such as the widest label of a dialog. Only a host with a `TextShaper` of its own has something to adjust.
 - A label that sizes its dialog, or any other box of automatic width, [stays on one line](docs/architecture/layout.md#implemented-prototype-algorithm). With some fonts, texts and insets it wrapped, because adding the insets to its width and taking them away again lost a rounding step. A row with `flex_wrap` broke early for the same reason. Text and rows now break only when they pass their room by more than 1/64 unit; a host with a `TextShaper` of its own compares widths with `exceeds()` to do the same ([#754](https://github.com/animu-sphere/kumihimo/issues/754)).
 
 ## v0.12.0 — 2026-12-29
