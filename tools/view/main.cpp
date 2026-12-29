@@ -45,7 +45,8 @@ check loads each view with the files it imports, .svg icons included, which reso
   <file>:<line>:<column>: <code>: <message> on stderr, in the file where they stand, and warnings as
   <file>:<line>:<column>: warning: <code>: <message>; a warning alone does not fail the check. A shader fill that
   gives no fallback is a shader_fallback warning: where no backend draws the shader, such as the CPU reference,
-  it paints nothing.
+  it paints nothing. A bare anchor or target that no element has as its ID, but that names a string of the interface,
+  is an element_name warning: write (<name>) to read the string.
   --shader names the parameter manifest the build wrote for a shader a view imports, by the shader's path within
   the root, such as shaders/aurora.slang=build/procedural.aurora.parameters.json, and can be given for each one.
   With any --shader, each shader instance is checked against its manifest as a host checks it, and a shader import

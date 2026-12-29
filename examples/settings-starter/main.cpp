@@ -741,10 +741,9 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
             window.poll = [&] {
                 auto loaded = options.watch->poll(settings_watch::ViewWatch::Clock::now());
                 if (!loaded) return false;
-                if (!*loaded) {
-                    out << options.watch->describe(loaded->diagnostics) << std::flush;
-                    return false;
-                }
+                // What rejected the view, or the warnings a loaded one comes with.
+                out << options.watch->describe(loaded->diagnostics) << std::flush;
+                if (!*loaded) return false;
                 const auto reloaded = app.reload(bound(std::move(*loaded->value)));
                 if (!reloaded) {
                     out << options.watch->describe(reloaded.diagnostics) << std::flush;

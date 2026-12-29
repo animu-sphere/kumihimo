@@ -76,7 +76,8 @@ public:
             if (const auto source = file.empty() ? std::nullopt : read(file); source && error.byte_offset)
                 if (const auto at = kumihimo::text_position(*source, *error.byte_offset))
                     text += "(" + std::to_string(at->line) + "," + std::to_string(at->column) + ")";
-            text += ": " + error.code + ": " + error.message + "\n";
+            text += std::string(error.severity == kumihimo::Severity::warning ? ": warning: " : ": ") + error.code +
+                    ": " + error.message + "\n";
         }
         return text;
     }

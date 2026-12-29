@@ -9582,6 +9582,83 @@ view Wrong {
           "A declared command that is not a command ID must be reported at its declaration");
 }
 
+// A bare `anchor` or `target` that is an element's ID nowhere, but the name of a string the interface declares, is a
+// warning when the view is loaded and when it is checked.
+void element_names() {
+    const auto view = [](std::string_view named, std::string_view before = "") {
+        return std::string(before) + R"(view V {
+    input cell: string
+    binding held: string
+    input at: data
+    input menu_open: bool
+    command menu.close
+    command item.rename
+    command bar.press
+    Column {
+        id: root
+        Button { id: first  label: "First"  on activate: item.rename }
+        )" + std::string(named) +
+               "\n    }\n}\n";
+    };
+    const std::string rest =
+        "  open: menu_open  on close: menu.close  MenuItem { key: rename  label: \"Rename\"  on activate: "
+        "item.rename } }";
+    const auto menu = [&](std::string_view anchor) {
+        return "Menu { id: \"cell-menu\"  label: \"Cell\"  anchor: " + std::string(anchor) + rest;
+    };
+    // Whether loading and checking the source each give the one warning, at the name `covered` ends with.
+    const auto warned = [&](const std::string& source, std::string_view covered, std::string_view name) {
+        const auto loaded = LoadedView::parse(source, "test.kumihimo");
+        if (!loaded || loaded.diagnostics.size() != 1 || loaded.diagnostics != check_view(*loaded.value)) return false;
+        const auto& warning = loaded.diagnostics.front();
+        const auto begin = source.find(covered) + covered.size() - name.size();
+        return warning.code == "element_name" && warning.severity == Severity::warning && warning.source &&
+               warning.source->location.span == SourceSpan{begin, begin + name.size()} &&
+               warning.message.find("`(" + std::string(name) + ")`") != std::string::npos;
+    };
+    check(warned(view(menu("cell")), "anchor: cell", "cell") && warned(view(menu("held")), "anchor: held", "held"),
+          "A Menu's bare anchor that names a string input or binding must be a warning at the name");
+    check(warned(view("ContextMenu { id: context  label: \"Cell\"  at: at  target: cell" + rest), "target: cell",
+                 "cell") &&
+              warned(view("Tooltip { id: tip  text: \"Tip\"  anchor: cell }"), "anchor: cell", "cell") &&
+              warned(view("VerticalScrollbar { id: bar  label: \"Scroll\"  target: cell  on activate: bar.press }"),
+                     "target: cell", "cell"),
+          "Every element that names another must warn alike");
+    check(warned(view("Cell { id: used  cell: \"x\" }  " + menu("cell"),
+                      "component Cell { prop cell: string  Box { id: cell } }\n"),
+                 "anchor: cell", "cell"),
+          "An ID read from a prop must not count as an element of the prop's name");
+    check(warned(view("Anchored { }",
+                      "component Anchored { Column { Tooltip { id: tip  text: \"Tip\"  anchor: cell } } }\n"),
+                 "anchor: cell", "cell"),
+          "A component that names a string of the interface must warn");
+
+    const auto quiet = [&](const std::string& source, const char* message) {
+        const auto loaded = LoadedView::parse(source, "test.kumihimo");
+        check(loaded && loaded.diagnostics.empty() && check_view(*loaded.value).empty(), message);
+    };
+    for (const auto* anchor : {"first", "(cell)", "\"\" + cell", "\"cell\"", "other"})
+        quiet(view(menu(anchor)), "An ID, an expression, a string and an unknown name must not warn");
+    quiet(view("Box { id: cell }  " + menu("cell")), "A name an element has as its ID must not warn");
+    quiet(view("Box { id: \"cell\" }  " + menu("cell")), "An ID written as a string must count");
+    quiet(view("Tip { id: tip  cell: \"first\" }",
+               "component Tip { prop cell: string  Column { Tooltip { id: tip  text: \"Tip\"  anchor: cell } } }\n"),
+          "A prop that a bare name reads must not warn");
+
+    // The form the warning suggests reads the string, so the menu opens at the element it holds the ID of.
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 200}, .text = &text});
+    (void)app.state("cell", std::string("first"));
+    (void)app.state("held", std::string());
+    (void)app.state("at", Point{});
+    const auto open = app.state("menu_open", true);
+    (void)take(app.command(Command("menu.close", "Close").run([open](Change& c) { c.set(open, false); })));
+    for (const auto* id : {"item.rename", "bar.press"}) (void)take(app.command(Command(id, id)));
+    take(app.mount(take(LoadedView::parse(view(menu("(cell)")), "test.kumihimo"))));
+    check(open.read() && app.focused() && app.focused()->starts_with("cell-menu"),
+          "`(cell)` must anchor the menu to the element the input names");
+}
+
 void imports() {
     check(import_path("./a.kumihimo", "views/main.kumihimo") == "views/a.kumihimo" &&
               import_path("../shared/b.kumihimo", "views/main.kumihimo") == "shared/b.kumihimo" &&
@@ -10182,6 +10259,7 @@ int main() {
         line_plot_diagnostics();
         view_interface();
         checking();
+        element_names();
         style_modules();
         authored_themes();
         imports();

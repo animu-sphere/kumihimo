@@ -278,7 +278,9 @@ public:
     // files it imports, not those its imports import. view_import reports a path import_path rejects, a file
     // `sources` does not supply, an import cycle, an imported file that defines a view and two components of one
     // name that a file would use; view_size reports more than max_view_files files. Diagnostics and node locations
-    // name the file, by identity, where they stand.
+    // name the file, by identity, where they stand. A loaded view can come with warnings, in Result::diagnostics:
+    // element_name where a bare `anchor` or `target` is an ID no element of the files has, but also the name of a
+    // string the view's interface declares, which `(<name>)` reads.
     static Result<LoadedView> parse(std::string_view source, std::string file, const ViewSources& sources = {});
 
     const std::string& name() const noexcept; // The name after `view`.
@@ -443,7 +445,8 @@ std::vector<Diagnostic> check_styles(const LoadedStyles& styles, const ViewShade
 // against the declaration they resolve, as composing does, and an import they do not resolve is reported; with
 // `shaped_fills` too, a `shape` and a shader `background` given together are checked against their pair's
 // declaration. A fill that gives no `fallback` is reported as a shader_fallback warning, since where no backend
-// draws its shader, such as the CPU reference, it paints nothing. Returns every diagnostic, located as composition
+// draws its shader, such as the CPU reference, it paints nothing. The warnings of LoadedView::parse are reported
+// again. Returns every diagnostic, located as composition
 // locates them.
 std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& shaders = {},
                                    const ViewShapedFills& shaped_fills = {});
