@@ -135,6 +135,7 @@ template<class Target> void copy_declared(const StyleDeclarations& d, Target& s)
     set(d.z_index, s.z_index);
     set(d.composition, s.composition);
     set(d.backdrop_blur, s.backdrop_blur);
+    set(d.blur, s.blur);
     set(d.clip_shape, s.clip_shape);
     set(d.mask, s.mask);
     set(d.color_matrix, s.color_matrix);
@@ -245,7 +246,8 @@ void limit_motion(ResolvedStyle& style, Motion motion) {
                                        .corner_radius = named.corner_radius,
                                        .box_shadow = named.box_shadow,
                                        .outline = named.outline,
-                                       .color_matrix = named.color_matrix},
+                                       .color_matrix = named.color_matrix,
+                                       .blur = named.blur},
                         .duration = style.transition->duration,
                         .easing = style.transition->easing,
                         .timings = {.opacity = own.opacity,
@@ -255,13 +257,14 @@ void limit_motion(ResolvedStyle& style, Motion motion) {
                                     .corner_radius = own.corner_radius,
                                     .box_shadow = own.box_shadow,
                                     .outline = own.outline,
-                                    .color_matrix = own.color_matrix},
+                                    .color_matrix = own.color_matrix,
+                                    .blur = own.blur},
                         .curve = style.transition->curve};
         shorten(kept);
         for (auto field :
              {&TransitionTimings::opacity, &TransitionTimings::background, &TransitionTimings::border_color,
               &TransitionTimings::color, &TransitionTimings::corner_radius, &TransitionTimings::box_shadow,
-              &TransitionTimings::outline, &TransitionTimings::color_matrix})
+              &TransitionTimings::outline, &TransitionTimings::color_matrix, &TransitionTimings::blur})
             if (auto& timing = kept.timings.*field) shorten(*timing);
         if (kept.properties.any())
             style.transition = kept;

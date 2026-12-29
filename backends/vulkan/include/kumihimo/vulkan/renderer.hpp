@@ -55,20 +55,23 @@ struct VulkanSubmissionStats {
     std::uint64_t layers = 0;         // Layer passes recorded into VulkanTarget::layers.
     std::uint64_t backdrop_blurs = 0; // Backdrops filtered for layers with a positive blur radius.
     std::uint64_t path_tiles = 0;     // Tiles drawn for DrawPath fills and strokes; each is one primitive.
-    // Render passes the submission begins: one per layer, and two per backdrop blur, whose filter interrupts the pass
-    // it belongs to. The host's own pass is not counted.
+    // Render passes the submission begins: one per layer, two more per layer that blurs itself, and two per backdrop
+    // blur, whose filter interrupts the pass it belongs to. The host's own pass is not counted.
     std::uint64_t render_passes = 0;
     // Intermediate surfaces held after the submission for layers and blurs, at most max_vulkan_layers, and the device
     // memory allocated for them, at most VulkanContext::max_surface_bytes. Retired surfaces stay for reuse until a
     // submission needs their place, so both cover more than this submission used.
     std::uint64_t surfaces = 0;
     std::uint64_t surface_bytes = 0;
-    // The part of surface_bytes that this submission draws into: one surface per layer and two per backdrop blur.
+    // The part of surface_bytes that this submission draws into: one surface per layer, two per backdrop blur
+    // and one that every layer blurring itself shares.
     std::uint64_t used_surface_bytes = 0;
+    std::uint64_t layer_blurs = 0; // Layers blurred by their own radius.
 };
 // Renderer-owned layer surfaces in existence at once; each frame's layers use surfaces no unretired frame uses.
 // A surface spans the target's pixel grid from its origin to the far edges of the layer's visible content.
 // Each backdrop blur also uses two surfaces for that frame: the copied backdrop and its horizontal pass.
+// Layers that blur themselves share one more.
 inline constexpr std::size_t max_vulkan_layers = 16;
 // Unretired submissions whose GPU interval is measured at once; a further one draws without a measurement.
 inline constexpr std::size_t max_vulkan_timed_submissions = 8;

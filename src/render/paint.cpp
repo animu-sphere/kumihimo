@@ -448,8 +448,8 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                 shares_edge(box.border_box, boxes[around].padding_box()))
                 met[around] = true;
         }
-        isolated[index] =
-            style.composition == Composition::layer || blurs_backdrop(box, style) || style.mask || style.color_matrix;
+        isolated[index] = style.composition == Composition::layer || blurs_backdrop(box, style) || style.mask ||
+                          style.color_matrix || style.blur > 0;
         const float inherited = box.parent == no_layout_parent ? 1 : opacities[box.parent];
         composed.push_back(inherited * style.opacity);
         opacities.push_back(isolated[index] ? 1 : composed.back());
@@ -526,14 +526,15 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         auto& parent = frames.back();
         if (managed(layer.box)) {
             const bool group = isolated[layer.box];
-            const auto& item = presence->capture(layer.box, box.clip, group ? composed[layer.box] : 1, blur,
-                                                 std::move(mask), style.color_matrix, std::move(layer.commands).take());
+            const auto& item =
+                presence->capture(layer.box, box.clip, group ? composed[layer.box] : 1, blur, std::move(mask),
+                                  style.color_matrix, style.blur, std::move(layer.commands).take());
             move_records(layer, emit_group(parent, *item.commands, item.clip, presence->layer(item), group));
             return;
         }
         switch_clip(parent, box.clip);
         parent.commands.push_back(
-            PushLayer{composed[layer.box], blur, std::nullopt, std::move(mask), style.color_matrix});
+            PushLayer{composed[layer.box], blur, std::nullopt, std::move(mask), style.color_matrix, style.blur});
         move_records(layer, parent.commands.size());
         auto painted = std::move(layer.commands).take();
         parent.commands.append(std::make_move_iterator(painted.begin()), std::make_move_iterator(painted.end()));
@@ -845,6 +846,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                                    : blurs_backdrop(box, style)            ? "/backdrop_blur"
                                    : style.mask                            ? "/mask"
                                    : style.color_matrix                    ? "/color_matrix"
+                                   : style.blur > 0                        ? "/blur"
                                                                            : "/composition";
                 diagnostics.push_back({"layer_limit",
                                        Severity::error,

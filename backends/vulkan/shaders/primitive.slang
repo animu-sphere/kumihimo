@@ -296,9 +296,28 @@ float4 layerRecolored(float4 color, float matrix) {
                          dot(kumihimoFillData[base + 2], color));
     return float4(clamp(made, 0, color.a), color.a);
 }
+// One axis of a layer's own blur. The fill data holds the whole radius, the share of the pixels just outside
+// it and the weight of one pixel, then the pixels samples clamp to and those that hold
+// content for the horizontal and for the vertical pass.
+float4 layerBlurred(int2 p, bool vertical, uint base) {
+    float4 filter = kumihimoFillData[base], region = kumihimoFillData[base + 1];
+    float4 held = kumihimoFillData[base + (vertical ? 3 : 2)];
+    int2 step = vertical ? int2(0, 1) : int2(1, 0);
+    int radius = int(filter.x);
+    int reach = filter.y > 0 ? radius + 1 : radius;
+    float4 sum = 0;
+    for (int i = -reach; i <= reach; ++i) {
+        int2 at = clamp(p + i * step, int2(region.xy), int2(region.zw) - 1);
+        if (backdropInside(at, held)) sum += backdropSource.Load(int3(at, 0)) * (abs(i) > radius ? filter.y : 1);
+    }
+    return sum * filter.z;
+}
+// Modes (params.y): 0 a backdrop's horizontal pass, 1 its composition, 2 and 3 a layer's own horizontal and vertical pass.
 [shader("fragment")]
 float4 backdropMain(VertexOutput input) : SV_Target {
     uint base = uint(input.params.x);
+    if (input.params.y >= 2)
+        return layerBlurred(int2(input.position.xy), input.params.y == 3, base);
     float4 settings = kumihimoFillData[base + 2], region = kumihimoFillData[base + 3];
     float4 copied = kumihimoFillData[base + 4];
     int radius = int(settings.z);
