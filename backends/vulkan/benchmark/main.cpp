@@ -1,11 +1,14 @@
-// The Vulkan benchmark: frames of the UI Kit's launch screen and of the Vulkan menu, whose Slang shaders, layers and
-// backdrop blur the renderer executes, drawn offscreen. It shares the report of the reference applications' benchmark
+// The Vulkan benchmark: frames of the UI Kit's launch screen, the Inspector, the game UI's HUD with its own shaders and
+// the Vulkan menu, whose Slang shaders, layers and backdrop blur the renderer executes, drawn offscreen. It shares the report of the reference applications' benchmark
 // mode; with --profile a report also holds each frame's GPU interval and the renderer's work.
+#include "../../../examples/game-ui/game/game.hpp"
+#include "../../../examples/inspector-hierarchy/screen.hpp"
 #include "../../../examples/ui-kit/screen.hpp"
 #include "../../../examples/vulkan-menu/host/menu.hpp"
 #include "../../../tools/benchmark/benchmark.hpp"
 #include "offscreen_host.hpp"
 #include <kumihimo/style/widget_tokens.hpp>
+#include <kumihimo/style/shader_set.hpp>
 #include <chrono>
 #include <cstring>
 #include <iostream>
@@ -33,13 +36,14 @@ bool replaced(const Result<authoring::RuntimeUpdate>& update) {
     if (!update) accepted(update.diagnostics);
     return update.value->replaced;
 }
-std::string artifact(const std::string& name) {
+std::string artifact(std::string_view name) {
     auto bytes = shader_reload::read(std::filesystem::path(KUMIHIMO_SHADER_DIR) / name);
-    if (!bytes || bytes->empty() || bytes->size() % 4) throw std::runtime_error("Cannot read shader " + name);
+    if (!bytes || bytes->empty()) throw std::runtime_error("Cannot read shader " + std::string(name));
     return std::move(*bytes);
 }
 std::vector<std::uint32_t> spirv(const std::string& name) {
     const auto bytes = artifact(name);
+    if (bytes.size() % 4) throw std::runtime_error("Malformed shader " + name);
     std::vector<std::uint32_t> code(bytes.size() / 4);
     std::memcpy(code.data(), bytes.data(), bytes.size());
     return code;
@@ -76,28 +80,31 @@ public:
         accepted(renderer->submit({++frame_, logical_, scale_}, paint));
         settle();
     }
-    // Times `update` and the recording of the paint it leaves as one frame, then executes that frame untimed; its
-    // GPU interval joins the frame.
-    template<class Update> void frame(Sample& sample, const authoring::Runtime& app, Update&& update) {
+    // Times `update` and the recording of what `paint` gives after it as one frame, then executes that frame untimed;
+    // its GPU interval joins the frame.
+    template<class Paint, class Update> void frame(Sample& sample, Paint&& paint, Update&& update) {
         host().begin(*renderer);
         sample.time(
             [&] {
                 if (profiler_) profiler_->begin(frame_ + 1);
                 const bool changed = update();
-                accepted(renderer->submit({++frame_, logical_, scale_}, app.frame()));
+                accepted(renderer->submit({++frame_, logical_, scale_}, paint()));
                 if (profiler_) profiler_->end(changed ? FrameOutcome::accepted : FrameOutcome::unchanged);
                 changed_ += changed;
             },
             [&] { settle(); });
     }
-    Counters counters(const authoring::Runtime& app) const {
+    Counters counters(std::size_t nodes, const UiDrawList& paint) const {
         const auto stats = renderer->submission_stats();
         return {{"frames", frames},
                 {"changed_frames", changed_},
-                {"nodes", app.inspection().elements.size()},
-                {"draw_commands", app.frame().commands.size()},
+                {"nodes", nodes},
+                {"draw_commands", paint.commands.size()},
                 {"draw_calls", std::size_t(stats.draw_calls)},
                 {"primitives", std::size_t(stats.primitives)}};
+    }
+    Counters counters(const authoring::Runtime& app) const {
+        return counters(app.inspection().elements.size(), app.frame());
     }
     std::size_t changed() const { return changed_; }
     std::optional<VulkanRenderer> renderer;
@@ -119,7 +126,8 @@ template<class Update> Counters ui_kit(Sample& sample, bool changes, Update&& up
     examples::UiKitScreen kit(sample.profiler);
     Screen screen(sample.profiler, kit.app().viewport(), 1);
     screen.prepare(kit.app().frame());
-    for (int i = 0; i < frames; ++i) screen.frame(sample, kit.app(), [&] { return update(kit, i); });
+    const auto paint = [&]() -> const UiDrawList& { return kit.app().frame(); };
+    for (int i = 0; i < frames; ++i) screen.frame(sample, paint, [&] { return update(kit, i); });
     if (screen.changed() != (changes ? frames : 0)) throw std::runtime_error("The UI Kit changed in other frames");
     return screen.counters(kit.app());
 }
@@ -140,6 +148,67 @@ Counters ui_kit_theme(Sample& sample) {
     });
 }
 
+// The Inspector at 1.5 times its size, whose pointer goes back and forth between two rows of its Hierarchy.
+Counters inspector_hover(Sample& sample) {
+    examples::InspectorScreen inspector(sample.profiler);
+    Screen screen(sample.profiler, inspector.viewport(), 1.5f);
+    const auto paint = [&]() -> const UiDrawList& { return inspector.paint(); };
+    inspector.hover("hierarchy-item-cube", std::chrono::microseconds(1));
+    screen.prepare(paint());
+    for (int i = 0; i < frames; ++i) {
+        const auto before = paint();
+        screen.frame(sample, paint, [&] {
+            inspector.hover(i % 2 ? "hierarchy-item-cube" : "hierarchy-item-sphere",
+                            std::chrono::microseconds((i + 1) * 1'000'000ll / 60));
+            return true;
+        });
+        if (paint() == before) throw std::runtime_error("The Inspector did not show the pointer's row");
+    }
+    return screen.counters(inspector.elements(), paint());
+}
+
+// The game's HUD at 1920x1080 pixels, below its menus, which show nothing: its shaders draw two cooldowns and shake the
+// failing readout of health.
+Counters hud_active(Sample& sample) {
+    std::vector<CompiledShader> compiled;
+    ShaderCatalog declared;
+    for (const auto& entry : game_ui::take(load_shader_set(artifact(GAME_UI_SHADER_SET))).shaders)
+        declare_shader(
+            declared, compiled.emplace_back(game_ui::take(load_compiled_shader(
+                          entry, [](std::string_view file) -> std::optional<std::string> { return artifact(file); }))));
+    game_ui::Game game(game_ui::Source::view, sample.profiler, std::move(declared));
+    Screen screen(sample.profiler, game_ui::viewport, 1.5f);
+    for (const auto& shader : compiled) accepted(screen.renderer->register_shader(shader));
+    game.press(game_ui::Button::a);
+    game.advance(14.5); // Health is at 30 and falls on.
+    game.hud().settle();
+    game.press(game_ui::Button::b);
+    game.press(game_ui::Button::up);
+    game.advance(1. / 60);
+    UiDrawList shown = game.frame();
+    screen.prepare(shown);
+    for (int i = 0; i < frames; ++i) {
+        const auto before = shown;
+        screen.frame(
+            sample, [&]() -> const UiDrawList& { return shown; },
+            [&] {
+                game.advance(1. / 60);
+                shown = game.frame();
+                return true;
+            });
+        if (shown == before) throw std::runtime_error("The HUD did not follow the world");
+    }
+    const auto stats = screen.renderer->submission_stats();
+    if (stats.procedural_fills != 2 || stats.procedural_fallbacks || stats.layer_effects != 1 ||
+        stats.layer_effect_fallbacks)
+        throw std::runtime_error("The HUD did not draw its cooldowns and its failing readout with its shaders");
+    auto counters =
+        screen.counters(game.hud().app().inspection().elements.size() + game.app().inspection().elements.size(), shown);
+    counters.emplace("procedural_fills", std::size_t(stats.procedural_fills));
+    counters.emplace("layer_effects", std::size_t(stats.layer_effects));
+    return counters;
+}
+
 // The menu at 1920x1080 pixels with its shaders moving, as its window presents it.
 Counters slang_menu(Sample& sample) {
     using vulkan_menu::Menu;
@@ -156,8 +225,9 @@ Counters slang_menu(Sample& sample) {
     host().upload_texture({Menu::mosaic_cells, Menu::mosaic_cells}, tiles);
     accepted(renderer.bind_image(Menu::mosaic_tiles, host().texture(), host().sampler()));
     screen.prepare(menu.paint());
+    const auto paint = [&]() -> const UiDrawList& { return menu.runtime->frame(); };
     for (int i = 0; i < frames; ++i)
-        screen.frame(sample, *menu.runtime, [&] {
+        screen.frame(sample, paint, [&] {
             menu.changed = false;
             menu.advance(std::chrono::microseconds((i + 1) * 1'000'000ll / 60));
             return menu.changed;
@@ -178,6 +248,11 @@ const benchmark::Workload workloads[]{
      "placeholder"},
     {"ui-kit-theme", "60 frames that switch it between the dark and the default theme", ui_kit_theme, "vulkan",
      "placeholder"},
+    {"inspector-hover", "60 frames in which the pointer moves between two rows of the Inspector's Hierarchy",
+     inspector_hover, "vulkan", "placeholder"},
+    {"game-hud",
+     "60 frames of the game's HUD at 1920x1080, with two cooldowns and a failing readout drawn by its shaders",
+     hud_active, "vulkan", "placeholder"},
     {"slang-menu", "60 frames of the Vulkan menu's moving Slang shaders, layers and backdrop blur at 1920x1080",
      slang_menu, "vulkan", "placeholder"},
 };

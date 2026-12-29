@@ -715,7 +715,7 @@ The game UI's time a frame at 60 frames per second: the world's new values proje
 | `pack-open` | The press that opens the pack of 2,000 slots, then each frame of its fade. |
 | `pack-scroll` | 60 frames that each scroll the open pack by 48 logical units. |
 
-The Vulkan benchmark draws two existing screens offscreen, without a window or presentation. It needs a Windows build with `KUMIHIMO_BUILD_VULKAN` and examples, and a Vulkan 1.1 GPU:
+The Vulkan benchmark draws the reference applications' screens and the Vulkan menu offscreen, without a window or presentation. It needs a Windows build with `KUMIHIMO_BUILD_VULKAN` and examples, and a Vulkan 1.1 GPU:
 
 ```powershell
 cmake --build build-vulkan --config Release --target kumihimo_vulkan_benchmark
@@ -730,6 +730,8 @@ Its workloads each time 60 frames, a frame being the UI update and the recording
 | `ui-kit-idle` | The [UI Kit](ui-kit.md)'s unchanged launch screen, 1360 × 1500 pixels, recorded again. |
 | `ui-kit-hover` | The pointer moves between two buttons of that screen. |
 | `ui-kit-theme` | The screen switches between the dark and the default theme. |
+| `inspector-hover` | The pointer moves between two rows of the [Inspector](inspector-hierarchy.md)'s Hierarchy, at device scale 1.5. |
+| `game-hud` | The [game UI](../integrations/game-ui.md#in-a-window)'s HUD at 1920 × 1080 pixels while the world runs: the game's own shaders draw two cooldowns and shake the failing readout of health. |
 | `slang-menu` | The [Vulkan menu](../architecture/rendering.md#implemented-win32-vulkan-example-host) at 1920 × 1080 pixels, with its moving Slang shaders, layers and backdrop blur. |
 
 The benchmark waits for the GPU after each frame, outside the timed interval. With `--profile` the report adds `profile.gpu_ns`, the median, p95 and p99 of the frames' [GPU intervals](../architecture/rendering.md#implemented-vulkan-gpu-timing) with how many were `measured` and `missing` over all samples, and `profile.work` counts draw calls, render passes and uploads. What the renderer holds, such as surfaces and their memory, is reported as a sample's highest value rather than a sum. `device` names the GPU and its driver. A leading `--validate` enables the Khronos validation layer and fails on its errors; leave it out when timing. The [recorded baseline](../architecture/rendering.md#recorded-frame-cost) is with the renderer.
