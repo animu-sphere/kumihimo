@@ -154,6 +154,7 @@ if(KUMIHIMO_BUILD_TOOLS)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/documents/views/part.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/installed-consumer/views/consumer.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/installed-consumer/views/caption.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/anchor-view.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/broken-view.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/shader-view.kumihimo)
     # Every repository view passes kumihimo_view check, a mistake is reported at its file, line and column, and
@@ -174,6 +175,10 @@ if(KUMIHIMO_BUILD_TOOLS)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/broken-view.kumihimo)
     set_tests_properties(view_check_location PROPERTIES
         PASS_REGULAR_EXPRESSION "broken-view.kumihimo:8:58: view_name: Declare 'of'")
+    kumihimo_add_check(view_check_element_name kumihimo_view contract core check
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/anchor-view.kumihimo)
+    set_tests_properties(view_check_element_name PROPERTIES PASS_REGULAR_EXPRESSION
+        "anchor-view.kumihimo:11:21: warning: element_name: `anchor` takes the bare name 'cell'")
     # A style module is checked by itself.
     kumihimo_add_check(view_check_styles kumihimo_view contract core check
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/broken.style.kumihimo)

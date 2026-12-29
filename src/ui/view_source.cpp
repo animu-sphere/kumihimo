@@ -137,6 +137,8 @@ struct detail::ViewTree {
         const auto found = visible_records.front().find(named);
         return found == visible_records.front().end() ? nullptr : found->second;
     }
+    // What loading the view warns of, which check_view reports too.
+    std::vector<Diagnostic> warnings;
 };
 
 // The elements a mounted view composed, each kept with the names it read, by its node. Only an element that its node
@@ -5784,6 +5786,76 @@ std::optional<std::string> import_path(std::string_view path, std::string_view f
     return resource_path(path, from, ".kumihimo");
 }
 
+namespace {
+// Finds the bare names `anchor` and `target` take as author IDs although the view's interface declares a string of
+// that name and no element of its files has such an ID, so that the author most likely meant to read the string.
+struct ElementNames {
+    struct Use {
+        const Property* property;
+        std::size_t module;
+    };
+    std::set<std::string, std::less<>> strings; // The string inputs and bindings the interface declares.
+    std::set<std::string, std::less<>> ids;     // The IDs elements and component invocations write out.
+    std::vector<Use> uses;                      // What names an element by one of `strings`.
+    std::vector<std::string_view> locals;       // Props, states, loop items and slot props, which a bare name reads.
+
+    void visit(const Node& node, std::size_t module) {
+        const auto outer = locals.size();
+        if (node.shape == Node::Shape::loop) locals.push_back(node.variable);
+        for (const auto& [name, span] : node.taken) locals.push_back(name);
+        if (node.shape == Node::Shape::element) {
+            const auto* widget = widget_table::find(node.kind);
+            for (const auto& property : node.properties) {
+                const auto& written = property.value;
+                const bool bare =
+                    written.form == Written::Form::name && std::ranges::find(locals, written.text) == locals.end();
+                if (property.event) continue;
+                if (property.name == "id") {
+                    if (bare || written.form == Written::Form::string) ids.insert(written.text);
+                } else if (bare && widget && (property.name == "anchor" || property.name == "target") &&
+                           strings.contains(written.text) &&
+                           std::ranges::any_of(widget->properties, [&](const ViewPropertyDescriptor& descriptor) {
+                               return descriptor.name == property.name && descriptor.type == ViewValueType::identifier;
+                           })) {
+                    uses.push_back({&property, module});
+                }
+            }
+        }
+        for (const auto& child : node.children) visit(child, module);
+        for (const auto& arm : node.arms)
+            for (const auto& child : arm) visit(child, module);
+        locals.resize(outer);
+    }
+    static std::vector<Diagnostic> warnings(const detail::ViewTree& tree) {
+        ElementNames names;
+        for (const auto& requirement : tree.interface)
+            if (requirement.type == Requirement::Type::string) names.strings.insert(requirement.name);
+        if (names.strings.empty()) return {};
+        names.visit(tree.root, 0);
+        for (const auto& component : tree.components) {
+            names.locals.clear();
+            for (const auto& prop : component.props) names.locals.push_back(prop.name);
+            for (const auto& state : component.states) names.locals.push_back(state.name);
+            names.visit(component.root, component.module);
+            for (const auto& entry : component.more) names.visit(entry, component.module);
+        }
+        std::vector<Diagnostic> found;
+        for (const auto& [property, module] : names.uses) {
+            const auto& written = property->value;
+            if (names.ids.contains(written.text)) continue;
+            auto warning = view_error("element_name", tree.files[module], written.span,
+                                      "`" + property->name + "` takes the bare name '" + written.text +
+                                          "' as an element's ID, which no element of the view has; write `(" +
+                                          written.text + ")` to read the string of that name, or `\"" + written.text +
+                                          "\"` for the ID of an element the host composes.");
+            warning.severity = Severity::warning;
+            found.push_back(std::move(warning));
+        }
+        return found;
+    }
+};
+} // namespace
+
 Result<LoadedView> LoadedView::parse(std::string_view source, std::string file, const ViewSources& sources) {
     auto tree = std::make_shared<detail::ViewTree>();
     try {
@@ -5791,7 +5863,9 @@ Result<LoadedView> LoadedView::parse(std::string_view source, std::string file, 
     } catch (const Failure& failure) {
         return {std::nullopt, {failure.diagnostic}};
     }
-    return {LoadedView(std::move(tree)), {}};
+    tree->warnings = ElementNames::warnings(*tree);
+    auto warnings = tree->warnings;
+    return {LoadedView(std::move(tree)), std::move(warnings)};
 }
 
 const std::string& LoadedView::name() const noexcept { return tree_->name; }
@@ -6059,7 +6133,7 @@ std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& sh
                       "needs a container: make the view's root a Column, Row or ScrollView.");
     }
     // A component composed several times reports a problem of its body once.
-    std::vector<Diagnostic> unique;
+    std::vector<Diagnostic> unique = tree.warnings;
     for (auto& diagnostic : loader.errors) {
         const auto same = [&](const Diagnostic& earlier) {
             return earlier.code == diagnostic.code && earlier.message == diagnostic.message &&
@@ -6074,7 +6148,9 @@ Result<Element> load_view(std::string_view source, std::string file, const ViewS
                           const ViewSources& sources) {
     auto view = LoadedView::parse(source, std::move(file), sources);
     if (!view) return {std::nullopt, std::move(view.diagnostics)};
-    return view.value->compose(scope);
+    auto element = view.value->compose(scope);
+    element.diagnostics.insert(element.diagnostics.end(), view.diagnostics.begin(), view.diagnostics.end());
+    return element;
 }
 
 } // namespace kumihimo::authoring

@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- A `.kumihimo` view [warns](docs/guides/menu-context.md#in-a-kumihimo-view) when a bare `anchor` or `target` is taken as an ID that no element has but is the name of a string its interface declares, where the menu closed at once without a diagnostic: `element_name`, from `kumihimo_view check`, `check_view` and in the diagnostics `Runtime::load_view` returns beside the view. `anchor: (cell)` reads the string, as it did before ([#741](https://github.com/animu-sphere/kumihimo/issues/741)).
+
 ## v0.11.11 — 2026-12-29
 
 - A `.kumihimo` view splits further into files: a component takes [lists, host data and host elements as props](docs/architecture/ui-model.md#implemented-kumihimo-views) and can stand for a Tab or a group of columns, and a host [installs its views](docs/guides/development.md#install-checked-documents) without naming what they import. Escape no longer applies a number typed in the panel it closes. The entry marked **Behavior change** is what a person may notice; a host has nothing to adjust.

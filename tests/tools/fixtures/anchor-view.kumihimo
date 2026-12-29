@@ -1,0 +1,17 @@
+view Example {
+    input cell: string
+    input menu_open: bool
+    command menu.close
+    command item.rename
+    Column {
+        Button { id: first  label: "First"  on activate: item.rename }
+        Menu {
+            id: "cell-menu"
+            label: "Cell"
+            anchor: cell
+            open: menu_open
+            on close: menu.close
+            MenuItem { key: rename  label: "Rename"  on activate: item.rename }
+        }
+    }
+}

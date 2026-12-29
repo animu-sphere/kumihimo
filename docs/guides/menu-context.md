@@ -100,7 +100,7 @@ ContextMenu {
 }
 ```
 
-An anchor or target written in a component's body names an element its body writes. The runtime requests `on open` and `on close` without arguments; an item's command can have its own, such as `on activate: asset.open(path: item.path)`. A menu is a layer, so it cannot be the view's root, and its items hold no submenus; a [MenuBar's](menu-bar.md#in-a-kumihimo-view) do.
+`anchor` and `target` take an element's ID, so one menu for whichever element was pressed reads the ID the host keeps in parentheses: `anchor: (cell)` with `input cell: string`. A bare `cell` is the ID `cell`; when no element has it, loading or [checking the view](../architecture/ui-model.md#implemented-kumihimo-views) warns with `element_name`. An anchor or target written in a component's body names an element its body writes. The runtime requests `on open` and `on close` without arguments; an item's command can have its own, such as `on activate: asset.open(path: item.path)`. A menu is a layer, so it cannot be the view's root, and its items hold no submenus; a [MenuBar's](menu-bar.md#in-a-kumihimo-view) do.
 
 ## Wire the host
 

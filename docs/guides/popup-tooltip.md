@@ -50,7 +50,7 @@ for item in items {
 }
 ```
 
-`distance` is the C++ `gap` to the anchor, since `gap` spaces the children of any element. The [pack](../integrations/game-ui.md#pack) of the game UI describes its items this way.
+`anchor` takes an ID as a [menu's does](menu-context.md#in-a-kumihimo-view): `(name)` reads one from the interface. `distance` is the C++ `gap` to the anchor, since `gap` spaces the children of any element. The [pack](../integrations/game-ui.md#pack) of the game UI describes its items this way.
 
 ## Wire the host
 
