@@ -238,18 +238,20 @@ private:
             return ui::Column(std::move(children),
                               {.id = std::move(id), .classes = {style("HudPanel")}, .style = std::move(own)});
         };
-        // The shade of a cooldown, whose `left` share it covers from the top round.
-        const auto cooling = [](double left) {
-            const Color shade{0x3b / 255.f, 0x44 / 255.f, 0x68 / 255.f, 1},
-                hand{0xf2 / 255.f, 0xb8 / 255.f, 0x4b / 255.f, 1}, clear{0, 0, 0, 0};
+        constexpr Color shade{0x3b / 255.f, 0x44 / 255.f, 0x68 / 255.f, 1},
+            hand{0xf2 / 255.f, 0xb8 / 255.f, 0x4b / 255.f, 1}, clear{0, 0, 0, 0};
+        // One color for the `left` share of a turn from the top round, and another for the rest.
+        const auto turn = [](double left, Color covered, Color open) {
             const auto end = static_cast<float>(left);
-            return ui::Box({}).fill(
-                ui::Shader(std::string(cooldown_shader))
-                    .param("left", left)
-                    .param("shade", shade)
-                    .param("hand", hand)
-                    .fallback(
-                        ConicGradient{{.5f, .5f}, 0, {}, {}, {{0, shade}, {end, shade}, {end, clear}, {1, clear}}}));
+            return ConicGradient{{.5f, .5f}, 0, {}, {}, {{0, covered}, {end, covered}, {end, open}, {1, open}}};
+        };
+        // The shade of a cooldown.
+        const auto cooling = [&](double left) {
+            return ui::Box({}).fill(ui::Shader(std::string(cooldown_shader))
+                                        .param("left", left)
+                                        .param("shade", shade)
+                                        .param("hand", hand)
+                                        .fallback(turn(left, shade, clear)));
         };
         const auto text = [](const ui::ViewRecord& record, const char* field) {
             return std::get<std::string>(record.find(field)->second);
@@ -271,7 +273,9 @@ private:
                                        .stack_vertical = Align::center}})},
                 {.id = "skill-" + text(skill, "id"),
                  .classes = {style("Slot")},
-                 .style = {.width = Dimension::points(80), .height = Dimension::points(80)}}));
+                 .style = {.width = Dimension::points(80),
+                           .height = Dimension::points(80),
+                           .border_gradient = turn(std::get<double>(skill.find("cooling")->second), shade, hand)}}));
         auto health = ui::ProgressBar("Health", std::lround(health_.read() * 100) / 100.,
                                       {.node = {.id = "health", .classes = {style("Health")}}});
         auto side_gap = side;

@@ -73,7 +73,7 @@ Every widget has [public parts and a token-driven default look](../architecture/
 
 ### Effects and composition
 
-Starting from [offscreen layers](../architecture/rendering.md#implemented-offscreen-layers) and [backdrop blur](../architecture/rendering.md#implemented-backdrop-blur), and only after [current](current.md) has measured their GPU cost and bounded their surfaces:
+Starting from [offscreen layers](../architecture/rendering.md#implemented-offscreen-layers) and [backdrop blur](../architecture/rendering.md#implemented-backdrop-blur), within the bounds of their surfaces and compared with the [recorded cost](../architecture/rendering.md#recorded-frame-cost):
 
 | Candidate | Remaining scope |
 | --- | --- |
@@ -274,7 +274,7 @@ Join the [C++ authoring API](../proposals/cpp-authoring.md), [`.kumihimo` source
 | Reactive composition | `When` / `Match`, scoped context such as theme and locale, command scopes, on the [component scopes](../architecture/ui-model.md#implemented-component-scopes-and-instance-state) | A toggled branch has defined lifetime and focus movement; context resolves to the nearest provider, updates and disposes per scope |
 | Reload foundation | Candidate preparation, accept/reject, last known good, state migration, broader reload migration; [style-only reload](../proposals/live-reload.md#reload-control) that keeps the tree | State preservation and continued operation on failure pass over existing JSON/IR; a file fixed after a rejected reload is accepted |
 | Live loading | A reusable file watching adapter beyond the [Settings starter's view watch](../guides/settings-starter.md#reload-an-edited-view), operating-system notifications instead of polling, HMR adapters, revisions tied to Replay | A second host, such as the Inspector, reloads its views through the shared adapter; the Web host takes HMR updates |
-| Slang and styles | Named C++ styles that lower to the shared cascade as `.kumihimo` styles do ([proposal](../proposals/cpp-authoring.md#proposed-widgets-interaction-styles-and-themes)); shader sources watched and accepted in one transaction with the views that use them, on the renderer-side replacement in [current](current.md) | A C++ style resolves as the same `.kumihimo` style does; an edit to a shader and its view is accepted or rejected as one, and a rejected one keeps the last good paint |
+| Slang and styles | Named C++ styles that lower to the shared cascade as `.kumihimo` styles do ([proposal](../proposals/cpp-authoring.md#proposed-widgets-interaction-styles-and-themes)); shader sources watched and accepted in one transaction with the views that use them, on the renderer-side [replacement](../architecture/rendering.md#implemented-shader-hot-reload) | A C++ style resolves as the same `.kumihimo` style does; an edit to a shader and its view is accepted or rejected as one, and a rejected one keeps the last good paint |
 | Editing and reproduction | Replay of reloads, the Path-finder connection and broader editor transports | Accepted changes reproduce; conflicting edits are rejected |
 | Property reflection | Node property metadata, derived and read-only values, declaration and default origins, under the [property reflection proposal](../proposals/property-reflection.md) | A generic Inspector discovers a node property's editor without a table of its own |
 

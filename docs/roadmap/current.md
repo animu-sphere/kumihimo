@@ -6,14 +6,7 @@ Make richer paint and reusable shader assets practical on the same runtime, with
 
 The [UI Kit](../guides/ui-kit.md) is the visual reference and the [Win32 Vulkan menu](../architecture/rendering.md#implemented-win32-vulkan-example-host) shows shaders and effects on screen. The [game UI](../integrations/game-ui.md#reference-application)'s HUD and the [Inspector](../guides/inspector-hierarchy.md) are the workloads. No slice adds a demo of its own. A slice that changes drawing compares its cost with the [recorded one](../architecture/rendering.md#recorded-frame-cost).
 
-- **Improve paint.** The rings the UI Kit or the HUD needs, on [gradient borders](../architecture/rendering.md#implemented-gradient-borders) and [outlines](../architecture/rendering.md#implemented-gradient-outlines).
-
-### Exit criteria
-
-- Standard paint agrees between the CPU reference and Vulkan within declared tolerances. Custom shaders have an explicit fallback and GPU output checked against an independent expectation.
-- What both C++ and `.kumihimo` expose gives equal semantics, layout and draw requests in both, and what follows host time reproduces in Replay.
-- A rejected shader and an exhausted budget keep the accepted presentation, and no resource is retired while a frame in flight uses it.
-- The reference workloads have recorded CPU and GPU measurements and resource counts that two builds can compare. Times stay outside replay equality, and a missing GPU sample is never zero.
+The outcomes selected for this milestone are in place and its exit criteria are met. What remains is the release.
 
 Unselected candidates: [backlog](backlog.md).
 Implemented capabilities and limits: [support matrix](../reference/support-matrix.md).

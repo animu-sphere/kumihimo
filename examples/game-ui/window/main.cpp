@@ -997,7 +997,7 @@ struct App {
     }
     // Checks a ring near the edge of each skill's circle, outside its text, against what the world says is left:
     // `shade` from the top round to there, `hand` where it ends and the circle's own color after it. A flat shader
-    // paints `hand` everywhere.
+    // paints `hand` everywhere. The ring outside it, which no shader draws, is `shade` to there and `hand` after it.
     void check_cooldowns(bool flat) const {
         const auto& world = game_world();
         const std::pair<const char*, double> skills[]{
@@ -1012,9 +1012,9 @@ struct App {
             const auto& box = element->geometry->border_box;
             const auto circle = bytes(element->style.background);
             const Point center{box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
-            constexpr double radius = 34, tau = 6.283185307179586;
+            constexpr double inside = 34, ring = 38.5, tau = 6.283185307179586;
             int covered = 0, open = 0;
-            const auto expect = [&](double turn, const std::array<int, 3>& wanted) {
+            const auto expect = [&](double turn, const std::array<int, 3>& wanted, double radius) {
                 const auto x = static_cast<std::size_t>((center.x + radius * std::sin(turn * tau)) * scale);
                 const auto y = static_cast<std::size_t>((center.y - radius * std::cos(turn * tau)) * scale);
                 const auto& found = captured.pixels.at(y * captured.extent.width + x);
@@ -1027,12 +1027,14 @@ struct App {
             for (int i = 0; i < points; ++i) {
                 const double turn = (i + .5) / points;
                 // Two units and a pixel from an edge, along the ring.
-                const double margin = (2 + 1.5 / scale) / (radius * tau);
+                const double margin = (2 + 1.5 / scale) / (inside * tau);
+                if (std::abs(turn - left) > margin && turn > margin && turn < 1 - margin)
+                    expect(turn, turn < left ? shade : hand, ring);
                 if (!flat && (std::abs(turn - left) < margin || turn < margin || turn > 1 - margin)) continue;
                 ++(turn < left ? covered : open);
-                expect(turn, flat ? hand : turn < left ? shade : circle);
+                expect(turn, flat ? hand : turn < left ? shade : circle, inside);
             }
-            expect(left, hand);
+            expect(left, hand, inside);
             require(covered > 10 && open > 5, "The smoke must see both parts of each cooldown");
         }
         const auto stats = renderer->submission_stats();

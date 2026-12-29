@@ -10,6 +10,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 - A Slang shader of the application can redraw an element with everything it holds, such as a readout that shakes when it fails: [`effect`](docs/architecture/rendering.md#implemented-layer-effects) in a `.kumihimo` element or style, and `StyleDeclarations::effect` in C++. The shader reads the element's painted pixels and typed parameters, and draws within a declared reach. `kumihimo_add_shader_set` builds it under `EFFECTS`. It runs on the Vulkan renderer; elsewhere the element shows as it is.
 - The [Vulkan benchmark](docs/guides/development.md#performance-benchmark-suite) also times the Inspector and the game's HUD with its own shaders on the GPU: `inspector-hover` and `game-hud`.
 - A game that takes a pointer press for itself alone learns how to [end it for the UI](docs/architecture/input.md#sharing-input-with-a-world): one `PointerCancel` when the press comes back unclaimed. Without it, or the release, the next click on a control does nothing. The behavior is unchanged ([#747](https://github.com/animu-sphere/kumihimo/issues/747)).
+- In the [game UI](docs/integrations/game-ui.md#hud-composition), a ring around each skill lights up as its cooldown ends and is whole when the skill is ready: a conic gradient on the border of a round element, in the view and in C++.
 
 ## v0.11.12 — 2026-12-29
 

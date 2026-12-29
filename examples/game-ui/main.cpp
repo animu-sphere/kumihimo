@@ -348,6 +348,44 @@ void check_hud(Size size, Edges safe, const std::string& objective, std::span<co
     }
     require(forms[0] == forms[1], "The view's HUD and the C++ one differ" + at);
 }
+// The ring around each skill lights up from where its cooldown ends, and is whole once the skill is ready.
+void check_rings(Source source) {
+    Game game(source);
+    game.press(Button::a);
+    game.press(Button::b);
+    game.press(Button::up);
+    Glyphs glyphs;
+    GlyphCache cache(glyphs);
+    CpuFrameCapture frames(&cache);
+    auto& hud = game.hud().app();
+    double shown = 0;
+    for (const double until : {1., 3., 4., 10.}) {
+        game.advance(until - shown);
+        shown = until;
+        for (const float scale : {1.f, 1.5f}) {
+            const auto extent = take(capture_extent(viewport, scale));
+            const auto image = take(frames.capture(
+                {.logical_size = viewport, .device_scale = scale, .extent = extent, .paint = &hud.frame()}));
+            for (const auto& [id, cooldown] :
+                 {std::pair{"skill-dash", dash_cooldown}, std::pair{"skill-flare", flare_cooldown}}) {
+                const double left = std::max(0., 1 - until / cooldown), tau = 6.283185307179586;
+                const auto center = middle(hud, id);
+                constexpr int points = 90;
+                for (int i = 0; i <= points; ++i) {
+                    // The top round itself too, which a whole ring crosses without a seam.
+                    const double turn = double(i) / points, radius = 38.5;
+                    if (left > 0 && (std::abs(turn - left) < .01 || turn < .01 || turn > .99)) continue;
+                    const Point at{center.x + float(radius * std::sin(turn * tau)),
+                                   center.y - float(radius * std::cos(turn * tau))};
+                    require(pixel(image, at, scale) ==
+                                (turn < left ? std::array{0x3b, 0x44, 0x68} : std::array{0xf2, 0xb8, 0x4b}),
+                            std::string(id) + "'s ring is wrong " + std::to_string(turn) + " turns round, " +
+                                std::to_string(until) + " seconds in");
+                }
+            }
+        }
+    }
+}
 // The pointer reaches either the UI or the world, and a press decides for its whole drag.
 void check_world_input(Source source) {
     Game game(source);
@@ -452,7 +490,10 @@ void check_huds() {
     }
     require(check_clocks(Source::view) == check_clocks(Source::cpp), "The view and the C++ form differ after a pause");
     require(check_readout(Source::view) == check_readout(Source::cpp), "The view's failing readout differs from C++'s");
-    for (const auto source : {Source::view, Source::cpp}) check_world_input(source);
+    for (const auto source : {Source::view, Source::cpp}) {
+        check_world_input(source);
+        check_rings(source);
+    }
     std::cout << "Game UI: each press reaches either the UI or the world, also when it is dragged across or the game "
                  "pauses, played back to the same frames.\n"
                  "Game UI: the HUD holds still while the pause menu moves, in .kumihimo and in C++, played back to the "

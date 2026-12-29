@@ -676,6 +676,7 @@ The work of a frame is the same in every run. Passes are the renderer's own, sur
 | `slang-menu` | 10 | 48 | 4 | 6 KB | 4, 54.1 MiB | 187 |
 
 - Compare the work first. The GPU times of the UI Kit's three workloads differ about seven times for nearly the same draws. The GPU idles between frames while the CPU updates, so its clock is the likely cause; the benchmark neither fixes nor records it. The CPU medians of two builds are comparable only when both ran in turn on the same machine.
+- `game-hud` was recorded before the HUD's skills had [rings](../integrations/game-ui.md#hud-composition). They add two primitives and 67 allocations to its frame, and about 4 µs of GPU time (71 against 75 µs, the median of six runs of each in turn). The circle that clips a cooldown is smaller inside its ring, which leaves 30.9 MiB of surfaces.
 - An unchanged screen drawn again uploads all its primitives again. A host that draws only when an update replaced something avoids that frame.
 - Full-window layers, effects and blur hold most of the surface memory measured here, for few primitives: the menu's four surfaces and the five that the HUD's one layer effect and its rounded clips need.
 
