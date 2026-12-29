@@ -3149,6 +3149,31 @@ void layer_fixtures(Host& host) {
         DrawRect{{{14, 18}, {18, 12}}, {.8f, .1f, .3f, 1}},
         PopLayer{},
     }};
+    // Recolored layers: alone, beside a turned clip and a mask, and nested, where offsets and clamping show.
+    PushLayer dimmed{1, std::nullopt, oval,
+                     LayerMask{{{1, 1}, {14, 10}}, LinearGradient{{0, 0}, {1, 0}, solid, {0, 0, 0, .25f}}},
+                     ColorMatrix::saturation(.3f).then(ColorMatrix::brightness(.6f))};
+    const auto matrix = [](const ColorMatrix& m) {
+        return PushLayer{.9f, std::nullopt, std::nullopt, std::nullopt, m};
+    };
+    const UiDrawList recolored{{
+        backdrop,
+        matrix(ColorMatrix::saturation(0)),
+        DrawRect{{{2.137f, 1.137f}, {18.71f, 14.71f}}, {.9f, .3f, .2f, .75f}, 5, {}, FillShape::rectangle, true},
+        DrawRect{{{8, 6}, {16, 6}}, {.2f, .6f, .9f, 1}},
+        PopLayer{},
+        PushTransform{{.8f, .6f, -.6f, .8f, 16.137f, 3.137f}},
+        dimmed,
+        DrawRect{{{0, 0}, {20, 14}}, {.9f, .7f, .2f, 1}},
+        PopLayer{},
+        PopTransform{},
+        matrix({{-1, 0, 0, 1, 0, -1, 0, 1, 0, 0, -1, 1}}),
+        DrawRect{{{2, 18}, {12, 12}}, {.8f, .1f, .3f, .5f}},
+        matrix(ColorMatrix::saturation(3)),
+        DrawRect{{{6, 20}, {18, 8}}, {.7f, .4f, .3f, .8f}},
+        PopLayer{},
+        PopLayer{},
+    }};
     // The same commands without the layers, opacities aside: the content's own GPU/CPU difference.
     UiDrawList flat = scene;
     std::erase_if(flat.commands, [](const DrawCommand& command) {
@@ -3221,6 +3246,11 @@ void layer_fixtures(Host& host) {
                       << '\n';
             check(mask_layers == 3 && faded <= 3.0 / 255,
                   "GPU layer masks differ from the CPU scalar reference beyond 3/255");
+            const auto [colored, matrix_layers] = compare(recolored, scale, "layer-matrix-" + suffix);
+            std::cout << "Layer color matrix comparison path=" << path << " scale=" << scale
+                      << " max linear error=" << colored << '\n';
+            check(matrix_layers == 4 && colored <= 3.0 / 255,
+                  "GPU layer color matrices differ from the CPU scalar reference beyond 3/255");
         }
         // A one-command layer composes like that command at the layer's opacity.
         const auto render = [&](const UiDrawList& list, const char* name) {
@@ -3591,6 +3621,10 @@ void backdrop_fixtures(Host& host) {
                           LayerMask{panel.rect, LinearGradient{{0, 0}, {1, .5f}, {0, 0, 0, 1}, {0, 0, 0, 0}}}},
                 tint, chip, PopLayer{}}),
          1, 1},
+        // A color matrix recolors the foreground and leaves the blur alone.
+        {"recolored",
+         scene({PushLayer{.9f, panel, std::nullopt, std::nullopt, ColorMatrix::saturation(0)}, tint, chip, PopLayer{}}),
+         1, 1},
         // A blur inside an isolated layer reads only that layer's earlier pixels, clamped at its clip.
         {"nested",
          scene({PushClip{{{2, 2}, {28, 26}}}, PushLayer{.8f}, DrawRect{{{4, 4}, {12, 20}}, {.2f, .8f, .9f, 1}},
@@ -3688,7 +3722,7 @@ void backdrop_fixtures(Host& host) {
         check(has(gpu.submit({frame, {32, 32}, 2}, panel_scene), "invalid_target", "/target/backdrop") &&
                   gpu.pending_uploads() == pending,
               "A blur outside layers must reject without a readable target");
-        const auto& nested = scenes[4].list;
+        const auto& nested = scenes[5].list;
         check(gpu.submit({frame, {32, 32}, 2}, nested).empty() && gpu.submission_stats().backdrop_blurs == 1,
               "A blur inside a layer needs no readable target");
         host.finish(("backdrop-nested-unreadable-" + std::string(path) + ".ppm").c_str());

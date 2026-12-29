@@ -108,7 +108,18 @@ std::optional<Outline> mix(const std::optional<Outline>& a, const std::optional<
     return result;
 }
 
-// Field accessors in TransitionProperties order.
+// An absent matrix changes no color. A curve that passes its target stays within the values a matrix takes.
+std::optional<ColorMatrix> mix(const std::optional<ColorMatrix>& a, const std::optional<ColorMatrix>& b, double t) {
+    if (!a && !b) return std::nullopt;
+    const auto from = a.value_or(ColorMatrix{}), to = b.value_or(ColorMatrix{});
+    ColorMatrix result;
+    for (std::size_t i = 0; i < result.values.size(); ++i)
+        result.values[i] =
+            std::clamp(mix(from.values[i], to.values[i], t), -max_color_matrix_value, max_color_matrix_value);
+    return result;
+}
+
+// Field accessors by track, paint fields first.
 template<class F> void each_property(const TransitionProperties& p, F&& f) {
     f(0, p.opacity, &ResolvedStyle::opacity);
     f(1, p.background, &ResolvedStyle::background);
@@ -118,27 +129,29 @@ template<class F> void each_property(const TransitionProperties& p, F&& f) {
     f(5, p.box_shadow, &ResolvedStyle::box_shadow);
     f(6, p.outline, &ResolvedStyle::outline);
     f(7, p.box_shadow, &ResolvedStyle::extra_shadows);
-    f(8, p.width, &ResolvedStyle::width);
-    f(9, p.height, &ResolvedStyle::height);
-    f(10, p.margin, &ResolvedStyle::margin);
-    f(11, p.padding, &ResolvedStyle::padding);
-    f(12, p.gap, &ResolvedStyle::gap);
-    f(13, p.left, &ResolvedStyle::left);
-    f(14, p.top, &ResolvedStyle::top);
-    f(15, p.right, &ResolvedStyle::right);
-    f(16, p.bottom, &ResolvedStyle::bottom);
-    f(17, p.transform, &ResolvedStyle::transform);
+    f(8, p.color_matrix, &ResolvedStyle::color_matrix);
+    f(9, p.width, &ResolvedStyle::width);
+    f(10, p.height, &ResolvedStyle::height);
+    f(11, p.margin, &ResolvedStyle::margin);
+    f(12, p.padding, &ResolvedStyle::padding);
+    f(13, p.gap, &ResolvedStyle::gap);
+    f(14, p.left, &ResolvedStyle::left);
+    f(15, p.top, &ResolvedStyle::top);
+    f(16, p.right, &ResolvedStyle::right);
+    f(17, p.bottom, &ResolvedStyle::bottom);
+    f(18, p.transform, &ResolvedStyle::transform);
 }
 
 // The timing entry of each field each_property visits, by its index.
 using Timing = std::optional<TransitionTiming> TransitionTimings::*;
 constexpr Timing timing_fields[] = {
-    &TransitionTimings::opacity, &TransitionTimings::background,    &TransitionTimings::border_color,
-    &TransitionTimings::color,   &TransitionTimings::corner_radius, &TransitionTimings::box_shadow,
-    &TransitionTimings::outline, &TransitionTimings::box_shadow,    &TransitionTimings::width,
-    &TransitionTimings::height,  &TransitionTimings::margin,        &TransitionTimings::padding,
-    &TransitionTimings::gap,     &TransitionTimings::left,          &TransitionTimings::top,
-    &TransitionTimings::right,   &TransitionTimings::bottom,        &TransitionTimings::transform};
+    &TransitionTimings::opacity,  &TransitionTimings::background,    &TransitionTimings::border_color,
+    &TransitionTimings::color,    &TransitionTimings::corner_radius, &TransitionTimings::box_shadow,
+    &TransitionTimings::outline,  &TransitionTimings::box_shadow,    &TransitionTimings::color_matrix,
+    &TransitionTimings::width,    &TransitionTimings::height,        &TransitionTimings::margin,
+    &TransitionTimings::padding,  &TransitionTimings::gap,           &TransitionTimings::left,
+    &TransitionTimings::top,      &TransitionTimings::right,         &TransitionTimings::bottom,
+    &TransitionTimings::transform};
 
 } // namespace
 
@@ -270,7 +283,7 @@ SharedStyles StyleTransitions::present_shared(double now) const {
             if (p == 0) shown.opacity = std::clamp(shown.opacity, 0.f, 1.f);
             // Lengths without a type of their own; offsets such as `left` can be negative.
             if (p == 4) shown.corner_radius = std::max(0.f, shown.corner_radius);
-            if (p == 12) shown.gap = std::max(0.f, shown.gap);
+            if (p == 13) shown.gap = std::max(0.f, shown.gap);
             if (p == 0 && node.from.composition == Composition::layer) shown.composition = Composition::layer;
         });
         result[i] = std::move(eased);

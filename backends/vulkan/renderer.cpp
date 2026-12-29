@@ -1358,6 +1358,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         int radius = 0;                            // Device pixels.
         std::int32_t foreground = -1, parent = -1; // Closed layer passes; -1 for no foreground or the host's pass.
         std::size_t record = 0;                    // First of three fill-data records.
+        std::size_t color_matrix = 0;              // As Pass::color_matrix.
         std::size_t source_surface = 0, filtered_surface = 0;
     };
     std::vector<Backdrop> backdrops;
@@ -1379,6 +1380,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         std::optional<LayerShape> shape;  // This layer's clip.
         std::size_t mask = 0;             // One past the fill-data record of this layer's mask; 0 for none.
         bool masked_out = false;          // Its mask is empty, so nothing composes.
+        std::size_t color_matrix = 0;     // One past the first of its color matrix's two records; 0 for none.
         std::vector<std::size_t> hosted;  // Backdrops of child layers that this pass composes.
     };
     std::vector<Pass> open(1), passes; // open.back() receives packets; closed layers in completion order.
@@ -1621,6 +1623,18 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             pass.mask = record + 1;
                         }
                     }
+                    if (const auto& matrix = command.color_matrix) {
+                        if (2 > fill_capacity - gradient_stops.size()) {
+                            errors.push_back(error("fill_data_limit", path + "/color_matrix",
+                                                   "Frame fill data exceeds the device storage-buffer or "
+                                                   "exact-index limit."));
+                        } else {
+                            const auto& m = matrix->values;
+                            gradient_stops.push_back({{m[0], m[1], m[2], m[3]}, {m[4], m[5], m[6], m[7]}});
+                            gradient_stops.push_back({{m[8], m[9], m[10], m[11]}, {}});
+                            pass.color_matrix = gradient_stops.size() - 1;
+                        }
+                    }
                     open.push_back(std::move(pass));
                 } else if constexpr (std::is_same_v<T, PopLayer>) {
                     state = stack.back();
@@ -1670,6 +1684,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         }
                         // The copied and foreground rectangles are known once the enclosing passes close.
                         backdrop.record = gradient_stops.size();
+                        backdrop.color_matrix = pass.color_matrix;
                         backdrop.foreground = foreground ? index : -1;
                         gradient_stops.push_back({backdrop.mask, backdrop.mask_offset});
                         const auto& region = backdrop.region;
@@ -1700,7 +1715,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         pixel_quad(composite.primitive, box);
                         composite.primitive.color = {1, 1, 1, pass.opacity};
                         composite.primitive.params[1] = 4;
-                        if (pass.shape || pass.mask) {
+                        if (pass.shape || pass.mask || pass.color_matrix) {
                             const auto shape = pass.shape.value_or(LayerShape{});
                             if (2 > fill_capacity - gradient_stops.size() ||
                                 2 * gradient_stops.size() + 4 > (std::size_t(1) << 24)) {
@@ -1711,6 +1726,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             }
                             composite.primitive.params[0] = float(2 * gradient_stops.size());
                             composite.primitive.params[1] = 5;
+                            composite.primitive.widths[0] = float(pass.color_matrix);
                             gradient_stops.push_back({shape.map, shape.offset});
                             gradient_stops.push_back(
                                 {{shape.corner_radius, shape.ellipse, pass.shape ? 1.f : 0.f, float(pass.mask)}, {}});
@@ -2556,6 +2572,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
             data.rect = {float(at[0] / scale), float(at[1] / scale), float((at[2] - at[0]) / scale),
                          float((at[3] - at[1]) / scale)};
             data.params = {float(2 * backdrop.record), mode, float(extent.width), float(extent.height)};
+            data.widths[0] = float(backdrop.color_matrix);
             const auto scissor = rect_of(at);
             vkCmdSetViewport(commands, 0, 1, &viewport);
             vkCmdSetScissor(commands, 0, 1, &scissor);

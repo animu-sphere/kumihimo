@@ -2,6 +2,7 @@
 
 #include <kumihimo/layout/geometry.hpp>
 #include <kumihimo/style/color.hpp>
+#include <kumihimo/style/color_matrix.hpp>
 #include <kumihimo/style/fill_shape.hpp>
 #include <kumihimo/style/gradient.hpp>
 #include <kumihimo/style/outline.hpp>
@@ -209,6 +210,8 @@ struct ResolvedStyle {
     // Multiplies the alpha of this box and its descendants, painted as one layer, by that of a gradient spanning the
     // border box; the colors of its stops count for nothing.
     std::optional<Gradient> mask;
+    // Recolors this box and its descendants, painted as one layer, before the mask and the opacity.
+    std::optional<ColorMatrix> color_matrix;
 
     // Replaces background when present; not inherited.
     std::optional<Gradient> background_gradient;

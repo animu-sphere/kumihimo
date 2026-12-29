@@ -870,6 +870,17 @@ void layers() {
               std::ranges::count_if(list.commands,
                                     [](const DrawCommand& c) { return std::holds_alternative<PushLayer>(c); }) == 1,
           "One layer both blurs its backdrop and fades by its mask");
+    f.styles[1].color_matrix = ColorMatrix::saturation(0);
+    auto recolored = list;
+    std::get<PushLayer>(recolored.commands[std::size_t(both - list.commands.begin())]).color_matrix =
+        f.styles[1].color_matrix;
+    check(f.paint() == recolored, "The same layer recolors the box");
+    f.styles[1].backdrop_blur = 0;
+    f.styles[1].mask.reset();
+    list = f.paint();
+    check(std::ranges::count(list.commands, DrawCommand{PushLayer{.5f, std::nullopt, std::nullopt, std::nullopt,
+                                                                  ColorMatrix::saturation(0)}}) == 1,
+          "A color matrix alone makes its box a layer");
 
     // Nine nested layer nodes exceed the surface limit at the ninth.
     UiNode chain = box();
@@ -893,6 +904,11 @@ void layers() {
     const auto masked = build_paint_list(deep.input());
     check(!masked && has(masked.diagnostics, "layer_limit", "/nodes/8/mask"),
           "A mask past the layer limit is reported at its own field");
+    deep.styles[8].mask.reset();
+    deep.styles[8].color_matrix = ColorMatrix{};
+    const auto unlayered = build_paint_list(deep.input());
+    check(!unlayered && has(unlayered.diagnostics, "layer_limit", "/nodes/8/color_matrix"),
+          "A color matrix past the layer limit is reported at its own field");
 }
 
 // Paint pushes a border box around descendants only where something meets the inside of the border.
@@ -1201,6 +1217,7 @@ void child_presence() {
     populated.styles[2].background = {1, 0, 0, 1};
     populated.styles[2].backdrop_blur = 5.f;
     populated.styles[2].mask = LinearGradient{{0, 0}, {0, 1}, {0, 0, 0, 1}, {0, 0, 0, 0}};
+    populated.styles[2].color_matrix = ColorMatrix::saturation(0);
     populated.styles[2].height = Dimension::points(24);
     populated.compute();
     empty.compute();
@@ -1226,6 +1243,7 @@ void child_presence() {
                   LayerBackdropBlur{populated.layout.boxes[2].border_box, 5.f} &&
               std::get<PushLayer>(half.commands.front()).mask ==
                   LayerMask{populated.layout.boxes[2].border_box, *populated.styles[2].mask} &&
+              std::get<PushLayer>(half.commands.front()).color_matrix == populated.styles[2].color_matrix &&
               std::get<DrawRect>(half.commands.back()).color == empty.styles.back().background &&
               std::any_of(half.commands.begin(), half.commands.end(),
                           [](const DrawCommand& command) { return std::holds_alternative<DrawGlyphRun>(command); }),

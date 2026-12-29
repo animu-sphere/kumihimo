@@ -2,6 +2,7 @@
 
 #include <kumihimo/layout/geometry.hpp>
 #include <kumihimo/style/color.hpp>
+#include <kumihimo/style/color_matrix.hpp>
 #include <kumihimo/style/custom_shape.hpp>
 #include <kumihimo/style/gradient.hpp>
 #include <kumihimo/style/outline.hpp>
@@ -133,6 +134,11 @@ public:
         range(value.g, path + "/g", 0, 1, "a component in [0, 1]");
         range(value.b, path + "/b", 0, 1, "a component in [0, 1]");
         range(value.a, path + "/a", 0, 1, "a component in [0, 1]");
+    }
+    void color_matrix(const ColorMatrix& value, const Path& path) {
+        for (std::size_t i = 0; i < value.values.size(); ++i)
+            range(value.values[i], path.at("/", i), -max_color_matrix_value, max_color_matrix_value,
+                  "a value in [-16, 16]");
     }
     void gradient(const Gradient& value, const Path& path) {
         std::visit([&](const auto& fill) { gradient_fill(fill, path); }, value);

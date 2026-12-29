@@ -143,6 +143,7 @@ struct Written {
     // whose members are its keyframes and settings in source order.
     // `gradient` is `linear(...)`, `radial(...)` or `conic(...)`, held in `gradient`.
     // `shadow` is `shadow(<x> <y>, <softness>, <color>)`, held in `shadow`.
+    // `matrix` is one or more of `saturation(<amount>)` and `brightness(<amount>)`, made one in `matrix`.
     // `call` is a command requested with named arguments, `<command>(<parameter>: <value>, ...)`, whose command is
     // `text` and whose arguments are its members, each a property named by its parameter.
     // `timings` is the block of a `transition` or a `child_presence`, whose members are its fields.
@@ -159,6 +160,7 @@ struct Written {
         animation,
         gradient,
         shadow,
+        matrix,
         call,
         timings
     } form = Form::string;
@@ -172,6 +174,7 @@ struct Written {
     std::shared_ptr<const Expr> expression;
     std::shared_ptr<const WrittenGradient> gradient;
     BoxShadow shadow;
+    ColorMatrix matrix;
     // A shader instance's, an animation's, a call's or a timing block's members.
     std::shared_ptr<const std::vector<Property>> members;
     std::size_t open = 0; // A shader instance's, an animation's or a timing block's `{`.
@@ -1307,6 +1310,10 @@ private:
         } else if (name.text == "shadow" && current_.token == Token::number) {
             written.form = Written::Form::shadow;
             written.shadow = shadow();
+        } else if ((name.text == "saturation" || name.text == "brightness") && current_.token == Token::number) {
+            written.form = Written::Form::matrix;
+            written.span.end = matrix(name.text, written.matrix);
+            return written;
         } else {
             // A command requested with named arguments: `<command>(<parameter>: <value>, ...)`.
             written.form = Written::Form::call;
@@ -1366,6 +1373,26 @@ private:
         take(Token::comma, "Separate a shadow's arguments with `,`: `shadow(<x> <y>, <softness>, <color>)`.");
         made.color = paint_color("Write a shadow's color last, such as `#00000040`.").first;
         return made;
+    }
+    // The color matrices whose first name and `(` have been read, one after the other, and where the last ends.
+    std::size_t matrix(std::string kind, ColorMatrix& made) {
+        for (;;) {
+            const char* const form = "Give `saturation` or `brightness` one number, such as `saturation(0.4)`.";
+            const auto amount = plain(form);
+            if (amount.number < 0 || amount.number > max_color_matrix_value)
+                fail(amount.span, "Give `" + kind + "` an amount from 0 to 16.", "view_value");
+            made = made.then(kind == "saturation" ? ColorMatrix::saturation(amount.number)
+                                                  : ColorMatrix::brightness(amount.number));
+            const auto end = take(Token::right, form).span.end;
+            if (current_.token != Token::name || (current_.text != "saturation" && current_.text != "brightness"))
+                return end;
+            auto peek = lookahead();
+            peek.advance();
+            if (peek.current_.token != Token::left) return end;
+            kind = current_.text;
+            advance();
+            advance();
+        }
     }
     // A plain number in a gradient or a shadow: not a percentage, a Grid share or a time.
     Lexeme plain(const char* message) {

@@ -361,6 +361,7 @@ struct Surface {
     std::optional<BackdropWork> backdrop;
     std::optional<ClipWork> clip;
     std::optional<MaskWork> mask;
+    std::optional<ColorMatrix> color_matrix;
 
     // What the layer composes with at a pixel: its opacity through its mask.
     double opacity_at(std::uint32_t x, std::uint32_t y) const { return mask ? opacity * mask->at(x, y) : opacity; }
@@ -482,6 +483,16 @@ void write_pixel(float* dest, const Pixel& pixel) {
 void write_pixel(std::uint8_t* dest, const Pixel& pixel) {
     for (unsigned c = 0; c < 3; ++c) dest[c] = quantize(encode(pixel[c]));
     dest[3] = quantize(pixel[3]);
+}
+// Recolors a layer's premultiplied pixels in place: its offsets scale with the alpha, and no channel passes it.
+void recolor(std::vector<float>& pixels, const ColorMatrix& matrix) {
+    const auto& m = matrix.values;
+    for (std::size_t i = 0; i < pixels.size(); i += 4) {
+        const double r = pixels[i], g = pixels[i + 1], b = pixels[i + 2], a = pixels[i + 3];
+        for (std::size_t row = 0; row < 3; ++row)
+            pixels[i + row] =
+                float(std::clamp(m[row * 4] * r + m[row * 4 + 1] * g + m[row * 4 + 2] * b + m[row * 4 + 3] * a, 0., a));
+    }
 }
 template<class Channel> void compose_backdrop(const Surface& layer, Channel* parent, PixelRect parent_region) {
     const auto& work = *layer.backdrop;
@@ -750,12 +761,14 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                                target_.extent, frame.device_scale);
                     if (const auto& mask = cmd.mask)
                         layer.mask = mask_work(*mask, compose(s.transform, mask->transform), frame.device_scale);
+                    layer.color_matrix = cmd.color_matrix;
                     surfaces.push_back(std::move(layer));
                 } else if constexpr (std::is_same_v<T, PopLayer>) {
                     // Compose the premultiplied surface once, scaled by the layer opacity.
                     auto layer = std::move(surfaces.back());
                     surfaces.pop_back();
                     if (layer.opacity == 0 || (layer.mask && !layer.mask->gradient)) return;
+                    if (layer.color_matrix) recolor(layer.pixels, *layer.color_matrix);
                     PixelRect blurred;
                     if (layer.backdrop) {
                         if (surfaces.empty()) {

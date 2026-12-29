@@ -2583,6 +2583,24 @@ struct detail::ViewLoader {
                 report("view_value", written.span,
                        "Give `mask` a gradient, linear(...), radial(...) or conic(...), or `none`.");
             }
+        } else if (name == "color_matrix") {
+            const auto& written = property.value;
+            std::optional<ColorMatrix> made;
+            if (written.form == Written::Form::matrix) {
+                made = written.matrix;
+            } else if (written.form == Written::Form::numbers && written.numbers.size() == 12 && !written.percent) {
+                std::ranges::copy(written.numbers, made.emplace().values.begin());
+            } else if (written.form == Written::Form::name && written.text == "none") {
+                style.color_matrix = std::optional<ColorMatrix>{};
+                return true;
+            }
+            if (made &&
+                std::ranges::all_of(made->values, [](float v) { return std::abs(v) <= max_color_matrix_value; }))
+                style.color_matrix = made;
+            else
+                report("view_value", written.span,
+                       "Give `color_matrix` saturation(<amount>) or brightness(<amount>), one or more in order, twelve "
+                       "numbers from -16 to 16, or `none`.");
         } else if (name == "transition" || name == "child_presence") {
             if (property.value.form != Written::Form::timings)
                 report("view_value", property.value.span,
@@ -2791,7 +2809,7 @@ struct detail::ViewLoader {
     // declares none, so a state block can switch its style's motion off.
     std::optional<std::optional<Transition>> transition(const Property& property) {
         using Timing = std::optional<TransitionTiming> TransitionTimings::*;
-        static constexpr std::array<std::tuple<std::string_view, bool TransitionProperties::*, Timing>, 19> fields{{
+        static constexpr std::array<std::tuple<std::string_view, bool TransitionProperties::*, Timing>, 20> fields{{
             {"opacity", &TransitionProperties::opacity, &TransitionTimings::opacity},
             {"background", &TransitionProperties::background, &TransitionTimings::background},
             {"border_color", &TransitionProperties::border_color, &TransitionTimings::border_color},
@@ -2811,6 +2829,7 @@ struct detail::ViewLoader {
             {"transform", &TransitionProperties::transform, &TransitionTimings::transform},
             {"layout", &TransitionProperties::layout, &TransitionTimings::layout},
             {"scroll", &TransitionProperties::scroll, &TransitionTimings::scroll},
+            {"color_matrix", &TransitionProperties::color_matrix, &TransitionTimings::color_matrix},
         }};
         const auto& entries = *property.value.members;
         if (entries.empty()) return std::optional<Transition>{};
@@ -2840,7 +2859,7 @@ struct detail::ViewLoader {
                 report("view_property", {entry.span.begin, entry.span.begin + entry.name.size()},
                        "A transition times `all` or a field: opacity, background, border_color, color, "
                        "corner_radius, box_shadow, outline, width, height, margin, padding, gap, left, top, right, "
-                       "bottom, transform, layout or scroll, not `" +
+                       "bottom, transform, layout, scroll or color_matrix, not `" +
                            entry.name + "`.");
                 valid = false;
                 continue;

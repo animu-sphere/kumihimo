@@ -30,16 +30,17 @@ struct TransitionProperties {
     // The scroll offset: a ScrollTransitions host moves the box's content between accepted offsets. StyleTransitions
     // does not track it.
     bool scroll = false;
+    bool color_matrix = false; // A paint field; an absent matrix changes nothing.
     constexpr bool geometry() const noexcept {
         return width || height || margin || padding || gap || left || top || right || bottom || transform;
     }
     bool any() const noexcept {
         return opacity || background || border_color || color || corner_radius || box_shadow || outline || geometry() ||
-               layout || scroll;
+               layout || scroll || color_matrix;
     }
     static constexpr TransitionProperties all() noexcept {
         return {true, true, true, true, true, true, true, true, true, true,
-                true, true, true, true, true, true, true, true, true};
+                true, true, true, true, true, true, true, true, true, true};
     }
     bool operator==(const TransitionProperties&) const = default;
 };
@@ -103,9 +104,11 @@ struct TransitionTimings {
     std::optional<TransitionTiming> transform;
     std::optional<TransitionTiming> layout;
     std::optional<TransitionTiming> scroll;
+    std::optional<TransitionTiming> color_matrix;
     bool any() const noexcept {
         return opacity || background || border_color || color || corner_radius || box_shadow || outline || width ||
-               height || margin || padding || gap || left || top || right || bottom || transform || layout || scroll;
+               height || margin || padding || gap || left || top || right || bottom || transform || layout || scroll ||
+               color_matrix;
     }
     bool operator==(const TransitionTimings&) const = default;
 };

@@ -51,9 +51,9 @@ public:
     void clear();
 
 private:
-    // Tracks: the paint fields (box_shadow's flag also names extra_shadows, at 7), then the geometry fields.
-    static constexpr std::size_t paint_property_count = 8;
-    static constexpr std::size_t property_count = 18;
+    // Tracks: the paint fields (box_shadow's flag also names extra_shadows, at 7, and color_matrix is at 8), then the geometry fields.
+    static constexpr std::size_t paint_property_count = 9;
+    static constexpr std::size_t property_count = 19;
     struct Track {
         double start = 0; // After the delay.
         double duration = 0;

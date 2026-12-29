@@ -90,6 +90,10 @@ inline constexpr P element_properties[] = {
     {.name = "mask",
      .type = gradient,
      .accepts = "a gradient over the element whose alpha fades it and its descendants as one group, or none"},
+    {.name = "color_matrix",
+     .type = matrix,
+     .accepts = "saturation(<amount>) and brightness(<amount>) in order, twelve numbers, or none, recoloring the "
+                "element and its descendants as one group"},
     {.name = "transition",
      .type = timings,
      .accepts = "all or style fields, each with a time, an optional easing and an optional delay"},

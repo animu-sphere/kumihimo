@@ -587,6 +587,40 @@ void delays_and_curves() {
               has(errors, "invalid_number", "/style/transition/curve/y2"),
           "Negative delays and curves out of range must be rejected");
 }
+// A color matrix eases from and to no matrix, which changes no color, and a curve keeps it within its values.
+void color_matrices() {
+    const auto ui = tree();
+    const auto style = [&](std::optional<ColorMatrix> matrix, std::optional<CubicBezier> curve = {}) {
+        std::vector<ResolvedStyle> styles(ui->size());
+        styles[1].color_matrix = matrix;
+        Transition eased{{.color_matrix = true}, 1, Easing::linear};
+        eased.curve = curve;
+        styles[1].transition = eased;
+        return styles;
+    };
+    const auto gray = ColorMatrix::saturation(0);
+    StyleTransitions transitions;
+    check(transitions.update(*ui, style({}), 0).empty() && transitions.update(*ui, style(gray), 0).empty(),
+          "A color matrix must accept a transition");
+    const auto half = [&](double now) {
+        const auto shown = transitions.present(now)[1].color_matrix;
+        const auto expected = ColorMatrix::saturation(.5f);
+        for (std::size_t i = 0; i < expected.values.size(); ++i)
+            if (!shown || !near(shown->values[i], expected.values[i])) return false;
+        return true;
+    };
+    check(half(.5) && transitions.present(1)[1].color_matrix == gray, "No matrix must ease to one as the identity");
+    check(!transitions.geometry_running(.5), "A color matrix must ease without layout");
+    check(transitions.update(*ui, style({}), 2).empty() && half(2.5) && !transitions.present(3)[1].color_matrix,
+          "A removed matrix must ease away and end absent");
+    StyleTransitions wild;
+    const CubicBezier far{.5f, -3, .5f, 4};
+    check(wild.update(*ui, style(ColorMatrix::brightness(0), far), 0).empty() &&
+              wild.update(*ui, style(ColorMatrix::brightness(16), far), 0).empty(),
+          "An overshooting color matrix is accepted");
+    for (int i = 1; i < 20; ++i)
+        check(validate(wild.present(i / 20.0)[1]).empty(), "Every overshooting color matrix must be valid");
+}
 // The motion preference limits how styles get to their targets and leaves every target as it is.
 void motion_preference() {
     const auto ui = tree();
@@ -615,7 +649,8 @@ void motion_preference() {
                      .color = true,
                      .corner_radius = true,
                      .box_shadow = true,
-                     .outline = true},
+                     .outline = true,
+                     .color_matrix = true},
                     reduced_motion_duration,
                     Easing::ease_in};
     kept.curve = fade.curve;
@@ -659,6 +694,7 @@ int main() {
         diagnostics_and_resolution();
         per_field_timing();
         delays_and_curves();
+        color_matrices();
         std::cout << "Style transition checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

@@ -713,21 +713,24 @@ private:
         };
         shared.push_back(ui::Stack({overlapped("overlap-below", 0), overlapped("overlap-above", 28)},
                                    {.style = {.width = Dimension::points(96), .shrink = 0.f}}));
-        // A mask fades a box and what it holds as one group: the fill never shows through the bar across it.
+        // A mask fades and a color matrix recolors a box and what it holds as one group: the fill never shows through
+        // the bar across it.
         const Color opaque{0, 0, 0, 1}, gone{0, 0, 0, 0};
-        const auto masked = [&](const char* id, Gradient mask) {
+        const auto grouped = [&](const char* id, std::optional<Gradient> mask, std::optional<ColorMatrix> matrix = {}) {
             return ui::Box({ui::Box({}, {.style = {.height = Dimension::points(16), .background = text}})},
                            {.id = id,
                             .style = {.justify = Justify::center,
-                                      .width = Dimension::points(96),
+                                      .width = Dimension::points(60),
                                       .height = Dimension::points(48),
                                       .shrink = 0.f,
                                       .background = accent,
                                       .corner_radius = 16.f,
-                                      .mask = std::optional<Gradient>{std::move(mask)}}});
+                                      .mask = std::move(mask),
+                                      .color_matrix = matrix}});
         };
-        shared.push_back(masked("mask-linear", LinearGradient{{0, 0}, {1, 0}, opaque, gone}));
-        shared.push_back(masked("mask-radial", RadialGradient{.start_color = opaque, .end_color = gone}));
+        shared.push_back(grouped("mask-linear", LinearGradient{{0, 0}, {1, 0}, opaque, gone}));
+        shared.push_back(grouped("mask-radial", RadialGradient{.start_color = opaque, .end_color = gone}));
+        shared.push_back(grouped("matrix-gray", {}, ColorMatrix::saturation(0)));
 
         const std::string act = activate_.id();
         auto controls =
@@ -752,7 +755,7 @@ private:
                            row("Quarter, half and three-quarter unit positions", std::move(positions)),
                            row("Translucent paint, shadows and a ring", std::move(paint)),
                            row("Gradient borders and an outline", std::move(gradients)),
-                           row("Clips, overlaps and masks", std::move(shared)), std::move(controls)},
+                           row("Clips, overlaps, masks and a color matrix", std::move(shared)), std::move(controls)},
                           {.id = "edge-board",
                            .style = {.width = Dimension::percent(100),
                                      .height = Dimension::percent(100),

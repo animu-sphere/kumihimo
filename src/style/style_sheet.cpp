@@ -137,6 +137,7 @@ template<class Target> void copy_declared(const StyleDeclarations& d, Target& s)
     set(d.backdrop_blur, s.backdrop_blur);
     set(d.clip_shape, s.clip_shape);
     set(d.mask, s.mask);
+    set(d.color_matrix, s.color_matrix);
     set(d.overflow, s.overflow);
     set(d.width, s.width);
     set(d.height, s.height);
@@ -243,7 +244,8 @@ void limit_motion(ResolvedStyle& style, Motion motion) {
                                        .color = named.color,
                                        .corner_radius = named.corner_radius,
                                        .box_shadow = named.box_shadow,
-                                       .outline = named.outline},
+                                       .outline = named.outline,
+                                       .color_matrix = named.color_matrix},
                         .duration = style.transition->duration,
                         .easing = style.transition->easing,
                         .timings = {.opacity = own.opacity,
@@ -252,13 +254,14 @@ void limit_motion(ResolvedStyle& style, Motion motion) {
                                     .color = own.color,
                                     .corner_radius = own.corner_radius,
                                     .box_shadow = own.box_shadow,
-                                    .outline = own.outline},
+                                    .outline = own.outline,
+                                    .color_matrix = own.color_matrix},
                         .curve = style.transition->curve};
         shorten(kept);
         for (auto field :
              {&TransitionTimings::opacity, &TransitionTimings::background, &TransitionTimings::border_color,
               &TransitionTimings::color, &TransitionTimings::corner_radius, &TransitionTimings::box_shadow,
-              &TransitionTimings::outline})
+              &TransitionTimings::outline, &TransitionTimings::color_matrix})
             if (auto& timing = kept.timings.*field) shorten(*timing);
         if (kept.properties.any())
             style.transition = kept;
