@@ -123,9 +123,9 @@ bool time_dependent(const UiDrawList& list, Rect visible) {
 }
 
 namespace {
-// Layer masks take translation and scale; paint has already applied a style's origin.
+// Layer clips and backdrop blurs take translation and scale; paint has already applied a style's origin.
 bool mask_transform(const BoxTransform& t) { return t.rotation == 0 && t.skew == 0 && t.origin == Point{}; }
-constexpr const char* mask_message = "Give a layer mask translation and scale only.";
+constexpr const char* mask_message = "Give a layer clip or backdrop blur translation and scale only.";
 } // namespace
 
 std::vector<Diagnostic> validate(const UiDrawList& list) { return detail::validate_commands(list.commands); }
@@ -170,6 +170,14 @@ std::vector<Diagnostic> detail::validate_commands(std::span<const DrawCommand> c
         check.edges(border->widths, path + "/border/widths");
         check.range(border->alpha, path + "/border/alpha", 0, 1, "an alpha in [0, 1]");
         if (border->gradient) check.gradient(*border->gradient, path + "/border/gradient");
+    };
+    const auto transform = [&](const Affine2D& t, const detail::Path& path) {
+        const std::pair<float, const char*> values[] = {{t.a, "/a"}, {t.b, "/b"},   {t.c, "/c"},
+                                                        {t.d, "/d"}, {t.tx, "/tx"}, {t.ty, "/ty"}};
+        bool finite = true;
+        for (const auto& [value, name] : values) finite = check.finite(value, path + name) && finite;
+        if (finite && double(t.a) * t.d - double(t.b) * t.c == 0)
+            check.error("singular_transform", path, "Use an invertible transform.");
     };
     const detail::Path root = "";
     for (std::size_t i = 0; i < commands.size(); ++i) {
@@ -248,13 +256,7 @@ std::vector<Diagnostic> detail::validate_commands(std::span<const DrawCommand> c
                     push({Kind::clip, axis_aligned()}, path);
                 } else if constexpr (std::is_same_v<T, PushTransform>) {
                     const auto& t = command.transform;
-                    const std::pair<float, const char*> values[] = {{t.a, "a"}, {t.b, "b"},   {t.c, "c"},
-                                                                    {t.d, "d"}, {t.tx, "tx"}, {t.ty, "ty"}};
-                    const auto at = path + "/transform/";
-                    bool finite = true;
-                    for (const auto& [value, name] : values) finite = check.finite(value, at + name) && finite;
-                    if (finite && double(t.a) * t.d - double(t.b) * t.c == 0)
-                        check.error("singular_transform", path + "/transform", "Use an invertible transform.");
+                    transform(t, path + "/transform");
                     push({Kind::transform, axis_aligned() && t.b == 0 && t.c == 0}, path);
                 } else if constexpr (std::is_same_v<T, PushLayer>) {
                     check.range(command.opacity, path + "/opacity", 0, 1, "an opacity in [0, 1]");
@@ -286,6 +288,12 @@ std::vector<Diagnostic> detail::validate_commands(std::span<const DrawCommand> c
                         if (!detail::safe_scale(clip.transform.scale.x) || !detail::safe_scale(clip.transform.scale.y))
                             check.error("invalid_transform_scale", at + "/transform/scale",
                                         "Use finite positive scales with representable reciprocals.");
+                    }
+                    if (command.mask) {
+                        const auto at = path + "/mask";
+                        check.rect(command.mask->rect, at + "/rect");
+                        check.gradient(command.mask->gradient, at + "/gradient");
+                        transform(command.mask->transform, at + "/transform");
                     }
                     if (++layers == max_draw_layer_depth + 1)
                         check.error("layer_limit", path, "Layer nesting exceeds the limit (8).");

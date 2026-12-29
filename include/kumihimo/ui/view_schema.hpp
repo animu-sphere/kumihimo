@@ -34,6 +34,7 @@ enum class ViewValueType {
     element,    // An element the host composes in C++, which the view names, such as an `input <name>: element`.
     names,      // A list of strings the view names, such as an `input <name>: list<string>`.
     paint,      // A color or a gradient: `linear(...)`, `radial(...)` or `conic(...)`.
+    gradient,   // A gradient, as `paint` writes one, or `none`.
 };
 
 // The state types a `bind(<state>)` property accepts.

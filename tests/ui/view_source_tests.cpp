@@ -2645,12 +2645,13 @@ void schema() {
                                  ? "#102030"
                              : property.type == ViewValueType::keyword
                                  ? std::string(property.accepts.substr(0, property.accepts.find(',')))
-                             : property.type == ViewValueType::shape   ? "S { }"
-                             : property.type == ViewValueType::shadow  ? "shadow(0 1, 2, #102030)"
-                             : property.type == ViewValueType::timings ? "{ }"
-                             : property.type == ViewValueType::boolean ? "true"
-                             : property.name.ends_with("span")         ? "2"
-                                                                       : "1";
+                             : property.type == ViewValueType::shape    ? "S { }"
+                             : property.type == ViewValueType::shadow   ? "shadow(0 1, 2, #102030)"
+                             : property.type == ViewValueType::gradient ? "linear(0 0, 0 1, #102030, #10203000)"
+                             : property.type == ViewValueType::timings  ? "{ }"
+                             : property.type == ViewValueType::boolean  ? "true"
+                             : property.name.ends_with("span")          ? "2"
+                                                                        : "1";
         // `style` names a style the file declares, `variant` one of its variants, and `shape` a shape shader the file
         // imports.
         const bool variant = property.name == "variant";
@@ -3754,6 +3755,48 @@ view V {
     }
     const std::string wrong = "view V { Column { border_color: linear(0 0, 0 0, #000000, #FFFFFF) } }";
     check(reports(load(wrong), "view_value", wrong, "0 0"), "A border's gradient must be checked as a background's is");
+}
+
+// `mask` takes a gradient written out, read from the view or from a token, or `none`.
+void masks() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(token fade: gradient = linear(0 0, 0 1, #000000, #00000000)
+
+style Written {
+    mask: linear(0 0, 0 1, #000000, #00000000)
+    hover { mask: none }
+}
+style Token { mask: token(fade) }
+
+view V {
+    input share: float
+    Column {
+        id: root
+        Column { id: written  height: 20  background: #FF0000  style: Written }
+        Column { id: token  height: 20  background: #FF0000  style: Token }
+        Column { id: own  height: 20  mask: linear(0 0, 0 1, #000000 0, #000000 share, #00000000 1) }
+    }
+}
+)view";
+    Runtime app({.viewport = {160, 120}, .text = &text});
+    auto share = app.state("share", .25f);
+    take(app.mount(take(Runtime::load_view(source, "masks.kumihimo"))));
+    const auto style = [&](std::string_view id) {
+        const auto& inspection = app.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index].style;
+    };
+    const std::optional<Gradient> fade = LinearGradient{{0, 0}, {0, 1}, {0, 0, 0, 1}, {0, 0, 0, 0}, {}};
+    check(style("written").mask == fade && style("token").mask == fade && !style("root").mask,
+          "A mask must take a gradient written out and one from a token");
+    take(app.update([&](Change& change) { change.set(share, .75f); }));
+    check(std::get<LinearGradient>(*style("own").mask).stops[1].offset == .75f,
+          "A mask must follow the state its gradient reads");
+    (void)take(app.dispatch({std::chrono::microseconds(1), PointerMove{{1}, {20, 10}}}, CommandSource::pointer));
+    check(!style("written").mask, "A state's `none` must clear the base rule's mask");
+    for (const std::string value : {"#000000", "0.5", "some"}) {
+        const auto wrong = "view V { Column { mask: " + value + " } }";
+        check(reports(load(wrong), "view_value", wrong, value), "A mask must take a gradient or `none` only");
+    }
 }
 
 // An element's own gradient reads its numbers and colors: a round cooldown and a gradient in every form present what
@@ -10185,6 +10228,7 @@ int main() {
         font_imports();
         gradients();
         border_gradients();
+        masks();
         gradient_values();
         shader_textures();
         shader_animation();

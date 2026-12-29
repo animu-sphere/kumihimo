@@ -33,6 +33,7 @@ struct PresenceItem {
     std::optional<Rect> clip;
     float opacity = 1;
     std::optional<LayerBackdropBlur> backdrop_blur;
+    std::optional<LayerMask> mask;
     std::shared_ptr<const std::vector<DrawCommand>> commands;
 };
 
@@ -121,13 +122,19 @@ public:
     }
     const PresenceItem& item(std::size_t index) const { return next_.items[index]; }
     float opacity(const PresenceItem& item) const { return item.opacity * item.fade.sample(next_.now); }
+    // The layer that paints an item now.
+    PushLayer layer(const PresenceItem& item) const {
+        return {opacity(item), item.backdrop_blur, std::nullopt, item.mask};
+    }
 
     const PresenceItem& capture(std::uint32_t box, std::optional<Rect> clip, float opacity,
-                                std::optional<LayerBackdropBlur> backdrop_blur, std::vector<DrawCommand> commands) {
+                                std::optional<LayerBackdropBlur> backdrop_blur, std::optional<LayerMask> mask,
+                                std::vector<DrawCommand> commands) {
         auto& item = next_.items[*active_[box]];
         item.clip = clip;
         item.opacity = opacity;
         item.backdrop_blur = backdrop_blur;
+        item.mask = std::move(mask);
         item.commands = std::make_shared<const std::vector<DrawCommand>>(std::move(commands));
         return item;
     }

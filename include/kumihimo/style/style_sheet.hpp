@@ -82,6 +82,7 @@ struct StyleDeclarations {
     std::optional<Composition> composition;
     std::optional<float> backdrop_blur;
     std::optional<ClipShape> clip_shape;
+    std::optional<std::optional<Gradient>> mask; // Set to an empty optional to clear it.
     std::optional<std::optional<Gradient>> background_gradient;
     std::optional<std::optional<Gradient>> border_gradient;
     std::optional<std::optional<BoxShadow>> box_shadow;

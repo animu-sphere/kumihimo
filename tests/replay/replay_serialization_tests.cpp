@@ -686,6 +686,21 @@ void border_gradients_round_trip() {
           "A recording without one must keep its encoding");
 }
 
+void masks_round_trip() {
+    auto source = recording();
+    source.styles[0].mask = kumihimo::LinearGradient{{0, 0}, {0, 1}, {0, 0, 0, 1}, {0, 0, 0, 0}};
+    source.steps.push_back(kumihimo::ReplayReload{source.document, source.styles});
+    const auto json = save(source);
+    check(json.find("\"mask\"") != std::string::npos && load(json) == source && save(load(json)) == json &&
+              kumihimo::compare_replay(play(source), play(load(json))).empty(),
+          "A mask must round-trip and present the same");
+    source.styles[0].mask = kumihimo::ConicGradient{.center = {.25f, .75f}};
+    const auto rejected = kumihimo::load_replay(changed(save(source), "\"center\":{\"x\":0.25", "\"center\":{\"x\":2"));
+    check(!rejected && has(rejected.diagnostics, "out_of_range", "/styles/0/mask/center/x"),
+          "An invalid mask must report its own field");
+    check(save(recording()).find("\"mask\"") == std::string::npos, "A recording without one must keep its encoding");
+}
+
 void outline_styles_round_trip() {
     auto source = recording();
     source.styles[0].outline = kumihimo::Outline{1.5f, 2, {.2f, .4f, .8f, .75f}, 4, 2, -3};
@@ -1421,6 +1436,7 @@ int main() {
         composition_styles_round_trip();
         gradient_styles_round_trip();
         border_gradients_round_trip();
+        masks_round_trip();
         shadow_styles_round_trip();
         outline_styles_round_trip();
         fill_shapes_round_trip();

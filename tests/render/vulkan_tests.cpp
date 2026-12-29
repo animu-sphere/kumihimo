@@ -3126,6 +3126,29 @@ void layer_fixtures(Host& host) {
         PopLayer{},
         PopTransform{},
     }};
+    // Layers masked by each kind of gradient, alone, turned, and beside a clip.
+    const Color solid{0, 0, 0, 1}, clear{1, 1, 1, 0};
+    const Rect whole{{2.137f, 1.137f}, {26.71f, 28.71f}};
+    const UiDrawList masked{{
+        backdrop,
+        PushLayer{.9f, std::nullopt, std::nullopt, LayerMask{whole, LinearGradient{{0, 0}, {1, 1}, solid, clear}}},
+        DrawRect{{{0, 0}, {32, 16}}, {.9f, .7f, .2f, 1}},
+        DrawRect{{{0, 8}, {32, 16}}, {.2f, .6f, .9f, .75f}},
+        PopLayer{},
+        PushTransform{{.8f, .6f, -.6f, .8f, 16.137f, 3.137f}},
+        PushLayer{1, std::nullopt, oval,
+                  LayerMask{{{1, 1}, {14, 10}},
+                            ConicGradient{.start_angle = 25,
+                                          .stops = {{0, solid}, {.3f, clear}, {.7f, clear}, {.7f, solid}, {1, solid}}},
+                            {1.1f, .2f, -.3f, .9f, .5f, 1.5f}}},
+        DrawRect{{{0, 0}, {20, 14}}, {1, 1, 1, 1}},
+        PopLayer{},
+        PopTransform{},
+        PushLayer{1, std::nullopt, std::nullopt,
+                  LayerMask{{{16, 16}, {14, 14}}, RadialGradient{.start_color = solid, .end_color = {0, 0, 0, .25f}}}},
+        DrawRect{{{14, 18}, {18, 12}}, {.8f, .1f, .3f, 1}},
+        PopLayer{},
+    }};
     // The same commands without the layers, opacities aside: the content's own GPU/CPU difference.
     UiDrawList flat = scene;
     std::erase_if(flat.commands, [](const DrawCommand& command) {
@@ -3188,11 +3211,16 @@ void layer_fixtures(Host& host) {
             // half-float surfaces may add at most one more.
             check(layered <= 3.0 / 255 && layered <= baseline + 1.0 / 255,
                   "GPU layers differ from the CPU scalar reference beyond their content's own difference");
-            const auto [masked, clip_layers] = compare(clipped, scale, "layer-clip-" + suffix);
-            std::cout << "Layer clip comparison path=" << path << " scale=" << scale << " max linear error=" << masked
+            const auto [shaped, clip_layers] = compare(clipped, scale, "layer-clip-" + suffix);
+            std::cout << "Layer clip comparison path=" << path << " scale=" << scale << " max linear error=" << shaped
                       << '\n';
-            check(clip_layers == 2 && masked <= 3.0 / 255,
+            check(clip_layers == 2 && shaped <= 3.0 / 255,
                   "GPU layer clips differ from the CPU scalar reference beyond 3/255");
+            const auto [faded, mask_layers] = compare(masked, scale, "layer-mask-" + suffix);
+            std::cout << "Layer mask comparison path=" << path << " scale=" << scale << " max linear error=" << faded
+                      << '\n';
+            check(mask_layers == 3 && faded <= 3.0 / 255,
+                  "GPU layer masks differ from the CPU scalar reference beyond 3/255");
         }
         // A one-command layer composes like that command at the layer's opacity.
         const auto render = [&](const UiDrawList& list, const char* name) {
@@ -3557,6 +3585,12 @@ void backdrop_fixtures(Host& host) {
                 DrawRect{{{4, 4}, {6, 4}}, {1, 1, 1, .5f}, 1, {}, FillShape::rectangle, true}, PopLayer{},
                 PopTransform{}}),
          1, 1},
+        // A mask fades the blur and the foreground together, back to the sharp backdrop.
+        {"masked",
+         scene({PushLayer{.9f, panel, std::nullopt,
+                          LayerMask{panel.rect, LinearGradient{{0, 0}, {1, .5f}, {0, 0, 0, 1}, {0, 0, 0, 0}}}},
+                tint, chip, PopLayer{}}),
+         1, 1},
         // A blur inside an isolated layer reads only that layer's earlier pixels, clamped at its clip.
         {"nested",
          scene({PushClip{{{2, 2}, {28, 26}}}, PushLayer{.8f}, DrawRect{{{4, 4}, {12, 20}}, {.2f, .8f, .9f, 1}},
@@ -3654,7 +3688,7 @@ void backdrop_fixtures(Host& host) {
         check(has(gpu.submit({frame, {32, 32}, 2}, panel_scene), "invalid_target", "/target/backdrop") &&
                   gpu.pending_uploads() == pending,
               "A blur outside layers must reject without a readable target");
-        const auto& nested = scenes[3].list;
+        const auto& nested = scenes[4].list;
         check(gpu.submit({frame, {32, 32}, 2}, nested).empty() && gpu.submission_stats().backdrop_blurs == 1,
               "A blur inside a layer needs no readable target");
         host.finish(("backdrop-nested-unreadable-" + std::string(path) + ".ppm").c_str());
@@ -3677,6 +3711,19 @@ void backdrop_fixtures(Host& host) {
             {PushLayer{1, LayerBackdropBlur{{{0, 0}, {1e10f, 1e10f}}, 2, 0, {{}, {1e30f, 1e30f}}}}, PopLayer{}});
         check(has(gpu.submit({frame, {32, 32}, 2}, huge), "geometry_overflow", "/commands/10/backdrop_blur/rect"),
               "An unrepresentable mask must reject");
+        huge.commands[10] =
+            PushLayer{1, std::nullopt, std::nullopt,
+                      LayerMask{{{0, 0}, {1e10f, 1e10f}}, LinearGradient{{0, 0}, {1, 0}}, {1e30f, 0, 0, 1e30f, 0, 0}}};
+        check(has(gpu.submit({frame, {32, 32}, 2}, huge), "geometry_overflow", "/commands/10/mask/rect"),
+              "An unrepresentable gradient mask must reject");
+        // An empty mask composes neither its foreground nor its blur.
+        UiDrawList nothing = stripes;
+        nothing.commands.insert(
+            nothing.commands.end(),
+            {PushLayer{1, panel, std::nullopt, LayerMask{{{4, 4}, {0, 8}}, LinearGradient{}}}, chip, PopLayer{}});
+        check(gpu.submit({frame, {32, 32}, 2}, nothing).empty() && gpu.submission_stats().layers == 0 &&
+                  gpu.submission_stats().backdrop_blurs == 0,
+              "An empty mask composes nothing");
         host.finish(("backdrop-rejected-" + std::string(path) + ".ppm").c_str());
     }
 }

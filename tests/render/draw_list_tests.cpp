@@ -462,6 +462,22 @@ void layers() {
               has(errors, "invalid_transform_scale", "/commands/0/clip/transform/scale") &&
               has(errors, "unsupported_combination", "/commands/0/clip"),
           "Malformed layer clips have located diagnostics, and a layer cannot clip and blur at once");
+    // A mask goes with a clip or a blur, and may turn.
+    const LayerMask fade{{{0, 0}, {4, 4}}, LinearGradient{{0, 0}, {0, 1}, {0, 0, 0, 1}, {}}, {0, 1, -1, 0, 4, 0}};
+    auto masked = clipped, frosted = blur;
+    masked.mask = frosted.mask = fade;
+    check(validate(UiDrawList{{masked, PopLayer{}, frosted, PopLayer{}}}).empty(),
+          "A layer can carry a turned mask beside its clip or its blur");
+    masked.mask->rect.size.height = -1;
+    masked.mask->gradient = LinearGradient{{0, 0}, {0, 0}};
+    masked.mask->transform = {1, 1, 1, 1, 0, 0};
+    frosted.mask->transform.tx = std::nanf("");
+    errors = validate(UiDrawList{{masked, PopLayer{}, frosted, PopLayer{}}});
+    check(errors.size() == 4 && has(errors, "out_of_range", "/commands/0/mask/rect/size/height") &&
+              has(errors, "degenerate_gradient", "/commands/0/mask/gradient/end") &&
+              has(errors, "singular_transform", "/commands/0/mask/transform") &&
+              has(errors, "invalid_number", "/commands/2/mask/transform/tx"),
+          "Malformed masks have located diagnostics");
     errors = validate(UiDrawList{{PopLayer{}, PushLayer{}, PopClip{}, PushClip{}, PopLayer{}}});
     check(has(errors, "unbalanced_stack", "/commands/0") && has(errors, "unbalanced_stack", "/commands/2") &&
               has(errors, "unbalanced_stack", "/commands/4") && has(errors, "unbalanced_stack", "/commands"),

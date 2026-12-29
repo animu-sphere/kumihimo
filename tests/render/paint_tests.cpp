@@ -841,6 +841,36 @@ void layers() {
     f.compute();
     check(f.paint() == omitted, "A hidden node does not blur earlier drawing");
 
+    // A mask makes its box a layer over the border box in the box's own transform, beside a blur and under group opacity.
+    f.styles[1].visibility = Visibility::visible;
+    f.compute();
+    f.styles[1].backdrop_blur = 0;
+    f.styles[1].mask = LinearGradient{{0, 0}, {0, 1}, white(1), white(0)};
+    check(f.styles[1].composition == Composition::direct && f.paint() == omitted, "A mask over nothing is omitted");
+    f.styles[2].background = white(1);
+    f.styles[1].transform.rotation = 30;
+    f.compute();
+    list = f.paint();
+    const LayerMask fade{f.layout.boxes[1].border_box, *f.styles[1].mask, f.layout.boxes[1].transform};
+    check(!fade.transform.upright() &&
+              std::ranges::count(list.commands, DrawCommand{PushLayer{.5f, std::nullopt, std::nullopt, fade}}) == 1 &&
+              std::ranges::any_of(list.commands,
+                                  [](const DrawCommand& c) {
+                                      const auto* rect = std::get_if<DrawRect>(&c);
+                                      return rect && rect->color.a == 1;
+                                  }),
+          "A masked box paints at full strength into one layer that composes with its opacity and its mask");
+    f.styles[1].transform.rotation = 0;
+    f.styles[1].backdrop_blur = 4;
+    f.compute();
+    list = f.paint();
+    const auto both =
+        std::ranges::find_if(list.commands, [](const DrawCommand& c) { return std::holds_alternative<PushLayer>(c); });
+    check(both != list.commands.end() && std::get<PushLayer>(*both).backdrop_blur && std::get<PushLayer>(*both).mask &&
+              std::ranges::count_if(list.commands,
+                                    [](const DrawCommand& c) { return std::holds_alternative<PushLayer>(c); }) == 1,
+          "One layer both blurs its backdrop and fades by its mask");
+
     // Nine nested layer nodes exceed the surface limit at the ninth.
     UiNode chain = box();
     for (std::size_t i = 0; i < max_draw_layer_depth; ++i) chain = box({std::move(chain)});
@@ -859,6 +889,10 @@ void layers() {
     check(std::count_if(accepted.commands.begin(), accepted.commands.end(),
                         [](const DrawCommand& c) { return std::holds_alternative<PushLayer>(c); }) == 8,
           "Eight nested layers are allowed");
+    deep.styles[8].mask = LinearGradient{{0, 0}, {0, 1}, white(1), white(0)};
+    const auto masked = build_paint_list(deep.input());
+    check(!masked && has(masked.diagnostics, "layer_limit", "/nodes/8/mask"),
+          "A mask past the layer limit is reported at its own field");
 }
 
 // Paint pushes a border box around descendants only where something meets the inside of the border.
@@ -1166,6 +1200,7 @@ void child_presence() {
     }
     populated.styles[2].background = {1, 0, 0, 1};
     populated.styles[2].backdrop_blur = 5.f;
+    populated.styles[2].mask = LinearGradient{{0, 0}, {0, 1}, {0, 0, 0, 1}, {0, 0, 0, 0}};
     populated.styles[2].height = Dimension::points(24);
     populated.compute();
     empty.compute();
@@ -1189,6 +1224,8 @@ void child_presence() {
     check(alpha(half) == .5f && motion.running(2) &&
               std::get<PushLayer>(half.commands.front()).backdrop_blur ==
                   LayerBackdropBlur{populated.layout.boxes[2].border_box, 5.f} &&
+              std::get<PushLayer>(half.commands.front()).mask ==
+                  LayerMask{populated.layout.boxes[2].border_box, *populated.styles[2].mask} &&
               std::get<DrawRect>(half.commands.back()).color == empty.styles.back().background &&
               std::any_of(half.commands.begin(), half.commands.end(),
                           [](const DrawCommand& command) { return std::holds_alternative<DrawGlyphRun>(command); }),

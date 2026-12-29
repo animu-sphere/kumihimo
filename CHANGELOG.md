@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- An element can fade with everything it holds along a gradient, such as a list that dissolves at its lower edge: [`mask`](docs/architecture/rendering.md#implemented-layer-masks) in a `.kumihimo` element or style, from a token too, and `StyleDeclarations::mask` in C++. The alpha of the gradient counts, also over a backdrop blur, on the CPU and Vulkan renderers. A Vulkan host loads the backend's shaders of the same build, as always.
+
 ## v0.11.12 — 2026-12-29
 
 - Loading or checking a `.kumihimo` view [warns](docs/guides/menu-context.md#in-a-kumihimo-view) of a menu, tooltip or scrollbar that names no element because its `anchor` or `target` was meant to read a string. A host has nothing to adjust; one that prints the diagnostics of `Runtime::load_view` only for a rejected view can print them for a loaded one too.

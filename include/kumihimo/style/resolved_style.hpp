@@ -206,6 +206,9 @@ struct ResolvedStyle {
     // With overflow clip or scroll, background also paints the descendants inside one layer masked by the
     // background's shape. Paint only: hit testing, scrolling and semantics keep the rectangular padding box.
     ClipShape clip_shape = ClipShape::box;
+    // Multiplies the alpha of this box and its descendants, painted as one layer, by that of a gradient spanning the
+    // border box; the colors of its stops count for nothing.
+    std::optional<Gradient> mask;
 
     // Replaces background when present; not inherited.
     std::optional<Gradient> background_gradient;

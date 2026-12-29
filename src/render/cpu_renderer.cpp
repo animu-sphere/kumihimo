@@ -341,6 +341,18 @@ struct ClipWork {
     double scale = 1;
     LayerClip clip;
 };
+// A layer's mask, whose gradient is read at the center of each pixel. Without a gradient its rectangle is empty.
+struct MaskWork {
+    std::optional<GradientPaint> gradient;
+    Transform to_mask; // Device pixels to mask-local logical coordinates.
+    detail::PixelSteps steps;
+
+    double at(std::uint32_t px, std::uint32_t py) const {
+        const double x = px + .5, y = py + .5;
+        return gradient->at(to_mask.a * x + to_mask.c * y + to_mask.tx, to_mask.b * x + to_mask.d * y + to_mask.ty,
+                            steps)[3];
+    }
+};
 // An open layer holds transparent premultiplied linear RGBA until it composes into its parent.
 struct Surface {
     PixelRect region;
@@ -348,6 +360,10 @@ struct Surface {
     double opacity;
     std::optional<BackdropWork> backdrop;
     std::optional<ClipWork> clip;
+    std::optional<MaskWork> mask;
+
+    // What the layer composes with at a pixel: its opacity through its mask.
+    double opacity_at(std::uint32_t x, std::uint32_t y) const { return mask ? opacity * mask->at(x, y) : opacity; }
 };
 Transform mask_transform(Transform outer, BoxTransform local) {
     return compose(outer, {local.scale.x, 0, 0, local.scale.y, local.translation.x, local.translation.y});
@@ -376,6 +392,11 @@ Mask mask_of(Rect rect, double corner_radius, FillShape shape, Transform t, doub
                             -inv.a * t.tx - inv.c * t.ty - rect.origin.x,
                             -inv.b * t.tx - inv.d * t.ty - rect.origin.y};
     return {to_mask, rect.size, corner_radius, shape};
+}
+MaskWork mask_work(const LayerMask& mask, Transform t, double scale) {
+    if (mask.rect.size.width == 0 || mask.rect.size.height == 0) return {};
+    return {GradientPaint(mask.gradient, mask.rect.size), mask_of(mask.rect, 0, FillShape::rectangle, t, scale).to_mask,
+            pixel_steps(t, scale)};
 }
 std::optional<ClipWork> clip_work(const LayerClip& clip, Transform t, Bounds bounds, CaptureExtent extent,
                                   double scale) {
@@ -485,10 +506,11 @@ template<class Channel> void compose_backdrop(const Surface& layer, Channel* par
                 if (coverage == 0 && foreground == Pixel{}) return;
                 const auto original = read_pixel(dest);
                 Pixel result{};
+                const double opacity = layer.opacity_at(x, y);
                 for (unsigned c = 0; c < 4; ++c) {
                     const auto backdrop = std::lerp(original[c], filtered[c], coverage);
                     const auto composed = foreground[c] + backdrop * (1 - foreground[3]);
-                    result[c] = std::lerp(original[c], composed, layer.opacity);
+                    result[c] = std::lerp(original[c], composed, opacity);
                 }
                 write_pixel(dest, result);
             });
@@ -617,6 +639,12 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                             check.error("geometry_overflow", path + "/clip/rect",
                                         "Transformed layer clip exceeds safe numeric bounds.");
                     }
+                    if (const auto& mask = cmd.mask) {
+                        const auto mapping = compose(state.transform, mask->transform);
+                        if (!safe(mapping) || !safe(mask->rect, mapping, frame.device_scale))
+                            check.error("geometry_overflow", path + "/mask/rect",
+                                        "Transformed layer mask exceeds safe numeric bounds.");
+                    }
                     layer_regions.push_back(region);
                     ++layers;
                 } else if constexpr (std::is_same_v<T, PopLayer>) {
@@ -720,12 +748,14 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                     if (const auto& clip = cmd.clip)
                         layer.clip = clip_work(*clip, mask_transform(s.transform, clip->transform), s.clip,
                                                target_.extent, frame.device_scale);
+                    if (const auto& mask = cmd.mask)
+                        layer.mask = mask_work(*mask, compose(s.transform, mask->transform), frame.device_scale);
                     surfaces.push_back(std::move(layer));
                 } else if constexpr (std::is_same_v<T, PopLayer>) {
                     // Compose the premultiplied surface once, scaled by the layer opacity.
                     auto layer = std::move(surfaces.back());
                     surfaces.pop_back();
-                    if (layer.opacity == 0) return;
+                    if (layer.opacity == 0 || (layer.mask && !layer.mask->gradient)) return;
                     PixelRect blurred;
                     if (layer.backdrop) {
                         if (surfaces.empty()) {
@@ -741,12 +771,12 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                         for (auto x = layer.region.x0; x < layer.region.x1; ++x, source += 4) {
                             if (blurred.contains(x, y)) continue;
                             if (!source[0] && !source[1] && !source[2] && !source[3]) continue;
-                            double coverage = layer.opacity;
+                            double coverage = layer.opacity_at(x, y);
                             if (layer.clip) {
                                 if (!layer.clip->output.contains(x, y)) continue;
                                 coverage *= clip_coverage(*layer.clip, x, y);
-                                if (coverage == 0) continue;
                             }
+                            if (coverage == 0) continue;
                             Pixel color{};
                             for (unsigned c = 0; c < 4; ++c) color[c] = source[c] * coverage;
                             paint(x, y, color, true);
