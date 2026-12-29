@@ -5175,6 +5175,50 @@ void claimed_input() {
     check(!take(app.update([](Change&) {})).claimed, "Only input is claimed");
 }
 
+// How a host ends a press the world has: by dispatching it to its release, or by one cancellation before it keeps the
+// rest to itself. Either way the next click is whole.
+void world_press_ends() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {400, 400}, .text = &text});
+    std::int64_t tick = 0;
+    int ran = 0;
+    const auto pause = take(app.command(Command("game.pause", "Pause").run([&](Change&) { ++ran; })));
+    take(app.mount([&] {
+        return Column({Button("Pause", pause).id("pause")},
+                      {.id = "root",
+                       .style = {.width = Dimension::percent(100), .height = Dimension::percent(100)},
+                       .pointer_through = true});
+    }));
+    const auto claims = [&](auto data) {
+        return take(app.dispatch({std::chrono::microseconds{++tick}, data}, CommandSource::pointer)).claimed;
+    };
+    const PointerId mouse{1};
+    const Point world{390, 390}, button = center(app, "pause");
+    const auto click = [&](const std::string& after) {
+        const int before = ran;
+        check(claims(PointerDown{mouse, button}) && claims(PointerUp{mouse, button}) && ran == before + 1,
+              "One click must run the command once after " + after);
+    };
+
+    check(!claims(PointerDown{mouse, world}) && !claims(PointerUp{mouse, world}),
+          "A click beside the UI is the world's");
+    click("a click in the world");
+    check(!claims(PointerDown{mouse, world}) && !claims(PointerMove{mouse, button}) &&
+              !claims(PointerUp{mouse, button}) && ran == 1,
+          "A drag that ends on a control must end in the world and press nothing");
+    click("a drag that ended on the control");
+
+    // The host keeps the rest of the press, so the UI hears neither its moves nor its release.
+    check(!claims(PointerDown{mouse, world}) && !claims(PointerCancel{mouse}) && ran == 2,
+          "The world must keep a press that the host ended for the UI");
+    click("a press that the host kept");
+    // Every button of the pointer ends with it.
+    check(!claims(PointerDown{mouse, world}) && !claims(PointerDown{mouse, world, PointerButton::secondary}) &&
+              !claims(PointerCancel{mouse}),
+          "The world must keep both buttons");
+    click("two buttons that the host kept");
+}
+
 void gamepad_leaves_groups() {
     PlaceholderTextShaper text;
     Runtime app({.viewport = {360, 480}, .text = &text});
@@ -6677,6 +6721,7 @@ int main() {
         command_palette_routing();
         modal_routing();
         claimed_input();
+        world_press_ends();
         requested_modifiers();
         gamepad_leaves_groups();
         tooltips();
