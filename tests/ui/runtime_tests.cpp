@@ -1102,6 +1102,36 @@ void frame_time() {
           "A repaint of the same frame must keep the frame");
 }
 
+// A layer effect moves with host time as a fill does, and its declaration checks its element.
+void effect_time() {
+    PlaceholderTextShaper text;
+    ShaderCatalog catalog;
+    catalog.effects["test.shake"] = {ShaderProfile::effect_v1, {{"amount", ProceduralValueKind::number}}};
+    LayerEffect shake{
+        .shader = "test.shake", .time_rate = 2, .named_parameters = NamedShaderParameters{{"amount", 1.f}}};
+    Runtime app({.viewport = viewport, .text = &text, .shaders = &catalog});
+    const auto moves = app.state("moves", true);
+    take(app.mount([&] {
+        auto effect = shake;
+        if (!moves.read()) effect.time_rate = 0;
+        return Column({Column({Text("Vitals")}).id("panel").style({.effect = std::optional{effect}})}).id("root");
+    }));
+    const auto time = [&] {
+        for (const auto& command : app.frame().commands)
+            if (const auto* layer = std::get_if<PushLayer>(&command); layer && layer->effect)
+                return layer->effect->request.time;
+        throw std::runtime_error("The effect is missing from paint");
+    };
+    check(take(app.advance(1.5)).replaced && time() == 3, "An effect must be painted at the host's time");
+    take(app.update([&](Change& change) { change.set(moves, false); }));
+    check(time() == 0 && !take(app.advance(2)).replaced, "A still effect must keep the frame");
+    auto renamed = catalog;
+    renamed.effects["test.shake"].parameters[0].name = "depth";
+    const auto refused = app.update([&](Change& change) { change.shaders(renamed); });
+    check(!refused && has(refused.diagnostics, "effect_parameter_mismatch", "/root/children/0/effect/parameters/depth"),
+          "An effect's declaration must reject a request it does not fit");
+}
+
 // A host binds external textures for the runtime's own paint: the image sits above the view's background and
 // below its overlay, and binding moves paint alone.
 void external_textures() {
@@ -6614,6 +6644,7 @@ int main() {
         appearance();
         click_offsets();
         frame_time();
+        effect_time();
         external_textures();
         text_edit_seeding();
         shader_fills();

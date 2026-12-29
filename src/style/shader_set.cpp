@@ -3,6 +3,7 @@
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <set>
+#include <tuple>
 #include <utility>
 
 namespace kumihimo {
@@ -42,14 +43,15 @@ ShaderSet read(const JsonValue& json) {
     for (std::size_t i = 0; i < shaders.size(); ++i) {
         const auto at = "/shaders/" + std::to_string(i);
         const auto& entry = as<Object>(shaders[i], at);
-        only(entry, {"shape", "fill", "artifact", "shape_parameters", "fill_parameters"}, at);
+        only(entry, {"shape", "fill", "artifact", "shape_parameters", "fill_parameters", "effect", "effect_parameters"},
+             at);
         const auto text = [&](std::string_view name) {
             const auto found = entry.find(name);
             return found == entry.end() ? std::string() : as<std::string>(found->second, at + "/" + std::string(name));
         };
         (void)field(entry, "artifact", at);
-        result.shaders.push_back(
-            {text("shape"), text("fill"), text("artifact"), text("shape_parameters"), text("fill_parameters")});
+        result.shaders.push_back({text("shape"), text("fill"), text("artifact"), text("shape_parameters"),
+                                  text("fill_parameters"), text("effect"), text("effect_parameters")});
     }
     return result;
 }
@@ -65,15 +67,18 @@ bool plain_file_name(std::string_view name) {
 std::vector<Diagnostic> validate(const ShaderSet& set) {
     std::vector<Diagnostic> errors;
     detail::Checker check(errors);
-    std::set<std::pair<std::string_view, std::string_view>> identities;
+    std::set<std::tuple<std::string_view, std::string_view, std::string_view>> identities;
     for (std::size_t i = 0; i < set.shaders.size(); ++i) {
         const auto& entry = set.shaders[i];
         const auto at = "/shaders/" + std::to_string(i);
         const auto identity = [&](const auto& request, const char* name) {
             std::vector<Diagnostic> found;
             detail::Checker checker(found);
-            if constexpr (std::is_same_v<std::decay_t<decltype(request)>, CustomShape>)
+            using Request = std::decay_t<decltype(request)>;
+            if constexpr (std::is_same_v<Request, CustomShape>)
                 checker.custom_shape(request, "");
+            else if constexpr (std::is_same_v<Request, LayerEffect>)
+                checker.layer_effect(request, "");
             else
                 checker.procedural(request, "");
             for (auto& diagnostic : found) {
@@ -83,10 +88,13 @@ std::vector<Diagnostic> validate(const ShaderSet& set) {
         };
         if (!entry.shape.empty()) identity(CustomShape{entry.shape}, "/shape");
         if (!entry.fill.empty()) identity(ProceduralFill{entry.fill}, "/fill");
-        if (entry.shape.empty() && entry.fill.empty())
-            check.error("missing_shader", at, "Name the entry's shape, fill or both.");
-        else if (!identities.insert({entry.shape, entry.fill}).second)
-            check.error("duplicate_shader", at, "List each fill, shape and combination once.");
+        if (!entry.effect.empty()) identity(LayerEffect{entry.effect}, "/effect");
+        if (entry.shape.empty() && entry.fill.empty() && entry.effect.empty())
+            check.error("missing_shader", at, "Name the entry's shape, fill or both, or its effect.");
+        else if (!entry.effect.empty() && !(entry.shape.empty() && entry.fill.empty()))
+            check.error("unsupported_combination", at + "/effect", "List an effect in an entry of its own.");
+        else if (!identities.insert({entry.shape, entry.fill, entry.effect}).second)
+            check.error("duplicate_shader", at, "List each fill, shape, combination and effect once.");
         if (!plain_file_name(entry.artifact))
             check.error("invalid_shader_file", at + "/artifact", "Name a file beside the shader set.");
         const auto manifest = [&](const std::string& part, const std::string& file, const char* name) {
@@ -97,6 +105,7 @@ std::vector<Diagnostic> validate(const ShaderSet& set) {
         };
         manifest(entry.shape, entry.shape_parameters, "/shape_parameters");
         manifest(entry.fill, entry.fill_parameters, "/fill_parameters");
+        manifest(entry.effect, entry.effect_parameters, "/effect_parameters");
     }
     return errors;
 }
@@ -119,7 +128,7 @@ Result<ShaderSet> load_shader_set(std::string_view source) {
 Result<CompiledShader> load_compiled_shader(const ShaderSetEntry& entry, const ShaderFileReader& read_file) {
     std::vector<Diagnostic> errors;
     detail::Checker check(errors);
-    CompiledShader result{entry.shape, entry.fill, {}, {}, {}};
+    CompiledShader result{entry.shape, entry.fill, {}, {}, {}, entry.effect, {}};
     const auto open = [&](const std::string& file, const char* at) {
         auto bytes = read_file ? read_file(file) : std::nullopt;
         if (!bytes) check.error("missing_shader_file", at, "Cannot read " + file + "; build the shader set.");
@@ -149,12 +158,15 @@ Result<CompiledShader> load_compiled_shader(const ShaderSetEntry& entry, const S
     };
     declare(entry.shape, entry.shape_parameters, "/shape_parameters", result.shape_declaration);
     declare(entry.fill, entry.fill_parameters, "/fill_parameters", result.fill_declaration);
+    declare(entry.effect, entry.effect_parameters, "/effect_parameters", result.effect_declaration);
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
     return {std::move(result), {}};
 }
 
 void declare_shader(ShaderCatalog& catalog, const CompiledShader& shader) {
-    if (shader.shape.empty())
+    if (!shader.effect.empty())
+        catalog.effects.insert_or_assign(shader.effect, shader.effect_declaration);
+    else if (shader.shape.empty())
         catalog.fills.insert_or_assign(shader.fill, shader.fill_declaration);
     else if (shader.fill.empty())
         catalog.shapes.insert_or_assign(shader.shape, shader.shape_declaration);

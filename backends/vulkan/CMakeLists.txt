@@ -67,6 +67,11 @@ if(BUILD_TESTING AND KUMIHIMO_BUILD_TESTING)
             "${CMAKE_CURRENT_BINARY_DIR}/shaders/shape.${shape}.spv")
         add_dependencies(kumihimo_vulkan_tests kumihimo_vulkan_test_${shape}_shape)
     endforeach()
+    foreach(effect IN ITEMS shift probe)
+        kumihimo_add_layer_effect(kumihimo_vulkan_test_${effect}_effect ../../tests/render/effects/${effect}.slang
+            "${CMAKE_CURRENT_BINARY_DIR}/shaders/effect.${effect}.spv")
+        add_dependencies(kumihimo_vulkan_tests kumihimo_vulkan_test_${effect}_effect)
+    endforeach()
     kumihimo_add_fragment_artifact(kumihimo_vulkan_test_legacy_shape ../../tests/render/shapes/legacy.slang
         "${CMAKE_CURRENT_BINARY_DIR}/shaders/shape.legacy.spv" shapeMain sdf-v1)
     add_dependencies(kumihimo_vulkan_tests kumihimo_vulkan_test_legacy_shape)
@@ -148,12 +153,13 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
         target_link_libraries(kumihimo_vulkan_menu PRIVATE kumihimo::fonts_builtin kumihimo::default_fonts)
         target_compile_definitions(kumihimo_vulkan_menu PRIVATE KUMIHIMO_MENU_PERFORMANCE=1)
     endif()
-    # The game UI in a window, whose skills' cooldowns are drawn by a shader of its own.
+    # The game UI in a window, whose skills' cooldowns and failing readout are drawn by shaders of its own.
     get_filename_component(game_ui_dir ../../examples/game-ui ABSOLUTE)
     add_executable(kumihimo_vulkan_game_ui ${game_ui_dir}/window/main.cpp)
     target_link_libraries(kumihimo_vulkan_game_ui PRIVATE kumihimo::vulkan user32 gdi32 imm32 xinput)
     kumihimo_add_shader_set(kumihimo_vulkan_game_ui_shaders OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shaders"
-        FILLS ${game_ui_dir}/ui/shaders/cooldown.slang IDENTITY_PREFIX game_ui.)
+        FILLS ${game_ui_dir}/ui/shaders/cooldown.slang EFFECTS ${game_ui_dir}/ui/shaders/interference.slang
+        IDENTITY_PREFIX game_ui.)
     add_dependencies(kumihimo_vulkan_game_ui kumihimo_vulkan_game_ui_shaders)
     target_compile_definitions(kumihimo_vulkan_game_ui PRIVATE
         GAME_UI_VIEW="${game_ui_dir}/ui/game-ui.kumihimo"

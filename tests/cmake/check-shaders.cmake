@@ -1,4 +1,4 @@
-# Builds tests/cmake/shaders, a host whose shader set holds a fill and a shape that share modules, another fill and
+# Builds tests/cmake/shaders, a host whose shader set holds a fill, a shape and an effect that share modules, another fill and
 # the shape's shaped fill with each, and checks that the set lists them all or the combinations it is limited to;
 # that editing a shared module, included or imported, rebuilds the shaders that use it and their shaped fills, with
 # manifests that record the new artifacts, and nothing else; that an ABI header rebuilds them all; and that a mistake
@@ -19,8 +19,8 @@ set(abi "${BINARY}/abi")
 set(build "${BINARY}/build")
 file(COPY "${SOURCE}/tests/cmake/shaders/" DESTINATION "${project}")
 file(COPY "${SOURCE}/backends/vulkan/shaders/" DESTINATION "${abi}")
-set(all procedural.ripple procedural.alone shape.petal shaped.petal-ripple shaped.petal-alone)
-set(sharing procedural.ripple shape.petal shaped.petal-ripple shaped.petal-alone)
+set(all procedural.ripple procedural.alone shape.petal effect.sway shaped.petal-ripple shaped.petal-alone)
+set(sharing procedural.ripple shape.petal effect.sway shaped.petal-ripple shaped.petal-alone)
 
 set(configure_args -S "${project}" -B "${build}" -G "${GENERATOR}" "-DKUMIHIMO_SLANGC=${SLANGC}"
     "-DKUMIHIMO_VULKAN_CMAKE_DIR=${SOURCE}/backends/vulkan/cmake" "-DKUMIHIMO_VULKAN_SHADER_SOURCE_DIR=${abi}")
@@ -64,8 +64,8 @@ function(refuse_host combinations expected)
 endfunction()
 refuse_host("petal+missing" "'petal+missing' must name one of SHAPES and one of FILLS")
 refuse_host("ripple" "SHAPED_FILLS takes <shape>+<fill>, not 'ripple'")
-configure_host("NONE" "procedural.ripple;procedural.alone;shape.petal")
-configure_host("petal+ripple" "procedural.ripple;procedural.alone;shape.petal;shaped.petal-ripple")
+configure_host("NONE" "procedural.ripple;procedural.alone;shape.petal;effect.sway")
+configure_host("petal+ripple" "procedural.ripple;procedural.alone;shape.petal;effect.sway;shaped.petal-ripple")
 configure_host("" "${all}")
 string(CONCAT pair "{\"shape\":\"check.petal\",\"fill\":\"check.ripple\",\"artifact\":\"shaped.petal-ripple.spv\","
     "\"shape_parameters\":\"shaped.petal-ripple.shape.parameters.json\","
@@ -157,6 +157,7 @@ endfunction()
 
 build_host("First build" "${all}")
 expect_header("First build" "ShaderParameterHandle<petal, float> lobes{\"lobes\"}" WRITTEN)
+expect_header("First build" "profile = ::kumihimo::ShaderProfile::effect_v1")
 build_host("Unchanged build" "")
 edit("${project}/shared/wave.slang" "0.25" "0.5")
 build_host("Edited included module" "${sharing}")

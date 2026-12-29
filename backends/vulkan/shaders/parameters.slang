@@ -1,8 +1,8 @@
-// Kumihimo shader parameters, shared by profiles fill-v1 and sdf-v1. A fill or shape declares an
-// associated `Parameters` struct whose fields, in slot order, each have one of the three slot types
+// Kumihimo shader parameters, shared by profiles fill-v1, sdf-v1 and effect-v1. A fill, shape or layer
+// effect declares an associated `Parameters` struct whose fields, in slot order, each have one of the three slot types
 // below; the ABI loads it from the frame's fill data and passes it to the shader. At build time
-// kumihimo_add_procedural_fill/kumihimo_add_custom_shape reflect the struct's field names and types
-// into a parameter manifest that the host registers with the artifact, so the declaration has
+// kumihimo_add_procedural_fill, kumihimo_add_custom_shape and kumihimo_add_layer_effect reflect the struct's
+// field names and types into a parameter manifest that the host registers with the artifact, so the declaration has
 // one source. Fields of other types, arrays, nested structs or more than 16 fields fail the build.
 #pragma once
 #include "primitive_common.slang"

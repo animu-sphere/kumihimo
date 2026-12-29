@@ -449,7 +449,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                 met[around] = true;
         }
         isolated[index] = style.composition == Composition::layer || blurs_backdrop(box, style) || style.mask ||
-                          style.color_matrix || style.blur > 0;
+                          style.color_matrix || style.blur > 0 || style.effect;
         const float inherited = box.parent == no_layout_parent ? 1 : opacities[box.parent];
         composed.push_back(inherited * style.opacity);
         opacities.push_back(isolated[index] ? 1 : composed.back());
@@ -498,6 +498,21 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         if (grouped) frame.commands.push_back(PopLayer{});
         return at;
     };
+    // Shader phase plus rate times host time, rounded once; reports overflow at the style field.
+    const auto evaluate = [&](const LayoutBox& box, float& time, float rate, const char* field) {
+        if (rate == 0) return true;
+        const double evaluated = double(time) + double(rate) * input.host_time;
+        if (std::abs(evaluated) > std::numeric_limits<float>::max()) {
+            diagnostics.push_back({"time_overflow",
+                                   Severity::error,
+                                   "/nodes/" + std::to_string(box.node.index) + "/" + field + "/time",
+                                   "Evaluated shader time must fit a finite float.",
+                                   {}});
+            return false;
+        }
+        time = float(evaluated);
+        return true;
+    };
     // Closes the innermost layer: a layer that painted nothing emits nothing.
     const auto close_layer = [&] {
         auto layer = std::move(frames.back());
@@ -523,18 +538,24 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         if (layer.commands.empty() && !blur) return;
         std::optional<LayerMask> mask;
         if (style.mask) mask = LayerMask{box.border_box, *style.mask, box.transform};
+        std::optional<LayerEffectPass> effect;
+        if (style.effect) {
+            effect = LayerEffectPass{*style.effect, box.border_box, box.transform};
+            evaluate(box, effect->request.time, effect->request.time_rate, "effect");
+            effect->parameter_animation_active = sample_parameters(effect->request, input.host_time);
+        }
         auto& parent = frames.back();
         if (managed(layer.box)) {
             const bool group = isolated[layer.box];
             const auto& item =
                 presence->capture(layer.box, box.clip, group ? composed[layer.box] : 1, blur, std::move(mask),
-                                  style.color_matrix, style.blur, std::move(layer.commands).take());
+                                  style.color_matrix, style.blur, std::move(effect), std::move(layer.commands).take());
             move_records(layer, emit_group(parent, *item.commands, item.clip, presence->layer(item), group));
             return;
         }
         switch_clip(parent, box.clip);
-        parent.commands.push_back(
-            PushLayer{composed[layer.box], blur, std::nullopt, std::move(mask), style.color_matrix, style.blur});
+        parent.commands.push_back(PushLayer{composed[layer.box], blur, std::nullopt, std::move(mask),
+                                            style.color_matrix, style.blur, std::move(effect)});
         move_records(layer, parent.commands.size());
         auto painted = std::move(layer.commands).take();
         parent.commands.append(std::make_move_iterator(painted.begin()), std::make_move_iterator(painted.end()));
@@ -644,28 +665,13 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
             fill.gradient = faded(*style.background_gradient, opacity);
             fill_visible = detail::visible(*fill.gradient);
         }
-        // Shader phase plus rate times host time, rounded once; reports overflow at the style field.
-        const auto evaluate = [&](float& time, float rate, const char* field) {
-            if (rate == 0) return true;
-            const double evaluated = double(time) + double(rate) * input.host_time;
-            if (std::abs(evaluated) > std::numeric_limits<float>::max()) {
-                diagnostics.push_back({"time_overflow",
-                                       Severity::error,
-                                       "/nodes/" + std::to_string(box.node.index) + "/" + field + "/time",
-                                       "Evaluated shader time must fit a finite float.",
-                                       {}});
-                return false;
-            }
-            time = float(evaluated);
-            return true;
-        };
         bool valid_time = true;
         if (style.background_procedural) {
             fill.procedural = *style.background_procedural;
             auto& procedural = *fill.procedural;
             procedural.opacity *= opacity;
             fill_visible |= procedural.opacity > 0;
-            valid_time = evaluate(procedural.time, procedural.time_rate, "background_procedural");
+            valid_time = evaluate(box, procedural.time, procedural.time_rate, "background_procedural");
             const bool active = sample_parameters(procedural, input.host_time);
             fill.parameter_animation_active = active && procedural.opacity > 0;
         }
@@ -681,7 +687,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                 shape.glow->color = faded(shape.glow->color, opacity);
                 fill_visible |= shape.glow->radius > 0 && shape.glow->color.a > 0;
             }
-            valid_time = evaluate(shape.time, shape.time_rate, "background_custom_shape") && valid_time;
+            valid_time = evaluate(box, shape.time, shape.time_rate, "background_custom_shape") && valid_time;
             fill.parameter_animation_active |= sample_parameters(shape, input.host_time);
         }
         if (fill_visible && valid_time) commands.push_back(std::move(fill));
@@ -847,6 +853,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                                    : style.mask                            ? "/mask"
                                    : style.color_matrix                    ? "/color_matrix"
                                    : style.blur > 0                        ? "/blur"
+                                   : style.effect                          ? "/effect"
                                                                            : "/composition";
                 diagnostics.push_back({"layer_limit",
                                        Severity::error,

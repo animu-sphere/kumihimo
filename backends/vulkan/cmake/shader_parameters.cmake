@@ -1,5 +1,5 @@
 # Writes a shader parameter manifest from slangc reflection JSON (script mode).
-#   cmake -DREFLECTION=<reflection.json> -DMANIFEST=<parameters.json> -DPROFILE=<fill-v1|sdf-v1>
+#   cmake -DREFLECTION=<reflection.json> -DMANIFEST=<parameters.json> -DPROFILE=<fill-v1|sdf-v1|effect-v1>
 #         -DSOURCE=<module.slang> [-DARTIFACT=<module.spv>] [-DDECLARATION=<uniform>]
 #         [-DEDITOR_METADATA=<metadata.json> -DMANIFEST_TOOL=<executable>] -P shader_parameters.cmake
 # The ABI macro declares `kumihimoParameterDeclaration` with the module's Parameters struct; a shaped fill

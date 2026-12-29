@@ -82,6 +82,7 @@ struct StyleDeclarations {
     std::optional<Composition> composition;
     std::optional<float> backdrop_blur;
     std::optional<float> blur;
+    std::optional<std::optional<LayerEffect>> effect; // Set to an empty optional to clear it.
     std::optional<ClipShape> clip_shape;
     std::optional<std::optional<Gradient>> mask; // Set to an empty optional to clear it.
     std::optional<std::optional<ColorMatrix>> color_matrix;
@@ -158,7 +159,7 @@ struct ThemeReference {
 };
 struct ThemeBinding {
     // ResolvedStyle field; text fields use text/font, etc. Shader parameters use
-    // background_procedural/parameters/<name> or background_custom_shape/parameters/<name>.
+    // background_procedural/parameters/<name>, background_custom_shape/parameters/<name> or effect/parameters/<name>.
     std::string property;
     ThemeReference variable;
     bool operator==(const ThemeBinding&) const = default;

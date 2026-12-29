@@ -86,6 +86,11 @@ inline constexpr P element_properties[] = {
     {.name = "blur",
      .type = number,
      .accepts = "a radius in points from 0 to 64 blurring the element and its descendants as one group"},
+    {.name = "effect",
+     .type = effect,
+     .accepts =
+         "an effect shader's instance redrawing the element and its descendants as one group, or none; they show "
+         "as they are where no backend has it"},
     {.name = "overflow", .type = keyword, .accepts = "visible, clip or scroll"},
     {.name = "clip_shape",
      .type = keyword,

@@ -82,6 +82,11 @@ endfunction()
 function(kumihimo_add_custom_shape target source output)
     kumihimo_add_fragment_artifact(${target} "${source}" "${output}" shapeEffectsMain sdf-v1 ${ARGN})
 endfunction()
+# Compiles one Slang layer effect (effect-v1 ABI in shaders/layer_effect.slang) to a SPIR-V fragment artifact
+# exposing `layerEffectMain` and its parameter manifest; the host passes both to register_layer_effect.
+function(kumihimo_add_layer_effect target source output)
+    kumihimo_add_fragment_artifact(${target} "${source}" "${output}" layerEffectMain effect-v1 ${ARGN})
+endfunction()
 # Compiles one custom shape source and one procedural fill source, unchanged, into a single-pass SPIR-V
 # fragment artifact exposing `shapedFillEffectsMain` (shaders/shaped_fill.slang), with the shape's manifest
 # <stem>.shape.parameters.json and the fill's <stem>.fill.parameters.json beside it. The two sources
@@ -127,24 +132,26 @@ function(kumihimo_add_shaped_fill target shape fill output)
     add_custom_target(${target} DEPENDS "${output}" "${stem}.shape.parameters.json" "${stem}.fill.parameters.json")
 endfunction()
 
-# Compiles a host's fills and shapes and the shaped fills that combine them, and lists them in one shader set file:
+# Compiles a host's fills, shapes and layer effects and the shaped fills that combine the first two, and lists them in
+# one shader set file:
 #
 #   kumihimo_add_shader_set(<target> OUTPUT_DIRECTORY <dir> [FILLS <source>...] [SHAPES <source>...]
-#                           [SHAPED_FILLS <shape>+<fill>...|NONE] [IDENTITY_PREFIX <prefix>]
-#                           [CPP_NAMESPACE <namespace>])
+#                           [EFFECTS <source>...] [SHAPED_FILLS <shape>+<fill>...|NONE]
+#                           [IDENTITY_PREFIX <prefix>] [CPP_NAMESPACE <namespace>])
 #
 # A shader's name is its source's file name without .slang, an identifier, and <prefix><name> the identity that
 # requests and registration use. Editor metadata comes from <name>.editor.json beside the source when that file
 # exists. Every shape is combined with every fill, unless SHAPED_FILLS names the combinations or NONE. The artifacts
-# are procedural.<fill>.spv, shape.<shape>.spv and shaped.<shape>-<fill>.spv in <dir> with their manifests, and
-# <dir>/<target>.json lists them for load_shader_set. With CPP_NAMESPACE the build also writes <dir>/<target>.hpp,
-# where <namespace>::fills::<name> and <namespace>::shapes::<name> hold a typed handle for each parameter.
+# are procedural.<fill>.spv, shape.<shape>.spv, effect.<effect>.spv and shaped.<shape>-<fill>.spv in <dir> with their
+# manifests, and <dir>/<target>.json lists them for load_shader_set. With CPP_NAMESPACE the build also writes
+# <dir>/<target>.hpp, where <namespace>::fills::<name>, <namespace>::shapes::<name> and <namespace>::effects::<name>
+# hold a typed handle for each parameter.
 function(kumihimo_add_shader_set target)
-    cmake_parse_arguments(PARSE_ARGV 1 args "" "OUTPUT_DIRECTORY;IDENTITY_PREFIX;CPP_NAMESPACE" "FILLS;SHAPES;SHAPED_FILLS")
+    cmake_parse_arguments(PARSE_ARGV 1 args "" "OUTPUT_DIRECTORY;IDENTITY_PREFIX;CPP_NAMESPACE" "FILLS;SHAPES;EFFECTS;SHAPED_FILLS")
     set(context "kumihimo_add_shader_set(${target})")
     if(args_UNPARSED_ARGUMENTS OR args_KEYWORDS_MISSING_VALUES OR NOT args_OUTPUT_DIRECTORY OR
-       NOT (args_FILLS OR args_SHAPES))
-        message(FATAL_ERROR "${context}: expected OUTPUT_DIRECTORY <dir>, FILLS <source>... or SHAPES <source>..., "
+       NOT (args_FILLS OR args_SHAPES OR args_EFFECTS))
+        message(FATAL_ERROR "${context}: expected OUTPUT_DIRECTORY <dir>, FILLS, SHAPES or EFFECTS <source>..., "
             "[SHAPED_FILLS <shape>+<fill>...|NONE], [IDENTITY_PREFIX <prefix>] and [CPP_NAMESPACE <namespace>].")
     endif()
     if(NOT "${args_IDENTITY_PREFIX}" MATCHES "^[A-Za-z0-9_.:/-]*$")
@@ -158,7 +165,7 @@ function(kumihimo_add_shader_set target)
     set(targets "")
     set(entries "")
     set(manifests "")
-    foreach(kind IN ITEMS fill shape)
+    foreach(kind IN ITEMS fill shape effect)
         string(TOUPPER "${kind}S" sources)
         set(${kind}_names "")
         foreach(source IN LISTS args_${sources})
@@ -184,9 +191,12 @@ function(kumihimo_add_shader_set target)
             if(kind STREQUAL "fill")
                 set(stem "procedural.${name}")
                 kumihimo_add_procedural_fill(${target}_${stem} "${source}" "${directory}/${stem}.spv" ${options})
-            else()
+            elseif(kind STREQUAL "shape")
                 set(stem "shape.${name}")
                 kumihimo_add_custom_shape(${target}_${stem} "${source}" "${directory}/${stem}.spv" ${options})
+            else()
+                set(stem "effect.${name}")
+                kumihimo_add_layer_effect(${target}_${stem} "${source}" "${directory}/${stem}.spv" ${options})
             endif()
             list(APPEND targets ${target}_${stem})
             list(APPEND manifests "${directory}/${stem}.parameters.json")

@@ -1609,7 +1609,7 @@ struct detail::ViewLoader {
     // Every parameter the view leaves out takes the declaration's default. A view checked without a host resolves no
     // shader and checks only the alias.
     struct Instance {
-        // What the instance gives an element: its background's fill or its shape.
+        // What the instance gives an element: its background's fill, its shape or its layer's effect.
         std::string_view role;
         ShaderProfile profile_wanted; // fill_v1 stands for either fill profile.
         std::string_view field;       // The style field whose parameters a token binds.
@@ -1623,6 +1623,9 @@ struct detail::ViewLoader {
                                             "`time`, `time_rate`, `opacity` and `fallback`"};
     static constexpr Instance shape_instance{"shape", ShaderProfile::sdf_v1, "background_custom_shape", shape_settings,
                                              "`time`, `time_rate`, `stroke`, `stroke_color`, `glow` and `glow_color`"};
+    static constexpr std::string_view effect_settings[] = {"time", "time_rate", "reach"};
+    static constexpr Instance effect_instance{"layer effect", ShaderProfile::effect_v1, "effect", effect_settings,
+                                              "`time`, `time_rate` and `reach`"};
     static bool setting(const Instance& instance, std::string_view name) {
         return std::find(instance.settings.begin(), instance.settings.end(), name) != instance.settings.end();
     }
@@ -1760,6 +1763,7 @@ struct detail::ViewLoader {
     };
     std::optional<Pair> pair_of(const Instance& kind, const Property& property, const ViewShaders& resolve) {
         ask_host();
+        if (kind.profile_wanted == ShaderProfile::effect_v1) return std::nullopt;
         const auto& pairs = bound.shaped_fills_ ? bound.shaped_fills_ : fallback.shaped_fills_;
         if (!pairs || !together) return std::nullopt;
         const bool shape = kind.profile_wanted == ShaderProfile::sdf_v1;
@@ -1807,13 +1811,23 @@ struct detail::ViewLoader {
             report("view_import", import->second.span, "The host has no shader '" + import->second.file + "'.");
             return std::nullopt;
         }
-        if ((shader->parameters.profile == ShaderProfile::sdf_v1) != (kind.profile_wanted == ShaderProfile::sdf_v1)) {
+        const auto plain = [](ShaderProfile profile) {
+            return profile == ShaderProfile::fill_texture_v1 ? ShaderProfile::fill_v1 : profile;
+        };
+        if (const auto given = plain(shader->parameters.profile); given != kind.profile_wanted) {
+            const auto named = [](ShaderProfile profile) {
+                return profile == ShaderProfile::sdf_v1      ? "a shape shader (sdf-v1)"
+                       : profile == ShaderProfile::effect_v1 ? "an effect shader (effect-v1)"
+                                                             : "a fill shader";
+            };
+            const auto property_of = [](ShaderProfile profile) {
+                return profile == ShaderProfile::sdf_v1      ? "`shape`"
+                       : profile == ShaderProfile::effect_v1 ? "`effect`"
+                                                             : "`background`";
+            };
             report("view_value", alias,
-                   shader->parameters.profile == ShaderProfile::sdf_v1
-                       ? "'" + written.text + "' is a shape shader (sdf-v1); `" + property.name +
-                             "` takes a fill shader, and `shape` a shape shader."
-                       : "'" + written.text + "' is a fill shader; `" + property.name +
-                             "` takes a shape shader (sdf-v1), and `background` a fill shader.");
+                   "'" + written.text + "' is " + named(given) + "; `" + property.name + "` takes " +
+                       named(kind.profile_wanted) + ", and " + property_of(given) + " " + named(given) + ".");
             return std::nullopt;
         }
         const auto pair = pair_of(kind, property, resolve);
@@ -2020,6 +2034,27 @@ struct detail::ViewLoader {
         made.parameter_animation = std::move(requested->animation);
         if (stroke) made.stroke = SdfStroke{*stroke, *stroke_color};
         if (glow) made.glow = SdfGlow{*glow, *glow_color};
+        return made;
+    }
+    // The effect an instance on `effect` requests: its time at host time 0, its shader seconds per host second and how
+    // far past the element it reaches. Where no backend draws it, the element shows as it is.
+    std::optional<LayerEffect> shader_effect(const Property& property) {
+        LayerEffect made;
+        const auto apply = [&](const Property& member) {
+            const auto value = number(member);
+            if (!value) return false;
+            if (member.name == "reach" && !(*value >= 0 && *value <= max_layer_effect_reach)) {
+                report("view_value", member.value.span, "Give `reach` points from 0 to 256.");
+                return false;
+            }
+            (member.name == "time" ? made.time : member.name == "time_rate" ? made.time_rate : made.reach) = *value;
+            return true;
+        };
+        auto requested = instance(effect_instance, property, apply);
+        if (!requested) return std::nullopt;
+        made.shader = std::move(requested->shader);
+        made.named_parameters = std::move(requested->values);
+        made.parameter_animation = std::move(requested->animation);
         return made;
     }
     static const char* token_type(TokenDeclaration::Type type) {
@@ -2574,6 +2609,15 @@ struct detail::ViewLoader {
                     report("view_value", property.value.span, "Give `blur` a radius from 0 to 64 points.");
                 else
                     style.blur = *value;
+            }
+        } else if (name == "effect") {
+            if (property.value.form == Written::Form::name && property.value.text == "none") {
+                style.effect = std::optional<LayerEffect>{};
+            } else if (property.value.form != Written::Form::shader) {
+                report("view_value", property.value.span,
+                       "Give `effect` an effect shader's instance, `<Alias> { <parameter>: <value> ... }`, or `none`.");
+            } else if (auto made = shader_effect(property)) {
+                style.effect = std::optional<LayerEffect>{std::move(*made)};
             }
         } else if (name == "overflow") {
             if (const auto value = keyword(property, overflow_words)) style.overflow = *value;

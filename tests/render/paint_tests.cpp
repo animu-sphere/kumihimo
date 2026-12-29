@@ -887,6 +887,37 @@ void layers() {
     check(std::ranges::count(list.commands, DrawCommand{PushLayer{.5f, std::nullopt, std::nullopt, std::nullopt,
                                                                   std::nullopt, 3}}) == 1,
           "A blur alone makes its box a layer");
+    f.styles[1].blur = 0;
+    LayerEffect shake{.shader = "test.shake", .time = 1, .time_rate = 2, .reach = 3};
+    shake.named_parameters = NamedShaderParameters{{"amount", 1.f}};
+    shake.parameter_animation["amount"].keyframes = {{0, 1.f}, {2, 3.f}};
+    f.styles[1].effect = shake;
+    auto timed = f.input();
+    timed.host_time = 1;
+    const auto shaken = build_paint_list(timed);
+    check(bool(shaken), "An effect is painted");
+    const auto asked = std::ranges::find_if(shaken.value->commands, [](const DrawCommand& c) {
+        const auto* layer = std::get_if<PushLayer>(&c);
+        return layer && layer->effect;
+    });
+    check(asked != shaken.value->commands.end(), "An effect alone makes its box a layer");
+    const auto& effect = *std::get<PushLayer>(*asked).effect;
+    check(effect.rect == f.layout.boxes[1].border_box && effect.request.time == 3 && effect.request.reach == 3 &&
+              effect.request.named_parameters == NamedShaderParameters{{"amount", 2.f}} &&
+              effect.request.parameter_animation.empty() && effect.parameter_animation_active,
+          "An effect takes its box and the values of the painted time");
+    timed.host_time = 3;
+    const auto rested = build_paint_list(timed);
+    check(rested && std::ranges::none_of(rested.value->commands,
+                                         [](const DrawCommand& c) {
+                                             const auto* layer = std::get_if<PushLayer>(&c);
+                                             return layer && layer->effect && layer->effect->parameter_animation_active;
+                                         }),
+          "A track that ended asks for no frames");
+    f.styles[1].effect->time = std::numeric_limits<float>::max();
+    f.styles[1].effect->time_rate = std::numeric_limits<float>::max();
+    const auto late = build_paint_list(timed);
+    check(!late && has(late.diagnostics, "time_overflow", "/nodes/1/effect/time"), "An effect's time must stay finite");
 
     // Nine nested layer nodes exceed the surface limit at the ninth.
     UiNode chain = box();
@@ -920,6 +951,11 @@ void layers() {
     const auto softened = build_paint_list(deep.input());
     check(!softened && has(softened.diagnostics, "layer_limit", "/nodes/8/blur"),
           "A blur past the layer limit is reported at its own field");
+    deep.styles[8].blur = 0;
+    deep.styles[8].effect = shake;
+    const auto redrawn = build_paint_list(deep.input());
+    check(!redrawn && has(redrawn.diagnostics, "layer_limit", "/nodes/8/effect"),
+          "An effect past the layer limit is reported at its own field");
 }
 
 // Paint pushes a border box around descendants only where something meets the inside of the border.
@@ -1230,6 +1266,7 @@ void child_presence() {
     populated.styles[2].mask = LinearGradient{{0, 0}, {0, 1}, {0, 0, 0, 1}, {0, 0, 0, 0}};
     populated.styles[2].color_matrix = ColorMatrix::saturation(0);
     populated.styles[2].blur = 2;
+    populated.styles[2].effect = LayerEffect{"test.shake"};
     populated.styles[2].height = Dimension::points(24);
     populated.compute();
     empty.compute();
@@ -1257,6 +1294,8 @@ void child_presence() {
                   LayerMask{populated.layout.boxes[2].border_box, *populated.styles[2].mask} &&
               std::get<PushLayer>(half.commands.front()).color_matrix == populated.styles[2].color_matrix &&
               std::get<PushLayer>(half.commands.front()).blur == 2 &&
+              std::get<PushLayer>(half.commands.front()).effect ==
+                  LayerEffectPass{{"test.shake"}, populated.layout.boxes[2].border_box} &&
               std::get<DrawRect>(half.commands.back()).color == empty.styles.back().background &&
               std::any_of(half.commands.begin(), half.commands.end(),
                           [](const DrawCommand& command) { return std::holds_alternative<DrawGlyphRun>(command); }),

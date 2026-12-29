@@ -543,6 +543,20 @@ void shader_parameter_tokens() {
               literal.rules[0].declarations.background_procedural == wash,
           "Parameter tokens and fallbacks must replace one named value of a literal request");
 
+    // A layer effect's parameters bind the same way.
+    StyleSheet shaken{{{StyleSelector::of_id("button"), {}, {binding("effect/parameters/amount", "rings")}}}};
+    LayerEffect shake{"kumihimo.test.shake"};
+    shake.named_parameters = NamedShaderParameters{{"amount", 1.f}, {"band", 5.f}};
+    shaken.rules[0].declarations.effect = shake;
+    result = resolve_styles({ui.get(), &shaken, {}, {}, &theme});
+    check(result &&
+              result.value->at(1).effect->named_parameters == NamedShaderParameters{{"amount", 3.f}, {"band", 5.f}},
+          "A parameter token must replace one named value of an effect");
+    shaken.rules[0].declarations.effect.reset();
+    result = resolve_styles({ui.get(), &shaken, {}, {}, &theme});
+    check(!result && has(result.diagnostics, "theme_parameter_request", "/sheet/rules/0/variables/0/property"),
+          "An effect's parameter token needs the effect in its rule");
+
     // The request must come from the same rule and use names.
     StyleSheet orphan{
         {{StyleSelector::of_id("button"), {}, {binding("background_procedural/parameters/color", "grout")}}}};

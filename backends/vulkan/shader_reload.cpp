@@ -137,7 +137,7 @@ VulkanShaderReloader::VulkanShaderReloader(VulkanRenderer& renderer, ShaderSet s
     for (auto& entry : shaders.shaders) {
         Impl::Shader shader;
         shader.names.push_back(entry.artifact);
-        for (const auto* manifest : {&entry.shape_parameters, &entry.fill_parameters})
+        for (const auto* manifest : {&entry.shape_parameters, &entry.fill_parameters, &entry.effect_parameters})
             if (!manifest->empty()) shader.names.push_back(*manifest);
         shader.entry = std::move(entry);
         shader.handled = shader.seen = std::vector<Stamp>(shader.names.size());

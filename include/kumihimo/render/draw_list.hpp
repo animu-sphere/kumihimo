@@ -7,6 +7,7 @@
 #include <kumihimo/style/fill_shape.hpp>
 #include <kumihimo/style/gradient.hpp>
 #include <kumihimo/style/image_handle.hpp>
+#include <kumihimo/style/layer_effect.hpp>
 #include <kumihimo/style/procedural_fill.hpp>
 #include <kumihimo/style/vector_path.hpp>
 #include <kumihimo/text/text.hpp>
@@ -176,6 +177,17 @@ struct LayerMask {
     bool operator==(const LayerMask&) const = default;
 };
 
+// Redraws what a layer painted through a registered effect-v1 shader. `rect`, under its own transform and the current
+// one, gives the shader its coordinates and, widened by the effect's reach, the region it reads and draws. The request
+// carries sampled values: `time` is the shader's, `time_rate` only marks it as moving, and no track remains.
+struct LayerEffectPass {
+    LayerEffect request;
+    Rect rect;
+    Affine2D transform;
+    bool parameter_animation_active = false; // Whether a track asks for further frames.
+    bool operator==(const LayerEffectPass&) const = default;
+};
+
 // Starts an isolated offscreen layer. Commands up to the matching PopLayer paint into a transparent surface
 // covering the current clip, under the current clip and transform; PopLayer then composes that surface over the
 // earlier drawing once, source-over in linear light with every pixel's coverage multiplied by `opacity`. Overlapping
@@ -189,7 +201,8 @@ struct LayerMask {
 // `blur` softens what the layer painted before all of these, a clip and a mask included, by a radius in logical units of
 // the root, whatever the transform. It spreads past what was painted by that radius, inside the clip in effect at
 // PushLayer, and samples beyond that clip or the target repeat the nearest pixel inside.
-// A color matrix then recolors the result. Neither changes a blurred backdrop.
+// An effect then redraws the result within its region, and a color matrix recolors that. None of them changes a blurred
+// backdrop.
 struct PushLayer {
     float opacity = 1; // In [0, 1].
     std::optional<LayerBackdropBlur> backdrop_blur;
@@ -197,6 +210,7 @@ struct PushLayer {
     std::optional<LayerMask> mask;
     std::optional<ColorMatrix> color_matrix;
     float blur = 0; // In [0, 64].
+    std::optional<LayerEffectPass> effect;
     bool operator==(const PushLayer&) const = default;
 };
 struct PopLayer {
@@ -234,7 +248,7 @@ inline constexpr std::size_t max_draw_layer_depth = 8;
 
 std::vector<Diagnostic> validate(const UiDrawList&);
 
-// True when a procedural fill or custom shape in the list requests further frames for shader time
+// True when a procedural fill, custom shape or layer effect in the list requests further frames for shader time
 // or parameter animation. A static list needs a frame only after it changes.
 // This reports the request, not execution: a backend drawing the static fallback needs no motion frames.
 bool time_dependent(const UiDrawList&);

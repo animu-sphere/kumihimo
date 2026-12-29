@@ -1458,6 +1458,30 @@ void layer_blurs() {
           "A layer blur's scratch counts toward the surface budget before drawing");
 }
 
+// No shader runs here: a layer effect's fallback is the layer as it was painted.
+void layer_effect_fallbacks() {
+    CpuFrameCapture frames;
+    const DrawRect chip{{{8, 6}, {10, 12}}, {1, .5f, 0, 1}};
+    PushLayer plain{.6f};
+    plain.color_matrix = ColorMatrix::saturation(.3f);
+    auto shaken = plain;
+    shaken.effect = LayerEffectPass{{"test.shake", {4.f}}, {{10, 8}, {2, 2}}, {}};
+    check(capture(frames, {{shaken, chip, PopLayer{}}}, {32, 32}) ==
+              capture(frames, {{plain, chip, PopLayer{}}}, {32, 32}),
+          "An effect without its shader must compose the whole layer");
+    CpuRenderer renderer;
+    std::vector<std::uint8_t> target(32 * 32 * 4);
+    renderer.set_target({{32, 32}, target});
+    auto invisible = shaken;
+    invisible.opacity = 0;
+    check(renderer.submit({1, {32, 32}, 1}, {{shaken, chip, PopLayer{}, invisible, chip, PopLayer{}}}).empty() &&
+              renderer.layer_effect_fallbacks() == 1,
+          "Visible effects must be reported as fallbacks");
+    check(renderer.submit({2, {32, 32}, 1}, {{plain, chip, PopLayer{}}}).empty() &&
+              renderer.layer_effect_fallbacks() == 0,
+          "The count belongs to the last submission");
+}
+
 // Alpha along a row or column of a frame.
 std::vector<int> alphas(const CapturedImage& image, unsigned line, bool column = false) {
     std::vector<int> result;
@@ -1952,6 +1976,7 @@ int main() {
         layer_masks();
         layer_color_matrices();
         layer_blurs();
+        layer_effect_fallbacks();
         pixels_and_geometry();
         strokes();
         dash_samples();

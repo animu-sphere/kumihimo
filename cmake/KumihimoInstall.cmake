@@ -54,6 +54,7 @@ if(TARGET kumihimo_vulkan)
     # manifest tool they run.
     install(FILES ${KUMIHIMO_VULKAN_PRIMITIVE_SHADERS} DESTINATION "${KUMIHIMO_INSTALL_DATADIR}/shaders")
     install(FILES
+        "${KUMIHIMO_VULKAN_SHADER_SOURCE_DIR}/layer_effect.slang"
         "${KUMIHIMO_VULKAN_SHADER_SOURCE_DIR}/parameters.slang"
         "${KUMIHIMO_VULKAN_SHADER_SOURCE_DIR}/primitive_common.slang"
         "${KUMIHIMO_VULKAN_SHADER_SOURCE_DIR}/procedural.slang"

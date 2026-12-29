@@ -741,6 +741,37 @@ void blurs_round_trip() {
     check(save(recording()).find("\"blur\"") == std::string::npos, "A recording without one must keep its encoding");
 }
 
+void effects_round_trip() {
+    using namespace kumihimo;
+    auto source = recording();
+    source.styles[0].effect =
+        LayerEffect{"example.ripple", {.25f, Point{1, -2}, Color{.1f, .2f, .3f, .4f}}, 1.5f, -.5f, 12};
+    auto named = source;
+    named.styles[0].effect->parameters.clear();
+    named.styles[0].effect->named_parameters = NamedShaderParameters{{"depth", 2.f}};
+    named.styles[0].effect->parameter_animation["depth"].keyframes = {{0, 2.f}, {1, 4.f}};
+    source.steps.push_back(ReplayReload{named.document, named.styles});
+    for (auto version : {replay_version, replay_host_version}) {
+        source.version = version;
+        const auto json = save(source);
+        check(load(json) == source && save(load(json)) == json &&
+                  compare_replay(play(source), play(load(json))).empty(),
+              "Layer effects must round-trip and present the same");
+        const auto rejected = load_replay(changed(json, "\"reach\":12", "\"reach\":257"));
+        check(!rejected && has(rejected.diagnostics, "out_of_range", "/steps/0/styles/0/effect/reach"),
+              "An invalid effect must report its own field");
+        const auto unknown = load_replay(changed(json, "\"reach\":12", "\"bounds\":12"));
+        check(!unknown && has(unknown.diagnostics, "unknown_field", "/steps/0/styles/0/effect/bounds"),
+              "An effect takes its own fields only");
+    }
+    source.steps.clear();
+    source.styles[0].effect = LayerEffect{"example.ripple"};
+    const auto plain = save(source);
+    check(plain.find("\"reach\"") == std::string::npos && plain.find("\"time_rate\"") == std::string::npos &&
+              save(recording()).find("\"effect\"") == std::string::npos,
+          "What an effect leaves out must stay out of the encoding");
+}
+
 void outline_styles_round_trip() {
     auto source = recording();
     source.styles[0].outline = kumihimo::Outline{1.5f, 2, {.2f, .4f, .8f, .75f}, 4, 2, -3};
@@ -1479,6 +1510,7 @@ int main() {
         masks_round_trip();
         color_matrices_round_trip();
         blurs_round_trip();
+        effects_round_trip();
         shadow_styles_round_trip();
         outline_styles_round_trip();
         fill_shapes_round_trip();

@@ -239,6 +239,37 @@ void test_blur() {
           "A blur must be checked at its own field");
 }
 
+void test_effect() {
+    using namespace kumihimo;
+    const auto tree = menu();
+    using S = StyleSelector;
+    LayerEffect ripple{"test.ripple", {2.f}};
+    ripple.reach = 8;
+    const StyleSheet sheet{{{S::of_id("panel"), {.effect = std::optional{ripple}}},
+                            {S::of_id("panel", {.hover = true}), {.effect = std::optional<LayerEffect>{}}}}};
+    const auto styles = resolve(*tree, sheet);
+    check(styles["panel"].effect == ripple && !styles["a"].effect &&
+              !resolve(*tree, sheet, {{*tree->find("panel")}})["panel"].effect,
+          "An effect must resolve without inheritance, and a declared empty one clear it");
+    auto plain = styles["panel"];
+    plain.effect.reset();
+    check(kumihimo::detail::same_layout_inputs(styles["panel"], plain), "An effect must not ask for layout");
+    auto wrong = ripple;
+    wrong.shader = "bad id";
+    wrong.reach = -1;
+    wrong.parameters = {ImageHandle{7}};
+    const auto errors = validate(ResolvedStyle{.effect = wrong}, "/style");
+    check(has(errors, "invalid_identifier", "/style/effect/shader") &&
+              has(errors, "out_of_range", "/style/effect/reach") &&
+              has(errors, "unsupported_combination", "/style/effect/parameters/0"),
+          "An effect must be checked at its own fields and take no texture");
+    wrong = ripple;
+    wrong.parameters.assign(max_procedural_parameters + 1, 0.f);
+    check(has(validate(StyleDeclarations{.effect = std::optional{wrong}}, "/style"), "effect_parameter_limit",
+              "/style/effect/parameters"),
+          "An effect must bound its parameters");
+}
+
 void test_backdrop_blur() {
     using namespace kumihimo;
     const auto tree = menu();
@@ -1076,6 +1107,7 @@ int main() {
         test_masks();
         test_color_matrices();
         test_blur();
+        test_effect();
         test_backdrop_blur();
         test_shadows();
         test_outlines();

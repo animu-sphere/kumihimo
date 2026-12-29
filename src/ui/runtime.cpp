@@ -735,7 +735,7 @@ Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, cons
             for (auto& [node, style] : *changed.value) {
                 auto& current = restyled.styles[node];
                 restyled.stages = restyled.stages | kumihimo::detail::affected_stages(*current, *style);
-                shaded = shaded || style->background_procedural || style->background_custom_shape;
+                shaded = shaded || style->background_procedural || style->background_custom_shape || style->effect;
                 current = std::move(style);
             }
             if (shaded && shaders_)

@@ -1077,7 +1077,7 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
             },
             list.commands[i]);
     }
-    procedural_fallbacks_ = custom_shape_fallbacks_ = 0;
+    procedural_fallbacks_ = custom_shape_fallbacks_ = layer_effect_fallbacks_ = 0;
     layers_ = layers;
     for (const auto& command : list.commands) {
         if (auto image = std::get_if<DrawImage>(&command)) images_.at(image->image.value).last_frame = frame.frame;
@@ -1085,6 +1085,8 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
             if (rect->procedural) ++procedural_fallbacks_;
             if (rect->custom_shape) ++custom_shape_fallbacks_;
         }
+        if (auto layer = std::get_if<PushLayer>(&command))
+            layer_effect_fallbacks_ += layer->effect && layer->opacity > 0;
     }
     submitted_ = frame.frame;
     if (profiler_) {

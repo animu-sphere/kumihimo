@@ -55,8 +55,9 @@ struct VulkanSubmissionStats {
     std::uint64_t layers = 0;         // Layer passes recorded into VulkanTarget::layers.
     std::uint64_t backdrop_blurs = 0; // Backdrops filtered for layers with a positive blur radius.
     std::uint64_t path_tiles = 0;     // Tiles drawn for DrawPath fills and strokes; each is one primitive.
-    // Render passes the submission begins: one per layer, two more per layer that blurs itself, and two per backdrop
-    // blur, whose filter interrupts the pass it belongs to. The host's own pass is not counted.
+    // Render passes the submission begins: one per layer, two more per layer that blurs itself, one more per layer
+    // that an effect redraws, and two per backdrop blur, whose filter interrupts the pass it belongs to. The host's own
+    // pass is not counted.
     std::uint64_t render_passes = 0;
     // Intermediate surfaces held after the submission for layers and blurs, at most max_vulkan_layers, and the device
     // memory allocated for them, at most VulkanContext::max_surface_bytes. Retired surfaces stay for reuse until a
@@ -64,20 +65,23 @@ struct VulkanSubmissionStats {
     std::uint64_t surfaces = 0;
     std::uint64_t surface_bytes = 0;
     // The part of surface_bytes that this submission draws into: one surface per layer, two per backdrop blur
-    // and one that every layer blurring itself shares.
+    // and one that every layer with a blur or an effect of its own shares.
     std::uint64_t used_surface_bytes = 0;
-    std::uint64_t layer_blurs = 0; // Layers blurred by their own radius.
+    std::uint64_t layer_blurs = 0;            // Layers blurred by their own radius.
+    std::uint64_t layer_effects = 0;          // Layers redrawn by a registered layer effect.
+    std::uint64_t layer_effect_fallbacks = 0; // Unregistered ones, composed as they were painted.
 };
 // Renderer-owned layer surfaces in existence at once; each frame's layers use surfaces no unretired frame uses.
 // A surface spans the target's pixel grid from its origin to the far edges of the layer's visible content.
 // Each backdrop blur also uses two surfaces for that frame: the copied backdrop and its horizontal pass.
-// Layers that blur themselves share one more.
+// Layers with a blur or an effect of their own share one more.
 inline constexpr std::size_t max_vulkan_layers = 16;
 // Unretired submissions whose GPU interval is measured at once; a further one draws without a measurement.
 inline constexpr std::size_t max_vulkan_timed_submissions = 8;
 inline constexpr std::size_t max_vulkan_procedural_fills = 64;
 inline constexpr std::size_t max_vulkan_custom_shapes = 64;
 inline constexpr std::size_t max_vulkan_shaped_fills = 64;
+inline constexpr std::size_t max_vulkan_layer_effects = 64;
 // A build-time compiled fill-v1 or fill-texture-v1 artifact and its reflected parameter manifest (see
 // kumihimo_add_procedural_fill and load_shader_parameters). Spans are borrowed for the call; the host
 // trusts the artifact's code, which is not sandboxed, and pairs it with its own manifest. Texture
@@ -105,6 +109,14 @@ struct VulkanShapedFill {
     std::span<const std::uint32_t> fragment_spirv; // shapedFillEffectsMain, or legacy shapedFillMain for fills alone.
     ShaderParameters shape_declaration;            // Profile sdf-v1; parameters in slot order.
     ShaderParameters fill_declaration;             // Profile fill-v1 or fill-texture-v1.
+};
+// A build-time compiled effect-v1 artifact and its reflected parameter manifest (see kumihimo_add_layer_effect). Spans
+// are borrowed for the call; the host trusts the artifact's code, which is not sandboxed, and pairs it with its own
+// manifest.
+struct VulkanLayerEffect {
+    std::string_view shader;                       // Logical identity matched by LayerEffect::shader.
+    std::span<const std::uint32_t> fragment_spirv; // Must expose fragment entry point layerEffectMain.
+    ShaderParameters declaration;                  // Profile effect-v1; parameters in slot order.
 };
 // The declarations a shaped fill was registered with.
 struct VulkanShapedFillParameters {
@@ -193,8 +205,13 @@ public:
     // the built-in fallback shape, otherwise the built-in fallback of both.
     std::vector<Diagnostic> register_shaped_fill(const VulkanShapedFill&);
     std::vector<Diagnostic> unregister_shaped_fill(std::string_view shape, std::string_view fill);
-    // Registers one shader of a shader set as the kind its identities make it: a procedural fill, a custom shape or
-    // a shaped fill, under the same rules. A shader without an identity is an invalid_identifier.
+    // Layer effects follow the same rules in their own identity space. A layer naming an unregistered effect composes
+    // as it was painted. Each effect drawn takes one more pass, and all of a frame's blurred or effect layers share one
+    // more surface.
+    std::vector<Diagnostic> register_layer_effect(const VulkanLayerEffect&);
+    std::vector<Diagnostic> unregister_layer_effect(std::string_view shader);
+    // Registers one shader of a shader set as the kind its identities make it: a procedural fill, a custom shape, a
+    // shaped fill or a layer effect, under the same rules. A shader without an identity is an invalid_identifier.
     std::vector<Diagnostic> register_shader(const CompiledShader&);
     // register_shader in two steps, so that creating pipelines blocks no frame. prepare_shader makes every check of
     // register_shader except the capacity of the identity space and creates the pipelines; like registration it
@@ -208,6 +225,7 @@ public:
     // The registered declaration, or no value for an unregistered identity.
     std::optional<ShaderParameters> procedural_fill_parameters(std::string_view shader) const;
     std::optional<ShaderParameters> custom_shape_parameters(std::string_view shader) const;
+    std::optional<ShaderParameters> layer_effect_parameters(std::string_view shader) const;
     std::optional<VulkanShapedFillParameters> shaped_fill_parameters(std::string_view shape,
                                                                      std::string_view fill) const;
     std::vector<Diagnostic> submit(const FrameInfo&, const UiDrawList&) override;

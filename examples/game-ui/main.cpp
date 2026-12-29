@@ -404,6 +404,41 @@ void check_world_input(Source source) {
     played_back(game.app(), game.text(), menu_frames);
     played_back(hud, game.text(), hud_frames);
 }
+// The readout shakes only while the player's condition fails: the HUD asks for its effect then and for no layer before.
+std::vector<Shown> check_readout(Source source) {
+    Game game(source);
+    auto& hud = game.hud().app();
+    record(hud);
+    std::vector<UiDrawList> frames;
+    std::vector<Shown> forms;
+    const auto effects = [&] {
+        std::vector<LayerEffect> found;
+        for (const auto& command : hud.frame().commands)
+            if (const auto* layer = std::get_if<PushLayer>(&command); layer && layer->effect)
+                found.push_back(layer->effect->request);
+        frames.push_back(hud.frame());
+        forms.push_back(shown_by(hud));
+        return found;
+    };
+    game.press(Button::a);
+    for (int i = 0; i < 13; ++i) game.advance(1);
+    require(!game.world().failing() && effects().empty(), "A steady readout must need no layer");
+    for (int i = 0; i < 2; ++i) game.advance(1);
+    const auto before = effects();
+    game.advance(.5);
+    const auto after = effects();
+    require(game.world().failing() && before.size() == 1 && after.size() == 1 &&
+                before[0].shader == interference_shader && after[0].time > before[0].time,
+            "A failing readout must shake with the world's time");
+    game.press(Button::menu);
+    game.advance(1);
+    require(effects() == after, "A paused world must hold the readout still");
+    game.press(Button::menu);
+    for (int i = 0; i < 4; ++i) game.advance(1);
+    require(!game.world().failing() && effects().empty(), "The readout must rest when the cold takes no more");
+    played_back(hud, game.text(), frames);
+    return forms;
+}
 void check_huds() {
     constexpr float scales[] = {1, 1.5f, 2};
     for (const auto size : {Size{960, 720}, viewport, Size{1680, 720}}) {
@@ -416,6 +451,7 @@ void check_huds() {
             {});
     }
     require(check_clocks(Source::view) == check_clocks(Source::cpp), "The view and the C++ form differ after a pause");
+    require(check_readout(Source::view) == check_readout(Source::cpp), "The view's failing readout differs from C++'s");
     for (const auto source : {Source::view, Source::cpp}) check_world_input(source);
     std::cout << "Game UI: each press reaches either the UI or the world, also when it is dragged across or the game "
                  "pauses, played back to the same frames.\n"

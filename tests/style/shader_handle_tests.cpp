@@ -1,4 +1,4 @@
-// The header shader_handles.cmake wrote from fixtures/shader_handles, a shader set whose fill and shape share a name
+// The header shader_handles.cmake wrote from fixtures/shader_handles, a shader set whose fill, shape and effect share a name
 // and whose shape has parameters that C++ cannot name as they are.
 #include "handles.hpp"
 #include <kumihimo/style/shader_set.hpp>
@@ -15,6 +15,7 @@ using namespace kumihimo::authoring;
 using kumihimo::test::check;
 namespace fills = test_app::shaders::fills;
 namespace shapes = test_app::shaders::shapes;
+namespace effects = test_app::shaders::effects;
 
 namespace {
 constexpr Color navy{.1f, .2f, .4f, 1};
@@ -45,6 +46,9 @@ static_assert(FillShaderType<fills::wash> && FillShaderType<fills::signed_> && !
 static_assert(fills::wash::identity == "app.wash" && fills::signed_::identity == "app.signed" &&
               fills::wash::profile == ShaderProfile::fill_texture_v1 &&
               fills::signed_::profile == ShaderProfile::fill_v1 && shapes::wash::profile == ShaderProfile::sdf_v1);
+static_assert(EffectShaderType<effects::wash> && !EffectShaderType<fills::wash> && !FillShaderType<effects::wash> &&
+              !ShapeShaderType<effects::wash> && effects::wash::identity == "app.wash" &&
+              effects::wash::amount.name() == "amount" && effects::wash::wash_.name() == "wash");
 // Names that C++ or the generated type takes, and the parameter that such a name would become.
 static_assert(shapes::wash::wash__.name() == "wash" && shapes::wash::wash_.name() == "wash_" &&
               shapes::wash::identity_.name() == "identity" && shapes::wash::union_.name() == "union");
