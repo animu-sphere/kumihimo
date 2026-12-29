@@ -406,6 +406,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "composition",
                 "backdrop_blur",
                 "clip_shape",
+                "mask",
                 "background_gradient",
                 "border_gradient",
                 "box_shadow",
@@ -561,6 +562,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
     s.visibility = choice<Visibility>(o.at("visibility"), path + "/visibility", visibility_names);
     s.opacity = real(o.at("opacity"), path + "/opacity");
     s.background = color(o.at("background"), path + "/background");
+    if (const auto field = o.find("mask"); field != o.end()) s.mask = gradient(field->second, path + "/mask");
     if (const auto field = o.find("background_gradient"); field != o.end())
         s.background_gradient = gradient(field->second, path + "/background_gradient");
     if (const auto field = o.find("border_gradient"); field != o.end())
@@ -1288,6 +1290,7 @@ JsonValue style_json(const ResolvedStyle& s) {
         result["transform"] = JsonValue{std::move(transform)};
     }
     if (s.background_gradient) result["background_gradient"] = gradient_json(*s.background_gradient);
+    if (s.mask) result["mask"] = gradient_json(*s.mask);
     if (s.border_gradient) result["border_gradient"] = gradient_json(*s.border_gradient);
     const auto shadow_json = [](const BoxShadow& shadow) {
         Object fields{{"offset", point_json(shadow.offset)},

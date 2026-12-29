@@ -1211,6 +1211,89 @@ void layer_clips() {
           "A clip beyond safe numeric bounds is rejected before drawing");
 }
 
+// A mask multiplies a layer by the alpha of its gradient: content masked by a gradient is that gradient with the content's
+// color, whatever the RGB of its stops.
+void layer_masks() {
+    CpuFrameCapture frames;
+    const auto difference = [](const CapturedImage& a, const CapturedImage& b) {
+        check(a.extent == b.extent, "Compared captures differ in size");
+        int worst = 0;
+        for (std::size_t i = 0; i < a.pixels.size(); ++i)
+            worst = std::max(worst, std::abs(int(a.pixels[i]) - int(b.pixels[i])));
+        return worst;
+    };
+    const Rect all{{0, 0}, {16, 16}}, box{{2, 1}, {12, 14}};
+    const DrawRect white{all, {1, 1, 1, 1}}, red{box, {1, 0, 0, 1}}, blue{box, {0, 0, 1, 1}};
+    // Each gradient twice: green, as a mask, and red, as the fill it must match.
+    const auto kinds = [](Color opaque) {
+        auto clear = opaque;
+        clear.a = 0;
+        return std::vector<Gradient>{
+            LinearGradient{{0, 0}, {1, 1}, opaque, clear},
+            RadialGradient{.center = {.4f, .6f}, .radius = {.5f, .4f}, .start_color = opaque, .end_color = clear},
+            ConicGradient{.start_angle = 25, .stops = {{0, opaque}, {.6f, opaque}, {.6f, clear}, {1, clear}}}};
+    };
+    const auto masks = kinds({0, 1, 0, 1}), fills = kinds({1, 0, 0, 1});
+    const Affine2D turned{.8f, .6f, -.6f, .8f, 7.3f, -3.1f};
+    for (const float scale : {1.f, 1.25f, 1.5f, 2.f})
+        for (std::size_t kind = 0; kind < masks.size(); ++kind) {
+            const PushLayer masked{1, std::nullopt, std::nullopt, LayerMask{box, masks[kind]}};
+            const DrawRect filled{box, {}, 0, fills[kind]};
+            const auto expected = capture(frames, {{white, filled}}, {16, 16}, scale);
+            check(difference(capture(frames, {{white, masked, blue, red, PopLayer{}}}, {16, 16}, scale), expected) <= 1,
+                  "A mask fades a group once, by the alpha of its gradient alone");
+            const auto scene = capture(
+                frames, {{white, PushTransform{turned}, masked, red, PopLayer{}, PopTransform{}}}, {16, 16}, scale);
+            check(difference(scene, capture(frames, {{white, PushTransform{turned}, filled, PopTransform{}}}, {16, 16},
+                                            scale)) <= 1,
+                  "A mask turns with the scene");
+            auto own = masked;
+            own.mask->transform = turned;
+            check(difference(capture(frames, {{white, own, PushTransform{turned}, red, PopTransform{}, PopLayer{}}},
+                                     {16, 16}, scale),
+                             scene) <= 1,
+                  "A mask's own transform maps its gradient");
+        }
+    // Past its rectangle the gradient goes on: the mask cuts nothing off.
+    const LayerMask half{{{4, 0}, {8, 16}}, LinearGradient{{0, 0}, {1, 0}, {0, 0, 0, 1}, {0, 0, 0, .5f}}};
+    const auto beyond = capture(
+        frames, {{PushLayer{1, std::nullopt, std::nullopt, half}, DrawRect{all, {1, 0, 0, 1}}, PopLayer{}}}, {16, 16});
+    check(pixel(beyond, 0, 8)[3] == 255 && pixel(beyond, 15, 8)[3] == 128, "A mask has no edge of its own");
+    // With opacity and a clip, each multiplies.
+    const LayerClip clip{{{0, 0}, {8, 16}}};
+    const auto together = capture(
+        frames, {{PushLayer{.5f, std::nullopt, clip, half}, DrawRect{all, {1, 0, 0, 1}}, PopLayer{}}}, {16, 16});
+    check(pixel(together, 0, 8)[3] == 128 && pixel(together, 12, 8)[3] == 0, "A clip, a mask and opacity multiply");
+    // Where the mask is clear a blurred backdrop is the original one, and where it is opaque the blur is whole.
+    const DrawRect dot{{{4, 4}, {2, 8}}, {0, 0, 0, 1}};
+    const LayerBackdropBlur blur{all, 2};
+    const LayerMask sides{all, LinearGradient{.start = {0, 0},
+                                              .end = {1, 0},
+                                              .stops = {{0, {0, 0, 0, 1}}, {.5f, {0, 0, 0, 1}}, {.5f, {}}, {1, {}}}}};
+    const DrawRect right{{{10, 4}, {2, 8}}, {0, 0, 0, 1}};
+    const auto sharp = capture(frames, {{white, dot, right}}, {16, 16}),
+               blurred = capture(frames, {{white, dot, right, PushLayer{1, blur}, PopLayer{}}}, {16, 16}),
+               faded = capture(frames, {{white, dot, right, PushLayer{1, blur, std::nullopt, sides}, PopLayer{}}},
+                               {16, 16});
+    for (unsigned y = 0; y < 16; ++y)
+        for (unsigned x = 0; x < 16; ++x)
+            check(pixel(faded, x, y) == pixel(x < 8 ? blurred : sharp, x, y), "A mask fades a blurred backdrop too");
+    auto empty = half;
+    empty.rect.size.width = 0;
+    check(capture(frames, {{white, dot, PushLayer{1, blur, std::nullopt, empty}, red, PopLayer{}}}, {16, 16}) ==
+              capture(frames, {{white, dot}}, {16, 16}),
+          "An empty mask composes nothing");
+    CpuRenderer renderer;
+    std::vector<std::uint8_t> bytes(8 * 8 * 4);
+    renderer.set_target({{8, 8}, bytes});
+    auto huge = half;
+    huge.rect.size = {1e10f, 1e10f};
+    huge.transform = {1e30f, 0, 0, 1e30f, 0, 0};
+    check(has(renderer.submit({1, {8, 8}, 1}, {{PushLayer{1, std::nullopt, std::nullopt, huge}, PopLayer{}}}),
+              "geometry_overflow", "/commands/0/mask/rect"),
+          "A mask beyond safe numeric bounds is rejected before drawing");
+}
+
 // Alpha along a row or column of a frame.
 std::vector<int> alphas(const CapturedImage& image, unsigned line, bool column = false) {
     std::vector<int> result;
@@ -1702,6 +1785,7 @@ int main() {
         layers();
         backdrop_blur();
         layer_clips();
+        layer_masks();
         pixels_and_geometry();
         strokes();
         dash_samples();

@@ -1362,8 +1362,8 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     };
     std::vector<Backdrop> backdrops;
     // A clipped layer composes through its clip's coverage, only over the pixels it can reach.
-    struct LayerMask {
-        std::array<float, 4> mask{}, mask_offset{}; // Device pixels to mask-local coordinates; offset and size.
+    struct LayerShape {
+        std::array<float, 4> map{}, offset{}; // Device pixels to mask-local coordinates; offset and size.
         float corner_radius = 0, ellipse = 0;
         Box output{};
     };
@@ -1376,7 +1376,9 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         std::size_t surface = 0;          // Assigned Impl::surfaces entry.
         std::size_t first = 0, end = 0;   // Range in the uploaded packet order.
         std::optional<Backdrop> backdrop; // This layer's blurred backdrop.
-        std::optional<LayerMask> mask;    // This layer's clip.
+        std::optional<LayerShape> shape;  // This layer's clip.
+        std::size_t mask = 0;             // One past the fill-data record of this layer's mask; 0 for none.
+        bool masked_out = false;          // Its mask is empty, so nothing composes.
         std::vector<std::size_t> hosted;  // Backdrops of child layers that this pass composes.
     };
     std::vector<Pass> open(1), passes; // open.back() receives packets; closed layers in completion order.
@@ -1409,6 +1411,114 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         bound.ordered = std::span(ordered).first(declared.size());
         return true;
     };
+    const auto premultiply = [](Color c) {
+        return std::array<float, 4>{linear(c.r) * c.a, linear(c.g) * c.a, linear(c.b) * c.a, c.a};
+    };
+    // A gradient's geometry over a box of `size`, read up to `fringe` past it; nothing after reporting an error.
+    const auto gradient_geometry = [&](const auto& g, Size size, std::array<float, 2> fringe,
+                                       const std::string& at) -> std::optional<std::array<float, 4>> {
+        using G = std::decay_t<decltype(g)>;
+        if constexpr (std::is_same_v<G, ConicGradient>) {
+            // Center fractions and the start angle in turns, wrapped into [0, 1).
+            const double turns = std::fmod(double(g.start_angle), 360.0) / 360;
+            return {{g.center.x, g.center.y, float(turns - std::floor(turns)), 0}};
+        } else if constexpr (std::is_same_v<G, RadialGradient>) {
+            const double x = 1.0 / g.radius.width, y = 1.0 / g.radius.height;
+            if (!representable(x) || !representable(y) || x < std::numeric_limits<float>::min() ||
+                y < std::numeric_limits<float>::min()) {
+                errors.push_back(
+                    error("geometry_overflow", at, "Radial gradient radii exceed shader coordinate precision."));
+                return std::nullopt;
+            }
+            return {{g.center.x, g.center.y, float(x), float(y)}};
+        } else {
+            const double w = size.width, h = size.height;
+            const double dx = (double(g.end.x) - g.start.x) * w, dy = (double(g.end.y) - g.start.y) * h;
+            const double length2 = dx * dx + dy * dy;
+            const double x = w * dx / length2, y = h * dy / length2;
+            const double offset = -(double(g.start.x) * x + double(g.start.y) * y);
+            const double fringe_x = fringe[0] / w;
+            const double fringe_y = fringe[1] / h;
+            if (!representable(x) || !representable(y) || !representable(offset) ||
+                !representable(std::abs(x) * (1 + fringe_x) + std::abs(y) * (1 + fringe_y) + std::abs(offset))) {
+                errors.push_back(
+                    error("geometry_overflow", at, "Gradient projection exceeds representable coordinates."));
+                return std::nullopt;
+            }
+            return {{float(x), float(y), float(offset), 0}};
+        }
+    };
+    // Stop records (the two-color shorthand as stops at 0 and 1): the first and their count.
+    const auto gradient_records = [&](const auto& g, const std::string& at) -> std::optional<std::array<float, 2>> {
+        const auto count = g.stop_count();
+        if (count > fill_capacity - gradient_stops.size()) {
+            errors.push_back(error("gradient_stop_limit", at + "/stops",
+                                   "Frame stop data exceeds the device storage-buffer or exact-index limit."));
+            return std::nullopt;
+        }
+        const std::array<float, 2> records{float(gradient_stops.size()), float(count)};
+        for (std::size_t stop_index = 0; stop_index < count; ++stop_index) {
+            const auto stop = g.stop(stop_index);
+            const double gap = stop_index ? double(stop.offset) - g.stop(stop_index - 1).offset : 0;
+            if ((stop.offset > 0 && stop.offset < std::numeric_limits<float>::min()) ||
+                (gap > 0 && gap < std::numeric_limits<float>::min())) {
+                errors.push_back(error("gradient_stop_precision",
+                                       at + "/stops/" + std::to_string(stop_index) + "/offset",
+                                       "Stop offsets and nonzero gaps must not require subnormal shader arithmetic."));
+                return std::nullopt;
+            }
+            gradient_stops.push_back({premultiply(stop.color), {stop.offset, 0, 0, 0}});
+        }
+        return records;
+    };
+    // How a layer's clip, blur or mask of local rectangle `r` lies on device pixels under `outer` and then `inner`, in
+    // double precision like the CPU reference.
+    struct Placed {
+        std::array<float, 4> map{}, offset{}; // Device pixels to local coordinates; offset and size.
+        std::array<double, 4> edges{};        // Its bounds in device pixels.
+        bool safe = false;                    // Whether shaders can represent all of it.
+    };
+    const auto affine = [](const BoxTransform& t) {
+        return Affine2D{t.scale.x, 0, 0, t.scale.y, t.translation.x, t.translation.y};
+    };
+    const auto place = [&](const Affine2D& outer, const Affine2D& inner, const Rect& r) {
+        const double scale = frame.device_scale;
+        const double a = double(outer.a) * inner.a + double(outer.c) * inner.b,
+                     b = double(outer.b) * inner.a + double(outer.d) * inner.b,
+                     c = double(outer.a) * inner.c + double(outer.c) * inner.d,
+                     d = double(outer.b) * inner.c + double(outer.d) * inner.d,
+                     tx = double(outer.a) * inner.tx + double(outer.c) * inner.ty + outer.tx,
+                     ty = double(outer.b) * inner.tx + double(outer.d) * inner.ty + outer.ty;
+        const double det = a * d - b * c;
+        Placed placed;
+        placed.safe = representable(double(r.origin.x) + r.size.width) &&
+                      representable(double(r.origin.y) + r.size.height) && std::isfinite(det) && det != 0;
+        for (double v : {a, b, c, d, tx, ty, d / det, c / det, b / det, a / det}) placed.safe &= representable(v);
+        constexpr double infinity = std::numeric_limits<double>::infinity();
+        auto& edges = placed.edges = {infinity, infinity, -infinity, -infinity};
+        for (double x : {double(r.origin.x), double(r.origin.x) + r.size.width})
+            for (double y : {double(r.origin.y), double(r.origin.y) + r.size.height}) {
+                const double px = (a * x + c * y + tx) * scale, py = (b * x + d * y + ty) * scale;
+                placed.safe &= representable(px) && representable(py);
+                edges = {std::min(edges[0], px), std::min(edges[1], py), std::max(edges[2], px),
+                         std::max(edges[3], py)};
+            }
+        const double ia = d / det, ib = -b / det, ic = -c / det, id = a / det;
+        placed.map = {float(ia / scale), float(ib / scale), float(ic / scale), float(id / scale)};
+        placed.offset = {float(-ia * tx - ic * ty - r.origin.x), float(-ib * tx - id * ty - r.origin.y), r.size.width,
+                         r.size.height};
+        return placed;
+    };
+    // The pixels inside the current clip that a shape with these edges can cover in part: its four-by-four samples lie up
+    // to 3/8 pixel from their centers.
+    const auto reached = [&](const std::array<double, 4>& edges) {
+        State masked = state;
+        masked.left = std::max(masked.left, edges[0] - .5);
+        masked.top = std::max(masked.top, edges[1] - .5);
+        masked.right = std::min(masked.right, edges[2] + .5);
+        masked.bottom = std::min(masked.bottom, edges[3] + .5);
+        return scissor(masked, extent);
+    };
     detail::BorderBoxes borders;
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
         const auto path = "/commands/" + std::to_string(i);
@@ -1433,43 +1543,15 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                     pass.opacity = command.opacity;
                     const auto& blur = command.backdrop_blur;
                     if (blur && blur->radius > 0 && command.opacity > 0) {
-                        // The mask's mapping to device pixels, in double precision like the CPU reference.
-                        const auto& t = state.transform;
-                        const auto& local = blur->transform;
-                        const double scale = frame.device_scale;
-                        const double a = double(t.a) * local.scale.x, b = double(t.b) * local.scale.x;
-                        const double c = double(t.c) * local.scale.y, d = double(t.d) * local.scale.y;
-                        const double tx = double(t.a) * local.translation.x + double(t.c) * local.translation.y + t.tx;
-                        const double ty = double(t.b) * local.translation.x + double(t.d) * local.translation.y + t.ty;
-                        const double det = a * d - b * c;
                         const auto& r = blur->rect;
-                        bool safe = representable(double(r.origin.x) + r.size.width) &&
-                                    representable(double(r.origin.y) + r.size.height) && std::isfinite(det) && det != 0;
-                        for (double v : {a, b, c, d, tx, ty, d / det, c / det, b / det, a / det})
-                            safe &= representable(v);
-                        std::array<double, 4> edges{
-                            std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
-                            -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
-                        for (double x : {double(r.origin.x), double(r.origin.x) + r.size.width})
-                            for (double y : {double(r.origin.y), double(r.origin.y) + r.size.height}) {
-                                const double px = (a * x + c * y + tx) * scale, py = (b * x + d * y + ty) * scale;
-                                safe &= representable(px) && representable(py);
-                                edges = {std::min(edges[0], px), std::min(edges[1], py), std::max(edges[2], px),
-                                         std::max(edges[3], py)};
-                            }
-                        if (!safe) {
+                        auto placed = place(state.transform, affine(blur->transform), r);
+                        if (!placed.safe) {
                             errors.push_back(error("geometry_overflow", path + "/backdrop_blur/rect",
                                                    "Transformed backdrop mask exceeds representable coordinates."));
-                            edges = {0, 0, 0, 0};
+                            placed.edges = {0, 0, 0, 0};
                         }
-                        // Four-by-four coverage samples lie up to 3/8 pixel from the centers of the pixels written.
-                        State masked = state;
-                        masked.left = std::max(masked.left, edges[0] - .5);
-                        masked.top = std::max(masked.top, edges[1] - .5);
-                        masked.right = std::min(masked.right, edges[2] + .5);
-                        masked.bottom = std::min(masked.bottom, edges[3] + .5);
-                        const auto output = scissor(masked, extent);
-                        if (safe && pass.clip && output && r.size.width > 0 && r.size.height > 0) {
+                        const auto output = reached(placed.edges);
+                        if (placed.safe && pass.clip && output && r.size.width > 0 && r.size.height > 0) {
                             Backdrop backdrop;
                             backdrop.output = backdrop.composed = box_of(*output);
                             backdrop.region = open.size() > 1
@@ -1477,19 +1559,15 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                                                   : Box{0, 0, std::int32_t(extent.width), std::int32_t(extent.height)};
                             constexpr double max_device_radius = 128;
                             const int radius =
-                                int(std::min(std::ceil(double(blur->radius) * scale), max_device_radius));
+                                int(std::min(std::ceil(double(blur->radius) * frame.device_scale), max_device_radius));
                             const auto& out = backdrop.output;
                             const auto& region = backdrop.region;
                             backdrop.source = {
                                 std::max(out[0] - radius, region[0]), std::max(out[1] - radius, region[1]),
                                 std::min(out[2] + radius, region[2]), std::min(out[3] + radius, region[3])};
                             backdrop.filtered = {out[0], backdrop.source[1], out[2], backdrop.source[3]};
-                            const double ia = d / det, ib = -b / det, ic = -c / det, id = a / det;
-                            backdrop.mask = {float(ia / scale), float(ib / scale), float(ic / scale),
-                                             float(id / scale)};
-                            backdrop.mask_offset = {float(-ia * tx - ic * ty - r.origin.x),
-                                                    float(-ib * tx - id * ty - r.origin.y), r.size.width,
-                                                    r.size.height};
+                            backdrop.mask = placed.map;
+                            backdrop.mask_offset = placed.offset;
                             backdrop.corner_radius = blur->corner_radius;
                             backdrop.opacity = command.opacity;
                             backdrop.radius = radius;
@@ -1497,50 +1575,51 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         }
                     }
                     if (const auto& clip = command.clip) {
-                        // The clip's mapping to device pixels, in double precision like the CPU reference.
-                        const auto& t = state.transform;
-                        const auto& local = clip->transform;
-                        const double scale = frame.device_scale;
-                        const double a = double(t.a) * local.scale.x, b = double(t.b) * local.scale.x;
-                        const double c = double(t.c) * local.scale.y, d = double(t.d) * local.scale.y;
-                        const double tx = double(t.a) * local.translation.x + double(t.c) * local.translation.y + t.tx;
-                        const double ty = double(t.b) * local.translation.x + double(t.d) * local.translation.y + t.ty;
-                        const double det = a * d - b * c;
                         const auto& r = clip->rect;
-                        bool safe = representable(double(r.origin.x) + r.size.width) &&
-                                    representable(double(r.origin.y) + r.size.height) && std::isfinite(det) && det != 0;
-                        for (double v : {a, b, c, d, tx, ty, d / det, c / det, b / det, a / det})
-                            safe &= representable(v);
-                        std::array<double, 4> edges{
-                            std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
-                            -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
-                        for (double x : {double(r.origin.x), double(r.origin.x) + r.size.width})
-                            for (double y : {double(r.origin.y), double(r.origin.y) + r.size.height}) {
-                                const double px = (a * x + c * y + tx) * scale, py = (b * x + d * y + ty) * scale;
-                                safe &= representable(px) && representable(py);
-                                edges = {std::min(edges[0], px), std::min(edges[1], py), std::max(edges[2], px),
-                                         std::max(edges[3], py)};
-                            }
-                        LayerMask mask;
-                        if (!safe) {
+                        const auto placed = place(state.transform, affine(clip->transform), r);
+                        LayerShape shape;
+                        if (!placed.safe) {
                             errors.push_back(error("geometry_overflow", path + "/clip/rect",
                                                    "Transformed layer clip exceeds representable coordinates."));
                         } else if (r.size.width > 0 && r.size.height > 0) {
-                            // Four-by-four coverage samples lie up to 3/8 pixel from the centers of the pixels written.
-                            State masked = state;
-                            masked.left = std::max(masked.left, edges[0] - .5);
-                            masked.top = std::max(masked.top, edges[1] - .5);
-                            masked.right = std::min(masked.right, edges[2] + .5);
-                            masked.bottom = std::min(masked.bottom, edges[3] + .5);
-                            if (const auto output = scissor(masked, extent)) mask.output = box_of(*output);
-                            const double ia = d / det, ib = -b / det, ic = -c / det, id = a / det;
-                            mask.mask = {float(ia / scale), float(ib / scale), float(ic / scale), float(id / scale)};
-                            mask.mask_offset = {float(-ia * tx - ic * ty - r.origin.x),
-                                                float(-ib * tx - id * ty - r.origin.y), r.size.width, r.size.height};
-                            mask.corner_radius = clip->corner_radius;
-                            mask.ellipse = clip->shape == FillShape::ellipse ? 1.f : 0.f;
+                            if (const auto output = reached(placed.edges)) shape.output = box_of(*output);
+                            shape.map = placed.map;
+                            shape.offset = placed.offset;
+                            shape.corner_radius = clip->corner_radius;
+                            shape.ellipse = clip->shape == FillShape::ellipse ? 1.f : 0.f;
                         }
-                        pass.mask = mask;
+                        pass.shape = shape;
+                    }
+                    if (const auto& mask = command.mask) {
+                        const auto& r = mask->rect;
+                        const auto placed = place(state.transform, mask->transform, r);
+                        if (!placed.safe) {
+                            errors.push_back(error("geometry_overflow", path + "/mask/rect",
+                                                   "Transformed layer mask exceeds representable coordinates."));
+                        } else if (r.size.width == 0 || r.size.height == 0) {
+                            pass.masked_out = true;
+                            pass.backdrop.reset();
+                        } else if (2 > fill_capacity - gradient_stops.size()) {
+                            errors.push_back(error("fill_data_limit", path + "/mask",
+                                                   "Frame fill data exceeds the device storage-buffer or "
+                                                   "exact-index limit."));
+                        } else {
+                            // The mapping, then the gradient's geometry and stops: layerMaskAlpha reads them.
+                            const auto at = path + "/mask/gradient";
+                            const auto record = gradient_stops.size();
+                            gradient_stops.push_back({placed.map, placed.offset});
+                            std::visit(
+                                [&](const auto& g) {
+                                    const auto source = gradient_geometry(g, r.size, {}, at);
+                                    if (!source) return;
+                                    gradient_stops.push_back({*source, {}});
+                                    if (const auto stops = gradient_records(g, at))
+                                        gradient_stops[record + 1].position = {float(mask->gradient.index() + 1),
+                                                                               (*stops)[0], (*stops)[1], 0};
+                                },
+                                mask->gradient);
+                            pass.mask = record + 1;
+                        }
                     }
                     open.push_back(std::move(pass));
                 } else if constexpr (std::is_same_v<T, PopLayer>) {
@@ -1556,7 +1635,8 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         box = {std::min(box[0], packet.box[0]), std::min(box[1], packet.box[1]),
                                std::max(box[2], packet.box[2]), std::max(box[3], packet.box[3])};
                     }
-                    if (pass.mask) box = overlap(box, pass.mask->output); // Nothing composes outside the clip.
+                    if (pass.shape) box = overlap(box, pass.shape->output); // Nothing composes outside the clip.
+                    if (pass.masked_out) box = {};
                     const bool foreground = !empty(box);
                     const auto index = std::int32_t(passes.size());
                     const double scale = frame.device_scale;
@@ -1594,7 +1674,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         gradient_stops.push_back({backdrop.mask, backdrop.mask_offset});
                         const auto& region = backdrop.region;
                         gradient_stops.push_back(
-                            {{backdrop.corner_radius, backdrop.opacity, float(backdrop.radius), 0},
+                            {{backdrop.corner_radius, backdrop.opacity, float(backdrop.radius), float(pass.mask)},
                              {float(region[0]), float(region[1]), float(region[2]), float(region[3])}});
                         gradient_stops.push_back({});
                         Packet packet;
@@ -1620,7 +1700,8 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         pixel_quad(composite.primitive, box);
                         composite.primitive.color = {1, 1, 1, pass.opacity};
                         composite.primitive.params[1] = 4;
-                        if (const auto& mask = pass.mask) {
+                        if (pass.shape || pass.mask) {
+                            const auto shape = pass.shape.value_or(LayerShape{});
                             if (2 > fill_capacity - gradient_stops.size() ||
                                 2 * gradient_stops.size() + 4 > (std::size_t(1) << 24)) {
                                 errors.push_back(error("fill_data_limit", path,
@@ -1630,8 +1711,9 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             }
                             composite.primitive.params[0] = float(2 * gradient_stops.size());
                             composite.primitive.params[1] = 5;
-                            gradient_stops.push_back({mask->mask, mask->mask_offset});
-                            gradient_stops.push_back({{mask->corner_radius, mask->ellipse, 0, 0}, {}});
+                            gradient_stops.push_back({shape.map, shape.offset});
+                            gradient_stops.push_back(
+                                {{shape.corner_radius, shape.ellipse, pass.shape ? 1.f : 0.f, float(pass.mask)}, {}});
                         }
                         open.back().packets.push_back(composite);
                     }
@@ -2101,68 +2183,10 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         }
                     }
                     data.color = {linear(color.r), linear(color.g), linear(color.b), color.a};
-                    [[maybe_unused]] const auto premultiply = [](Color c) {
-                        return std::array<float, 4>{linear(c.r) * c.a, linear(c.g) * c.a, linear(c.b) * c.a, c.a};
-                    };
                     // A gradient's geometry over the command's box; nothing after reporting an error.
-                    [[maybe_unused]] const auto gradient_source =
-                        [&](const auto& g, const std::string& at) -> std::optional<std::array<float, 4>> {
-                        using G = std::decay_t<decltype(g)>;
-                        if constexpr (std::is_same_v<G, ConicGradient>) {
-                            // Center fractions and the start angle in turns, wrapped into [0, 1).
-                            const double turns = std::fmod(double(g.start_angle), 360.0) / 360;
-                            return {{g.center.x, g.center.y, float(turns - std::floor(turns)), 0}};
-                        } else if constexpr (std::is_same_v<G, RadialGradient>) {
-                            const double x = 1.0 / g.radius.width, y = 1.0 / g.radius.height;
-                            if (!representable(x) || !representable(y) || x < std::numeric_limits<float>::min() ||
-                                y < std::numeric_limits<float>::min()) {
-                                errors.push_back(error("geometry_overflow", at,
-                                                       "Radial gradient radii exceed shader coordinate precision."));
-                                return std::nullopt;
-                            }
-                            return {{g.center.x, g.center.y, float(x), float(y)}};
-                        } else {
-                            const double w = command.rect.size.width, h = command.rect.size.height;
-                            const double dx = (double(g.end.x) - g.start.x) * w, dy = (double(g.end.y) - g.start.y) * h;
-                            const double length2 = dx * dx + dy * dy;
-                            const double x = w * dx / length2, y = h * dy / length2;
-                            const double offset = -(double(g.start.x) * x + double(g.start.y) * y);
-                            const double fringe_x = smooth ? stroke_fringe[0] / w : 0;
-                            const double fringe_y = smooth ? stroke_fringe[1] / h : 0;
-                            if (!representable(x) || !representable(y) || !representable(offset) ||
-                                !representable(std::abs(x) * (1 + fringe_x) + std::abs(y) * (1 + fringe_y) +
-                                               std::abs(offset))) {
-                                errors.push_back(error("geometry_overflow", at,
-                                                       "Gradient projection exceeds representable coordinates."));
-                                return std::nullopt;
-                            }
-                            return {{float(x), float(y), float(offset), 0}};
-                        }
-                    };
-                    // Stop records (the two-color shorthand as stops at 0 and 1): the first and their count.
-                    [[maybe_unused]] const auto gradient_records =
-                        [&](const auto& g, const std::string& at) -> std::optional<std::array<float, 2>> {
-                        const auto count = g.stop_count();
-                        if (count > fill_capacity - gradient_stops.size()) {
-                            errors.push_back(
-                                error("gradient_stop_limit", at + "/stops",
-                                      "Frame stop data exceeds the device storage-buffer or exact-index limit."));
-                            return std::nullopt;
-                        }
-                        const std::array<float, 2> records{float(gradient_stops.size()), float(count)};
-                        for (std::size_t stop_index = 0; stop_index < count; ++stop_index) {
-                            const auto stop = g.stop(stop_index);
-                            const double gap = stop_index ? double(stop.offset) - g.stop(stop_index - 1).offset : 0;
-                            if ((stop.offset > 0 && stop.offset < std::numeric_limits<float>::min()) ||
-                                (gap > 0 && gap < std::numeric_limits<float>::min())) {
-                                errors.push_back(error(
-                                    "gradient_stop_precision", at + "/stops/" + std::to_string(stop_index) + "/offset",
-                                    "Stop offsets and nonzero gaps must not require subnormal shader arithmetic."));
-                                return std::nullopt;
-                            }
-                            gradient_stops.push_back({premultiply(stop.color), {stop.offset, 0, 0, 0}});
-                        }
-                        return records;
+                    [[maybe_unused]] const auto gradient_source = [&](const auto& g, const std::string& at) {
+                        return gradient_geometry(g, command.rect.size, smooth ? stroke_fringe : std::array<float, 2>{},
+                                                 at);
                     };
                     // Flags for the fragment shader: 1 ellipse, 2 smooth, then the border's fill-data record plus one.
                     std::size_t flags = 0;

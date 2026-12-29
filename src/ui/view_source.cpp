@@ -2206,7 +2206,7 @@ struct detail::ViewLoader {
     // color of a border or an outline take a color or a gradient, every other property one type.
     static std::vector<std::pair<std::string_view, TokenDeclaration::Type>> token_fields(std::string_view name) {
         using T = TokenDeclaration::Type;
-        static constexpr std::array<std::tuple<std::string_view, std::string_view, T>, 20> fields{{
+        static constexpr std::array<std::tuple<std::string_view, std::string_view, T>, 21> fields{{
             {"background", "background", T::color},
             {"background", "background_gradient", T::gradient},
             {"color", "color", T::color},
@@ -2227,6 +2227,7 @@ struct detail::ViewLoader {
             {"outline_width", "outline/width", T::number},
             {"outline_offset", "outline/offset", T::number},
             {"box_shadow", "box_shadow", T::shadow},
+            {"mask", "mask", T::gradient},
         }};
         std::vector<std::pair<std::string_view, T>> made;
         for (const auto& [property, field, type] : fields)
@@ -2571,6 +2572,17 @@ struct detail::ViewLoader {
             if (const auto value = keyword(property, overflow_words)) style.overflow = *value;
         } else if (name == "clip_shape") {
             if (const auto value = keyword(property, clip_shape_words)) style.clip_shape = *value;
+        } else if (name == "mask") {
+            const auto& written = property.value;
+            if (written.form == Written::Form::gradient) {
+                if (auto made = gradient(*written.gradient, styling ? "style" : nullptr))
+                    style.mask = std::optional<Gradient>{std::move(*made)};
+            } else if (written.form == Written::Form::name && written.text == "none") {
+                style.mask = std::optional<Gradient>{};
+            } else {
+                report("view_value", written.span,
+                       "Give `mask` a gradient, linear(...), radial(...) or conic(...), or `none`.");
+            }
         } else if (name == "transition" || name == "child_presence") {
             if (property.value.form != Written::Form::timings)
                 report("view_value", property.value.span,
@@ -2866,7 +2878,7 @@ struct detail::ViewLoader {
                                "` takes no token; tokens give colors to `background`, `color` and `border_color`, "
                                "numbers to `gap`, `corner_radius`, `grow` and `font_size`, edges to `padding`, "
                                "`margin` and `border`, sizes to `width` and `height`, a font to `font`, a "
-                               "gradient to `background` and `border_color` and a shadow to `box_shadow`.");
+                               "gradient to `background`, `border_color` and `mask` and a shadow to `box_shadow`.");
             } else if (name == "id" || name == "key" || name == "classes" || name == "font_role" || name == "style" ||
                        !common(property, props))
                 report("view_property", property.span,

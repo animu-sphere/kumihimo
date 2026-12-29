@@ -448,7 +448,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                 shares_edge(box.border_box, boxes[around].padding_box()))
                 met[around] = true;
         }
-        isolated[index] = style.composition == Composition::layer || blurs_backdrop(box, style);
+        isolated[index] = style.composition == Composition::layer || blurs_backdrop(box, style) || style.mask;
         const float inherited = box.parent == no_layout_parent ? 1 : opacities[box.parent];
         composed.push_back(inherited * style.opacity);
         opacities.push_back(isolated[index] ? 1 : composed.back());
@@ -462,7 +462,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         std::optional<Rect> base, clip;
         std::size_t begin = 0, end = 0; // Paint-order positions of the boxes it collects.
         std::uint32_t box = 0;
-        std::optional<LayerClip> mask; // Set for the frame of a box's descendants clipped to its background.
+        std::optional<LayerClip> clip_shape; // Set for the frame of a box's descendants clipped to its background.
     };
     std::vector<Frame> frames(1);
     frames[0].end = boxes.size();
@@ -502,11 +502,11 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         auto layer = std::move(frames.back());
         frames.pop_back();
         switch_clip(layer, layer.base);
-        if (layer.mask) { // Descendants compose once, through their clipping ancestor's background shape.
+        if (layer.clip_shape) { // Descendants compose once, through their clipping ancestor's background shape.
             if (layer.commands.empty()) return;
             auto& parent = frames.back();
             switch_clip(parent, layer.base);
-            parent.commands.push_back(PushLayer{1, std::nullopt, layer.mask});
+            parent.commands.push_back(PushLayer{1, std::nullopt, layer.clip_shape});
             move_records(layer, parent.commands.size());
             auto painted = std::move(layer.commands).take();
             parent.commands.append(std::make_move_iterator(painted.begin()), std::make_move_iterator(painted.end()));
@@ -520,17 +520,18 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
             blur = LayerBackdropBlur{box.border_box, style.backdrop_blur, style.corner_radius,
                                      mask_transform(box.transform)};
         if (layer.commands.empty() && !blur) return;
+        std::optional<LayerMask> mask;
+        if (style.mask) mask = LayerMask{box.border_box, *style.mask, box.transform};
         auto& parent = frames.back();
         if (managed(layer.box)) {
             const bool group = isolated[layer.box];
             const auto& item = presence->capture(layer.box, box.clip, group ? composed[layer.box] : 1, blur,
-                                                 std::move(layer.commands).take());
-            move_records(layer, emit_group(parent, *item.commands, item.clip,
-                                           {presence->opacity(item), item.backdrop_blur}, group));
+                                                 std::move(mask), std::move(layer.commands).take());
+            move_records(layer, emit_group(parent, *item.commands, item.clip, presence->layer(item), group));
             return;
         }
         switch_clip(parent, box.clip);
-        parent.commands.push_back(PushLayer{composed[layer.box], blur});
+        parent.commands.push_back(PushLayer{composed[layer.box], blur, std::nullopt, std::move(mask)});
         move_records(layer, parent.commands.size());
         auto painted = std::move(layer.commands).take();
         parent.commands.append(std::make_move_iterator(painted.begin()), std::make_move_iterator(painted.end()));
@@ -838,9 +839,10 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         }
         if (isolated[index] || managed(index)) {
             if (frames.size() == max_draw_layer_depth + 1) {
-                const auto field = style.composition == Composition::direct && blurs_backdrop(box, style)
-                                       ? "/backdrop_blur"
-                                       : "/composition";
+                const auto field = style.composition == Composition::layer ? "/composition"
+                                   : blurs_backdrop(box, style)            ? "/backdrop_blur"
+                                   : style.mask                            ? "/mask"
+                                                                           : "/composition";
                 diagnostics.push_back({"layer_limit",
                                        Severity::error,
                                        "/nodes/" + std::to_string(box.node.index) + field,
@@ -895,10 +897,10 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
             }
             const auto& b = box.border;
             const float widest = std::max({b.top, b.right, b.bottom, b.left});
-            LayerClip mask{box.padding_box(), std::max(0.f, style.corner_radius - widest), style.background_shape,
-                           mask_transform(box.transform)};
+            LayerClip shape{box.padding_box(), std::max(0.f, style.corner_radius - widest), style.background_shape,
+                            mask_transform(box.transform)};
             const auto base = detail::descendant_clip(box, style.overflow);
-            frames.push_back({{}, base, base, position + 1, position + subtree[index], index, std::move(mask)});
+            frames.push_back({{}, base, base, position + 1, position + subtree[index], index, std::move(shape)});
         }
         auto& current = frames.back();
         // Exits follow the parent's own paint and sit under all current children and later siblings.
@@ -907,7 +909,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                 const auto& item = presence->item(exit);
                 auto clip = detail::descendant_clip(box, style.overflow);
                 if (item.clip) clip = clip ? intersect(*clip, *item.clip) : item.clip;
-                emit_group(current, *item.commands, clip, {presence->opacity(item), item.backdrop_blur}, true);
+                emit_group(current, *item.commands, clip, presence->layer(item), true);
             }
     }
     close_until(order.size());

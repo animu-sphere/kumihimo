@@ -69,7 +69,7 @@ struct Affine2D {
 
 // How a style presents its box and descendants: scaled by a positive factor on each axis, skewed, rotated, then
 // translated in logical units. Scale, skew and rotation keep `origin` in place. LayoutBox::transform holds the mapping
-// composed from these. A draw list's layer masks take translation and scale only.
+// composed from these. A draw list's layer clips and backdrop blurs take translation and scale only.
 struct BoxTransform {
     Point translation;
     Point scale{1, 1};
@@ -77,7 +77,7 @@ struct BoxTransform {
     float skew = 0;     // Degrees within max_box_skew that lean vertical edges, as CSS skewX() does.
     Point origin;       // As fractions of the border box from its top left corner; {.5f, .5f} is its center.
 
-    // Translation and scale alone, about the coordinate origin, as layer masks apply them.
+    // Translation and scale alone, about the coordinate origin, as layer clips and backdrop blurs apply them.
     Point map(Point p) const noexcept {
         return {float(double(scale.x) * p.x + translation.x), float(double(scale.y) * p.y + translation.y)};
     }

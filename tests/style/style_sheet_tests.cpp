@@ -172,6 +172,26 @@ void test_border_gradients() {
           "A border's gradient must be checked at its own field");
 }
 
+void test_masks() {
+    using namespace kumihimo;
+    const auto tree = menu();
+    const Gradient gradient = LinearGradient{{0, 0}, {0, 1}, red, {0, 0, 0, 0}};
+    StyleDeclarations faded;
+    faded.mask = gradient;
+    const StyleSheet sheet{{{StyleSelector::of_id("panel"), faded}, {StyleSelector::of_id("a"), faded}}};
+    std::vector<StyleDeclarations> overrides(tree->size());
+    overrides[tree->find("a")->index].mask = std::optional<Gradient>{};
+    const auto styles = resolve(*tree, sheet, {}, overrides);
+    check(styles["panel"].mask == gradient && !styles["a"].mask && !styles["a-label"].mask &&
+              styles["panel"].composition == Composition::direct,
+          "A mask must resolve without inheritance, and an explicitly empty one clear it");
+    auto plain = styles["panel"];
+    plain.mask.reset();
+    check(kumihimo::detail::same_layout_inputs(styles["panel"], plain), "A mask must not ask for layout");
+    faded.mask = LinearGradient{{0, 0}, {0, 0}, red, blue};
+    check(has(validate(faded), "degenerate_gradient", "/mask/end"), "A mask must be checked at its own field");
+}
+
 void test_backdrop_blur() {
     using namespace kumihimo;
     const auto tree = menu();
@@ -1006,6 +1026,7 @@ int main() {
         test_selectors_and_order();
         test_gradients();
         test_border_gradients();
+        test_masks();
         test_backdrop_blur();
         test_shadows();
         test_outlines();

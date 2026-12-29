@@ -23,7 +23,7 @@ namespace kumihimo {
 enum class ImageAlpha : std::uint8_t { straight, premultiplied };
 
 // Geometry is in the current transform's logical coordinates. Under an upright transform, renderers paint the
-// straight edges of antialiased rounded rectangles, borders, inset and hard shadows, and layer masks on whole device
+// straight edges of antialiased rounded rectangles, borders, inset and hard shadows, and layer clips on whole device
 // pixels; the geometry here, like layout and hit testing, stays continuous.
 
 // The border a later DrawBorder paints over the same rect and corner radius: an antialiased command beneath it leaves
@@ -164,6 +164,17 @@ struct LayerClip {
     bool operator==(const LayerClip&) const = default;
 };
 
+// A gradient whose alpha multiplies a layer when it composes; the RGB of its stops counts for nothing. It spans rect,
+// in the mask's local coordinates, mapped by `transform` and then the current draw-list transform. The mask has no edge
+// of its own: past rect the gradient goes on as its kind defines, so a layer's content there keeps an alpha too. An
+// empty rect composes nothing.
+struct LayerMask {
+    Rect rect;
+    Gradient gradient;
+    Affine2D transform;
+    bool operator==(const LayerMask&) const = default;
+};
+
 // Starts an isolated offscreen layer. Commands up to the matching PopLayer paint into a transparent surface
 // covering the current clip, under the current clip and transform; PopLayer then composes that surface over the
 // earlier drawing once, source-over in linear light with every pixel's coverage multiplied by `opacity`. Overlapping
@@ -173,10 +184,12 @@ struct LayerClip {
 // A backdrop effect filters earlier pixels of the immediate parent surface within its rounded mask. The
 // layer's foreground paints over the filtered backdrop, and opacity interpolates the whole result with the parent.
 // A clip multiplies every composed pixel by its shape's smooth coverage; a layer takes a clip or a backdrop blur.
+// A mask goes with either and multiplies `opacity` at each pixel, so it fades a blurred backdrop with the foreground.
 struct PushLayer {
     float opacity = 1; // In [0, 1].
     std::optional<LayerBackdropBlur> backdrop_blur;
     std::optional<LayerClip> clip;
+    std::optional<LayerMask> mask;
     bool operator==(const PushLayer&) const = default;
 };
 struct PopLayer {
@@ -185,7 +198,7 @@ struct PopLayer {
 
 // The box whose border surrounds the commands up to the matching PopBorderBox, in the transform at the push. On device
 // pixels a border is a whole number of pixels wide, so its inner edge can lie up to a pixel from where the widths put
-// it. Edges of rectangles, borders, shadows, outlined boxes, images that ask for it, clips and layer masks inside that
+// it. Edges of rectangles, borders, shadows, outlined boxes, images that ask for it, clips and layer clips inside that
 // lie on that inner edge then start at the same pixel, which leaves neither a gap nor an overlap. It draws nothing by itself.
 struct PushBorderBox {
     Rect rect;

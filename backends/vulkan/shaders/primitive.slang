@@ -260,7 +260,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
 // Backdrop blur: set 0 holds the layer's foreground, set 2 the horizontally filtered backdrop and set 3 the copied
 // backdrop, all premultiplied linear surfaces on the target's pixel grid. params.x addresses six fill-data slots:
 // the device-pixel-to-mask mapping (a, b, c, d), its translation and the mask size, then the corner radius, group
-// opacity and device radius, the parent surface's pixel rectangle that clamps samples, the copied rectangle outside
+// opacity, device radius and mask as in layerMaskAlpha, the parent surface's pixel rectangle that clamps samples, the copied rectangle outside
 // which the backdrop is transparent, and the foreground's rectangle. params.y selects the horizontal pass (0) or
 // the composition (1), which also composes the foreground outside the mask.
 [[vk::binding(0, 2)]] Texture2D<float4> backdropFiltered;
@@ -272,6 +272,19 @@ float maskShare(float2 center, uint base, float radius) {
     steps.x = m.xz;
     steps.y = m.yw;
     return boxShare(float2(dot(m.xz, center) + t.x, dot(m.yw, center) + t.y), t.zw, radius, steps);
+}
+// The alpha of a layer's mask at the pixel. `mask` is one past the fill-data record of its device-pixel-to-mask mapping,
+// translation and size, whose next record holds the gradient's geometry, kind, first stop record and stop count; 0 for
+// no mask.
+float layerMaskAlpha(float2 center, float mask) {
+    if (mask == 0) return 1;
+    uint base = 2 * (uint(mask) - 1);
+    float4 m = kumihimoFillData[base], t = kumihimoFillData[base + 1], paint = kumihimoFillData[base + 3];
+    PixelSteps steps;
+    steps.x = m.xz;
+    steps.y = m.yw;
+    float2 local = float2(dot(m.xz, center) + t.x, dot(m.yw, center) + t.y);
+    return gradientColor(local, t.zw, kumihimoFillData[base + 2], uint(paint.x), uint(paint.y), uint(paint.z), steps).a;
 }
 [shader("fragment")]
 float4 backdropMain(VertexOutput input) : SV_Target {
@@ -302,12 +315,14 @@ float4 backdropMain(VertexOutput input) : SV_Target {
         filtered *= weight;
     }
     float4 composed = foreground + lerp(original, filtered, coverage) * (1 - foreground.a);
-    return lerp(original, composed, settings.y);
+    return lerp(original, composed, settings.y * layerMaskAlpha(input.position.xy, settings.w));
 }
-// A clipped layer's composition (params.y 5): params.x addresses four fill-data slots, the device-pixel-to-mask
-// mapping (a, b, c, d), its translation and the mask size, then the corner radius and the ellipse flag.
+// A clipped or masked layer's composition (params.y 5): params.x addresses four fill-data slots, the device-pixel-to-clip
+// mapping (a, b, c, d), its translation and the clip size, then the corner radius, the ellipse flag, whether there is a
+// clip, and the mask as in layerMaskAlpha.
 float layerClipCoverage(float2 center, uint base) {
     float4 m = kumihimoFillData[base], t = kumihimoFillData[base + 1], shape = kumihimoFillData[base + 2];
+    if (shape.z == 0) return 1;
     if (shape.y == 0) return maskShare(center, base, shape.x);
     float covered = 0;
     for (int y = 0; y < 4; ++y)
@@ -325,7 +340,9 @@ float4 imageMain(VertexOutput input) : SV_Target {
     // Premultiplied samples blend with source factor one, so the straight tint's alpha scales RGB here.
     if (input.params.y >= 4) color.rgb *= input.color.a;
     if (input.params.y == 5) {
-        float coverage = layerClipCoverage(input.position.xy, uint(input.params.x));
+        uint base = uint(input.params.x);
+        float coverage = layerClipCoverage(input.position.xy, base);
+        if (coverage > 0) coverage *= layerMaskAlpha(input.position.xy, kumihimoFillData[base + 2].w);
         if (coverage == 0) discard;
         color *= coverage;
     }
