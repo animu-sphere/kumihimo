@@ -18,7 +18,7 @@ The slices below are useful starting points, not a fixed sequence or capability 
 | Paint / material | Color or other appearance inside coverage | Solid, linear/radial/conic gradient, procedural Slang fill |
 | Effect | Decoration or processing of drawing results | Stroke, shadow, local glow |
 | Motion | Explicit changes over host-controlled time | Color, fill parameters, shape transitions |
-| Composition | Relationships between drawing layers | Paint order, clips, offscreen layers with group opacity, masks and color matrices, later effects |
+| Composition | Relationships between drawing layers | Paint order, clips, offscreen layers with group opacity, masks, color matrices and blur, later effects |
 
 SDF is a shape/coverage technique, not a required replacement for image sampling, ordinary glyph rendering or other efficient paths. Distinguish an exact signed distance from an inside/outside function or a distance estimate: smooth unions and deformations may change distance accuracy. Boundary-distance glow is an approximation, not the same operation as a blurred box shadow or backdrop blur.
 
@@ -96,7 +96,7 @@ Use the [animation proposal](animation.md) for injected host time, replay evalua
 
 ### E. Layer and offscreen effects
 
-Implemented: [offscreen layers](../architecture/rendering.md#implemented-offscreen-layers) with group opacity, [backdrop blur](../architecture/rendering.md#implemented-backdrop-blur) [gradient masks](../architecture/rendering.md#implemented-layer-masks) and [color matrices](../architecture/rendering.md#implemented-layer-color-matrices) on the CPU and Vulkan renderers.
+Implemented: [offscreen layers](../architecture/rendering.md#implemented-offscreen-layers) with group opacity, [backdrop blur](../architecture/rendering.md#implemented-backdrop-blur), [gradient masks](../architecture/rendering.md#implemented-layer-masks), [color matrices](../architecture/rendering.md#implemented-layer-color-matrices) and [layer blur](../architecture/rendering.md#implemented-layer-blur) on the CPU and Vulkan renderers.
 
 Proposed: an effect on a subtree declares its input textures, its output bounds and its fallback, and draws within the budget of the layers it uses. Standard filters have a CPU reference. A custom effect is one pass over the rendered subtree; several passes, history and compute need their own contract for dependencies and synchronization first.
 

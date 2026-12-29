@@ -109,10 +109,10 @@ constexpr std::array<std::string_view, 2> clip_shape_names{"box", "background"};
 constexpr std::array<std::string_view, 4> inset_names{"left", "top", "right", "bottom"};
 constexpr std::array<std::string_view, 5> easing_names{"linear", "ease", "ease_in", "ease_out", "ease_in_out"};
 // TransitionProperties fields in declaration order.
-constexpr std::array<std::string_view, 20> transition_property_names{
-    "opacity", "background", "border_color", "color",   "corner_radius", "box_shadow",  "outline",
-    "width",   "height",     "margin",       "padding", "gap",           "left",        "top",
-    "right",   "bottom",     "transform",    "layout",  "scroll",        "color_matrix"};
+constexpr std::array<std::string_view, 21> transition_property_names{
+    "opacity", "background", "border_color", "color",   "corner_radius", "box_shadow",   "outline",
+    "width",   "height",     "margin",       "padding", "gap",           "left",         "top",
+    "right",   "bottom",     "transform",    "layout",  "scroll",        "color_matrix", "blur"};
 constexpr std::array<bool TransitionProperties::*, transition_property_names.size()> transition_property_fields{
     &TransitionProperties::opacity, &TransitionProperties::background,    &TransitionProperties::border_color,
     &TransitionProperties::color,   &TransitionProperties::corner_radius, &TransitionProperties::box_shadow,
@@ -120,7 +120,7 @@ constexpr std::array<bool TransitionProperties::*, transition_property_names.siz
     &TransitionProperties::margin,  &TransitionProperties::padding,       &TransitionProperties::gap,
     &TransitionProperties::left,    &TransitionProperties::top,           &TransitionProperties::right,
     &TransitionProperties::bottom,  &TransitionProperties::transform,     &TransitionProperties::layout,
-    &TransitionProperties::scroll,  &TransitionProperties::color_matrix};
+    &TransitionProperties::scroll,  &TransitionProperties::color_matrix,  &TransitionProperties::blur};
 constexpr std::array<std::optional<TransitionTiming> TransitionTimings::*, transition_property_names.size()>
     transition_timing_fields{
         &TransitionTimings::opacity, &TransitionTimings::background,    &TransitionTimings::border_color,
@@ -129,7 +129,7 @@ constexpr std::array<std::optional<TransitionTiming> TransitionTimings::*, trans
         &TransitionTimings::margin,  &TransitionTimings::padding,       &TransitionTimings::gap,
         &TransitionTimings::left,    &TransitionTimings::top,           &TransitionTimings::right,
         &TransitionTimings::bottom,  &TransitionTimings::transform,     &TransitionTimings::layout,
-        &TransitionTimings::scroll,  &TransitionTimings::color_matrix};
+        &TransitionTimings::scroll,  &TransitionTimings::color_matrix,  &TransitionTimings::blur};
 constexpr std::array<std::string_view, 2> visibility_names{"visible", "hidden"};
 constexpr std::array<std::string_view, 3> button_names{"primary", "secondary", "middle"};
 constexpr std::array<std::string_view, 4> direction_key_names{"up", "down", "left", "right"};
@@ -405,6 +405,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "positioned",
                 "composition",
                 "backdrop_blur",
+                "blur",
                 "clip_shape",
                 "mask",
                 "color_matrix",
@@ -534,6 +535,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         s.composition = choice<Composition>(field->second, path + "/composition", composition_names);
     if (const auto field = o.find("backdrop_blur"); field != o.end())
         s.backdrop_blur = real(field->second, path + "/backdrop_blur");
+    if (const auto field = o.find("blur"); field != o.end()) s.blur = real(field->second, path + "/blur");
     if (const auto field = o.find("clip_shape"); field != o.end())
         s.clip_shape = choice<ClipShape>(field->second, path + "/clip_shape", clip_shape_names);
     if (const auto field = o.find("transform"); field != o.end()) {
@@ -1288,6 +1290,7 @@ JsonValue style_json(const ResolvedStyle& s) {
     if (s.z_index != 0) result["z_index"] = number(s.z_index);
     if (s.composition != Composition::direct) result["composition"] = name(s.composition, composition_names);
     if (s.backdrop_blur != 0) result["backdrop_blur"] = real_json(s.backdrop_blur);
+    if (s.blur != 0) result["blur"] = real_json(s.blur);
     if (s.clip_shape != ClipShape::box) result["clip_shape"] = name(s.clip_shape, clip_shape_names);
     if (s.transform != BoxTransform{}) {
         Object transform{{"translation", point_json(s.transform.translation)},

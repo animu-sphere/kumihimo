@@ -3708,6 +3708,85 @@ void backdrop_fixtures(Host& host) {
                       "GPU backdrop blur differs from the CPU scalar reference beyond its content's own difference");
             }
         }
+        // Layers that blur themselves: at group opacity and a radius that is not whole; between a clip around the layer,
+        // its own clip, a mask and a matrix; over a blurred backdrop; around another blurred layer and a blurred
+        // backdrop; and at the largest radius.
+        const auto soft = [](float radius, float opacity = 1) {
+            return PushLayer{opacity, std::nullopt, std::nullopt, std::nullopt, std::nullopt, radius};
+        };
+        PushLayer shaped{.9f,
+                         std::nullopt,
+                         LayerClip{{{8.3f, 6.2f}, {15.1f, 12.4f}}, 5},
+                         LayerMask{panel.rect, LinearGradient{{0, 0}, {1, .5f}, {0, 0, 0, 1}, {0, 0, 0, .3f}}},
+                         ColorMatrix::saturation(.4f),
+                         2.6f};
+        auto frosted = soft(1.7f, .9f);
+        frosted.backdrop_blur = panel;
+        struct Softened {
+            const char* name;
+            UiDrawList list;
+            std::uint64_t layers, blurred, backdrops;
+        };
+        const std::vector<Softened> softened{
+            {"alone", scene({soft(2.3f, .8f), tint, chip, PopLayer{}}), 1, 1, 0},
+            {"shaped", scene({PushClip{{{9.25f, 3.5f}, {17.5f, 13}}}, shaped, tint, chip, PopLayer{}, PopClip{}}), 1, 1,
+             0},
+            {"frosted", scene({frosted, tint, chip, PopLayer{}}), 1, 1, 1},
+            {"nested",
+             scene(
+                 {soft(1.5f), tint, soft(3, .7f), chip, PopLayer{}, PushLayer{1, panel}, chip, PopLayer{}, PopLayer{}}),
+             3, 2, 1},
+            // It reaches the target's edge, whose pixels repeat past it.
+            {"largest", scene({soft(64, .9f), DrawRect{{{0, 0}, {16, 32}}, {.9f, .2f, .1f, 1}}, PopLayer{}}), 1, 1, 0},
+        };
+        for (const auto& [name, list, layers, blurred, backdrops] : softened)
+            for (float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
+                const auto extent = *capture_extent({32, 32}, scale).value;
+                const auto suffix = std::string(name) + "-" + path + "-" + std::to_string(extent.width);
+                const auto expected = cpu.capture({0, {32, 32}, scale, extent, &list});
+                check(bool(expected), "CPU layer blur capture rejected");
+                std::ofstream file(artifact_directory() / ("layer-blur-" + suffix + "-cpu.ppm"), std::ios::binary);
+                file << "P6\n" << extent.width << ' ' << extent.height << "\n255\n";
+                for (std::size_t i = 0; i < expected.value->pixels.size(); i += 4)
+                    file.write(reinterpret_cast<const char*>(expected.value->pixels.data() + i), 3);
+                file.close();
+                const auto [actual, stats] = render(list, scale, "layer-blur-" + suffix);
+                const auto error = max_difference(actual, expected.value->pixels);
+                std::cout << "Layer blur comparison scene=" << name << " path=" << path << " scale=" << scale
+                          << " max linear error=" << error << '\n';
+                check(stats.layers == layers && stats.layer_blurs == blurred && stats.backdrop_blurs == backdrops &&
+                          stats.render_passes == layers + 2 * blurred + 2 * backdrops,
+                      "A layer's own blur adds two passes");
+                check(error <= 3.0 / 255 && max_steps(actual, expected.value->pixels) <= 2,
+                      "GPU layer blurs differ from the CPU scalar reference beyond 3/255 or two encoded steps");
+            }
+        check(max_difference(render(softened.back().list, 2, "layer-blur-again-" + std::string(path)).first,
+                             render(softened.back().list, 2, "layer-blur-repeat-" + std::string(path)).first) == 0,
+              "Reused surfaces must reproduce a blurred layer");
+        // Fifteen blurred layers share one more surface; without the backdrop shader none is drawn.
+        {
+            UiDrawList many = stripes;
+            for (int i = 0; i < 15; ++i) many.commands.insert(many.commands.end(), {soft(1), chip, PopLayer{}});
+            check(render(many, 1, "layer-blur-many-" + std::string(path)).second.layer_blurs == 15,
+                  "Blurred layers must share their scratch surface");
+            many.commands.insert(many.commands.end(), {soft(1), chip, PopLayer{}});
+            host.resize({32, 32});
+            host.begin(gpu);
+            check(has(gpu.submit({frame, {32, 32}, 1}, many), "layer_limit", "/commands"),
+                  "The shared surface counts toward the limit");
+            auto bare_context = context;
+            bare_context.backdrop_spirv = {};
+            VulkanRenderer bare(bare_context);
+            bare.set_target({host.commands, host.extent, host.layer_commands});
+            check(has(bare.submit({1, {32, 32}, 1}, softened.front().list), "unsupported_command",
+                      "/commands/" + std::to_string(stripes.commands.size()) + "/blur"),
+                  "A layer's blur without its shader must reject");
+            auto invisible = stripes;
+            invisible.commands.insert(invisible.commands.end(), {soft(2, 0), chip, PopLayer{}});
+            check(bare.submit({1, {32, 32}, 1}, invisible).empty(), "An invisible layer needs no blur");
+            host.finish(("layer-blur-rejected-" + std::string(path) + ".ppm").c_str());
+            bare.retire(1);
+        }
         // Retired backdrop surfaces are reused and reproduce the frame.
         const auto& panel_scene = scenes.front().list;
         check(max_difference(render(panel_scene, 2, "backdrop-again-" + std::string(path)).first,

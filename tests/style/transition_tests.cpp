@@ -621,6 +621,29 @@ void color_matrices() {
     for (int i = 1; i < 20; ++i)
         check(validate(wild.present(i / 20.0)[1]).empty(), "Every overshooting color matrix must be valid");
 }
+// A blur eases without layout, and a curve keeps it within its radii.
+void blurs() {
+    const auto ui = tree();
+    const auto style = [&](float radius, std::optional<CubicBezier> curve = {}) {
+        std::vector<ResolvedStyle> styles(ui->size());
+        styles[1].blur = radius;
+        Transition eased{{.blur = true}, 1, Easing::linear};
+        eased.curve = curve;
+        styles[1].transition = eased;
+        return styles;
+    };
+    StyleTransitions transitions;
+    check(transitions.update(*ui, style(0), 0).empty() && transitions.update(*ui, style(8), 0).empty() &&
+              near(transitions.present(.25)[1].blur, 2) && transitions.present(1)[1].blur == 8 &&
+              !transitions.geometry_running(.5),
+          "A blur must ease without layout");
+    StyleTransitions wild;
+    const CubicBezier far{.5f, -3, .5f, 4};
+    check(wild.update(*ui, style(0, far), 0).empty() && wild.update(*ui, style(64, far), 0).empty(),
+          "An overshooting blur is accepted");
+    for (int i = 1; i < 20; ++i)
+        check(validate(wild.present(i / 20.0)[1]).empty(), "Every overshooting blur must be valid");
+}
 // The motion preference limits how styles get to their targets and leaves every target as it is.
 void motion_preference() {
     const auto ui = tree();
@@ -650,7 +673,8 @@ void motion_preference() {
                      .corner_radius = true,
                      .box_shadow = true,
                      .outline = true,
-                     .color_matrix = true},
+                     .color_matrix = true,
+                     .blur = true},
                     reduced_motion_duration,
                     Easing::ease_in};
     kept.curve = fade.curve;
@@ -695,6 +719,7 @@ int main() {
         per_field_timing();
         delays_and_curves();
         color_matrices();
+        blurs();
         std::cout << "Style transition checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

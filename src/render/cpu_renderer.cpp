@@ -362,6 +362,7 @@ struct Surface {
     std::optional<ClipWork> clip;
     std::optional<MaskWork> mask;
     std::optional<ColorMatrix> color_matrix;
+    double blur = 0; // Device pixels.
 
     // What the layer composes with at a pixel: its opacity through its mask.
     double opacity_at(std::uint32_t x, std::uint32_t y) const { return mask ? opacity * mask->at(x, y) : opacity; }
@@ -404,13 +405,13 @@ std::optional<ClipWork> clip_work(const LayerClip& clip, Transform t, Bounds bou
     if (clip.rect.size.width == 0 || clip.rect.size.height == 0) return ClipWork{};
     return ClipWork{mask_pixels(clip.rect, t, bounds, extent, scale), t, scale, clip};
 }
+constexpr double max_device_blur = 128;
 std::optional<BackdropWork> backdrop_work(const LayerBackdropBlur& blur, Transform t, Bounds clip, PixelRect parent,
                                           CaptureExtent extent, double scale) {
     if (parent.empty() || blur.rect.size.width == 0 || blur.rect.size.height == 0) return {};
     const auto output = mask_pixels(blur.rect, t, clip, extent, scale);
     if (output.empty()) return {};
-    constexpr int max_device_radius = 128;
-    const int radius = int(std::min(std::ceil(blur.radius * scale), double(max_device_radius)));
+    const int radius = int(std::min(std::ceil(blur.radius * scale), max_device_blur));
     PixelRect scratch = output;
     scratch.y0 -= std::min(output.y0 - parent.y0, std::uint32_t(radius));
     scratch.y1 += std::min(parent.y1 - output.y1, std::uint32_t(radius));
@@ -454,22 +455,30 @@ double clip_coverage(const ClipWork& work, std::uint32_t x, std::uint32_t y) {
         }
     return covered / 16.0;
 }
-// Sliding box filter along one axis. Repeat the nearest edge texel when the window leaves the surface.
+double device_blur(float radius, double scale) { return std::min(radius * scale, max_device_blur); }
+// Sliding box filter along one axis. Repeat the nearest edge texel when the window leaves the surface. The texels just
+// outside `radius` count by `fraction`.
 template<class Read, class Write>
-void blur_line(int first, int end, int low, int high, int radius, Read read, Write write) {
+void blur_line(int first, int end, int low, int high, int radius, Read read, Write write, double fraction = 0) {
     const auto sample = [&](int index) { return read(std::clamp(index, low, high - 1)); };
     Pixel sum{};
     for (int index = first - radius; index <= first + radius; ++index) {
         const auto pixel = sample(index);
         for (unsigned c = 0; c < 4; ++c) sum[c] += pixel[c];
     }
-    const double weight = 1.0 / (2 * radius + 1);
+    const double weight = 1.0 / (2 * (radius + fraction) + 1);
     for (int index = first; index < end; ++index) {
         Pixel filtered{};
-        for (unsigned c = 0; c < 4; ++c) filtered[c] = sum[c] * weight;
+        const auto added = sample(index + radius + 1);
+        if (fraction > 0) {
+            const auto before = sample(index - radius - 1);
+            for (unsigned c = 0; c < 4; ++c) filtered[c] = (sum[c] + fraction * (before[c] + added[c])) * weight;
+        } else {
+            for (unsigned c = 0; c < 4; ++c) filtered[c] = sum[c] * weight;
+        }
         write(index, filtered);
         if (index + 1 == end) break;
-        const auto removed = sample(index - radius), added = sample(index + radius + 1);
+        const auto removed = sample(index - radius);
         for (unsigned c = 0; c < 4; ++c) sum[c] += added[c] - removed[c];
     }
 }
@@ -493,6 +502,40 @@ void recolor(std::vector<float>& pixels, const ColorMatrix& matrix) {
             pixels[i + row] =
                 float(std::clamp(m[row * 4] * r + m[row * 4 + 1] * g + m[row * 4 + 2] * b + m[row * 4 + 3] * a, 0., a));
     }
+}
+// Blurs a layer's pixels in place. They spread by the radius inside its region, whose edge pixels repeat past it.
+void blur_layer(Surface& layer) {
+    const auto& region = layer.region;
+    PixelRect painted{region.x1, region.y1, region.x0, region.y0};
+    const auto* pixel = layer.pixels.data();
+    for (auto y = region.y0; y < region.y1; ++y)
+        for (auto x = region.x0; x < region.x1; ++x, pixel += 4)
+            if (pixel[3] != 0)
+                painted = {std::min(painted.x0, x), std::min(painted.y0, y), std::max(painted.x1, x + 1),
+                           std::max(painted.y1, y + 1)};
+    if (painted.empty()) return;
+    const int radius = int(layer.blur);
+    const double fraction = layer.blur - radius;
+    const auto reach = std::uint32_t(std::ceil(layer.blur));
+    const PixelRect output{
+        painted.x0 - std::min(painted.x0 - region.x0, reach), painted.y0 - std::min(painted.y0 - region.y0, reach),
+        painted.x1 + std::min(region.x1 - painted.x1, reach), painted.y1 + std::min(region.y1 - painted.y1, reach)};
+    std::vector<float> horizontal(region.size());
+    // The running sums can end a rounding error below zero.
+    const auto write = [](float* dest, const Pixel& filtered) {
+        for (unsigned c = 0; c < 4; ++c) dest[c] = float(std::max(filtered[c], 0.));
+    };
+    for (auto y = painted.y0; y < painted.y1; ++y)
+        blur_line(
+            output.x0, output.x1, region.x0, region.x1, radius,
+            [&](int x) { return read_pixel(layer.pixels.data() + region.offset(x, y)); },
+            [&](int x, const Pixel& filtered) { write(horizontal.data() + region.offset(x, y), filtered); }, fraction);
+    for (auto x = output.x0; x < output.x1; ++x)
+        blur_line(
+            output.y0, output.y1, region.y0, region.y1, radius,
+            [&](int y) { return read_pixel(horizontal.data() + region.offset(x, y)); },
+            [&](int y, const Pixel& filtered) { write(layer.pixels.data() + region.offset(x, y), filtered); },
+            fraction);
 }
 template<class Channel> void compose_backdrop(const Surface& layer, Channel* parent, PixelRect parent_region) {
     const auto& work = *layer.backdrop;
@@ -631,6 +674,10 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                     live_layer_bytes += region.size() * sizeof(float);
                     if (live_layer_bytes > max_cpu_pixel_bytes)
                         check.error("layer_limit", path, "Open layer surfaces must fit 256 MiB.");
+                    else if (cmd.blur > 0 && cmd.opacity > 0 &&
+                             live_layer_bytes + region.size() * sizeof(float) > max_cpu_pixel_bytes)
+                        check.error("layer_limit", path + "/blur",
+                                    "Open layer surfaces and blur scratch together must fit 256 MiB.");
                     if (const auto& blur = cmd.backdrop_blur; blur && blur->radius > 0 && cmd.opacity > 0) {
                         const auto mapping = mask_transform(state.transform, blur->transform);
                         if (!safe(mapping) || !safe(blur->rect, mapping, frame.device_scale)) {
@@ -762,12 +809,14 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                     if (const auto& mask = cmd.mask)
                         layer.mask = mask_work(*mask, compose(s.transform, mask->transform), frame.device_scale);
                     layer.color_matrix = cmd.color_matrix;
+                    layer.blur = device_blur(cmd.blur, frame.device_scale);
                     surfaces.push_back(std::move(layer));
                 } else if constexpr (std::is_same_v<T, PopLayer>) {
                     // Compose the premultiplied surface once, scaled by the layer opacity.
                     auto layer = std::move(surfaces.back());
                     surfaces.pop_back();
                     if (layer.opacity == 0 || (layer.mask && !layer.mask->gradient)) return;
+                    if (layer.blur > 0) blur_layer(layer);
                     if (layer.color_matrix) recolor(layer.pixels, *layer.color_matrix);
                     PixelRect blurred;
                     if (layer.backdrop) {

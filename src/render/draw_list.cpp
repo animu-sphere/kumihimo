@@ -69,6 +69,8 @@ bool time_dependent(const UiDrawList& list, Rect visible) {
         Affine2D transform;
         Bounds clip{-unbounded, -unbounded, unbounded, unbounded};
         bool transparent = false; // Inside a layer whose accumulated opacity is zero.
+        double spread = 0;        // How far the blurs of the open layers carry a pixel, and where the outermost ends.
+        Bounds reach{-unbounded, -unbounded, unbounded, unbounded};
     };
     enum class Kind : std::uint8_t { clip, transform, layer };
     std::vector<std::pair<Kind, State>> stack; // Each entry holds the state its push replaced.
@@ -89,9 +91,15 @@ bool time_dependent(const UiDrawList& list, Rect visible) {
                     return true;
             }
             state.transparent = state.transparent || !(layer->opacity > 0);
-            // A clipped layer shows nothing outside its clip's bounds.
-            if (const auto& mask = layer->clip)
-                state.clip = state.clip.meet(map(state.transform, mask->transform.map(mask->rect)));
+            if (layer->blur > 0) {
+                if (state.spread == 0) state.reach = state.clip;
+                state.spread += double(layer->blur) + 1; // A device pixel of rounding.
+            }
+            // A clipped layer shows nothing outside its clip's bounds; what it paints there can still blur into them.
+            if (const auto& mask = layer->clip) {
+                auto& shown = state.spread > 0 ? state.reach : state.clip;
+                shown = shown.meet(map(state.transform, mask->transform.map(mask->rect)));
+            }
         } else if (std::holds_alternative<PopClip>(command) || std::holds_alternative<PopTransform>(command) ||
                    std::holds_alternative<PopLayer>(command)) {
             const auto kind = std::holds_alternative<PopClip>(command)        ? Kind::clip
@@ -113,7 +121,9 @@ bool time_dependent(const UiDrawList& list, Rect visible) {
                 Bounds{rect.rect.origin.x, rect.rect.origin.y, double(rect.rect.origin.x) + rect.rect.size.width,
                        double(rect.rect.origin.y) + rect.rect.size.height}
                     .grown(effect);
-            const auto bounds = map(state.transform, local).grown(1).meet(state.clip);
+            auto bounds = map(state.transform, local).grown(1).meet(state.clip);
+            if (bounds.empty()) continue;
+            if (state.spread > 0) bounds = bounds.grown(state.spread).meet(state.reach);
             if (bounds.empty()) continue;
             if (!bounds.meet(view).empty()) return true;
             hidden_motion = true;
@@ -296,6 +306,7 @@ std::vector<Diagnostic> detail::validate_commands(std::span<const DrawCommand> c
                         transform(command.mask->transform, at + "/transform");
                     }
                     if (command.color_matrix) check.color_matrix(*command.color_matrix, path + "/color_matrix");
+                    check.range(command.blur, path + "/blur", 0, max_blur_radius, "a radius in [0, 64]");
                     if (++layers == max_draw_layer_depth + 1)
                         check.error("layer_limit", path, "Layer nesting exceeds the limit (8).");
                     push({Kind::layer, axis_aligned()}, path);

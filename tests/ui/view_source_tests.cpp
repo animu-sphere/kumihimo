@@ -1075,6 +1075,7 @@ void composition_parity() {
                                   .corner_radius = 6.f,
                                   .composition = Composition::layer,
                                   .backdrop_blur = 6.f,
+                                  .blur = 1.5f,
                                   .background_antialias = true};
     const StyleDeclarations pill{.opacity = .5f, .composition = Composition::direct, .background_antialias = false};
     take(cpp.mount(Column({Column({Text("Faded")}).id("glass").width(80).height(30).style(glass),
@@ -1088,6 +1089,7 @@ style Glass {
     corner_radius: 6
     composition: layer
     backdrop_blur: 6
+    blur: 1.5
     antialias: true
 }
 view Faded {
@@ -1105,7 +1107,7 @@ view Faded {
     const auto& elements = view.inspection().elements;
     const auto& glassed = elements[take(resolve_target(view.inspection(), AuthorIdTarget{"glass"})).index];
     check(glassed.geometry->border_box.origin.y == 60 && glassed.style.composition == Composition::layer &&
-              glassed.style.backdrop_blur == 6 && glassed.style.background_antialias,
+              glassed.style.backdrop_blur == 6 && glassed.style.blur == 1.5f && glassed.style.background_antialias,
           "The style must center the column's children and give the glass its layer, blur and smooth edges");
 }
 
@@ -1333,6 +1335,7 @@ void diagnostics() {
     expect("view V { Column { composition: group } }", "view_value", "group",
            "An unknown composition must be rejected");
     expect("view V { Column { backdrop_blur: 65 } }", "view_value", "65", "A backdrop blur must be at most 64");
+    expect("view V { Column { blur: -1 } }", "view_value", "-1", "A blur must be at least 0");
     expect("view V { Column { antialias: \"yes\" } }", "view_value", "\"yes\"", "Antialiasing must be a bool");
     expect("view V { Option { key: a label: \"A\" } }", "view_kind", "Option { key: a label: \"A\" }",
            "An Option outside a Dropdown or ComboBox must be rejected");
@@ -3805,7 +3808,7 @@ void color_matrices() {
     PlaceholderTextShaper text;
     const std::string source = R"view(style Off {
     color_matrix: saturation(0) brightness(0.5)
-    transition { color_matrix: 1s linear }
+    transition { color_matrix: 1s linear  blur: 1s }
     hover { color_matrix: none }
 }
 
@@ -3826,7 +3829,7 @@ view V {
     };
     const auto off = style("off");
     check(off.color_matrix == ColorMatrix::saturation(0).then(ColorMatrix::brightness(.5f)) && off.transition &&
-              off.transition->properties == TransitionProperties{.color_matrix = true} &&
+              off.transition->properties == TransitionProperties{.color_matrix = true, .blur = true} &&
               style("inverted").color_matrix == ColorMatrix{{-1, 0, 0, 1, 0, -1, 0, 1, 0, 0, -1, 1}} &&
               style("one").color_matrix == ColorMatrix::brightness(2) && style("one").background.r == 1 &&
               !style("root").color_matrix,

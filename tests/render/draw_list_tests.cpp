@@ -221,6 +221,23 @@ void invalid_lists() {
         check(!time_dependent(UiDrawList{{masked, at({10, 40}), PopLayer{}}}, view) &&
                   time_dependent(UiDrawList{{masked, at({10, 10}), PopLayer{}}}, view),
               "Motion outside a layer clip requests no frames");
+        // A layer's own blur carries motion past its bounds, as far as the clip around the layer and its own clip.
+        const auto softened = [](float radius, std::optional<LayerClip> clip = {}) {
+            return PushLayer{1, std::nullopt, clip, std::nullopt, std::nullopt, radius};
+        };
+        const Rect near_top{{0, 0}, {100, 30}};
+        check(!time_dependent(UiDrawList{{softened(4), at({10, 40}), PopLayer{}}}, near_top) &&
+                  time_dependent(UiDrawList{{softened(12), at({10, 40}), PopLayer{}}}, near_top) &&
+                  !time_dependent(UiDrawList{{softened(12), PopLayer{}, at({10, 40})}}, near_top),
+              "Motion that a blur spreads into the view requests frames");
+        check(!time_dependent(
+                  UiDrawList{{PushClip{{{0, 32}, {100, 40}}}, softened(12), at({10, 40}), PopLayer{}, PopClip{}}},
+                  near_top) &&
+                  !time_dependent(UiDrawList{{softened(12, LayerClip{{{0, 34}, {100, 40}}}), at({10, 40}), PopLayer{}}},
+                                  near_top) &&
+                  time_dependent(UiDrawList{{softened(12, LayerClip{{{0, 0}, {100, 34}}}), at({10, 40}), PopLayer{}}},
+                                 near_top),
+              "A blur spreads motion only inside its clips");
         auto moved = masked;
         moved.clip->transform.translation = {0, 30};
         check(time_dependent(UiDrawList{{moved, at({10, 40}), PopLayer{}}}, view),
@@ -489,6 +506,12 @@ void layers() {
     check(errors.size() == 2 && has(errors, "out_of_range", "/commands/0/color_matrix/2") &&
               has(errors, "invalid_number", "/commands/0/color_matrix/11"),
           "Malformed color matrices have located diagnostics");
+    auto soft = blur;
+    soft.blur = 64;
+    check(validate(UiDrawList{{soft, PopLayer{}}}).empty(), "A layer can blur itself and its backdrop");
+    soft.blur = 65;
+    check(has(validate(UiDrawList{{soft, PopLayer{}}}), "out_of_range", "/commands/0/blur"),
+          "A layer's blur radius is checked");
     errors = validate(UiDrawList{{PopLayer{}, PushLayer{}, PopClip{}, PushClip{}, PopLayer{}}});
     check(has(errors, "unbalanced_stack", "/commands/0") && has(errors, "unbalanced_stack", "/commands/2") &&
               has(errors, "unbalanced_stack", "/commands/4") && has(errors, "unbalanced_stack", "/commands"),

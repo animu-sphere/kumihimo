@@ -222,6 +222,23 @@ void test_color_matrices() {
           "Color matrices must combine in order");
 }
 
+void test_blur() {
+    using namespace kumihimo;
+    const auto tree = menu();
+    using S = StyleSelector;
+    const StyleSheet sheet{{{S::of_id("panel"), {.blur = 12.f}}, {S::of_id("panel", {.hover = true}), {.blur = 0.f}}}};
+    const auto styles = resolve(*tree, sheet);
+    check(styles["panel"].blur == 12.f && styles["a"].blur == 0.f &&
+              resolve(*tree, sheet, {{*tree->find("panel")}})["panel"].blur == 0.f,
+          "A blur must resolve without inheritance, and a declared zero clear it");
+    auto plain = styles["panel"];
+    plain.blur = 0;
+    check(kumihimo::detail::same_layout_inputs(styles["panel"], plain), "A blur must not ask for layout");
+    check(has(validate(StyleDeclarations{.blur = 65.f}, "/style"), "out_of_range", "/style/blur") &&
+              has(validate(ResolvedStyle{.blur = std::nanf("")}, "/style"), "invalid_number", "/style/blur"),
+          "A blur must be checked at its own field");
+}
+
 void test_backdrop_blur() {
     using namespace kumihimo;
     const auto tree = menu();
@@ -1058,6 +1075,7 @@ int main() {
         test_border_gradients();
         test_masks();
         test_color_matrices();
+        test_blur();
         test_backdrop_blur();
         test_shadows();
         test_outlines();

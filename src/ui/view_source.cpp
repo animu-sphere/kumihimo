@@ -2568,6 +2568,13 @@ struct detail::ViewLoader {
                 else
                     style.backdrop_blur = *value;
             }
+        } else if (name == "blur") {
+            if (const auto value = number(property)) {
+                if (!(*value >= 0 && *value <= max_blur_radius))
+                    report("view_value", property.value.span, "Give `blur` a radius from 0 to 64 points.");
+                else
+                    style.blur = *value;
+            }
         } else if (name == "overflow") {
             if (const auto value = keyword(property, overflow_words)) style.overflow = *value;
         } else if (name == "clip_shape") {
@@ -2809,7 +2816,7 @@ struct detail::ViewLoader {
     // declares none, so a state block can switch its style's motion off.
     std::optional<std::optional<Transition>> transition(const Property& property) {
         using Timing = std::optional<TransitionTiming> TransitionTimings::*;
-        static constexpr std::array<std::tuple<std::string_view, bool TransitionProperties::*, Timing>, 20> fields{{
+        static constexpr std::array<std::tuple<std::string_view, bool TransitionProperties::*, Timing>, 21> fields{{
             {"opacity", &TransitionProperties::opacity, &TransitionTimings::opacity},
             {"background", &TransitionProperties::background, &TransitionTimings::background},
             {"border_color", &TransitionProperties::border_color, &TransitionTimings::border_color},
@@ -2830,6 +2837,7 @@ struct detail::ViewLoader {
             {"layout", &TransitionProperties::layout, &TransitionTimings::layout},
             {"scroll", &TransitionProperties::scroll, &TransitionTimings::scroll},
             {"color_matrix", &TransitionProperties::color_matrix, &TransitionTimings::color_matrix},
+            {"blur", &TransitionProperties::blur, &TransitionTimings::blur},
         }};
         const auto& entries = *property.value.members;
         if (entries.empty()) return std::optional<Transition>{};
@@ -2859,7 +2867,7 @@ struct detail::ViewLoader {
                 report("view_property", {entry.span.begin, entry.span.begin + entry.name.size()},
                        "A transition times `all` or a field: opacity, background, border_color, color, "
                        "corner_radius, box_shadow, outline, width, height, margin, padding, gap, left, top, right, "
-                       "bottom, transform, layout, scroll or color_matrix, not `" +
+                       "bottom, transform, layout, scroll, color_matrix or blur, not `" +
                            entry.name + "`.");
                 valid = false;
                 continue;

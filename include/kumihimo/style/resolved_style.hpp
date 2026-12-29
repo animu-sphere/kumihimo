@@ -74,6 +74,7 @@ enum class Composition : std::uint8_t { direct, layer };
 // corner_radius less the widest border, or with background_shape ellipse the ellipse of the padding box.
 enum class ClipShape : std::uint8_t { box, background };
 inline constexpr float max_backdrop_blur_radius = 64;
+inline constexpr float max_blur_radius = 64;
 
 struct GridTrack {
     enum class Kind : std::uint8_t { automatic, points, fraction };
@@ -204,6 +205,8 @@ struct ResolvedStyle {
     Composition composition = Composition::direct;
     // Blur radius in logical units. A positive radius gives the visible box a backdrop layer.
     float backdrop_blur = 0;
+    // Blur radius in logical units of this box and its descendants, painted as one layer.
+    float blur = 0;
     // With overflow clip or scroll, background also paints the descendants inside one layer masked by the
     // background's shape. Paint only: hit testing, scrolling and semantics keep the rectangular padding box.
     ClipShape clip_shape = ClipShape::box;

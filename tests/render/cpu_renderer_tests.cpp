@@ -1355,6 +1355,109 @@ void layer_color_matrices() {
           "A color matrix leaves the blurred backdrop alone");
 }
 
+// A layer's own blur averages what it painted over a square of its radius around each pixel. For one opaque rectangle on
+// whole pixels, a pixel's alpha is the share of that square the rectangle covers, axis by axis.
+void layer_blurs() {
+    CpuFrameCapture frames;
+    const auto blurred = [](float radius, float opacity = 1) {
+        return PushLayer{opacity, std::nullopt, std::nullopt, std::nullopt, std::nullopt, radius};
+    };
+    const DrawRect chip{{{8, 6}, {10, 12}}, {1, 1, 1, 1}};
+    // Device pixels [first, last) hold paint; past [low, high) the edge pixel repeats.
+    const auto share = [](int pixel, double radius, double first, double last, int low, int high) {
+        double sum = 0;
+        for (int i = -130; i <= 130; ++i) {
+            const double weight = std::clamp(radius + 1 - std::abs(i), 0., 1.);
+            const int at = std::clamp(pixel + i, low, high - 1);
+            sum += at >= first && at < last ? weight : 0;
+        }
+        return sum / (2 * radius + 1);
+    };
+    const auto matches = [&](const UiDrawList& list, float scale, double radius, Rect painted, Rect clip,
+                             double opacity) {
+        const auto image = capture(frames, list, {32, 32}, scale);
+        const auto low = [&](float v) { return int(v * scale); };
+        for (unsigned y = 0; y < image.extent.height; ++y)
+            for (unsigned x = 0; x < image.extent.width; ++x) {
+                const int x0 = low(clip.origin.x), x1 = low(clip.origin.x + clip.size.width), y0 = low(clip.origin.y),
+                          y1 = low(clip.origin.y + clip.size.height);
+                const bool inside = int(x) >= x0 && int(x) < x1 && int(y) >= y0 && int(y) < y1;
+                const double expected = !inside ? 0
+                                                : opacity *
+                                                      share(int(x), radius, painted.origin.x * scale,
+                                                            (painted.origin.x + painted.size.width) * scale, x0, x1) *
+                                                      share(int(y), radius, painted.origin.y * scale,
+                                                            (painted.origin.y + painted.size.height) * scale, y0, y1);
+                const auto alpha = image.pixels[(std::size_t(y) * image.extent.width + x) * 4 + 3];
+                if (std::abs(alpha - expected * 255) > .51) return false;
+            }
+        return true;
+    };
+    const Rect whole{{0, 0}, {32, 32}};
+    for (const float scale : {1.f, 1.5f, 2.f})
+        for (const float radius : {.25f, 1.f, 2.6f, 5.f})
+            check(matches({{blurred(radius, .8f), chip, PopLayer{}}}, scale, double(radius) * scale, chip.rect, whole,
+                          .8f),
+                  "A blurred layer spreads its content by a radius that need not be whole");
+    check(matches({{blurred(64), chip, PopLayer{}}}, 4, 128, chip.rect, whole, 1),
+          "A radius ends at 128 device pixels");
+    // The clip around the layer bounds what blurs and where, and its edge pixels go on past it.
+    const Rect clip{{8, 4}, {14, 10}};
+    check(matches({{PushClip{clip}, blurred(3), chip, PopLayer{}, PopClip{}}}, 1, 3, chip.rect, clip, 1),
+          "A clip keeps a blurred layer inside, without fading what crosses its edge");
+    const DrawRect full{whole, {.2f, .5f, .7f, 1}};
+    check(capture(frames, {{blurred(9), full, PopLayer{}}}, {32, 32}) == capture(frames, {{full}}, {32, 32}),
+          "Content that fills the target blurs without fading at its edges");
+    check(capture(frames, {{full, blurred(0), chip, PopLayer{}}}, {32, 32}) ==
+                  capture(frames, {{full, chip}}, {32, 32}) &&
+              capture(frames, {{full, blurred(4), PopLayer{}}}, {32, 32}) == capture(frames, {{full}}, {32, 32}),
+          "A zero radius and an empty layer change nothing");
+    // The transform scales what is painted and not the radius.
+    check(matches({{PushTransform{{2, 0, 0, 2, 0, 0}}, blurred(3), DrawRect{{{4, 3}, {5, 6}}, {1, 1, 1, 1}}, PopLayer{},
+                    PopTransform{}}},
+                  1, 3, chip.rect, whole, 1),
+          "A blur's radius does not scale with the transform");
+
+    // The blur comes before the matrix, the clip and the mask: they apply to the blurred layer as to any other.
+    const auto alpha_at = [](const CapturedImage& image, unsigned x, unsigned y) {
+        return int(image.pixels[(std::size_t(y) * image.extent.width + x) * 4 + 3]);
+    };
+    const auto plain = capture(frames, {{blurred(4), chip, PopLayer{}}}, {32, 32});
+    auto cut = blurred(4);
+    cut.clip = LayerClip{chip.rect};
+    const auto kept = capture(frames, {{cut, chip, PopLayer{}}}, {32, 32});
+    bool sharp = true;
+    for (unsigned y = 0; y < 32; ++y)
+        for (unsigned x = 0; x < 32; ++x)
+            sharp = sharp && alpha_at(kept, x, y) == (x >= 8 && x < 18 && y >= 6 && y < 18 ? alpha_at(plain, x, y) : 0);
+    check(sharp, "A layer's clip stays sharp and cuts the blur");
+    const DrawRect red{chip.rect, {1, 0, 0, 1}};
+    const auto dim = float(linear_to_srgb(.2126));
+    auto grayed = blurred(4);
+    grayed.color_matrix = ColorMatrix::saturation(0);
+    const auto gray = capture(frames, {{full, grayed, red, PopLayer{}}}, {32, 32}),
+               same =
+                   capture(frames, {{full, blurred(4), DrawRect{chip.rect, {dim, dim, dim, 1}}, PopLayer{}}}, {32, 32});
+    check(std::ranges::equal(gray.pixels, same.pixels, [](int a, int b) { return std::abs(a - b) <= 1; }),
+          "A blurred layer recolors like its content");
+    // The backdrop's blur and the layer's own are independent.
+    PushLayer frosted{1, LayerBackdropBlur{{{4, 4}, {20, 20}}, 3}};
+    auto both = frosted;
+    both.blur = 4;
+    check(capture(frames, {{full, chip, both, PopLayer{}}}, {32, 32}) ==
+              capture(frames, {{full, chip, frosted, PopLayer{}}}, {32, 32}),
+          "A layer's own blur leaves its backdrop alone");
+
+    CpuRenderer renderer;
+    constexpr CaptureExtent extent{4096, 2049};
+    std::vector<std::uint8_t> target(std::size_t(extent.width) * extent.height * 4);
+    renderer.set_target({extent, target});
+    check(has(renderer.submit({1, {4096, 2049}, 1}, {{full, blurred(1), chip, PopLayer{}}}), "layer_limit",
+              "/commands/1/blur") &&
+              target.front() == 0 && renderer.layers() == 0,
+          "A layer blur's scratch counts toward the surface budget before drawing");
+}
+
 // Alpha along a row or column of a frame.
 std::vector<int> alphas(const CapturedImage& image, unsigned line, bool column = false) {
     std::vector<int> result;
@@ -1848,6 +1951,7 @@ int main() {
         layer_clips();
         layer_masks();
         layer_color_matrices();
+        layer_blurs();
         pixels_and_geometry();
         strokes();
         dash_samples();

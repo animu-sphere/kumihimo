@@ -31,6 +31,7 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     check.enumeration(style.composition, Composition::layer, path + "/composition");
     check.enumeration(style.clip_shape, ClipShape::background, path + "/clip_shape");
     check.range(style.backdrop_blur, path + "/backdrop_blur", 0, max_backdrop_blur_radius, "a radius in [0, 64]");
+    check.range(style.blur, path + "/blur", 0, max_blur_radius, "a radius in [0, 64]");
 
     auto dimension = [&](const Dimension& value, const Path& location) {
         check.enumeration(value.kind, Dimension::Kind::fit_content, location + "/kind");
@@ -177,11 +178,12 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
             {&TransitionTimings::layout, &TransitionProperties::layout},
             {&TransitionTimings::scroll, &TransitionProperties::scroll},
             {&TransitionTimings::color_matrix, &TransitionProperties::color_matrix},
+            {&TransitionTimings::blur, &TransitionProperties::blur},
         };
         static constexpr const char* names[] = {
-            "/opacity", "/background", "/border_color", "/color",   "/corner_radius", "/box_shadow",  "/outline",
-            "/width",   "/height",     "/margin",       "/padding", "/gap",           "/left",        "/top",
-            "/right",   "/bottom",     "/transform",    "/layout",  "/scroll",        "/color_matrix"};
+            "/opacity", "/background", "/border_color", "/color",   "/corner_radius", "/box_shadow",   "/outline",
+            "/width",   "/height",     "/margin",       "/padding", "/gap",           "/left",         "/top",
+            "/right",   "/bottom",     "/transform",    "/layout",  "/scroll",        "/color_matrix", "/blur"};
         static_assert(std::size(names) == std::size(fields), "Every timed field needs its name.");
         const auto timings = path + "/transition/timings";
         for (std::size_t i = 0; i < std::size(fields); ++i) {
