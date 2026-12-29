@@ -20,8 +20,6 @@ The framework is built on [components and styles](../architecture/ui-model.md#im
 3. **Scale and customization**: [virtual collections](#collections-and-containers), [control templates](#p1--custom-widgets-and-extensibility) and [motion](#p1--motion).
 4. **Tools and agents**: the [component catalog, observation and external access](#p2--agent-experience).
 
-The graphics work in [current](current.md) was selected beside this order and does not change it.
-
 [Modifier rules](#authoring-and-tooling), [container queries](#p0--composition-and-layout) and further rendering optimization follow use and measurement.
 
 ## P0 — Composition and layout

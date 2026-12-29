@@ -191,7 +191,8 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
     add_dependencies(kumihimo_vulkan_benchmark kumihimo_vulkan_menu_shaders kumihimo_vulkan_game_ui_shaders)
     target_include_directories(kumihimo_vulkan_benchmark PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
     if(MSVC)
-        target_compile_options(kumihimo_vulkan_benchmark PRIVATE /W4 /permissive-)
+        # The Inspector exceeds the default COFF section count in Debug.
+        target_compile_options(kumihimo_vulkan_benchmark PRIVATE /W4 /permissive- /bigobj)
     endif()
     if(BUILD_TESTING AND KUMIHIMO_BUILD_TESTING)
         kumihimo_add_check(vulkan_benchmark kumihimo_vulkan_benchmark fixture vulkan
