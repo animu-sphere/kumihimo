@@ -89,6 +89,11 @@ struct BoxTransform {
 };
 inline constexpr float max_box_skew = 89;
 
+// Whether content passes the room it has by more than rounding. A box sized to its content adds its insets, margins and
+// gaps and takes them away again, which can leave the content less room than it asked for; a line breaks only past that.
+inline constexpr float rounding_allowance = 1.0f / 64;
+constexpr bool exceeds(float content, float room) noexcept { return content - room > rounding_allowance; }
+
 // Moves each side inward; an overconstrained axis keeps its origin offset and clamps size to zero.
 constexpr Rect inset(const Rect& rect, const Edges& edges) noexcept {
     return {{rect.origin.x + edges.left, rect.origin.y + edges.top},

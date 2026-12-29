@@ -862,7 +862,7 @@ private:
     }
 
     // Breaks a wrapping box's children into lines in tree order. A child starts a new line when its clamped main
-    // basis plus margins, after the gap, would pass the main extent; every line holds at least one child. A column
+    // basis plus margins, after the gap, exceeds the main extent; every line holds at least one child. A column
     // measures its children's heights at their natural widths.
     std::vector<std::vector<std::uint32_t>> flex_lines(const ResolvedStyle& style,
                                                        std::span<const std::uint32_t> children, float available) {
@@ -871,7 +871,7 @@ private:
         float used = 0;
         for (const auto child : children) {
             const float outer = preferred(child, row) + total(styles_[child].margin, row);
-            if (lines.empty() || used + style.gap + outer > available) {
+            if (lines.empty() || exceeds(used + style.gap + outer, available)) {
                 lines.emplace_back();
                 used = outer;
             } else {

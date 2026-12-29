@@ -43,6 +43,7 @@ struct TextMetrics {
 
 struct TextConstraints {
     // Absent preserves LF-only lines. Finite, non-negative logical width enables wrapping.
+    // A line breaks when its advance exceeds() the width, so an advance past it by rounding alone still fits.
     // An indivisible unit under the shaper's wrapping policy may overflow, including at width zero.
     std::optional<float> max_width;
     bool operator==(const TextConstraints&) const = default;

@@ -101,6 +101,12 @@ void shaping() {
     check(mixed && mixed.diagnostics.empty() && mixed.value->metrics.lines == 2 &&
               near(mixed.value->metrics.size.width, 70.1f),
           "Mixed wrapping");
+    const std::string label = "Session wins  12      Best  03:05";
+    const auto natural = shaper.shape(label, style);
+    const float width = natural.value->metrics.size.width;
+    check(shaper.shape(label, style, {std::nextafter(width, 0.0f)}).value == natural.value,
+          "A width short by rounding alone wrapped");
+    check(shaper.shape(label, style, {width - .1f}).value->metrics.lines == 2, "A narrower width did not wrap");
     const auto& glyphs = mixed.value->glyphs;
     check(glyphs.size() == 10 && glyphs[6].font == FontId{1} && glyphs[6].id == 1322 &&
               near(glyphs[6].position.x, 50.1f) && glyphs[7].cluster == 9 && near(glyphs[7].position.x, 0) &&

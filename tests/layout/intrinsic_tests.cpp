@@ -226,6 +226,45 @@ void aligned_widths_fit() {
           "A started Grid child must narrow to its column and the row measure it there");
 }
 
+void rounding() {
+    // Insets, margins and gaps added to a natural width and taken away again can lose float steps of it. Whatever
+    // they lose, content that sized its box stays on one line: a label, and a wrapping row of labels.
+    int lost = 0;
+    for (int step = 0; step < 400; ++step) {
+        Fixture f(box({box({label("Session wins 12"), box({label("Best"), label("03:05")})})}));
+        const float size = 9 + static_cast<float>(step) * .0371f;
+        auto &panel = f.styles[1], &row = f.styles[3];
+        panel.width = Dimension::max_content();
+        panel.padding = Edges{16, 16.3f, 16, 16.3f};
+        panel.border = Edges{1, 1, 1, 1};
+        row.direction = FlexDirection::row;
+        row.flex_wrap = FlexWrap::wrap;
+        row.gap = 7.7f;
+        row.margin = Edges{0, 3.3f, 0, 3.3f};
+        for (const auto text : {2, 4, 5}) f.styles[text].text.size = size;
+        // Either child can be the wider one.
+        if (step % 2) f.styles[4].text.size = f.styles[5].text.size = 2 * size;
+        const auto result = f.layout({800, 400});
+        const auto& boxes = result.boxes;
+        const auto width = [&](std::size_t index) { return boxes[index].border_box.size.width; };
+        const auto height = [&](std::size_t index) { return boxes[index].border_box.size.height; };
+        const float label_width = f.text.measure("Session wins 12", f.styles[2].text).value->size.width;
+        const float row_width = f.text.measure("Best", f.styles[4].text).value->size.width + 7.7f +
+                                f.text.measure("03:05", f.styles[5].text).value->size.width;
+        lost += width(2) < label_width || width(3) < row_width;
+        check(height(2) == f.text.measure("x", f.styles[2].text).value->size.height,
+              "A label must not wrap in the box it sized");
+        check(boxes[4].border_box.origin.y == boxes[5].border_box.origin.y &&
+                  height(3) == f.text.measure("x", f.styles[4].text).value->size.height,
+              "A wrapping row must stay on one line in the box it sized");
+    }
+    check(lost > 0, "The sizes must include widths that lose a float step");
+
+    Fixture narrow(box({box({label("abcd")})}));
+    narrow.styles[1].width = Dimension::points(31.9f);
+    check(narrow.size(2).height == 40, "A label must still wrap in a box that is narrower than it");
+}
+
 void rejection() {
     Fixture f(box({box()}));
     f.styles[1].width.kind = static_cast<Dimension::Kind>(9);
@@ -241,6 +280,7 @@ int main() {
         nested_boxes();
         flexing_and_stretch();
         aligned_widths_fit();
+        rounding();
         rejection();
         std::cout << "Intrinsic min-content, max-content and fit-content widths of text, rows, columns and Grids, "
                      "limits, heights, flexing, stretch, fitted aligned widths and rejection passed.\n";

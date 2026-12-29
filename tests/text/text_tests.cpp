@@ -1,5 +1,6 @@
 #include <kumihimo/text/text.hpp>
 #include "../check.hpp"
+#include <cmath>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -72,6 +73,10 @@ void wrapping() {
     const auto natural = shaper.shape("ABCDE", style);
     check(natural && shaper.shape("ABCDE", style, {natural.value->metrics.size.width}).value == natural.value,
           "Exact natural float width must not introduce a placeholder wrap");
+    const float width = natural.value->metrics.size.width;
+    check(shaper.shape("ABCDE", style, {std::nextafter(width, 0.0f)}).value == natural.value,
+          "A width short by rounding alone must not wrap");
+    check(shaper.shape("ABCDE", style, {width - .1f}).value->metrics.lines == 2, "A narrower width must wrap");
 }
 
 } // namespace

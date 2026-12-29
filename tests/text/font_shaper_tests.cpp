@@ -296,6 +296,12 @@ void wrapping() {
           "Constrained shaping must be repeatable");
     check(shaper.shape(mixed, style, {130.1f}).value == shaper.shape(mixed, style).value,
           "Exact natural float width must preserve the line");
+    const std::string label = "Session wins  12      Best  03:05";
+    const auto natural = shaper.shape(label, style);
+    const float width = natural.value->metrics.size.width;
+    check(shaper.shape(label, style, {std::nextafter(width, 0.0f)}).value == natural.value,
+          "A width short by rounding alone must preserve the line");
+    check(shaper.shape(label, style, {width - .1f}).value->metrics.lines == 2, "A narrower width must wrap");
 
     const auto kern = shaper.shape("AVA", style, {14.0f});
     check(kern && kern.value->metrics.lines == 3 && near(kern.value->metrics.size.width, 12.78f) &&
