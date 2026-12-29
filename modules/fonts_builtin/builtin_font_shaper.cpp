@@ -367,7 +367,7 @@ Result<GlyphRun> BuiltinFontShaper::shape(std::string_view utf8, const TextStyle
             auto taken = length - consumed;
             auto last = glyphs.size();
             if (constraints.max_width &&
-                static_cast<float>(line_width(glyphs, first, last, size)) > *constraints.max_width) {
+                exceeds(static_cast<float>(line_width(glyphs, first, last, size)), *constraints.max_width)) {
                 // Cluster boundaries are the only split points, as in FontShaper.
                 const auto characters = scalars(text.substr(consumed));
                 std::size_t accepted = first, preferred = first;
@@ -378,7 +378,7 @@ Result<GlyphRun> BuiltinFontShaper::shape(std::string_view utf8, const TextStyle
                     const auto opportunity = line_break(characters, boundary);
                     if (opportunity == Break::prohibited) continue;
                     const bool overflow =
-                        static_cast<float>(line_width(glyphs, first, i, size)) > *constraints.max_width;
+                        exceeds(static_cast<float>(line_width(glyphs, first, i, size)), *constraints.max_width);
                     if (overflow && accepted_end != 0) break;
                     accepted = i;
                     accepted_end = boundary;

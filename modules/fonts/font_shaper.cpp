@@ -378,7 +378,8 @@ Result<GlyphRun> FontShaper::shape(std::string_view utf8, const TextStyle& style
                           "Width-constrained wrapping currently requires left-to-right text.",
                           {}}}};
             auto taken = static_cast<std::uint32_t>(remaining.size());
-            if (constraints.max_width && static_cast<float>(advance_width(glyphs, size)) > *constraints.max_width) {
+            if (constraints.max_width &&
+                exceeds(static_cast<float>(advance_width(glyphs, size)), *constraints.max_width)) {
                 // Only shaped cluster boundaries can split a line. Shape each candidate as its
                 // own line so kerning/ligatures never include text beyond a selected break.
                 std::vector<std::uint32_t> boundaries;
@@ -397,7 +398,8 @@ Result<GlyphRun> FontShaper::shape(std::string_view utf8, const TextStyle& style
                     if (!impl_->shape_line(face, primary, fallbacks, remaining.substr(0, boundary), candidate,
                                            direction))
                         return too_long();
-                    const bool overflow = static_cast<float>(advance_width(candidate, size)) > *constraints.max_width;
+                    const bool overflow =
+                        exceeds(static_cast<float>(advance_width(candidate, size)), *constraints.max_width);
                     if (overflow && !accepted.empty()) break;
                     taken = boundary;
                     accepted = std::move(candidate);

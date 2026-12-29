@@ -57,7 +57,7 @@ public:
             }
             const auto width = cells(scalar);
             if (constraints.max_width && column > 0 &&
-                static_cast<float>(column + width) * advance > *constraints.max_width) {
+                kumihimo::exceeds(static_cast<float>(column + width) * advance, *constraints.max_width)) {
                 widest = std::max(widest, column);
                 column = 0;
                 ++lines;

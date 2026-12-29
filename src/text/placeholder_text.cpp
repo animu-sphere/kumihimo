@@ -66,7 +66,8 @@ Result<GlyphRun> PlaceholderTextShaper::shape(std::string_view utf8, const TextS
             ++lines;
             continue;
         }
-        if (constraints.max_width && column > 0 && static_cast<float>(column + 1) * advance > *constraints.max_width) {
+        if (constraints.max_width && column > 0 &&
+            exceeds(static_cast<float>(column + 1) * advance, *constraints.max_width)) {
             widest = std::max(widest, column);
             column = 0;
             ++lines;
