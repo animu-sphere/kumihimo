@@ -105,6 +105,16 @@ A host whose window also shows a game world or a 3D viewport offers each event t
 - Give a box that only places others `pointer_through`, the root included, or it claims every press on the screen. An ExternalTextureView whose image is the world takes it as well, with the SplitPane around it and the captions on it ([external textures](../guides/external-texture.md#forward-input-to-the-producer)).
 - `consumed` still decides whether to translate a key: a key can be claimed without being consumed, such as Enter in a text field, and one that is neither, such as Enter on a Button, can be claimed as the `Activate` it becomes.
 - With several runtimes on one screen, offer the event to each from the top down until one claims it. Read whether the world runs after that, so the press that closes a pause menu does nothing in the world.
+- Go on dispatching the moves and the release of a press the world has: the runtime follows an unclaimed press until it ends. If its release never arrives, the runtime takes the pointer's next press for the same one, and the first click on a control does nothing.
+- A host that takes a press for itself alone, such as a game that keeps the mouse for a drag, ends it for the UI first. Dispatch `PointerCancel` with the same pointer, once, as soon as the `PointerDown` comes back unclaimed, and give that cancellation to nobody. Then keep the rest of the press, its release included, from the UI. The cancellation ends every button of that pointer, and the next press is a new one:
+
+  | Event | Sent to | Result |
+  | --- | --- | --- |
+  | `PointerDown` over the world | UI, then world | Unclaimed: the world has the press |
+  | `PointerCancel` | UI | Unclaimed: the UI forgets the press |
+  | `PointerMove` over a Button, `PointerUp` on it | World | The Button does nothing |
+  | `PointerDown` and `PointerUp` on the Button | UI | Claimed: its command runs once |
+
 - A dispatch that fails has no result; give its input to nobody. The press it reports still counts for the release.
 
 The [game UI](../integrations/game-ui.md#input-shared-with-the-world) is the consumer.
