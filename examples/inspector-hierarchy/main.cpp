@@ -41,7 +41,9 @@
 #include <stdexcept>
 #include "../../tools/benchmark/benchmark.hpp"
 #include "cell_text.hpp"
-#ifdef _WIN32
+#ifdef KUMIHIMO_EXAMPLE_LIBRARY
+#include "screen.hpp"
+#elif defined(_WIN32)
 #include "../settings-starter/native_win32.hpp"
 #include "clipboard_win32.hpp"
 #include "file_dialog_win32.hpp"
@@ -3772,6 +3774,26 @@ private:
         checked(outcome);
     }
 };
+
+#ifdef KUMIHIMO_EXAMPLE_LIBRARY
+} // namespace
+
+namespace kumihimo::examples {
+struct InspectorScreen::Impl {
+    App app;
+};
+InspectorScreen::InspectorScreen(FrameProfiler* profiler) : impl_(new Impl{App(default_extra_items, profiler)}) {}
+InspectorScreen::~InspectorScreen() = default;
+Size InspectorScreen::viewport() const { return impl_->app.viewport; }
+const UiDrawList& InspectorScreen::paint() const { return impl_->app.view.paint; }
+std::size_t InspectorScreen::elements() const { return impl_->app.view.inspection.elements.size(); }
+void InspectorScreen::hover(std::string_view id, std::chrono::microseconds at) {
+    auto& app = impl_->app;
+    app.input({at, PointerMove{{1}, app.view.center(id)}}, CommandSource::pointer);
+    app.advance(std::chrono::duration<double>(at).count());
+}
+} // namespace kumihimo::examples
+#else
 
 // The source and insertion point of the Hierarchy row drag the runtime presents.
 std::optional<std::string> drag_source(const App& app) {
@@ -9916,3 +9938,4 @@ int main(int argc, char** argv) {
         return 1;
     }
 }
+#endif // KUMIHIMO_EXAMPLE_LIBRARY

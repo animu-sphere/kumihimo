@@ -177,15 +177,18 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
     if(MSVC)
         target_compile_options(kumihimo_vulkan_game_ui PRIVATE /W4 /permissive-)
     endif()
-    # Times the UI Kit's screen and the menu offscreen, with the reference applications' benchmark report.
-    add_executable(kumihimo_vulkan_benchmark benchmark/main.cpp ../../examples/ui-kit/main.cpp)
+    # Times the reference applications' screens and the menu offscreen, with their benchmark report.
+    add_executable(kumihimo_vulkan_benchmark benchmark/main.cpp ../../examples/ui-kit/main.cpp
+        ../../examples/inspector-hierarchy/main.cpp)
     target_link_libraries(kumihimo_vulkan_benchmark PRIVATE kumihimo::vulkan kumihimo_benchmark kumihimo::snapshot)
     target_compile_definitions(kumihimo_vulkan_benchmark PRIVATE KUMIHIMO_EXAMPLE_LIBRARY=1
         "$<TARGET_PROPERTY:kumihimo_ui_kit,COMPILE_DEFINITIONS>" # The files the screen is read from.
+        "$<TARGET_PROPERTY:kumihimo_game_ui,COMPILE_DEFINITIONS>"
+        GAME_UI_SHADER_SET="kumihimo_vulkan_game_ui_shaders.json"
         KUMIHIMO_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
         KUMIHIMO_MENU_SHADER_SET="kumihimo_vulkan_menu_shaders.json"
         KUMIHIMO_MENU_SOURCE_DIR="${menu_source_dir}")
-    add_dependencies(kumihimo_vulkan_benchmark kumihimo_vulkan_menu_shaders)
+    add_dependencies(kumihimo_vulkan_benchmark kumihimo_vulkan_menu_shaders kumihimo_vulkan_game_ui_shaders)
     target_include_directories(kumihimo_vulkan_benchmark PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
     if(MSVC)
         target_compile_options(kumihimo_vulkan_benchmark PRIVATE /W4 /permissive-)
