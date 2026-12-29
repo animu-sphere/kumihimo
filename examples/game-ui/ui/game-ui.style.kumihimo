@@ -134,6 +134,7 @@ style Health {
 // A skill's circle, which clips the shade that leaves it as the skill gets ready.
 style Slot {
     background: token(surface)
+    border: 3
     corner_radius: 40
     overflow: clip
     clip_shape: background

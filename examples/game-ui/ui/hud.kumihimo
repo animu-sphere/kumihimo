@@ -16,7 +16,8 @@ record SkillState {
 }
 
 // A skill and the share of its cooldown that is left, which shades its circle from the top round. Where no backend
-// draws the shader, a gradient shades the same part.
+// draws the shader, a gradient shades the same part. The ring around it lights up as the skill gets ready, so a whole
+// ring says that it is.
 component Skill {
     prop label: string
     prop status: string
@@ -24,6 +25,7 @@ component Skill {
 
     Stack {
         style: Slot
+        border_color: conic(0.5 0.5, 0, #3B4468 0, #3B4468 cooling, #F2B84B cooling, #F2B84B 1)
         width: 80
         height: 80
         Box {
