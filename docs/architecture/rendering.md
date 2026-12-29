@@ -653,27 +653,31 @@ A host that sets `VulkanContext::timestamp_queue_family` to the family it submit
 
 #### Recorded frame cost
 
-The [Vulkan benchmark](../guides/development.md#performance-benchmark-suite) records what drawing the UI Kit and the Slang menu costs. The baseline is from Release builds of 264a173 with this benchmark on an AMD Ryzen 9 7950X and an NVIDIA RTX A5000 (driver 2504261632) under Windows, with MSVC, placeholder text and 20 samples of 60 frames. CPU time is from two runs without profiling and GPU time from two with it, taken in turn; no GPU sample was missing. Each cell gives both runs.
+The [Vulkan benchmark](../guides/development.md#performance-benchmark-suite) records what drawing the reference applications and the Slang menu costs. The baseline is from Release builds of bd94bf6 with this benchmark on an AMD Ryzen 9 7950X and an NVIDIA RTX A5000 (driver 2504261632) under Windows, with MSVC, placeholder text and 20 samples of 60 frames. CPU time is from two runs without profiling and GPU time from two with it, taken in turn; no GPU sample was missing. Each cell gives both runs.
 
 | Frames of | CPU median | CPU p95 | GPU median | GPU p95 |
 | --- | --- | --- | --- | --- |
-| `ui-kit-idle` | 0.45 / 0.47 ms | 0.71 / 0.93 ms | 0.24 / 0.24 ms | 0.25 / 0.25 ms |
-| `ui-kit-hover` | 3.3 / 5.2 ms | 4.6 / 11.5 ms | 0.80 / 0.75 ms | 0.93 / 1.10 ms |
-| `ui-kit-theme` | 5.3 / 5.4 ms | 7.0 / 7.2 ms | 1.26 / 1.05 ms | 2.7 / 1.6 ms |
-| `slang-menu` | 0.10 / 0.10 ms | 0.13 / 0.12 ms | 0.20 / 0.17 ms | 0.33 / 0.35 ms |
+| `ui-kit-idle` | 0.51 / 0.52 ms | 0.79 / 0.83 ms | 0.17 / 0.17 ms | 0.17 / 0.17 ms |
+| `ui-kit-hover` | 3.8 / 3.8 ms | 5.9 / 6.0 ms | 0.70 / 0.73 ms | 0.98 / 1.03 ms |
+| `ui-kit-theme` | 6.2 / 6.8 ms | 9.2 / 8.7 ms | 1.16 / 1.17 ms | 1.21 / 1.23 ms |
+| `inspector-hover` | 2.5 / 2.6 ms | 3.8 / 4.0 ms | 0.67 / 0.67 ms | 0.69 / 0.69 ms |
+| `game-hud` | 0.32 / 0.32 ms | 0.40 / 0.41 ms | 0.21 / 0.28 ms | 0.25 / 0.34 ms |
+| `slang-menu` | 0.10 / 0.10 ms | 0.14 / 0.13 ms | 0.19 / 0.19 ms | 0.22 / 0.32 ms |
 
-The work of a frame is the same in every run. Passes are the renderer's own, and surfaces are what it holds:
+The work of a frame is the same in every run. Passes are the renderer's own, surfaces are what it holds, and the allocations are the median frame's:
 
 | Frames of | Draw calls | Primitives | Render passes | Upload | Surfaces | Allocations |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ui-kit-idle` | 104 | 1,937 | 2 | 224 KB | 2, 3.75 MiB | 2,819 |
-| `ui-kit-hover` | 104 | 1,937 | 2 | 224 KB | 2, 3.75 MiB | 28,847 |
-| `ui-kit-theme` | 104 | 1,904 | 2 | 220 KB | 2, 3.75 MiB | 26,038 |
-| `slang-menu` | 10 | 48 | 4 | 6 KB | 4, 54.1 MiB | 172 |
+| `ui-kit-idle` | 118 | 2,018 | 2 | 232 KB | 2, 4.0 MiB | 3,703 |
+| `ui-kit-hover` | 118 | 2,018 | 2 | 232 KB | 2, 4.0 MiB | 31,954 |
+| `ui-kit-theme` | 118 | 1,985 | 2 | 228 KB | 2, 4.0 MiB | 29,031 |
+| `inspector-hover` | 37 | 751 | 0 | 123 KB | none | 21,902 |
+| `game-hud` | 14 | 52 | 5 | 6 KB | 5, 34.6 MiB | 1,844 |
+| `slang-menu` | 10 | 48 | 4 | 6 KB | 4, 54.1 MiB | 187 |
 
-- Compare the work first. The GPU times of the UI Kit's three workloads differ about five times for nearly the same draws. The GPU idles between frames while the CPU updates, so its clock is the likely cause; the benchmark neither fixes nor records it. The same workload's CPU medians differ between runs by up to 56%.
+- Compare the work first. The GPU times of the UI Kit's three workloads differ about seven times for nearly the same draws. The GPU idles between frames while the CPU updates, so its clock is the likely cause; the benchmark neither fixes nor records it. The CPU medians of two builds are comparable only when both ran in turn on the same machine.
 - An unchanged screen drawn again uploads all its primitives again. A host that draws only when an update replaced something avoids that frame.
-- The menu's full-window layers and blur hold most of the surface memory measured here, for few primitives.
+- Full-window layers, effects and blur hold most of the surface memory measured here, for few primitives: the menu's four surfaces and the five that the HUD's one layer effect and its rounded clips need.
 
 ### Proposed retained render updates
 
