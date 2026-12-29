@@ -1294,6 +1294,67 @@ void layer_masks() {
           "A mask beyond safe numeric bounds is rejected before drawing");
 }
 
+// A color matrix recolors what a layer painted: the result is the content painted in the recolored color.
+void layer_color_matrices() {
+    CpuFrameCapture frames;
+    const auto same = [&](const UiDrawList& a, const UiDrawList& b, float scale = 1) {
+        const auto x = capture(frames, a, {16, 16}, scale), y = capture(frames, b, {16, 16}, scale);
+        for (std::size_t i = 0; i < x.pixels.size(); ++i)
+            if (std::abs(int(x.pixels[i]) - int(y.pixels[i])) > 1) return false;
+        return x.pixels.size() == y.pixels.size();
+    };
+    const auto light = [](double r, double g, double b, float a) {
+        return Color{float(linear_to_srgb(r)), float(linear_to_srgb(g)), float(linear_to_srgb(b)), a};
+    };
+    const auto recolored = [](const ColorMatrix& matrix) {
+        return PushLayer{1, std::nullopt, std::nullopt, std::nullopt, matrix};
+    };
+    const DrawRect white{{{0, 0}, {16, 16}}, {1, 1, 1, 1}};
+    const auto shape = [](Color color) {
+        return DrawRect{{{2.3f, 1.6f}, {11, 12}}, color, 4, {}, FillShape::rectangle, true};
+    };
+    const auto gray = ColorMatrix::saturation(0);
+    const ColorMatrix invert{{-1, 0, 0, 1, 0, -1, 0, 1, 0, 0, -1, 1}};
+    for (const float scale : {1.f, 1.25f, 1.5f, 2.f})
+        for (const float alpha : {1.f, .5f}) {
+            const Color red{1, 0, 0, alpha}, blue{0, 0, 1, alpha};
+            check(same({{white, recolored(gray), shape(red), PopLayer{}}},
+                       {{white, shape(light(.2126, .2126, .2126, alpha))}}, scale),
+                  "No saturation leaves a gray of the same luminance, also at smooth edges");
+            check(same({{white, recolored(ColorMatrix::saturation(.5f)), shape(blue), PopLayer{}}},
+                       {{white, shape(light(.0361, .0361, .5361, alpha))}}, scale),
+                  "Half the saturation lies halfway to that gray");
+            check(same({{white, recolored(ColorMatrix::brightness(.25f)), shape(red), PopLayer{}}},
+                       {{white, shape(light(.25, 0, 0, alpha))}}, scale),
+                  "Brightness multiplies the light");
+            check(same({{white, recolored(invert), shape(red), PopLayer{}}}, {{white, shape({0, 1, 1, alpha})}}, scale),
+                  "An offset reaches only as far as the content's alpha");
+            check(same({{white, recolored(ColorMatrix::brightness(16)), shape({.5f, .5f, .5f, alpha}), PopLayer{}}},
+                       {{white, shape({1, 1, 1, alpha})}}, scale),
+                  "Too much light clamps to white within the content's alpha");
+        }
+    const DrawRect red{{{0, 0}, {12, 16}}, {1, 0, 0, 1}}, green{{{6, 0}, {10, 16}}, {0, 1, 0, .5f}};
+    check(capture(frames, {{white, recolored({}), red, green, PopLayer{}}}, {16, 16}) ==
+              capture(frames, {{white, PushLayer{}, red, green, PopLayer{}}}, {16, 16}),
+          "The default matrix changes nothing");
+    // The matrix comes before the opacity, the clip and the mask.
+    const auto level = light(.2126, .2126, .2126, 1);
+    PushLayer all{.7f, std::nullopt, LayerClip{{{1, 1}, {13, 14}}, 5},
+                  LayerMask{white.rect, LinearGradient{{0, 0}, {1, 1}, {0, 0, 0, 1}, {}}}};
+    auto matched = all;
+    all.color_matrix = gray;
+    check(same({{white, all, red, PopLayer{}}}, {{white, matched, DrawRect{red.rect, level}, PopLayer{}}}),
+          "A layer recolors before it clips, masks and fades");
+    // A blurred backdrop keeps its colors.
+    PushLayer frosted{1, LayerBackdropBlur{{{2, 2}, {12, 12}}, 3}};
+    matched = frosted;
+    frosted.color_matrix = gray;
+    const DrawRect chip{{{5, 5}, {4, 4}}, {1, 0, 0, .5f}};
+    check(same({{white, green, frosted, chip, PopLayer{}}},
+               {{white, green, matched, DrawRect{chip.rect, {level.r, level.g, level.b, .5f}}, PopLayer{}}}),
+          "A color matrix leaves the blurred backdrop alone");
+}
+
 // Alpha along a row or column of a frame.
 std::vector<int> alphas(const CapturedImage& image, unsigned line, bool column = false) {
     std::vector<int> result;
@@ -1786,6 +1847,7 @@ int main() {
         backdrop_blur();
         layer_clips();
         layer_masks();
+        layer_color_matrices();
         pixels_and_geometry();
         strokes();
         dash_samples();

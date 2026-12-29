@@ -2,6 +2,7 @@
 
 #include <kumihimo/layout/geometry.hpp>
 #include <kumihimo/style/color.hpp>
+#include <kumihimo/style/color_matrix.hpp>
 #include <kumihimo/style/custom_shape.hpp>
 #include <kumihimo/style/fill_shape.hpp>
 #include <kumihimo/style/gradient.hpp>
@@ -185,11 +186,13 @@ struct LayerMask {
 // layer's foreground paints over the filtered backdrop, and opacity interpolates the whole result with the parent.
 // A clip multiplies every composed pixel by its shape's smooth coverage; a layer takes a clip or a backdrop blur.
 // A mask goes with either and multiplies `opacity` at each pixel, so it fades a blurred backdrop with the foreground.
+// A color matrix recolors what the layer painted before all of these; a blurred backdrop keeps its colors.
 struct PushLayer {
     float opacity = 1; // In [0, 1].
     std::optional<LayerBackdropBlur> backdrop_blur;
     std::optional<LayerClip> clip;
     std::optional<LayerMask> mask;
+    std::optional<ColorMatrix> color_matrix;
     bool operator==(const PushLayer&) const = default;
 };
 struct PopLayer {

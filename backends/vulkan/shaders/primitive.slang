@@ -262,7 +262,8 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
 // the device-pixel-to-mask mapping (a, b, c, d), its translation and the mask size, then the corner radius, group
 // opacity, device radius and mask as in layerMaskAlpha, the parent surface's pixel rectangle that clamps samples, the copied rectangle outside
 // which the backdrop is transparent, and the foreground's rectangle. params.y selects the horizontal pass (0) or
-// the composition (1), which also composes the foreground outside the mask.
+// the composition (1), which also composes the foreground outside the mask and
+// recolors it by the matrix widths.x names as in layerRecolored.
 [[vk::binding(0, 2)]] Texture2D<float4> backdropFiltered;
 [[vk::binding(0, 3)]] Texture2D<float4> backdropSource;
 bool backdropInside(int2 p, float4 rect) { return all(p >= int2(rect.xy)) && all(p < int2(rect.zw)); }
@@ -286,6 +287,15 @@ float layerMaskAlpha(float2 center, float mask) {
     float2 local = float2(dot(m.xz, center) + t.x, dot(m.yw, center) + t.y);
     return gradientColor(local, t.zw, kumihimoFillData[base + 2], uint(paint.x), uint(paint.y), uint(paint.z), steps).a;
 }
+// What a layer painted, premultiplied, through its color matrix: offsets scale with the alpha, and no channel passes it.
+// `matrix` is one past the first of the two fill-data records that hold its three rows; 0 for none.
+float4 layerRecolored(float4 color, float matrix) {
+    if (matrix == 0) return color;
+    uint base = 2 * (uint(matrix) - 1);
+    float3 made = float3(dot(kumihimoFillData[base], color), dot(kumihimoFillData[base + 1], color),
+                         dot(kumihimoFillData[base + 2], color));
+    return float4(clamp(made, 0, color.a), color.a);
+}
 [shader("fragment")]
 float4 backdropMain(VertexOutput input) : SV_Target {
     uint base = uint(input.params.x);
@@ -303,6 +313,7 @@ float4 backdropMain(VertexOutput input) : SV_Target {
         return sum * weight;
     }
     float4 foreground = backdropInside(p, kumihimoFillData[base + 5]) ? image.Load(int3(p, 0)) : float4(0, 0, 0, 0);
+    foreground = layerRecolored(foreground, input.widths.x);
     float coverage = maskShare(input.position.xy, base, settings.x);
     if (coverage == 0 && all(foreground == 0)) discard;
     float4 original = backdropInside(p, copied) ? backdropSource.Load(int3(p, 0)) : float4(0, 0, 0, 0);
@@ -317,7 +328,7 @@ float4 backdropMain(VertexOutput input) : SV_Target {
     float4 composed = foreground + lerp(original, filtered, coverage) * (1 - foreground.a);
     return lerp(original, composed, settings.y * layerMaskAlpha(input.position.xy, settings.w));
 }
-// A clipped or masked layer's composition (params.y 5): params.x addresses four fill-data slots, the device-pixel-to-clip
+// A clipped, masked or recolored layer's composition (params.y 5): widths.x is the matrix as in layerRecolored; params.x addresses four fill-data slots, the device-pixel-to-clip
 // mapping (a, b, c, d), its translation and the clip size, then the corner radius, the ellipse flag, whether there is a
 // clip, and the mask as in layerMaskAlpha.
 float layerClipCoverage(float2 center, uint base) {
@@ -344,7 +355,7 @@ float4 imageMain(VertexOutput input) : SV_Target {
         float coverage = layerClipCoverage(input.position.xy, base);
         if (coverage > 0) coverage *= layerMaskAlpha(input.position.xy, kumihimoFillData[base + 2].w);
         if (coverage == 0) discard;
-        color *= coverage;
+        color = layerRecolored(color, input.widths.x) * coverage;
     }
     return color;
 }

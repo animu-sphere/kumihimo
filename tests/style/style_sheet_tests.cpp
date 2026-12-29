@@ -192,6 +192,36 @@ void test_masks() {
     check(has(validate(faded), "degenerate_gradient", "/mask/end"), "A mask must be checked at its own field");
 }
 
+void test_color_matrices() {
+    using namespace kumihimo;
+    const auto tree = menu();
+    StyleDeclarations gray;
+    gray.color_matrix = ColorMatrix::saturation(0);
+    const StyleSheet sheet{{{StyleSelector::of_id("panel"), gray}, {StyleSelector::of_id("a"), gray}}};
+    std::vector<StyleDeclarations> overrides(tree->size());
+    overrides[tree->find("a")->index].color_matrix = std::optional<ColorMatrix>{};
+    const auto styles = resolve(*tree, sheet, {}, overrides);
+    check(styles["panel"].color_matrix == ColorMatrix::saturation(0) && !styles["a"].color_matrix &&
+              !styles["a-label"].color_matrix && styles["panel"].composition == Composition::direct,
+          "A color matrix must resolve without inheritance, and an explicitly empty one clear it");
+    auto plain = styles["panel"];
+    plain.color_matrix.reset();
+    check(kumihimo::detail::same_layout_inputs(styles["panel"], plain), "A color matrix must not ask for layout");
+    gray.color_matrix = ColorMatrix::brightness(17);
+    (**gray.color_matrix).values[3] = std::numeric_limits<float>::infinity();
+    const auto errors = validate(gray);
+    check(errors.size() == 4 && has(errors, "out_of_range", "/color_matrix/0") &&
+              has(errors, "invalid_number", "/color_matrix/3") && has(errors, "out_of_range", "/color_matrix/10"),
+          "A color matrix must be checked value by value");
+
+    // One after the other is not the other way round, and doing nothing changes nothing.
+    constexpr ColorMatrix lift{{1, 0, 0, .5f, 0, 1, 0, .5f, 0, 0, 1, .5f}}, dim = ColorMatrix::brightness(.5f);
+    check(lift.then(dim).values[3] == .25f && dim.then(lift).values[3] == .5f && lift.then(ColorMatrix{}) == lift &&
+              ColorMatrix{}.then(lift) == lift && ColorMatrix::saturation(1) == ColorMatrix{} &&
+              ColorMatrix::brightness(1) == ColorMatrix{},
+          "Color matrices must combine in order");
+}
+
 void test_backdrop_blur() {
     using namespace kumihimo;
     const auto tree = menu();
@@ -1027,6 +1057,7 @@ int main() {
         test_gradients();
         test_border_gradients();
         test_masks();
+        test_color_matrices();
         test_backdrop_blur();
         test_shadows();
         test_outlines();

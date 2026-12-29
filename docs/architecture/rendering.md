@@ -323,7 +323,7 @@ CPU and Vulkan reference/batch implement this contract, as do custom-shape paint
 - **Vulkan.** Lists with layers need `VulkanTarget::layers`, a command buffer recording outside any render pass, which the host executes after every upload the layers read and before `commands`; without it the submission rejects as `invalid_target` at `/target/layers`, and a device that cannot render, blend and sample `R16G16B16A16_SFLOAT` rejects as `unsupported_command`. Each layer with visible content records its own render pass there, inner before outer, into a renderer-owned half-float surface. Surfaces share the target's pixel grid from its origin to the far edges of the layer's content, because shaders reconstruct sample positions from framebuffer coordinates; the pass clears and draws only the content's conservative pixel bounds inside the clip. The parent pass composes the surface with a nearest-sampled premultiplied quad. Layer passes use their own copies of the primitive pipelines and of every registered fill and shape, because subpass dependencies take part in render-pass compatibility. A submission uses at most `max_vulkan_layers` (16) layers. `VulkanSubmissionStats::layers` counts layer passes.
 - **Vulkan surface budget.** At most 16 surfaces exist, and their device memory together stays within `VulkanContext::max_surface_bytes`, 1 GiB by default. The surfaces of unretired frames count and are never reused or freed. Retired surfaces are kept, reused when large enough, and freed, the longest unused first, when a submission needs their place; new ones round up to 64 pixels. The renderer plans a submission's surfaces before it allocates memory or records. One that does not fit rejects as `layer_limit` at `/commands` with the bytes it needs and the budget, and says when retiring completed frames can make room; the last accepted submission, its statistics and every surface stay as they were. A submission whose surfaces fit beside those of unretired frames is accepted whatever the renderer kept. `used_surface_bytes` reports the memory of the surfaces a submission draws into, and `surface_bytes` what is held. Zero as the budget rejects every visible layer and blur. A device that cannot allocate within the budget still throws.
 
-Layers are re-rendered every frame. Retained caching, general blend modes, luminance masks and foreground filters remain open.
+Layers are re-rendered every frame. Retained caching, general blend modes, luminance masks and foreground blur remain open.
 
 [Owner checks](../guides/testing.md#look-and-effect-verification) are listed under offscreen layers in testing. The [Inspector](../guides/inspector-hierarchy.md#reorder-the-hierarchy) dims a dragged row as one layer, and the [Win32 Vulkan menu](#implemented-win32-vulkan-example-host) composes its Preview pill as one.
 
@@ -361,6 +361,20 @@ A box can fade itself and everything it holds by a gradient, such as a list that
 - **Users.** The [UI Kit](../guides/ui-kit.md)'s edge board shows a linear and a radial mask.
 
 [Owner checks](../guides/testing.md#look-and-effect-verification) are listed under layer masks in testing.
+
+
+### Implemented layer color matrices
+
+A box can recolor itself and everything it holds, such as a control that turns gray while it is unavailable, whatever images, icons and fills it paints.
+
+- **Value.** [`ColorMatrix`](../../include/kumihimo/style/color_matrix.hpp) holds three rows of four values in [-16, 16], one row each for red, green and blue: the weights of the red, green and blue painted there and an offset, where 1 is full light. It works in linear light on straight color, leaves the alpha as it is and clamps each channel to [0, 1]. `saturation(amount)` moves each color from the gray of equal Rec. 709 luminance at 0 to itself at 1 and beyond, `brightness(amount)` multiplies the light, and `a.then(b)` makes two one, which clamps once. Because the light is linear, half the brightness looks lighter than half of an encoded color.
+- **Style.** `ResolvedStyle::color_matrix` is `optional<ColorMatrix>`. It is paint-only, not inherited, set by rules, overrides and declarations, and has no theme field; a declared empty inner optional clears it. Errors name the value, `/color_matrix/<0-11>`. Layout, hit testing, focus and semantics do not change. A [transition](styling.md#implemented-property-transitions) eases it value by value, and an absent matrix as the one that changes nothing.
+- **Paint.** A box with a color matrix is an [offscreen layer](#implemented-offscreen-layers), as with `composition: layer`, also while a transition eases the matrix away. The matrix recolors the background, border, shadows, outline and subtree, before the [mask](#implemented-layer-masks) and the opacity; a [blurred backdrop](#implemented-backdrop-blur) keeps its colors. An exiting keyed child keeps its last matrix. The ninth nested layer reports `layer_limit` at `/nodes/<i>/color_matrix`. [Replay v1/v2](replay.md) records `color_matrix` only when set.
+- **Command.** `PushLayer::color_matrix` goes with a clip, a mask or a blur. `PopLayer` applies it to the layer's premultiplied pixels first: offsets scale with the alpha, so nothing appears where the layer painted nothing. `validate` locates errors under `/commands/<i>/color_matrix`.
+- **Renderers.** Neither adds a pass or a surface beyond the layer's own. The CPU reference recolors the layer's surface in place. Vulkan recolors where it composes the layer or its blur, from two records of the frame's fill data (`fill_data_limit` at `/commands/<i>/color_matrix`).
+- **Users.** The [UI Kit](../guides/ui-kit.md)'s edge board shows a box without saturation.
+
+[Owner checks](../guides/testing.md#look-and-effect-verification) are listed under layer color matrices in testing.
 
 ### Implemented vector paths
 
@@ -645,7 +659,7 @@ Built-in primitives share defined visual semantics, including coverage and strok
 
 The pixel-center rule remains the baseline for hard primitives and clips. [Strokes](#implemented-outlines-and-dashed-strokes), smooth [analytic fills](#implemented-analytic-fills), [borders](#implemented-smooth-borders) and shadows add [exact edge coverage](#implemented-exact-edge-coverage) or bounded 4x4 samples. Additional coverage methods, such as derivative-width GPU distance coverage, require declared support and updated reference cases. Unsupported paths must be observable. Clip-edge changes also need a declared relationship to [hit testing](input.md#implemented-rectangular-hit-testing). Shape-aware input is opt-in with an independent CPU geometry contract; a custom shader does not silently replace layout-box input geometry.
 
-New commands, shadows and paths follow useful consumer outcomes, without requiring every backend or later Look slice to land together. Clipping to further shapes, luminance masks, blend modes and filters over [offscreen layers](#implemented-offscreen-layers) need their own composition/resource contracts when selected; they are not excluded by today's vocabulary. Subpixel LCD rendering depends on OS, display orientation and compositor and is a possible platform-specific option rather than the portable default.
+New commands, shadows and paths follow useful consumer outcomes, without requiring every backend or later Look slice to land together. Clipping to further shapes, luminance masks, blend modes and further filters over [offscreen layers](#implemented-offscreen-layers) need their own composition/resource contracts when selected; they are not excluded by today's vocabulary. Subpixel LCD rendering depends on OS, display orientation and compositor and is a possible platform-specific option rather than the portable default.
 
 ## Implemented scalar CPU reference backend
 

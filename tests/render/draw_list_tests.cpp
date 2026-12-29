@@ -478,6 +478,17 @@ void layers() {
               has(errors, "singular_transform", "/commands/0/mask/transform") &&
               has(errors, "invalid_number", "/commands/2/mask/transform/tx"),
           "Malformed masks have located diagnostics");
+    // A color matrix goes with all of them.
+    auto recolored = blur;
+    recolored.mask = fade;
+    recolored.color_matrix = ColorMatrix::saturation(0);
+    check(validate(UiDrawList{{recolored, PopLayer{}}}).empty(), "A layer can recolor beside a mask and a blur");
+    recolored.color_matrix->values[2] = -17;
+    recolored.color_matrix->values[11] = std::nanf("");
+    errors = validate(UiDrawList{{recolored, PopLayer{}}});
+    check(errors.size() == 2 && has(errors, "out_of_range", "/commands/0/color_matrix/2") &&
+              has(errors, "invalid_number", "/commands/0/color_matrix/11"),
+          "Malformed color matrices have located diagnostics");
     errors = validate(UiDrawList{{PopLayer{}, PushLayer{}, PopClip{}, PushClip{}, PopLayer{}}});
     check(has(errors, "unbalanced_stack", "/commands/0") && has(errors, "unbalanced_stack", "/commands/2") &&
               has(errors, "unbalanced_stack", "/commands/4") && has(errors, "unbalanced_stack", "/commands"),

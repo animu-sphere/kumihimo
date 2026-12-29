@@ -295,6 +295,7 @@ std::vector<Diagnostic> detail::validate_commands(std::span<const DrawCommand> c
                         check.gradient(command.mask->gradient, at + "/gradient");
                         transform(command.mask->transform, at + "/transform");
                     }
+                    if (command.color_matrix) check.color_matrix(*command.color_matrix, path + "/color_matrix");
                     if (++layers == max_draw_layer_depth + 1)
                         check.error("layer_limit", path, "Layer nesting exceeds the limit (8).");
                     push({Kind::layer, axis_aligned()}, path);

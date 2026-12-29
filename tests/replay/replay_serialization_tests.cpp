@@ -701,6 +701,29 @@ void masks_round_trip() {
     check(save(recording()).find("\"mask\"") == std::string::npos, "A recording without one must keep its encoding");
 }
 
+void color_matrices_round_trip() {
+    auto source = recording();
+    source.styles[0].color_matrix = kumihimo::ColorMatrix::saturation(.25f);
+    source.styles[0].transition = kumihimo::Transition{{.color_matrix = true}, .25f};
+    source.styles[0].transition->timings.color_matrix = kumihimo::TransitionTiming{.5f};
+    source.steps.push_back(kumihimo::ReplayReload{source.document, source.styles});
+    const auto json = save(source);
+    check(json.find("\"color_matrix\":[") != std::string::npos && load(json) == source && save(load(json)) == json &&
+              kumihimo::compare_replay(play(source), play(load(json))).empty(),
+          "A color matrix and its transition must round-trip and present the same");
+    source.styles[0].color_matrix = kumihimo::ColorMatrix{};
+    const std::string identity = "\"color_matrix\":[1,0,0,0,0,1,0,0,0,0,1,0]";
+    const auto rejects = [&](const std::string& with, std::string_view code, std::string_view path) {
+        const auto rejected = kumihimo::load_replay(changed(save(source), identity, with));
+        return !rejected && has(rejected.diagnostics, code, path);
+    };
+    check(rejects("\"color_matrix\":[1,0,0]", "schema_type", "/styles/0/color_matrix") &&
+              rejects("\"color_matrix\":[1,0,0,0,0,1,0,0,0,0,1,17]", "out_of_range", "/styles/0/color_matrix/11"),
+          "An invalid color matrix must report its own field");
+    check(save(recording()).find("\"color_matrix\"") == std::string::npos,
+          "A recording without one must keep its encoding");
+}
+
 void outline_styles_round_trip() {
     auto source = recording();
     source.styles[0].outline = kumihimo::Outline{1.5f, 2, {.2f, .4f, .8f, .75f}, 4, 2, -3};
@@ -1437,6 +1460,7 @@ int main() {
         gradient_styles_round_trip();
         border_gradients_round_trip();
         masks_round_trip();
+        color_matrices_round_trip();
         shadow_styles_round_trip();
         outline_styles_round_trip();
         fill_shapes_round_trip();

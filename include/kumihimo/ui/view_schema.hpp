@@ -35,6 +35,7 @@ enum class ViewValueType {
     names,      // A list of strings the view names, such as an `input <name>: list<string>`.
     paint,      // A color or a gradient: `linear(...)`, `radial(...)` or `conic(...)`.
     gradient,   // A gradient, as `paint` writes one, or `none`.
+    matrix,     // One or more of `saturation(<amount>)` and `brightness(<amount>)` in order, twelve numbers, or `none`.
 };
 
 // The state types a `bind(<state>)` property accepts.

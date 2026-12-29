@@ -109,10 +109,10 @@ constexpr std::array<std::string_view, 2> clip_shape_names{"box", "background"};
 constexpr std::array<std::string_view, 4> inset_names{"left", "top", "right", "bottom"};
 constexpr std::array<std::string_view, 5> easing_names{"linear", "ease", "ease_in", "ease_out", "ease_in_out"};
 // TransitionProperties fields in declaration order.
-constexpr std::array<std::string_view, 19> transition_property_names{
-    "opacity", "background", "border_color", "color",   "corner_radius", "box_shadow", "outline",
-    "width",   "height",     "margin",       "padding", "gap",           "left",       "top",
-    "right",   "bottom",     "transform",    "layout",  "scroll"};
+constexpr std::array<std::string_view, 20> transition_property_names{
+    "opacity", "background", "border_color", "color",   "corner_radius", "box_shadow",  "outline",
+    "width",   "height",     "margin",       "padding", "gap",           "left",        "top",
+    "right",   "bottom",     "transform",    "layout",  "scroll",        "color_matrix"};
 constexpr std::array<bool TransitionProperties::*, transition_property_names.size()> transition_property_fields{
     &TransitionProperties::opacity, &TransitionProperties::background,    &TransitionProperties::border_color,
     &TransitionProperties::color,   &TransitionProperties::corner_radius, &TransitionProperties::box_shadow,
@@ -120,7 +120,7 @@ constexpr std::array<bool TransitionProperties::*, transition_property_names.siz
     &TransitionProperties::margin,  &TransitionProperties::padding,       &TransitionProperties::gap,
     &TransitionProperties::left,    &TransitionProperties::top,           &TransitionProperties::right,
     &TransitionProperties::bottom,  &TransitionProperties::transform,     &TransitionProperties::layout,
-    &TransitionProperties::scroll};
+    &TransitionProperties::scroll,  &TransitionProperties::color_matrix};
 constexpr std::array<std::optional<TransitionTiming> TransitionTimings::*, transition_property_names.size()>
     transition_timing_fields{
         &TransitionTimings::opacity, &TransitionTimings::background,    &TransitionTimings::border_color,
@@ -129,7 +129,7 @@ constexpr std::array<std::optional<TransitionTiming> TransitionTimings::*, trans
         &TransitionTimings::margin,  &TransitionTimings::padding,       &TransitionTimings::gap,
         &TransitionTimings::left,    &TransitionTimings::top,           &TransitionTimings::right,
         &TransitionTimings::bottom,  &TransitionTimings::transform,     &TransitionTimings::layout,
-        &TransitionTimings::scroll};
+        &TransitionTimings::scroll,  &TransitionTimings::color_matrix};
 constexpr std::array<std::string_view, 2> visibility_names{"visible", "hidden"};
 constexpr std::array<std::string_view, 3> button_names{"primary", "secondary", "middle"};
 constexpr std::array<std::string_view, 4> direction_key_names{"up", "down", "left", "right"};
@@ -407,6 +407,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "backdrop_blur",
                 "clip_shape",
                 "mask",
+                "color_matrix",
                 "background_gradient",
                 "border_gradient",
                 "box_shadow",
@@ -563,6 +564,13 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
     s.opacity = real(o.at("opacity"), path + "/opacity");
     s.background = color(o.at("background"), path + "/background");
     if (const auto field = o.find("mask"); field != o.end()) s.mask = gradient(field->second, path + "/mask");
+    if (const auto field = o.find("color_matrix"); field != o.end()) {
+        const auto at = path + "/color_matrix";
+        const auto& values = array(field->second, at);
+        auto& made = s.color_matrix.emplace().values;
+        if (values.size() != made.size()) fail("schema_type", at, "Expected an array of 12 numbers.");
+        for (std::size_t i = 0; i < made.size(); ++i) made[i] = real(values[i], at + "/" + std::to_string(i));
+    }
     if (const auto field = o.find("background_gradient"); field != o.end())
         s.background_gradient = gradient(field->second, path + "/background_gradient");
     if (const auto field = o.find("border_gradient"); field != o.end())
@@ -1291,6 +1299,11 @@ JsonValue style_json(const ResolvedStyle& s) {
     }
     if (s.background_gradient) result["background_gradient"] = gradient_json(*s.background_gradient);
     if (s.mask) result["mask"] = gradient_json(*s.mask);
+    if (s.color_matrix) {
+        Array values;
+        for (const float value : s.color_matrix->values) values.push_back(real_json(value));
+        result["color_matrix"] = JsonValue{std::move(values)};
+    }
     if (s.border_gradient) result["border_gradient"] = gradient_json(*s.border_gradient);
     const auto shadow_json = [](const BoxShadow& shadow) {
         Object fields{{"offset", point_json(shadow.offset)},

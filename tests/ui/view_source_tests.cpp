@@ -2648,6 +2648,7 @@ void schema() {
                              : property.type == ViewValueType::shape    ? "S { }"
                              : property.type == ViewValueType::shadow   ? "shadow(0 1, 2, #102030)"
                              : property.type == ViewValueType::gradient ? "linear(0 0, 0 1, #102030, #10203000)"
+                             : property.type == ViewValueType::matrix   ? "saturation(0.5)"
                              : property.type == ViewValueType::timings  ? "{ }"
                              : property.type == ViewValueType::boolean  ? "true"
                              : property.name.ends_with("span")          ? "2"
@@ -3797,6 +3798,50 @@ view V {
         const auto wrong = "view V { Column { mask: " + value + " } }";
         check(reports(load(wrong), "view_value", wrong, value), "A mask must take a gradient or `none` only");
     }
+}
+
+// `color_matrix` takes saturation and brightness in order, twelve numbers or `none`, and a transition eases it.
+void color_matrices() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(style Off {
+    color_matrix: saturation(0) brightness(0.5)
+    transition { color_matrix: 1s linear }
+    hover { color_matrix: none }
+}
+
+view V {
+    Column {
+        id: root
+        Column { id: off  height: 20  background: #FF0000  style: Off }
+        Column { id: inverted  height: 20  color_matrix: -1 0 0 1 0 -1 0 1 0 0 -1 1 }
+        Column { id: one  height: 20  color_matrix: brightness(2)  background: #FF0000 }
+    }
+}
+)view";
+    Runtime app({.viewport = {160, 120}, .text = &text});
+    take(app.mount(take(Runtime::load_view(source, "matrices.kumihimo"))));
+    const auto style = [&](std::string_view id) {
+        const auto& inspection = app.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index].style;
+    };
+    const auto off = style("off");
+    check(off.color_matrix == ColorMatrix::saturation(0).then(ColorMatrix::brightness(.5f)) && off.transition &&
+              off.transition->properties == TransitionProperties{.color_matrix = true} &&
+              style("inverted").color_matrix == ColorMatrix{{-1, 0, 0, 1, 0, -1, 0, 1, 0, 0, -1, 1}} &&
+              style("one").color_matrix == ColorMatrix::brightness(2) && style("one").background.r == 1 &&
+              !style("root").color_matrix,
+          "A color matrix must take its functions in order and twelve numbers");
+    (void)take(app.dispatch({std::chrono::microseconds(1), PointerMove{{1}, {20, 10}}}, CommandSource::pointer));
+    check(!style("off").color_matrix, "A state's `none` must clear the base rule's color matrix");
+    for (const std::string value :
+         {"#000000", "0.5", "some", "1 0 0 0 0 1 0 0 0 0 1 17", "brightness(8) brightness(8)"}) {
+        const auto wrong = "view V { Column { color_matrix: " + value + " } }";
+        check(reports(load(wrong), "view_value", wrong, value), "A color matrix must take its own values only");
+    }
+    const std::string far = "view V { Column { color_matrix: saturation(-1) } }";
+    check(reports(load(far), "view_value", far, "-1"), "An amount out of range must be located");
+    const std::string unclosed = "view V { Column { color_matrix: saturation(1 2) } }";
+    check(reports(load(unclosed), "view_syntax", unclosed, "2"), "An amount must be one number");
 }
 
 // An element's own gradient reads its numbers and colors: a round cooldown and a gradient in every form present what
@@ -10229,6 +10274,7 @@ int main() {
         gradients();
         border_gradients();
         masks();
+        color_matrices();
         gradient_values();
         shader_textures();
         shader_animation();

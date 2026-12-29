@@ -132,6 +132,7 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     check.enumeration(style.background_shape, FillShape::ellipse, path + "/background_shape");
     if (style.background_gradient) check.gradient(*style.background_gradient, path + "/background_gradient");
     if (style.mask) check.gradient(*style.mask, path + "/mask");
+    if (style.color_matrix) check.color_matrix(*style.color_matrix, path + "/color_matrix");
     if (style.border_gradient) check.gradient(*style.border_gradient, path + "/border_gradient");
     if (style.background_procedural) check.procedural(*style.background_procedural, path + "/background_procedural");
     if (style.background_custom_shape)
@@ -175,11 +176,13 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
             {&TransitionTimings::transform, &TransitionProperties::transform},
             {&TransitionTimings::layout, &TransitionProperties::layout},
             {&TransitionTimings::scroll, &TransitionProperties::scroll},
+            {&TransitionTimings::color_matrix, &TransitionProperties::color_matrix},
         };
         static constexpr const char* names[] = {
-            "/opacity", "/background", "/border_color", "/color",   "/corner_radius", "/box_shadow", "/outline",
-            "/width",   "/height",     "/margin",       "/padding", "/gap",           "/left",       "/top",
-            "/right",   "/bottom",     "/transform",    "/layout",  "/scroll"};
+            "/opacity", "/background", "/border_color", "/color",   "/corner_radius", "/box_shadow",  "/outline",
+            "/width",   "/height",     "/margin",       "/padding", "/gap",           "/left",        "/top",
+            "/right",   "/bottom",     "/transform",    "/layout",  "/scroll",        "/color_matrix"};
+        static_assert(std::size(names) == std::size(fields), "Every timed field needs its name.");
         const auto timings = path + "/transition/timings";
         for (std::size_t i = 0; i < std::size(fields); ++i) {
             const auto& own = transition.timings.*fields[i].first;

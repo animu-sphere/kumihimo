@@ -5,6 +5,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 ## Unreleased
 
 - An element can fade with everything it holds along a gradient, such as a list that dissolves at its lower edge: [`mask`](docs/architecture/rendering.md#implemented-layer-masks) in a `.kumihimo` element or style, from a token too, and `StyleDeclarations::mask` in C++. The alpha of the gradient counts, also over a backdrop blur, on the CPU and Vulkan renderers. A Vulkan host loads the backend's shaders of the same build, as always.
+- An element can be recolored with everything it holds, such as an unavailable control that turns gray: [`color_matrix`](docs/architecture/rendering.md#implemented-layer-color-matrices) takes `saturation(<amount>)`, `brightness(<amount>)` or a matrix in a `.kumihimo` element or style, and `StyleDeclarations::color_matrix` a `ColorMatrix` in C++. A transition eases it, on the CPU and Vulkan renderers.
 
 ## v0.11.12 — 2026-12-29
 
