@@ -7,6 +7,7 @@
 #include <kumihimo/style/gradient.hpp>
 #include <kumihimo/style/outline.hpp>
 #include <kumihimo/style/custom_shape.hpp>
+#include <kumihimo/style/layer_effect.hpp>
 #include <kumihimo/style/procedural_fill.hpp>
 #include <kumihimo/style/shadow.hpp>
 #include <kumihimo/style/transition.hpp>
@@ -207,6 +208,9 @@ struct ResolvedStyle {
     float backdrop_blur = 0;
     // Blur radius in logical units of this box and its descendants, painted as one layer.
     float blur = 0;
+    // Redraws this box and its descendants, painted as one layer, through a registered shader. It follows the blur and
+    // comes before the color matrix.
+    std::optional<LayerEffect> effect;
     // With overflow clip or scroll, background also paints the descendants inside one layer masked by the
     // background's shape. Paint only: hit testing, scrolling and semantics keep the rectangular padding box.
     ClipShape clip_shape = ClipShape::box;

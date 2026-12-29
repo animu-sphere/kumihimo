@@ -12,13 +12,13 @@ namespace kumihimo::detail {
 // validate(UiDrawList) of a list of these commands.
 std::vector<Diagnostic> validate_commands(std::span<const DrawCommand>);
 
-// Whether this style paints differently at another host time without a transition: a fill or shape whose shader time
-// advances or whose parameters are animated.
+// Whether this style paints differently at another host time without a transition: a fill, shape or effect whose shader
+// time advances or whose parameters are animated.
 inline bool paint_follows_time(const ResolvedStyle& style) {
     const auto timed = [](const auto& request) {
         return request && (request->time_rate != 0 || !request->parameter_animation.empty());
     };
-    return timed(style.background_procedural) || timed(style.background_custom_shape);
+    return timed(style.background_procedural) || timed(style.background_custom_shape) || timed(style.effect);
 }
 
 // Adds a bound slot's overlay for the Box whose content box starts at `origin`, clipped to where the image is drawn.

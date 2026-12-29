@@ -238,6 +238,29 @@ void invalid_lists() {
                   time_dependent(UiDrawList{{softened(12, LayerClip{{{0, 0}, {100, 34}}}), at({10, 40}), PopLayer{}}},
                                  near_top),
               "A blur spreads motion only inside its clips");
+        // An effect can move in time itself, and carries what moves in its layer anywhere in its region.
+        const auto shaken = [](Rect rect, float reach, float rate = 0) {
+            PushLayer layer;
+            layer.effect = LayerEffectPass{{"test.shake", {}, 0, rate, reach}, rect, {}};
+            return layer;
+        };
+        const DrawRect still{{{10, 40}, {8, 8}}, {1, 1, 1, 1}};
+        check(time_dependent(UiDrawList{{shaken({{0, 0}, {40, 20}}, 0, 1), still, PopLayer{}}}, near_top) &&
+                  !time_dependent(UiDrawList{{shaken({{0, 40}, {40, 20}}, 4, 1), still, PopLayer{}}}, near_top) &&
+                  time_dependent(UiDrawList{{shaken({{0, 40}, {40, 20}}, 12, 1), still, PopLayer{}}}, near_top) &&
+                  !time_dependent(UiDrawList{{shaken({{0, 0}, {40, 20}}, 0), still, PopLayer{}}}, near_top),
+              "A moving effect requests frames where its region is visible");
+        check(time_dependent(UiDrawList{{shaken({{0, 0}, {100, 60}}, 0), at({10, 40}), PopLayer{}}}, near_top) &&
+                  !time_dependent(UiDrawList{{shaken({{0, 38}, {100, 30}}, 0), at({10, 40}), PopLayer{}}}, near_top) &&
+                  !time_dependent(UiDrawList{{shaken({{0, 0}, {100, 60}}, 0), PopLayer{}, at({10, 40})}}, near_top),
+              "Motion under an effect can show anywhere in its region");
+        auto hidden = shaken({{0, 0}, {40, 20}}, 0, 1);
+        hidden.opacity = 0;
+        check(!time_dependent(UiDrawList{{hidden, still, PopLayer{}}}, near_top) &&
+                  !time_dependent(UiDrawList{{PushClip{{{0, 40}, {100, 20}}}, shaken({{0, 0}, {100, 60}}, 0, 1), still,
+                                              PopLayer{}, PopClip{}}},
+                                  near_top),
+              "An effect that shows nothing in the view requests no frames");
         auto moved = masked;
         moved.clip->transform.translation = {0, 30};
         check(time_dependent(UiDrawList{{moved, at({10, 40}), PopLayer{}}}, view),
@@ -512,6 +535,22 @@ void layers() {
     soft.blur = 65;
     check(has(validate(UiDrawList{{soft, PopLayer{}}}), "out_of_range", "/commands/0/blur"),
           "A layer's blur radius is checked");
+    PushLayer shaken;
+    shaken.effect = LayerEffectPass{{"test.shake", {1.f}, 0, 0, 256}, {{0, 0}, {4, 4}}, {}};
+    check(validate(UiDrawList{{shaken, PopLayer{}}}).empty(), "An effect may reach 256 units");
+    shaken.effect->request.reach = 257;
+    shaken.effect->request.shader = "";
+    shaken.effect->rect.size.width = -1;
+    shaken.effect->transform.a = std::nanf("");
+    errors = validate(UiDrawList{{shaken, PopLayer{}}});
+    check(has(errors, "out_of_range", "/commands/0/effect/reach") &&
+              has(errors, "invalid_identifier", "/commands/0/effect/shader"),
+          "A layer's effect is checked at its own fields");
+    check(std::ranges::any_of(errors,
+                              [](const Diagnostic& d) { return d.path.starts_with("/commands/0/effect/rect"); }) &&
+              std::ranges::any_of(
+                  errors, [](const Diagnostic& d) { return d.path.starts_with("/commands/0/effect/transform"); }),
+          "An effect's box and transform are checked");
     errors = validate(UiDrawList{{PopLayer{}, PushLayer{}, PopClip{}, PushClip{}, PopLayer{}}});
     check(has(errors, "unbalanced_stack", "/commands/0") && has(errors, "unbalanced_stack", "/commands/2") &&
               has(errors, "unbalanced_stack", "/commands/4") && has(errors, "unbalanced_stack", "/commands"),

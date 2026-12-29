@@ -36,7 +36,7 @@ using ViewField = std::variant<std::string, double, bool>;
 using ViewRecord = std::map<std::string, ViewField, std::less<>>;
 
 // A shader `import shader "<file>" as <Alias>` names, as the host's renderer registers it: the logical identity a
-// procedural fill requests and the parameters reflected from its compiled artifact, such as a manifest the build
+// fill, shape or effect requests and the parameters reflected from its compiled artifact, such as a manifest the build
 // wrote beside it.
 struct ViewShader {
     std::string identity;

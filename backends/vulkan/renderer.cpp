@@ -126,6 +126,7 @@ struct Profile {
     const char* macro;     // ABI macro that defines the entry point.
     const char *abi_code, *limit_code, *limit_message, *unknown_message;
     const char* effects_entry = nullptr; // The entry point used by effect-capable shape artifacts.
+    bool layer = false;                  // Artifacts read a layer's pixels at set 0 binding 0.
 };
 constexpr Profile fill_profile{ShaderProfile::fill_v1,
                                true,
@@ -157,6 +158,17 @@ constexpr Profile shaped_profile{ShaderProfile::sdf_v1,
                                  "Unregister a retired shaped fill first.",
                                  "Shaped fill is not registered with this renderer.",
                                  "shapedFillEffectsMain"};
+constexpr Profile effect_profile{ShaderProfile::effect_v1,
+                                 false,
+                                 "layerEffectMain",
+                                 "effect-v1",
+                                 "KUMIHIMO_LAYER_EFFECT",
+                                 "effect_abi",
+                                 "layer_effect_limit",
+                                 "Unregister a retired layer effect first.",
+                                 "Layer effect is not registered with this renderer.",
+                                 nullptr,
+                                 true};
 // The samplers a fill can name, in the order of ProceduralSampler (procedural.slang), at set 1 from binding 1.
 constexpr std::pair<VkFilter, VkSamplerAddressMode> fill_sampler_modes[]{
     {VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE},
@@ -180,8 +192,8 @@ std::string shaped_key(std::string_view shape, std::string_view fill) {
 }
 // Host artifacts expose the profile's fragment entry point and bind only the profile's resources: the fill
 // data at set 1 binding 0 and, for fill-texture-v1 (`textured`), sampled 2D images and samplers at bindings
-// 0 and 1 of sets 0, 2 and 3 and the renderer's samplers after the fill data. Other profiles declare no image or
-// sampler types.
+// 0 and 1 of sets 0, 2 and 3 and the renderer's samplers after the fill data. A layer effect reads the 2D image at
+// set 0 binding 0 without a sampler. Other profiles declare no image or sampler types.
 std::optional<std::string> abi_problem(std::span<const std::uint32_t> code, const Profile& profile, bool textured,
                                        bool& shape_effects) {
     bool legacy_entry = false;
@@ -204,13 +216,14 @@ std::optional<std::string> abi_problem(std::span<const std::uint32_t> code, cons
             shape_effects |= profile.effects_entry && name == profile.effects_entry;
         }
         // OpTypeImage, OpTypeSampler, OpTypeSampledImage.
-        if ((opcode == 25 || opcode == 26 || opcode == 27) && !textured)
+        if ((opcode == 25 || opcode == 26 || opcode == 27) && !textured && !(profile.layer && opcode == 25))
             return std::string("Profile ") + (profile.textures ? "fill-v1" : profile.name) +
-                   " does not permit image or sampler access.";
+                   (profile.layer ? " reads its layer's pixels only and does not permit samplers."
+                                  : " does not permit image or sampler access.");
         // OpTypeImage operands: result, sampled type, Dim (1 is 2D), depth, arrayed, MS, Sampled (1 with a sampler).
         if (opcode == 25 && (count < 9 || code[i + 3] != 1 || code[i + 5] != 0 || code[i + 6] != 0 || code[i + 7] != 1))
-            return "Profile fill-texture-v1 samples nonarrayed single-sample 2D images only; storage images are not "
-                   "permitted.";
+            return std::string("Profile ") + (profile.layer ? "effect-v1 reads" : "fill-texture-v1 samples") +
+                   " nonarrayed single-sample 2D images only; storage images are not permitted.";
         if (opcode == 71 && count >= 4 && (code[i + 2] == 34 || code[i + 2] == 33)) // OpDecorate DescriptorSet/Binding
             (code[i + 2] == 34 ? sets : bindings)[code[i + 1]] = code[i + 3];
         i += count;
@@ -221,8 +234,9 @@ std::optional<std::string> abi_problem(std::span<const std::uint32_t> code, cons
     for (const auto& [id, set] : sets) {
         const auto binding = bindings.contains(id) ? bindings.at(id) : 0;
         const bool data = set == 1 && binding == 0;
+        const bool pixels = profile.layer && set == 0 && binding == 0;
         const bool sampling = textured && set <= 3 && binding <= (set == 1 ? fill_sampler_count : 1);
-        if (!data && !sampling)
+        if (!data && !pixels && !sampling)
             return "Descriptor set " + std::to_string(set) + " binding " + std::to_string(binding) +
                    " is not part of the profile's ABI.";
     }
@@ -259,8 +273,9 @@ struct VulkanRenderer::Impl {
         bool shape_effects = false;
     };
     using Programs = std::map<std::string, Fill, std::less<>>;
-    // Separate identity spaces for procedural fills, custom shapes and shaped fills (keyed by shaped_key).
-    Programs fills, shapes, shaped;
+    // Separate identity spaces for procedural fills, custom shapes, shaped fills (keyed by shaped_key) and layer
+    // effects, which have a `layer_pipeline` alone.
+    Programs fills, shapes, shaped, effects;
     // Pipelines that a replacement or unregistration took out of use while an unretired frame still used them;
     // retire destroys each once it covers that frame.
     std::vector<Fill> retiring;
@@ -587,7 +602,7 @@ struct VulkanRenderer::Impl {
         if (layer_sampler) vkDestroySampler(device, layer_sampler, nullptr);
         if (layer_resume) vkDestroyRenderPass(device, layer_resume, nullptr);
         if (layer_pass) vkDestroyRenderPass(device, layer_pass, nullptr);
-        for (auto* programs : {&fills, &shapes, &shaped})
+        for (auto* programs : {&fills, &shapes, &shaped, &effects})
             for (auto& entry : *programs) destroy(entry.second);
         for (auto& fill : retiring) destroy(fill);
         if (batch_module) vkDestroyShaderModule(device, batch_module, nullptr);
@@ -797,6 +812,8 @@ struct VulkanRenderer::Impl {
         detail::Checker check(errors);
         if (&profile == &fill_profile)
             check.procedural(ProceduralFill{std::string(identity)}, "");
+        else if (&profile == &effect_profile)
+            check.layer_effect(LayerEffect{std::string(identity)}, "");
         else
             check.custom_shape(CustomShape{std::string(identity)}, "");
         auto declared = validate(declaration);
@@ -873,8 +890,20 @@ struct VulkanRenderer::Impl {
         return check_program(&Impl::shapes, shape.shader, shape.fragment_spirv, shape.declaration, shape_profile,
                              max_vulkan_custom_shapes);
     }
+    static Candidate check_effect(const VulkanLayerEffect& effect) {
+        return check_program(&Impl::effects, effect.shader, effect.fragment_spirv, effect.declaration, effect_profile,
+                             max_vulkan_layer_effects);
+    }
     // A shader of a set, checked as the kind its identities make it.
     static Candidate check_compiled(const CompiledShader& shader) {
+        if (!shader.effect.empty()) {
+            auto candidate = check_effect({shader.effect, shader.spirv, shader.effect_declaration});
+            if (!shader.shape.empty() || !shader.fill.empty())
+                candidate.errors.push_back(
+                    error("unsupported_combination", "/shader",
+                          "A layer effect has an artifact of its own, without a shape or fill."));
+            return candidate;
+        }
         if (shader.shape.empty()) return check_fill({shader.fill, shader.spirv, shader.fill_declaration});
         if (shader.fill.empty()) return check_shape({shader.shape, shader.spirv, shader.shape_declaration});
         return check_shaped(
@@ -886,10 +915,14 @@ struct VulkanRenderer::Impl {
         const auto* entry = created.shape_effects ? candidate.profile->effects_entry : candidate.profile->entry;
         const auto module = shader(code);
         try {
-            created.pipeline = pipeline(render_pass, vertex_module, module, entry);
-            if (batch_module) created.batch = pipeline(render_pass, batch_module, module, entry, true);
-            created.layer_pipeline = pipeline(layer_pass, vertex_module, module, entry);
-            if (batch_module) created.layer_batch = pipeline(layer_pass, batch_module, module, entry, true);
+            if (candidate.profile->layer) { // One unblended quad, from a surface into the layer's own.
+                created.layer_pipeline = pipeline(layer_pass, vertex_module, module, entry, false, false, false);
+            } else {
+                created.pipeline = pipeline(render_pass, vertex_module, module, entry);
+                if (batch_module) created.batch = pipeline(render_pass, batch_module, module, entry, true);
+                created.layer_pipeline = pipeline(layer_pass, vertex_module, module, entry);
+                if (batch_module) created.layer_batch = pipeline(layer_pass, batch_module, module, entry, true);
+            }
         } catch (...) {
             destroy(created);
             vkDestroyShaderModule(device, module, nullptr);
@@ -1211,6 +1244,12 @@ std::vector<Diagnostic> VulkanRenderer::register_shaped_fill(const VulkanShapedF
 std::vector<Diagnostic> VulkanRenderer::unregister_shaped_fill(std::string_view shape, std::string_view fill) {
     return impl_->unregister_program(impl_->shaped, shaped_key(shape, fill), shaped_profile, "/shape");
 }
+std::vector<Diagnostic> VulkanRenderer::register_layer_effect(const VulkanLayerEffect& effect) {
+    return impl_->register_candidate(Impl::check_effect(effect), effect.fragment_spirv);
+}
+std::vector<Diagnostic> VulkanRenderer::unregister_layer_effect(std::string_view shader) {
+    return impl_->unregister_program(impl_->effects, shader, effect_profile);
+}
 std::vector<Diagnostic> VulkanRenderer::register_shader(const CompiledShader& shader) {
     return impl_->register_candidate(Impl::check_compiled(shader), shader.spirv);
 }
@@ -1247,6 +1286,11 @@ std::optional<ShaderParameters> VulkanRenderer::procedural_fill_parameters(std::
 std::optional<ShaderParameters> VulkanRenderer::custom_shape_parameters(std::string_view shader) const {
     const auto found = impl_->shapes.find(shader);
     if (found == impl_->shapes.end()) return std::nullopt;
+    return found->second.declaration;
+}
+std::optional<ShaderParameters> VulkanRenderer::layer_effect_parameters(std::string_view shader) const {
+    const auto found = impl_->effects.find(shader);
+    if (found == impl_->effects.end()) return std::nullopt;
     return found->second.declaration;
 }
 void VulkanRenderer::retire(std::uint64_t frame) {
@@ -1346,6 +1390,9 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     const auto overlap = [](const Box& a, const Box& b) {
         return Box{std::max(a[0], b[0]), std::max(a[1], b[1]), std::min(a[2], b[2]), std::min(a[3], b[3])};
     };
+    const auto floats = [](const Box& box) {
+        return std::array<float, 4>{float(box[0]), float(box[1]), float(box[2]), float(box[3])};
+    };
     const auto empty = [](const Box& box) { return box[2] <= box[0] || box[3] <= box[1]; };
     constexpr double max_device_radius = 128;
     // A layer's blurred backdrop: the parent's earlier pixels copied into one surface, filtered horizontally into a
@@ -1372,16 +1419,26 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         float corner_radius = 0, ellipse = 0;
         Box output{};
     };
+    // A registered shader that redraws the layer, from the shared surface into the layer's own.
+    struct LayerProgram {
+        const Impl::Fill* program = nullptr;
+        Box region{};                  // Pixels it can read and draw; what the layer painted elsewhere is cut.
+        std::size_t record = 0;        // First of its three fill-data records; its parameters follow them.
+        std::array<float, 4> widths{}; // The parameters' first slot and count, the time and the reach.
+    };
     // A render pass's packets: the host's main pass, or a layer recorded into VulkanTarget::layers.
     struct Pass {
         std::vector<Packet> packets;
         std::optional<VkRect2D> clip; // Scissor at PushLayer; the surface and its composition stay inside it.
         float opacity = 1;
-        VkRect2D area{};                  // Pixels the layer composes: those its packets can touch, or its blur.
-        Box painted{};                    // Pixels its packets draw; `area` unless the layer blurs.
-        double blur = 0;                  // Its own blur's radius in device pixels.
-        std::size_t blur_record = 0;      // First of its blur's two fill-data records.
-        std::size_t surface = 0;          // Assigned Impl::surfaces entry.
+        VkRect2D area{};             // Pixels the layer composes: those its packets, blur or effect can touch.
+        Box painted{};               // Pixels its packets draw; `area` unless the layer blurs or has an effect.
+        Box held{};                  // Pixels painted or blurred for its effect; `area` without one.
+        double blur = 0;             // Its own blur's radius in device pixels.
+        std::size_t blur_record = 0; // First of its blur's two fill-data records.
+        std::optional<LayerProgram> effect;
+        std::size_t surface = 0;          // Assigned Impl::surfaces entry, which the composition reads.
+        std::size_t painting = 0;         // The entry its packets draw into: the shared one before an effect.
         std::size_t first = 0, end = 0;   // Range in the uploaded packet order.
         std::optional<Backdrop> backdrop; // This layer's blurred backdrop.
         std::optional<LayerShape> shape;  // This layer's clip.
@@ -1397,7 +1454,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     std::vector<std::uint64_t> referenced_images;
     std::vector<Impl::Fill*> referenced_fills; // Registered fills, shapes and shaped fills.
     std::uint64_t procedural_fills = 0, procedural_fallbacks = 0, custom_shapes = 0, custom_shape_fallbacks = 0,
-                  shaped_fills = 0, path_tiles = 0;
+                  shaped_fills = 0, path_tiles = 0, layer_effect_fallbacks = 0;
     struct ShaderValues {
         std::span<const ProceduralValue> ordered;
         std::optional<std::array<ProceduralValue, max_procedural_parameters>> storage;
@@ -1480,10 +1537,44 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         }
         return records;
     };
+    // Typed values as float4 slots; colors become linear light, straight alpha.
+    const auto slots_of = [](std::span<const ProceduralValue> values) {
+        std::vector<std::array<float, 4>> slots;
+        for (const auto& value : values)
+            std::visit(
+                [&](const auto& v) {
+                    using V = std::decay_t<decltype(v)>;
+                    if constexpr (std::is_same_v<V, float>)
+                        slots.push_back({v, 0, 0, 0});
+                    else if constexpr (std::is_same_v<V, Point>)
+                        slots.push_back({v.x, v.y, 0, 0});
+                    else if constexpr (std::is_same_v<V, Color>)
+                        slots.push_back({linear(v.r), linear(v.g), linear(v.b), v.a});
+                    else // Texture number and premultiplied flag, set below.
+                        slots.push_back({0, 0, 0, 0});
+                },
+                value);
+        return slots;
+    };
+    // Appends slots, two per 32-byte record, after checking the frame bounds.
+    const auto append_slots = [&](std::vector<std::array<float, 4>> slots, const std::string& at) {
+        const std::size_t records = (slots.size() + 1) / 2;
+        if (records > fill_capacity - gradient_stops.size() ||
+            2 * gradient_stops.size() + slots.size() > (std::size_t(1) << 24)) {
+            errors.push_back(error("fill_data_limit", at,
+                                   "Frame fill data exceeds the device storage-buffer or "
+                                   "exact-index limit."));
+            return false;
+        }
+        if (slots.size() % 2) slots.push_back({});
+        for (std::size_t r = 0; r < slots.size(); r += 2) gradient_stops.push_back({slots[r], slots[r + 1]});
+        return true;
+    };
     // How a layer's clip, blur or mask of local rectangle `r` lies on device pixels under `outer` and then `inner`, in
     // double precision like the CPU reference.
     struct Placed {
         std::array<float, 4> map{}, offset{}; // Device pixels to local coordinates; offset and size.
+        std::array<double, 4> forward{};      // Local directions to device pixels (a, b, c, d).
         std::array<double, 4> edges{};        // Its bounds in device pixels.
         bool safe = false;                    // Whether shaders can represent all of it.
     };
@@ -1500,6 +1591,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                      ty = double(outer.b) * inner.tx + double(outer.d) * inner.ty + outer.ty;
         const double det = a * d - b * c;
         Placed placed;
+        placed.forward = {a * scale, b * scale, c * scale, d * scale};
         placed.safe = representable(double(r.origin.x) + r.size.width) &&
                       representable(double(r.origin.y) + r.size.height) && std::isfinite(det) && det != 0;
         for (double v : {a, b, c, d, tx, ty, d / det, c / det, b / det, a / det}) placed.safe &= representable(v);
@@ -1527,6 +1619,15 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         masked.right = std::min(masked.right, edges[2] + .5);
         masked.bottom = std::min(masked.bottom, edges[3] + .5);
         return scissor(masked, extent);
+    };
+    // The pixels inside the current clip that these edges touch.
+    const auto touched = [&](const std::array<double, 4>& edges) {
+        State region = state;
+        region.left = std::max(region.left, std::floor(edges[0]));
+        region.top = std::max(region.top, std::floor(edges[1]));
+        region.right = std::min(region.right, std::ceil(edges[2]));
+        region.bottom = std::min(region.bottom, std::ceil(edges[3]));
+        return scissor(region, extent);
     };
     detail::BorderBoxes borders;
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
@@ -1643,6 +1744,48 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             pass.color_matrix = gradient_stops.size() - 1;
                         }
                     }
+                    if (command.effect && command.opacity > 0) {
+                        const auto& request = command.effect->request;
+                        const auto at = path + "/effect";
+                        const auto found = p.effects.find(request.shader);
+                        ShaderValues values;
+                        if (found == p.effects.end()) {
+                            ++layer_effect_fallbacks; // The layer composes as it was painted.
+                        } else if (bind_parameters(request, found->second.declaration, at + "/parameters", values)) {
+                            referenced_fills.push_back(&found->second);
+                            const auto& r = command.effect->rect;
+                            const auto placed = place(state.transform, command.effect->transform, r);
+                            const auto widened =
+                                place(state.transform, command.effect->transform,
+                                      {{r.origin.x - request.reach, r.origin.y - request.reach},
+                                       {r.size.width + 2 * request.reach, r.size.height + 2 * request.reach}});
+                            const auto& f = placed.forward;
+                            if (!placed.safe || !widened.safe || !std::ranges::all_of(f, representable)) {
+                                errors.push_back(error("geometry_overflow", at + "/rect",
+                                                       "Transformed layer effect exceeds representable coordinates."));
+                            } else {
+                                LayerProgram effect;
+                                effect.program = &found->second;
+                                if (widened.offset[2] > 0 && widened.offset[3] > 0)
+                                    if (const auto region = touched(widened.edges)) effect.region = box_of(*region);
+                                effect.record = gradient_stops.size();
+                                const auto clip = pass.clip.value_or(VkRect2D{});
+                                // Its held pixels, the fifth slot, are known once the layer closes.
+                                std::vector<std::array<float, 4>> slots{
+                                    placed.map,
+                                    placed.offset,
+                                    {float(f[0]), float(f[1]), float(f[2]), float(f[3])},
+                                    floats(box_of(clip)),
+                                    {},
+                                    {}};
+                                const auto given = slots_of(values.ordered);
+                                effect.widths = {float(2 * effect.record + slots.size()), float(given.size()),
+                                                 request.time, request.reach};
+                                slots.insert(slots.end(), given.begin(), given.end());
+                                if (append_slots(std::move(slots), at + "/parameters")) pass.effect = effect;
+                            }
+                        }
+                    }
                     open.push_back(std::move(pass));
                 } else if constexpr (std::is_same_v<T, PopLayer>) {
                     state = stack.back();
@@ -1665,10 +1808,16 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                                                    box_of(*pass.clip));
                     };
                     if (reach) box = around(box);
+                    // An effect draws anywhere in its region from what reached it there, and nothing from nothing.
+                    if (pass.effect) {
+                        pass.held = overlap(box, pass.effect->region);
+                        box = empty(pass.held) ? Box{} : pass.effect->region;
+                    }
                     if (pass.shape) box = overlap(box, pass.shape->output); // Nothing composes outside the clip.
                     if (pass.masked_out) box = {};
+                    if (!pass.effect) pass.held = box;
                     // What lies outside the clip still blurs into it.
-                    pass.painted = reach ? overlap(painted, around(box)) : box;
+                    pass.painted = reach ? overlap(painted, around(pass.held)) : pass.held;
                     const bool foreground = !empty(box) && !empty(pass.painted);
                     const auto index = std::int32_t(passes.size());
                     const double scale = frame.device_scale;
@@ -1733,15 +1882,15 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         }
                         const double whole = std::floor(pass.blur);
                         const auto region = box_of(*pass.clip);
-                        const auto& held = pass.painted;
+                        const auto &from = pass.painted, &held = pass.held;
                         pass.blur_record = gradient_stops.size();
                         gradient_stops.push_back(
                             {{float(whole), float(pass.blur - whole), float(1 / (2 * pass.blur + 1)), 0},
-                             {float(region[0]), float(region[1]), float(region[2]), float(region[3])}});
-                        // The horizontal pass reads what was painted, the vertical one the composed columns of those rows.
-                        gradient_stops.push_back({{float(held[0]), float(held[1]), float(held[2]), float(held[3])},
-                                                  {float(box[0]), float(held[1]), float(box[2]), float(held[3])}});
+                             floats(region)});
+                        // The horizontal pass reads what was painted, the vertical one the held columns of those rows.
+                        gradient_stops.push_back({floats(from), floats({held[0], from[1], held[2], from[3]})});
                     }
+                    if (pass.effect) gradient_stops[pass.effect->record + 2].color = floats(pass.held);
                     for (auto hosted : pass.hosted) backdrops[hosted].parent = index;
                     if (!pass.backdrop) {
                         Packet composite;
@@ -2285,40 +2434,6 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                     }
                     data.transform1[3] = float(flags);
                     if constexpr (std::is_same_v<T, DrawRect>) {
-                        // Typed values as float4 slots; colors become linear light, straight alpha.
-                        const auto slots_of = [](std::span<const ProceduralValue> values) {
-                            std::vector<std::array<float, 4>> slots;
-                            for (const auto& value : values)
-                                std::visit(
-                                    [&](const auto& v) {
-                                        using V = std::decay_t<decltype(v)>;
-                                        if constexpr (std::is_same_v<V, float>)
-                                            slots.push_back({v, 0, 0, 0});
-                                        else if constexpr (std::is_same_v<V, Point>)
-                                            slots.push_back({v.x, v.y, 0, 0});
-                                        else if constexpr (std::is_same_v<V, Color>)
-                                            slots.push_back({linear(v.r), linear(v.g), linear(v.b), v.a});
-                                        else // Texture number and premultiplied flag, set below.
-                                            slots.push_back({0, 0, 0, 0});
-                                    },
-                                    value);
-                            return slots;
-                        };
-                        // Appends slots, two per 32-byte record, after checking the frame bounds.
-                        const auto append_slots = [&](std::vector<std::array<float, 4>> slots, const std::string& at) {
-                            const std::size_t records = (slots.size() + 1) / 2;
-                            if (records > fill_capacity - gradient_stops.size() ||
-                                2 * gradient_stops.size() + slots.size() > (std::size_t(1) << 24)) {
-                                errors.push_back(error("fill_data_limit", at,
-                                                       "Frame fill data exceeds the device storage-buffer or "
-                                                       "exact-index limit."));
-                                return false;
-                            }
-                            if (slots.size() % 2) slots.push_back({});
-                            for (std::size_t r = 0; r < slots.size(); r += 2)
-                                gradient_stops.push_back({slots[r], slots[r + 1]});
-                            return true;
-                        };
                         // Shape header, typed parameters, then two straight-alpha effect colors if visible.
                         const auto shape_slots = [&] {
                             const auto& request = *command.custom_shape;
@@ -2463,10 +2578,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         if (empty(backdrop.copy)) backdrop.copy = {};
         Box foreground{};
         if (backdrop.foreground >= 0) foreground = box_of(passes[std::size_t(backdrop.foreground)].area);
-        const auto as_floats = [](const Box& box) {
-            return std::array<float, 4>{float(box[0]), float(box[1]), float(box[2]), float(box[3])};
-        };
-        gradient_stops[backdrop.record + 2] = {as_floats(backdrop.copy), as_floats(foreground)};
+        gradient_stops[backdrop.record + 2] = {floats(backdrop.copy), floats(foreground)};
     }
     // Layers upload first in completion order, so a nested layer's pass precedes the pass that composes it.
     std::vector<Packet> packets;
@@ -2480,13 +2592,14 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     if (packets.size() > std::numeric_limits<std::uint32_t>::max())
         return {error("primitive_limit", "/commands", "Use at most UINT32_MAX emitted primitives per submission.")};
     // Surfaces of unretired frames stay untouched; retired ones are reused when large enough or replaced.
-    const std::size_t layer_blurs = std::ranges::count_if(passes, [](const Pass& pass) { return pass.blur > 0; });
-    // Layers blur one after the other, so one more surface serves all of them.
-    const auto needed = passes.size() + 2 * backdrops.size() + (layer_blurs ? 1 : 0);
+    // Layers blur and run their effects one after the other, so one more surface serves all of them.
+    const auto shares = [](const Pass& pass) { return pass.blur > 0 || pass.effect; };
+    const bool sharing = std::ranges::any_of(passes, shares);
+    const auto needed = passes.size() + 2 * backdrops.size() + (sharing ? 1 : 0);
     if (needed > max_vulkan_layers)
         return {error("layer_limit", "/commands",
                       "Layers and backdrop blurs need at most 16 surfaces; each backdrop blur uses two besides its "
-                      "layer, and layers that blur themselves share one.")};
+                      "layer, and layers that blur themselves or have an effect share one.")};
     std::size_t available = max_vulkan_layers - p.surfaces.size();
     for (const auto& surface : p.surfaces) available += surface.last_use <= p.completed;
     if (needed > available)
@@ -2499,19 +2612,20 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     const auto request = [&](const Box& covered) {
         sizes.push_back({std::uint32_t(covered[2]), std::uint32_t(covered[3])});
     };
-    Box blurring{};
+    Box shared{};
     for (const auto& pass : passes) {
         const auto& area = pass.area;
-        const Box ends{0, 0, std::max(pass.painted[2], area.offset.x + std::int32_t(area.extent.width)),
-                       std::max(pass.painted[3], area.offset.y + std::int32_t(area.extent.height))};
+        const auto& held = pass.held; // Reaches past both only where a clip cuts what a blurred layer's effect reads.
+        const Box ends{0, 0, std::max({pass.painted[2], held[2], area.offset.x + std::int32_t(area.extent.width)}),
+                       std::max({pass.painted[3], held[3], area.offset.y + std::int32_t(area.extent.height)})};
         request(ends);
-        if (pass.blur > 0) blurring = {0, 0, std::max(blurring[2], ends[2]), std::max(blurring[3], ends[3])};
+        if (shares(pass)) shared = {0, 0, std::max(shared[2], ends[2]), std::max(shared[3], ends[3])};
     }
     for (const auto& backdrop : backdrops) {
         request(backdrop.source);
         request(backdrop.filtered);
     }
-    if (layer_blurs) request(blurring);
+    if (sharing) request(shared);
     std::uint64_t used_surface_bytes = 0;
     const auto assigned = p.assign_surfaces(sizes, used_surface_bytes);
     if (!assigned)
@@ -2530,7 +2644,10 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         backdrop.source_surface = (*assigned)[next_surface++];
         backdrop.filtered_surface = (*assigned)[next_surface++];
     }
-    auto* blur_surface = layer_blurs ? &p.surfaces[(*assigned)[next_surface]] : nullptr;
+    const auto shared_surface = sharing ? (*assigned)[next_surface] : 0;
+    // A layer is painted into the surface that leaves its last pass drawing into its own: a blur takes two passes and
+    // an effect one.
+    for (auto& pass : passes) pass.painting = pass.effect ? shared_surface : pass.surface;
     for (auto& packet : packets)
         if (packet.layer >= 0) {
             const auto& pass = passes[std::size_t(packet.layer)];
@@ -2573,9 +2690,9 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         return barrier;
     };
-    // Draws one unblended backdropMain quad over the device pixels `at`, reading the fill data from slot `base`.
+    // Draws one quad of the bound pipeline over the device pixels `at`, reading the fill data from slot `base`.
     const auto pixel_draw = [&](VkCommandBuffer commands, const Box& at, std::size_t base, float mode,
-                                std::size_t color_matrix) {
+                                std::array<float, 4> widths) {
         Primitive data{};
         data.transform0 = {1, 0, 0, frame.device_scale};
         data.transform1 = {0, 1, 0, 0};
@@ -2583,7 +2700,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         data.rect = {float(at[0] / scale), float(at[1] / scale), float((at[2] - at[0]) / scale),
                      float((at[3] - at[1]) / scale)};
         data.params = {float(base), mode, float(extent.width), float(extent.height)};
-        data.widths[0] = float(color_matrix);
+        data.widths = widths;
         const auto scissor = rect_of(at);
         vkCmdSetViewport(commands, 0, 1, &viewport);
         vkCmdSetScissor(commands, 0, 1, &scissor);
@@ -2599,7 +2716,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         vkCmdEndRenderPass(commands);
         auto& source = p.surfaces[backdrop.source_surface];
         auto& filtered = p.surfaces[backdrop.filtered_surface];
-        const auto* parent = owner ? &p.surfaces[passes[*owner].surface] : nullptr;
+        const auto* parent = owner ? &p.surfaces[passes[*owner].painting] : nullptr;
         const auto parent_image = parent ? parent->image : p.target.backdrop.image;
         // Layer passes leave surfaces shader-readable; the host's passes leave the target in its final layout.
         const auto parent_layout = parent ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : p.target.backdrop.final_layout;
@@ -2632,7 +2749,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                              VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
                              0, nullptr, 0, nullptr, 2, barriers);
         const auto draw = [&](const Box& at, float mode) {
-            pixel_draw(commands, at, 2 * backdrop.record, mode, backdrop.color_matrix);
+            pixel_draw(commands, at, 2 * backdrop.record, mode, {float(backdrop.color_matrix), 0, 0, 0});
         };
         const VkClearValue clear{};
         VkRenderPassBeginInfo begin{};
@@ -2755,33 +2872,44 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
             vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, p.queries,
                                 *timing * Impl::slot_queries + query);
     };
-    // Blurs a closed layer's surface: its rows into the shared surface, and that one's columns back into the layer's.
-    const auto blur = [&](VkCommandBuffer commands, const Pass& pass) {
-        auto& surface = p.surfaces[pass.surface];
-        const auto composed = box_of(pass.area);
-        const auto draw = [&](const Impl::Surface& from, const Impl::Surface& to, const Box& at, float mode,
-                              std::size_t base) {
-            const VkClearValue clear{};
-            VkRenderPassBeginInfo begin{};
-            begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-            begin.renderPass = p.layer_pass;
-            begin.framebuffer = to.framebuffer;
-            begin.renderArea = rect_of(at);
-            begin.clearValueCount = 1;
-            begin.pClearValues = &clear;
-            vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
-            ++stats.render_passes;
-            vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, p.backdrop_layer);
-            const VkDescriptorSet sets[]{from.set, upload->gradients, from.set, from.set};
-            vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 0, 4, sets, 0, nullptr);
-            pixel_draw(commands, at, base, mode, 0);
-            vkCmdEndRenderPass(commands);
-        };
-        draw(surface, *blur_surface, {composed[0], pass.painted[1], composed[2], pass.painted[3]}, 2,
-             2 * pass.blur_record);
-        draw(*blur_surface, surface, composed, 3, 2 * pass.blur_record);
-        blur_surface->last_use = frame.frame;
-        ++stats.layer_blurs;
+    // One pass of a closed layer's own from one surface into another, drawing the pixels `at` with `pipeline`.
+    const auto redraw = [&](VkCommandBuffer commands, const Impl::Surface& from, const Impl::Surface& to, const Box& at,
+                            VkPipeline pipeline, std::size_t base, float mode, std::array<float, 4> widths) {
+        const VkClearValue clear{};
+        VkRenderPassBeginInfo begin{};
+        begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        begin.renderPass = p.layer_pass;
+        begin.framebuffer = to.framebuffer;
+        begin.renderArea = rect_of(at);
+        begin.clearValueCount = 1;
+        begin.pClearValues = &clear;
+        vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
+        ++stats.render_passes;
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        const VkDescriptorSet sets[]{from.set, upload->gradients, from.set, from.set};
+        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 0, 4, sets, 0, nullptr);
+        pixel_draw(commands, at, base, mode, widths);
+        vkCmdEndRenderPass(commands);
+    };
+    // Finishes a closed layer that shares a surface: blurs its rows into the other surface and that one's columns back,
+    // then runs its effect from the shared surface into its own.
+    const auto finish_layer = [&](VkCommandBuffer commands, const Pass& pass) {
+        auto &own = p.surfaces[pass.surface], &other = p.surfaces[shared_surface];
+        other.last_use = frame.frame;
+        if (pass.blur > 0) {
+            const auto &from = pass.effect ? other : own, &between = pass.effect ? own : other;
+            const auto &held = pass.held, &painted = pass.painted;
+            const auto base = 2 * pass.blur_record;
+            redraw(commands, from, between, {held[0], painted[1], held[2], painted[3]}, p.backdrop_layer, base, 2, {});
+            redraw(commands, between, from, held, p.backdrop_layer, base, 3, {});
+            ++stats.layer_blurs;
+        }
+        if (pass.effect) {
+            const auto& effect = *pass.effect;
+            redraw(commands, other, own, box_of(pass.area), effect.program->layer_pipeline, 2 * effect.record, 0,
+                   effect.widths);
+            ++stats.layer_effects;
+        }
     };
     if (timing) vkCmdResetQueryPool(p.target.layers, p.queries, *timing * Impl::slot_queries, Impl::slot_queries);
     if (!passes.empty()) timestamp(p.target.layers, 2);
@@ -2792,7 +2920,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         VkRenderPassBeginInfo begin{};
         begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
         begin.renderPass = p.layer_pass;
-        begin.framebuffer = surface.framebuffer;
+        begin.framebuffer = p.surfaces[pass.painting].framebuffer;
         begin.renderArea = rect_of(pass.painted);
         begin.clearValueCount = 1;
         begin.pClearValues = &clear;
@@ -2800,7 +2928,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         ++stats.render_passes;
         record(p.target.layers, pass.first, pass.end, rect_of(pass.painted), index);
         vkCmdEndRenderPass(p.target.layers);
-        if (pass.blur > 0) blur(p.target.layers, pass);
+        if (shares(pass)) finish_layer(p.target.layers, pass);
         surface.last_use = frame.frame;
     }
     if (!passes.empty()) timestamp(p.target.layers, 3);
@@ -2812,6 +2940,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     stats.surfaces = p.surfaces.size();
     for (const auto& surface : p.surfaces) stats.surface_bytes += surface.bytes;
     stats.used_surface_bytes = used_surface_bytes;
+    stats.layer_effect_fallbacks = layer_effect_fallbacks;
     p.last_frame = frame.frame;
     p.stats = stats;
     if (auto* profiler = p.profiler) {

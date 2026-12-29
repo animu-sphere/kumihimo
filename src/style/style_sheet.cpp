@@ -136,6 +136,7 @@ template<class Target> void copy_declared(const StyleDeclarations& d, Target& s)
     set(d.composition, s.composition);
     set(d.backdrop_blur, s.backdrop_blur);
     set(d.blur, s.blur);
+    set(d.effect, s.effect);
     set(d.clip_shape, s.clip_shape);
     set(d.mask, s.mask);
     set(d.color_matrix, s.color_matrix);

@@ -15,6 +15,8 @@ constexpr std::string_view shape_entry =
 constexpr std::string_view pair_entry = R"({"shape":"app.leaf","fill":"app.wash","artifact":"shaped.leaf-wash.spv",)"
                                         R"("shape_parameters":"shaped.leaf-wash.shape.parameters.json",)"
                                         R"("fill_parameters":"shaped.leaf-wash.fill.parameters.json"})";
+constexpr std::string_view effect_entry =
+    R"({"effect":"app.wash","artifact":"effect.wash.spv","effect_parameters":"effect.wash.parameters.json"})";
 std::string set_of(std::string_view entries) {
     return R"({"format":"kumihimo-shader-set","version":1,"shaders":[)" + std::string(entries) + "]}";
 }
@@ -29,6 +31,10 @@ void sets_load() {
                                                          "shaped.leaf-wash.shape.parameters.json",
                                                          "shaped.leaf-wash.fill.parameters.json"},
           "Entries keep their identities and files");
+    const auto effects = load_shader_set(set_of(std::string(fill_entry) + "," + std::string(effect_entry)));
+    check(effects && effects.value->shaders[1] ==
+                         ShaderSetEntry{"", "", "effect.wash.spv", "", "", "app.wash", "effect.wash.parameters.json"},
+          "An effect may share a fill's name");
     const auto rejects = [](const std::string& json, std::string_view code, std::string_view path) {
         const auto result = load_shader_set(json);
         return !result && has(result.diagnostics, code, path) && result.diagnostics.front().byte_offset;
@@ -45,6 +51,14 @@ void sets_load() {
           "Unknown, missing and mistyped fields are rejected");
     check(rejects(set_of(std::string(pair_entry) + "," + std::string(pair_entry)), "duplicate_shader", "/shaders/1"),
           "A combination is listed once");
+    check(rejects(set_of(std::string(effect_entry) + "," + std::string(effect_entry)), "duplicate_shader",
+                  "/shaders/1") &&
+              rejects(set_of(R"({"effect":"a","artifact":"a.spv"})"), "invalid_shader_file",
+                      "/shaders/0/effect_parameters") &&
+              rejects(set_of(R"({"effect":"a","fill":"b","artifact":"a.spv","effect_parameters":"a.json",)"
+                             R"("fill_parameters":"b.json"})"),
+                      "unsupported_combination", "/shaders/0/effect"),
+          "An effect is listed once, with its manifest and in an entry of its own");
     check(rejects(set_of(R"({"artifact":"a.spv"})"), "missing_shader", "/shaders/0"),
           "An entry names a shape or a fill");
     check(rejects(set_of(R"({"fill":"a b","artifact":"a.spv","fill_parameters":"a.json"})"), "invalid_identifier",
@@ -87,6 +101,17 @@ void entries_load() {
     declare_shader(catalog, *load_compiled_shader({"", "wash", "pair.spv", "", "fill.json"}, read).value);
     const ShaderCatalog expected{{{"wash", fill}}, {{"leaf", shape}}, {{{"leaf", "wash"}, {shape, fill}}}};
     check(catalog == expected, "A fill, a shape and their combination are declared apart");
+    files["effect.json"] = R"({"format":"kumihimo-shader-parameters","version":1,"profile":"effect-v1",)"
+                           R"("parameters":[{"name":"depth","kind":"number"}]})";
+    const auto effect = load_compiled_shader({"", "", "pair.spv", "", "", "wash", "effect.json"}, read);
+    check(effect && effect.value->effect == "wash" && effect.value->fill.empty(), "An effect loads as one");
+    auto with_effect = catalog;
+    declare_shader(with_effect, *effect.value);
+    check(with_effect.effects ==
+                  decltype(with_effect.effects){
+                      {"wash", {ShaderProfile::effect_v1, {{"depth", ProceduralValueKind::number}}}}} &&
+              with_effect.fills == catalog.fills,
+          "An effect declares apart from a fill of its name");
     auto replacement = *loaded.value;
     replacement.fill_declaration.parameters.clear();
     declare_shader(catalog, replacement);

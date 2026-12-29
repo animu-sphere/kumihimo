@@ -36,6 +36,7 @@ enum class ViewValueType {
     paint,      // A color or a gradient: `linear(...)`, `radial(...)` or `conic(...)`.
     gradient,   // A gradient, as `paint` writes one, or `none`.
     matrix,     // One or more of `saturation(<amount>)` and `brightness(<amount>)` in order, twelve numbers, or `none`.
+    effect,     // An imported effect shader's instance: `<Alias> { <parameter>: <value> ... }`, or `none`.
 };
 
 // The state types a `bind(<state>)` property accepts.

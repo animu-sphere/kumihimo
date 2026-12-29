@@ -3425,6 +3425,279 @@ void surface_budget_fixtures(Host& host) {
     gpu->retire(frame++);
 }
 
+// Layer effects (effect-v1): an effect that moves nothing must reproduce the layer it redraws between everything else a
+// layer does, and one that moves it the same content drawn elsewhere; a probe reports the ABI's inputs. The region,
+// what repeats past a clip, the shared surface, the fallback, registration and rejection are explicit.
+void layer_effect_fixtures(Host& host) {
+    using namespace kumihimo;
+    using Kind = ProceduralValueKind;
+    const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
+               image = shader("primitive.image.spv"), batch = shader("primitive.batch.spv"),
+               backdrop = shader("primitive.backdrop.spv"), shift = shader("effect.shift.spv"),
+               probe = shader("effect.probe.spv");
+    const auto shift_kinds = parameters("effect.shift.parameters.json"),
+               probe_kinds = parameters("effect.probe.parameters.json");
+    check(shift_kinds == ShaderParameters{ShaderProfile::effect_v1, {{"offset", Kind::point}}} &&
+              probe_kinds == ShaderParameters{ShaderProfile::effect_v1,
+                                              {{"what", Kind::number}, {"point", Kind::point}, {"color", Kind::color}}},
+          "Effect manifests preserve reflected order");
+    const auto difference = [](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+        check(a.size() == b.size(), "Effect comparison sizes differ");
+        int result = 0;
+        for (std::size_t i = 0; i < a.size(); ++i) result = std::max(result, std::abs(int(a[i]) - int(b[i])));
+        return result;
+    };
+    const Rect box{{6, 5}, {20, 18}};
+    const auto moved = [&](Point offset, float reach = 0, Rect rect = Rect{{6, 5}, {20, 18}}) {
+        LayerEffect request{"test.shift", {offset}};
+        request.reach = reach;
+        return LayerEffectPass{request, rect, {}};
+    };
+    // The same list without its effects.
+    const auto without = [](UiDrawList list) {
+        for (auto& command : list.commands)
+            if (auto* layer = std::get_if<PushLayer>(&command)) layer->effect.reset();
+        return list;
+    };
+    UiDrawList ground{{DrawRect{{{0, 0}, {32, 32}}, {.9f, .85f, .7f, 1}}}};
+    for (int x = 0; x < 32; x += 4) ground.commands.push_back(DrawRect{{{float(x), 0}, {2, 32}}, {.1f, .3f, .7f, 1}});
+    const auto scene = [&](std::initializer_list<DrawCommand> commands) {
+        auto list = ground;
+        list.commands.insert(list.commands.end(), commands);
+        return list;
+    };
+    const DrawRect tint{box, {.9f, .2f, .1f, .6f}, 5, {}, FillShape::rectangle, true};
+    const DrawRect chip{{{10.3f, 9.2f}, {6.4f, 7.1f}}, {.1f, .6f, .3f, 1}, 2, {}, FillShape::rectangle, true};
+    const auto layer = [&](LayerEffectPass effect, float opacity = 1) {
+        PushLayer made{opacity};
+        made.effect = std::move(effect);
+        return made;
+    };
+    auto shaped = layer(moved({0, 0}, 4), .8f);
+    shaped.clip = LayerClip{{{8.3f, 6.2f}, {15.1f, 12.4f}}, 5};
+    shaped.mask = LayerMask{box, LinearGradient{{0, 0}, {1, .5f}, {0, 0, 0, 1}, {0, 0, 0, .3f}}};
+    shaped.color_matrix = ColorMatrix::saturation(.4f);
+    auto soft = shaped;
+    soft.blur = 2.6f;
+    auto frosted = layer(moved({0, 0}, 12), .9f);
+    frosted.backdrop_blur = LayerBackdropBlur{box, 3, 4};
+    auto hosting = layer(moved({0, 0}, 8));
+    PushLayer inner{1, LayerBackdropBlur{{{9, 8}, {12, 9}}, 2}};
+    inner.effect = moved({0, 0}, 8);
+    struct Scene {
+        const char* name;
+        UiDrawList list;
+        std::uint64_t layers, effects, passes;
+    };
+    const std::vector<Scene> scenes{
+        {"alone", scene({layer(moved({0, 0}), .7f), tint, chip, PopLayer{}}), 1, 1, 2},
+        {"shaped", scene({shaped, tint, chip, PopLayer{}}), 1, 1, 2},
+        {"blurred", scene({soft, tint, chip, PopLayer{}}), 1, 1, 4},
+        {"clipped", scene({PushClip{{{9.25f, 3.5f}, {12.5f, 13}}}, soft, tint, chip, PopLayer{}, PopClip{}}), 1, 1, 4},
+        {"frosted", scene({frosted, tint, chip, PopLayer{}}), 1, 1, 4},
+        // An effect around another over a backdrop: the outer layer's pass is interrupted while it paints into the
+        // shared surface that its child used before it.
+        {"nested", scene({hosting, tint, inner, chip, PopLayer{}, PopLayer{}}), 2, 2, 6},
+        {"turned",
+         scene({PushTransform{{.8253356f, .5646425f, -.5646425f, .8253356f, 14.3f, 2.2f}},
+                layer(moved({0, 0}, 3, {{2, 2}, {14, 10}}), .9f),
+                DrawRect{{{1, 1}, {16, 12}}, {.9f, .2f, .1f, .6f}, 3, {}, FillShape::rectangle, true}, PopLayer{},
+                PopTransform{}}),
+         1, 1, 2},
+    };
+    for (bool batched : {false, true}) {
+        VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
+                              vertex,        fragment,    image,     1};
+        if (batched) context.batch_vertex_spirv = batch;
+        context.backdrop_spirv = backdrop;
+        VulkanRenderer gpu(context);
+        const std::string path = batched ? "batch" : "reference";
+        check(has(gpu.register_layer_effect({"", shift, shift_kinds}), "invalid_identifier", "/shader") &&
+                  has(gpu.register_layer_effect({"test.shift", vertex, shift_kinds}), "effect_abi", "/fragment_spirv"),
+              "An effect needs an identity and its own entry point");
+        const auto sampling = gpu.register_layer_effect({"test.shift", image, shift_kinds});
+        check(has(sampling, "effect_abi", "/fragment_spirv") &&
+                  sampling.front().message.find("does not permit samplers") != std::string::npos,
+              "Sampling artifacts are outside effect-v1");
+        check(has(gpu.register_procedural_fill({"test.shift", shift, {ShaderProfile::fill_v1, {}}}), "procedural_abi",
+                  "/fragment_spirv") &&
+                  has(gpu.register_layer_effect({"test.shift", shift, {ShaderProfile::fill_v1, {}}}), "effect_abi",
+                      "/declaration/profile"),
+              "Effects and fills do not stand in for each other");
+        check(has(gpu.register_layer_effect({"test.shift", shift, manifest_file("effect.probe.parameters.json")}),
+                  "shader_artifact_mismatch", "/declaration/artifact/sha256") &&
+                  has(gpu.unregister_layer_effect("test.shift"), "unknown_shader", "/shader") &&
+                  !gpu.layer_effect_parameters("test.shift"),
+              "Rejected registrations register nothing");
+        CompiledShader compiled{"", "", {probe.begin(), probe.end()}, {}, {}, "test.probe", probe_kinds};
+        auto combined = compiled;
+        combined.fill = "test.fill";
+        check(has(gpu.register_shader(combined), "unsupported_combination", "/shader"),
+              "An effect combines with no fill");
+        check(gpu.register_layer_effect({"test.shift", shift, shift_kinds}).empty() &&
+                  gpu.register_shader(compiled).empty() && gpu.layer_effect_parameters("test.shift") == shift_kinds &&
+                  gpu.layer_effect_parameters("test.probe") == probe_kinds &&
+                  !gpu.procedural_fill_parameters("test.probe"),
+              "Effects register in their own identity space, alone or from a set");
+
+        std::uint64_t frame = 1;
+        const auto render = [&](const UiDrawList& list, float scale, const std::string& name) {
+            const auto extent = *capture_extent({32, 32}, scale).value;
+            host.resize({extent.width, extent.height});
+            host.begin(gpu);
+            check(gpu.submit({frame, {32, 32}, scale}, list).empty(), ("Effect scene rejected: " + name).c_str());
+            auto pixels =
+                host.finish(("effect-" + name + "-" + path + "-" + std::to_string(extent.width) + ".ppm").c_str());
+            gpu.retire(frame++);
+            return pixels;
+        };
+        for (float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
+            for (const auto& [name, list, layers, effects, passes] : scenes) {
+                const auto actual = render(list, scale, name);
+                const auto stats = gpu.submission_stats();
+                check(stats.layers == layers && stats.layer_effects == effects && stats.layer_effect_fallbacks == 0 &&
+                          stats.render_passes == passes,
+                      (std::string("An effect adds one pass: ") + name).c_str());
+                // The turned scene's paint reaches past its region only where a pixel's corner does.
+                check(difference(actual, render(without(list), scale, std::string(name) + "-expected")) == 0,
+                      (std::string("An effect that moves nothing must keep its layer: ") + name).c_str());
+            }
+            // Whole device pixels at every scale, and the same directions under a quarter turn.
+            const Affine2D away{1, 0, 0, 1, -4, 8};
+            const auto shifted = render(scene({layer(moved({4, -8}, 9)), tint, chip, PopLayer{}}), scale, "shifted");
+            check(difference(shifted, render(scene({PushClip{{{-3, -4}, {38, 36}}}, PushLayer{}, PushTransform{away},
+                                                    tint, chip, PopTransform{}, PopLayer{}, PopClip{}}),
+                                             scale, "shifted-expected")) <= 1,
+                  "An effect reads the layer at logical offsets");
+            const Affine2D quarter{0, 1, -1, 0, 28, 2};
+            check(difference(render(scene({PushTransform{quarter}, layer(moved({4, -8}, 9)), tint, chip, PopLayer{},
+                                           PopTransform{}}),
+                                    scale, "quarter"),
+                             render(scene({PushTransform{quarter}, PushLayer{}, PushTransform{away}, tint, chip,
+                                           PopTransform{}, PopLayer{}, PopTransform{}}),
+                                    scale, "quarter-expected")) <= 1,
+                  "Offsets turn with the box");
+            // The probe over the box widened by 4 units; its result covers that region and nothing else.
+            const auto probed = [&](float what, float time = 0) {
+                LayerEffect request{"test.probe", {what, Point{.25f, .625f}, Color{.8f, .4f, .2f, .5f}}};
+                request.time = time;
+                request.reach = 4;
+                return render({{layer({request, box, {}}), chip, PopLayer{}}}, scale,
+                              "probe-" + std::to_string(int(what)));
+            };
+            const auto width = unsigned(32 * scale);
+            const auto rgb = [](std::array<double, 3> linear) {
+                std::array<int, 4> result{0, 0, 0, 255};
+                for (int c = 0; c < 3; ++c) result[c] = int(std::lround(srgb_encode(linear[c]) * 255));
+                return result;
+            };
+            const auto positions = probed(0, 3.25f);
+            const auto first_x = unsigned(std::floor(2 * scale)), last_x = unsigned(std::ceil(30 * scale)) - 1,
+                       first_y = unsigned(std::floor(1 * scale)), last_y = unsigned(std::ceil(27 * scale)) - 1;
+            for (const auto x : {first_x, width / 2, last_x})
+                for (const auto y : {first_y, width / 2, last_y})
+                    pixel(positions, width, x, y,
+                          rgb({((x + .5) / scale - 6 + 16) / 64, ((y + .5) / scale - 5 + 16) / 64, .25}),
+                          "Effect positions and time");
+            for (const auto [x, y] : {std::pair{first_x - 1, width / 2},
+                                      {last_x + 1, width / 2},
+                                      {width / 2, first_y - 1},
+                                      {width / 2, last_y + 1}})
+                pixel(positions, width, x, y, {0, 0, 0, 255}, "An effect draws its region alone");
+            pixel(probed(1), width, width / 2, width / 2, rgb({20 / 64., 18 / 64., scale / 4.}),
+                  "Effect size and device scale");
+            pixel(probed(2), width, width / 2, width / 2, rgb({4 / 64., .25, .625}), "Effect reach and point");
+            // Linear light, and no channel above the alpha of a premultiplied result.
+            const auto linear = [](double c) { return std::pow((c + .055) / 1.055, 2.4); };
+            pixel(probed(3), width, width / 2, width / 2, rgb({.5, linear(.4), linear(.2)}), "Effect color and clamp");
+        }
+        // What the layer paints outside the region is cut, before the effect reads it.
+        const Rect small{{10, 9}, {8, 6}};
+        check(difference(render(scene({layer(moved({0, 0}, 2, small)), tint, PopLayer{}}), 2, "cut"),
+                         render(scene({PushClip{{{8, 7}, {12, 10}}}, PushLayer{}, tint, PopLayer{}, PopClip{}}), 2,
+                                "cut-expected")) == 0,
+              "An effect cuts its layer at its region");
+        const auto before = render(ground, 2, "empty-expected");
+        LayerEffect flood{"test.probe", {3.f, Point{}, Color{1, 1, 1, 1}}};
+        check(difference(render(scene({layer({flood, small, {}}), PopLayer{}}), 2, "empty"), before) == 0 &&
+                  difference(
+                      render(scene({layer({flood, small, {}}), DrawRect{{{0, 0}, {4, 4}}, {1, 0, 0, 1}}, PopLayer{}}),
+                             2, "elsewhere"),
+                      before) == 0,
+              "Nothing painted in the region composes nothing");
+        // Past the clip its last pixels repeat, on every side.
+        const Rect pane{{4, 4}, {16, 16}};
+        const DrawRect left{{{0, 0}, {5, 32}}, {1, 0, 0, 1}}, right{{{5, 0}, {27, 32}}, {0, 0, 1, 1}};
+        const auto past = [&](float x) {
+            return render({{PushClip{pane}, layer(moved({x, x}, 0, pane)), left, right, PopLayer{}, PopClip{}}}, 1,
+                          "past");
+        };
+        const auto repeated = past(-100), forth = past(1e30f);
+        for (const unsigned at : {4u, 11u, 19u}) {
+            pixel(repeated, 32, at, at, {255, 0, 0, 255}, "Pixels before the clip repeat its first");
+            pixel(forth, 32, at, at, {0, 0, 255, 255}, "Pixels past the clip repeat its last");
+        }
+        // A backend without the shader composes the layer as it was painted.
+        auto missing = scenes.front().list;
+        for (auto& command : missing.commands)
+            if (auto* pushed = std::get_if<PushLayer>(&command)) pushed->effect->request.shader = "test.missing";
+        check(difference(render(missing, 2, "fallback"), render(without(missing), 2, "fallback-expected")) == 0,
+              "An unregistered effect keeps its layer");
+        render(missing, 2, "fallback");
+        check(gpu.submission_stats().layer_effect_fallbacks == 1 && gpu.submission_stats().layer_effects == 0 &&
+                  gpu.submission_stats().render_passes == 1,
+              "A fallback is counted and costs no pass");
+        render(scene({layer(moved({0, 0}), 0), chip, PopLayer{}}), 1, "invisible");
+        check(gpu.submission_stats().layer_effect_fallbacks == 0 && gpu.submission_stats().layer_effects == 0,
+              "An invisible layer runs no effect");
+
+        // Fifteen layers with effects or blurs share one more surface.
+        auto many = ground;
+        for (int i = 0; i < 15; ++i) {
+            auto pushed = layer(moved({1, 0}, 2));
+            if (i % 2) pushed.blur = 1;
+            many.commands.insert(many.commands.end(), {pushed, chip, PopLayer{}});
+        }
+        render(many, 1, "many");
+        check(gpu.submission_stats().layer_effects == 15 && gpu.submission_stats().layer_blurs == 7 &&
+                  gpu.submission_stats().surfaces <= max_vulkan_layers,
+              "Layers with effects must share their scratch surface");
+        many.commands.insert(many.commands.end(), {layer(moved({1, 0})), chip, PopLayer{}});
+        host.resize({32, 32});
+        host.begin(gpu);
+        const auto pending = gpu.pending_uploads();
+        check(has(gpu.submit({frame, {32, 32}, 1}, many), "layer_limit", "/commands"),
+              "The shared surface counts toward the limit");
+        const auto rejected = [&](LayerEffectPass effect, const char* code, const char* where) {
+            const auto errors = gpu.submit({frame, {32, 32}, 1}, {{layer(std::move(effect)), chip, PopLayer{}}});
+            return has(errors, code, std::string("/commands/0/effect") + where) && gpu.pending_uploads() == pending;
+        };
+        auto wrong = moved({0, 0});
+        wrong.request.parameters = {1.f};
+        check(rejected(wrong, "effect_parameter_mismatch", "/parameters/0"), "An effect's parameters are typed");
+        wrong.request.parameters.clear();
+        wrong.request.named_parameters = NamedShaderParameters{{"offsets", Point{}}};
+        check(!gpu.submit({frame, {32, 32}, 1}, {{layer(wrong), chip, PopLayer{}}}).empty(),
+              "An effect's named parameters are checked");
+        auto far = moved({0, 0});
+        far.rect = {{3e38f, 0}, {3e38f, 4}};
+        check(!gpu.submit({frame, {32, 32}, 1}, {{layer(far), chip, PopLayer{}}}).empty(),
+              "Unrepresentable effect boxes reject");
+
+        // An effect in flight is replaced at once and its pipeline stays until the frame retires.
+        check(gpu.submit({frame, {32, 32}, 1}, scenes.front().list).empty(), "Effect submission rejected");
+        host.finish(("effect-retire-" + path + ".ppm").c_str());
+        check(gpu.register_layer_effect({"test.shift", shift, shift_kinds}).empty() && gpu.retiring_shaders() == 1 &&
+                  gpu.unregister_layer_effect("test.shift").empty() && gpu.retiring_shaders() == 1,
+              "An effect in flight keeps its pipeline for the frame");
+        gpu.retire(frame++);
+        check(gpu.retiring_shaders() == 0, "Retiring the frame must release its replaced pipeline");
+        for (std::size_t i = 1; i < max_vulkan_layer_effects; ++i)
+            check(gpu.register_layer_effect({"test.filler" + std::to_string(i), shift, shift_kinds}).empty(), "Filler");
+        check(has(gpu.register_layer_effect({"test.shift", shift, shift_kinds}), "layer_effect_limit", "/shader"),
+              "Effects have their own capacity");
+    }
+}
 void path_fixtures(Host& host) {
     using namespace kumihimo;
     CpuFrameCapture cpu;
@@ -5295,6 +5568,7 @@ int main(int argc, char** argv) {
                 layer_fixtures(host);
                 surface_budget_fixtures(host);
                 backdrop_fixtures(host);
+                layer_effect_fixtures(host);
                 path_fixtures(host);
                 external_texture_fixtures(host);
 #ifdef KUMIHIMO_REAL_GLYPH_FIXTURES

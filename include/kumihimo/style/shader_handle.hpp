@@ -39,9 +39,12 @@ concept ShaderType = requires {
     { S::profile } -> std::convertible_to<ShaderProfile>;
 };
 template<class S>
-concept FillShaderType = ShaderType<S> && S::profile != ShaderProfile::sdf_v1;
+concept FillShaderType =
+    ShaderType<S> && (S::profile == ShaderProfile::fill_v1 || S::profile == ShaderProfile::fill_texture_v1);
 template<class S>
 concept ShapeShaderType = ShaderType<S> && S::profile == ShaderProfile::sdf_v1;
+template<class S>
+concept EffectShaderType = ShaderType<S> && S::profile == ShaderProfile::effect_v1;
 
 // ShaderParameterTrack whose keys have the parameter's type. Textures do not animate.
 template<ShaderParameterType T> struct TypedShaderKeyframe {

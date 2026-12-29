@@ -30,7 +30,7 @@ std::string save_view_schema() {
     const char* const types[] = {"text",    "string",  "identifier", "number",  "whole",    "boolean", "color",
                                  "size",    "keyword", "numbers",    "strings", "range",    "state",   "command",
                                  "data",    "tracks",  "track",      "records", "fill",     "shape",   "shadow",
-                                 "timings", "element", "names",      "paint",   "gradient", "matrix"};
+                                 "timings", "element", "names",      "paint",   "gradient", "matrix",  "effect"};
     const char* const children[] = {"none",       "elements", "two_panes", "options", "tabs",
                                     "components", "sections", "columns",   "menus",   "menu_items"};
     const std::pair<ViewStateTypes, const char*> states[] = {

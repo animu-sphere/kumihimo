@@ -130,15 +130,15 @@ Assignment assign(StyleDeclarations& d, std::string_view property, const ThemeVa
 }
 bool outline_field(std::string_view property) { return property.starts_with("outline/"); }
 // Rule bindings may also name one parameter of the rule's shader request:
-// background_procedural/parameters/<name> or background_custom_shape/parameters/<name>.
+// background_procedural/parameters/<name>, background_custom_shape/parameters/<name> or effect/parameters/<name>.
 struct ParameterProperty {
     std::string_view field;
     std::string_view name;
 };
 std::optional<ParameterProperty> parameter_property(std::string_view property) {
     constexpr std::string_view suffix = "/parameters/";
-    for (std::string_view field :
-         {std::string_view("background_procedural"), std::string_view("background_custom_shape")})
+    for (std::string_view field : {std::string_view("background_procedural"),
+                                   std::string_view("background_custom_shape"), std::string_view("effect")})
         if (property.starts_with(field) && property.substr(field.size()).starts_with(suffix))
             return ParameterProperty{field, property.substr(field.size() + suffix.size())};
     return std::nullopt;
@@ -157,6 +157,7 @@ bool set_parameter(std::optional<std::optional<Request>>& field, std::string_vie
     return true;
 }
 bool assign_parameter(StyleDeclarations& d, const ParameterProperty& property, const ProceduralValue& value) {
+    if (property.field == "effect") return set_parameter(d.effect, property.name, value);
     return property.field == "background_procedural" ? set_parameter(d.background_procedural, property.name, value)
                                                      : set_parameter(d.background_custom_shape, property.name, value);
 }

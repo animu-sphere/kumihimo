@@ -17,6 +17,9 @@ namespace kumihimo {
 namespace {
 
 bool moving(const DrawCommand& command) {
+    if (const auto* layer = std::get_if<PushLayer>(&command))
+        return layer->effect && layer->opacity > 0 &&
+               (layer->effect->parameter_animation_active || layer->effect->request.time_rate != 0);
     const auto* rect = std::get_if<DrawRect>(&command);
     return rect && (rect->parameter_animation_active || (rect->procedural && rect->procedural->time_rate != 0) ||
                     (rect->custom_shape && rect->custom_shape->time_rate != 0));
@@ -71,11 +74,20 @@ bool time_dependent(const UiDrawList& list, Rect visible) {
         bool transparent = false; // Inside a layer whose accumulated opacity is zero.
         double spread = 0;        // How far the blurs of the open layers carry a pixel, and where the outermost ends.
         Bounds reach{-unbounded, -unbounded, unbounded, unbounded};
+        // The region of the outermost open effect, which any motion inside it can change throughout, as it shows
+        // through the blurs of the layers around it.
+        std::optional<Bounds> region;
     };
     enum class Kind : std::uint8_t { clip, transform, layer };
     std::vector<std::pair<Kind, State>> stack; // Each entry holds the state its push replaced.
     State state;
     bool hidden_motion = false; // A drawn moving command outside `visible` that a later backdrop blur may sample.
+    // Where drawing within `bounds`, already clipped, shows through the open layers.
+    const auto shown = [&](Bounds bounds) {
+        if (bounds.empty()) return bounds;
+        if (state.region) return *state.region;
+        return state.spread > 0 ? bounds.grown(state.spread).meet(state.reach) : bounds;
+    };
     for (const auto& command : list.commands) {
         if (const auto* clip = std::get_if<PushClip>(&command)) {
             stack.emplace_back(Kind::clip, state);
@@ -91,14 +103,27 @@ bool time_dependent(const UiDrawList& list, Rect visible) {
                     return true;
             }
             state.transparent = state.transparent || !(layer->opacity > 0);
+            if (const auto& effect = layer->effect; effect && !state.transparent) {
+                const auto& r = effect->rect;
+                const auto box = Bounds{r.origin.x, r.origin.y, double(r.origin.x) + r.size.width,
+                                        double(r.origin.y) + r.size.height}
+                                     .grown(effect->request.reach);
+                const auto region =
+                    shown(map(compose(state.transform, effect->transform), box).grown(1).meet(state.clip));
+                if (moving(command) && !region.empty()) {
+                    if (!region.meet(view).empty()) return true;
+                    hidden_motion = true;
+                }
+                state.region = region;
+            }
             if (layer->blur > 0) {
                 if (state.spread == 0) state.reach = state.clip;
                 state.spread += double(layer->blur) + 1; // A device pixel of rounding.
             }
             // A clipped layer shows nothing outside its clip's bounds; what it paints there can still blur into them.
             if (const auto& mask = layer->clip) {
-                auto& shown = state.spread > 0 ? state.reach : state.clip;
-                shown = shown.meet(map(state.transform, mask->transform.map(mask->rect)));
+                auto& limit = state.spread > 0 || state.region ? state.reach : state.clip;
+                limit = limit.meet(map(state.transform, mask->transform.map(mask->rect)));
             }
         } else if (std::holds_alternative<PopClip>(command) || std::holds_alternative<PopTransform>(command) ||
                    std::holds_alternative<PopLayer>(command)) {
@@ -109,7 +134,7 @@ bool time_dependent(const UiDrawList& list, Rect visible) {
                 state = stack.back().second;
                 stack.pop_back();
             }
-        } else if (moving(command) && !state.transparent) {
+        } else if (!state.transparent && moving(command)) {
             const auto& rect = std::get<DrawRect>(command);
             // Shape effects extend past the box in local units; antialiased coverage adds a root-unit fringe.
             double effect = 0;
@@ -121,9 +146,7 @@ bool time_dependent(const UiDrawList& list, Rect visible) {
                 Bounds{rect.rect.origin.x, rect.rect.origin.y, double(rect.rect.origin.x) + rect.rect.size.width,
                        double(rect.rect.origin.y) + rect.rect.size.height}
                     .grown(effect);
-            auto bounds = map(state.transform, local).grown(1).meet(state.clip);
-            if (bounds.empty()) continue;
-            if (state.spread > 0) bounds = bounds.grown(state.spread).meet(state.reach);
+            const auto bounds = shown(map(state.transform, local).grown(1).meet(state.clip));
             if (bounds.empty()) continue;
             if (!bounds.meet(view).empty()) return true;
             hidden_motion = true;
@@ -307,6 +330,12 @@ std::vector<Diagnostic> detail::validate_commands(std::span<const DrawCommand> c
                     }
                     if (command.color_matrix) check.color_matrix(*command.color_matrix, path + "/color_matrix");
                     check.range(command.blur, path + "/blur", 0, max_blur_radius, "a radius in [0, 64]");
+                    if (command.effect) {
+                        const auto at = path + "/effect";
+                        check.layer_effect(command.effect->request, at, true);
+                        check.rect(command.effect->rect, at + "/rect");
+                        transform(command.effect->transform, at + "/transform");
+                    }
                     if (++layers == max_draw_layer_depth + 1)
                         check.error("layer_limit", path, "Layer nesting exceeds the limit (8).");
                     push({Kind::layer, axis_aligned()}, path);

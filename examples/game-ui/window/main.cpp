@@ -1,5 +1,5 @@
 // The game UI in a Win32 window, drawn by the Vulkan backend: the same game, menus and HUD that ../main.cpp checks without
-// a window, with the skills' cooldowns drawn by a shader of the game's own. The host owns the window, its input, the
+// a window, with the skills' cooldowns and a failing readout drawn by shaders of the game's own. The host owns the window, its input, the
 // device, the swapchain and time; the game draws no world. With --hot-reload it rebuilds an edited shader and replaces
 // it while the game runs, and a shader that is refused leaves the HUD as it is.
 #ifndef NOMINMAX
@@ -1039,6 +1039,33 @@ struct App {
         require(stats.procedural_fills == 2 && stats.procedural_fallbacks == 0,
                 "Both cooldowns must be drawn by the shader");
     }
+    // Checks where the failing readout's left edge lies in the middle of each band against the shift that the world's
+    // time gives it, clear of the panel's round corners.
+    void check_interference() const {
+        const auto& elements = hud().app().inspection().elements;
+        const auto element = std::ranges::find_if(elements, [](const auto& e) { return e.id == "vitals"; });
+        require(element != elements.end() && element->geometry, "The HUD shows no readout");
+        const auto& box = element->geometry->border_box;
+        constexpr double amount = 3, band = 5, corner = 12;
+        const auto row_of = [&](std::size_t y) { return captured.pixels.begin() + std::ptrdiff_t(y * extent.width); };
+        const auto ground = captured.pixels.front();
+        int shifted = 0;
+        for (int row = 0; (row + 1) * band <= box.size.height; ++row) {
+            const double middle = (row + .5) * band;
+            if (middle < corner || middle > box.size.height - corner) continue;
+            const auto line = row_of(static_cast<std::size_t>((box.origin.y + middle) * scale));
+            const auto edge =
+                std::find_if(line, line + extent.width, [&](const auto& pixel) { return pixel != ground; });
+            const double shift = amount * std::sin(row * 2.4 + hud().app().time() * 9);
+            require(std::abs((edge - line) - (box.origin.x - shift) * scale) <= 1.5,
+                    "Band " + std::to_string(row) + " of the readout lies elsewhere");
+            shifted += std::abs(shift) > 1;
+        }
+        require(shifted > 1, "The smoke must catch the readout shaking");
+        const auto stats = renderer->submission_stats();
+        require(stats.layer_effects == 1 && stats.layer_effect_fallbacks == 0,
+                "The failing readout must be drawn by the shader");
+    }
     Hud& hud() const { return const_cast<Game&>(game).hud(); }
     const World& game_world() const { return game.world(); }
 
@@ -1160,6 +1187,12 @@ struct App {
                 if (!shot(8)) return;
                 require(captured.extent.width != kept.extent.width, "The window must have another size");
                 check_cooldowns(false);
+                require(renderer->submission_stats().layer_effects == 0, "A steady readout must cost no pass");
+                for (int i = 0; i < 130; ++i) game.advance(.1); // The cold leaves little health.
+                return capture();
+            case 16:
+                if (!shot(9)) return;
+                check_interference();
                 next();
                 quit = true;
                 return;
@@ -1191,8 +1224,8 @@ int wmain(int argc, wchar_t** argv) {
             directory = argv[2];
             fs::create_directories(directory);
             for (const auto& entry : shader_set().shaders)
-                for (const auto& name : {entry.artifact, entry.fill_parameters})
-                    write_bytes(directory / name, read_bytes(fs::path(GAME_UI_SHADER_DIR) / name));
+                for (const auto& name : {entry.artifact, entry.fill_parameters, entry.effect_parameters})
+                    if (!name.empty()) write_bytes(directory / name, read_bytes(fs::path(GAME_UI_SHADER_DIR) / name));
         }
         App app(directory);
         app.smoke = smoke;
@@ -1212,7 +1245,7 @@ int wmain(int argc, wchar_t** argv) {
         }
         app.shutdown();
         if (validation_errors) app.fail(std::to_string(validation_errors) + " Vulkan validation errors");
-        if (smoke && app.failure.empty() && app.step != 16) app.fail("The smoke ended early");
+        if (smoke && app.failure.empty() && app.step != 17) app.fail("The smoke ended early");
         if (!app.failure.empty()) throw std::runtime_error(app.failure);
         if (smoke)
             std::cout << "Hot reload smoke passed: " << app.reports.size() << " replacements and " << app.captures

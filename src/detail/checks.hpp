@@ -6,6 +6,7 @@
 #include <kumihimo/style/custom_shape.hpp>
 #include <kumihimo/style/gradient.hpp>
 #include <kumihimo/style/outline.hpp>
+#include <kumihimo/style/layer_effect.hpp>
 #include <kumihimo/style/procedural_fill.hpp>
 #include <kumihimo/style/shader_parameters.hpp>
 #include <kumihimo/style/shadow.hpp>
@@ -228,9 +229,13 @@ public:
             color(value.glow->color, at + "/color");
         }
     }
+    void layer_effect(const LayerEffect& value, const Path& path, bool draw_command = false) {
+        shader_request(value, path, "effect", draw_command);
+        range(value.reach, path + "/reach", 0, max_layer_effect_reach, "a reach in [0, 256]");
+    }
 
 private:
-    // Shared by procedural fills and custom shapes: identity, typed parameters and host-time fields.
+    // Shared by procedural fills, custom shapes and layer effects: identity, typed parameters and host-time fields.
     // `kind` names the request in messages and prefixes the parameter-limit code.
     template<class Request>
     void shader_request(const Request& request, const Path& path, std::string_view kind, bool draw_command) {
@@ -256,9 +261,10 @@ private:
                         point(v, at);
                     else if constexpr (std::is_same_v<V, Color>)
                         color(v, at);
-                    else if (kind == "shape")
+                    else if (kind != "procedural")
                         error("unsupported_combination", at,
-                              "Custom shapes take numbers, points and colors; sample textures in a procedural fill.");
+                              "Custom shapes and layer effects take numbers, points and colors; sample textures in a "
+                              "procedural fill.");
                     else if (!v.value)
                         error("invalid_handle", at, "Use a nonzero image handle for a texture parameter.");
                 },

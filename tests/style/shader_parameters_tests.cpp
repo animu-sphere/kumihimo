@@ -117,7 +117,7 @@ void located_rejection() {
     check(rejects(manifest("fill-texture-v1", four), "texture_limit", "/parameters"),
           "fill-texture-v1 declares at most three textures");
 
-    ShaderParameters invalid{static_cast<ShaderProfile>(3), {{"a", static_cast<Kind>(4)}}};
+    ShaderParameters invalid{static_cast<ShaderProfile>(4), {{"a", static_cast<Kind>(4)}}};
     const auto errors = validate(invalid);
     check(has(errors, "unknown_value", "/profile") && has(errors, "unknown_value", "/parameters/0/kind"),
           "Validation rejects out-of-range enums");
@@ -288,6 +288,28 @@ void request_checks() {
     const CustomShape blob{.shader = "blob", .parameters = {red}};
     check(has(check_shader_values(blob, shape, "/s"), "shape_parameter_mismatch", "/s/0"),
           "A shape reports its own mismatch code");
+
+    const auto ripple = load_shader_parameters(manifest("effect-v1", R"({"name":"depth","kind":"number"})"));
+    check(ripple && ripple.value->profile == ShaderProfile::effect_v1 &&
+              has(load_shader_parameters(manifest("effect-v1", R"({"name":"t","kind":"texture"})")).diagnostics,
+                  "texture_profile", "/parameters/0/kind"),
+          "An effect's manifest declares no texture");
+    LayerEffect effect{.shader = "ripple", .parameters = {red}};
+    check(has(check_shader_values(effect, *ripple.value, "/e"), "effect_parameter_mismatch", "/e/0"),
+          "An effect reports its own mismatch code");
+    {
+        ShaderCatalog declared;
+        declared.effects.emplace("ripple", *ripple.value);
+        std::vector<ResolvedStyle> asked(2);
+        asked[0].effect = effect;
+        asked[1].effect = LayerEffect{.shader = "other", .parameters = {red}};
+        const auto errors = check_shaders(declared, asked);
+        check(errors.size() == 1 && has(errors, "effect_parameter_mismatch", "/nodes/0/effect/parameters/0"),
+              "Declared effects must be checked by node");
+        declared.effects["ripple"].profile = ShaderProfile::fill_v1;
+        check(has(check_shaders(declared, asked), "effect_parameter_mismatch", "/nodes/0/effect/shader"),
+              "A fill's declaration cannot stand in for an effect's");
+    }
 
     ShaderCatalog catalog;
     catalog.fills.emplace("aurora", fill);

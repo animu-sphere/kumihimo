@@ -55,6 +55,8 @@ Without arguments it plays the scenario by gamepad presses at 4:3, 16:9 and 21:9
 
 Its own [shader](../../examples/game-ui/ui/shaders/cooldown.slang) draws what is left of each skill's cooldown, with smooth edges and a marker where it ends. The HUD imports the shader and gives it each skill's share. The gradient it replaces is its declared fallback, which the window-free host paints. That host builds no shader, so it gives the declaration in C++. With `--hot-reload`, saving the shader [builds and replaces it](../architecture/rendering.md#implemented-shader-hot-reload) while the game runs or is paused; [development](../guides/development.md#win32-vulkan-game-ui) has the commands.
 
+A [second shader](../../examples/game-ui/ui/shaders/interference.slang) is a [layer effect](../architecture/rendering.md#implemented-layer-effects) over the readout of health, its panel, label and bar together: bands of it slip sideways while health at 30 or less still falls. The game says which condition the readout is in, and a variant of the view's style gives the effect. At its lowest the readout is still, so an idle HUD draws no further frames. The window-free host paints it still throughout, and the bar shows the same health.
+
 ## Proposed scenarios
 
 | Scenario | What it exercises |

@@ -12,7 +12,7 @@ namespace kumihimo {
 namespace {
 using Object = JsonValue::Object;
 using Array = JsonValue::Array;
-constexpr std::array<std::string_view, 3> profiles{"fill-v1", "sdf-v1", "fill-texture-v1"};
+constexpr std::array<std::string_view, 4> profiles{"fill-v1", "sdf-v1", "fill-texture-v1", "effect-v1"};
 constexpr std::array<std::string_view, 4> kinds{"number", "point", "color", "texture"};
 struct Failure {
     std::vector<Diagnostic> diagnostics;
@@ -213,7 +213,7 @@ JsonValue write_editor(const ShaderParameterEditorMetadata& editor) {
 std::vector<Diagnostic> validate(const ShaderParameters& declaration) {
     std::vector<Diagnostic> errors;
     detail::Checker check(errors);
-    check.enumeration(declaration.profile, ShaderProfile::fill_texture_v1, "/profile");
+    check.enumeration(declaration.profile, ShaderProfile::effect_v1, "/profile");
     if (declaration.parameters.size() > max_procedural_parameters)
         check.error("parameter_limit", "/parameters", "Declare at most 16 shader parameters.");
     std::set<std::string_view> names;
@@ -338,7 +338,7 @@ std::optional<std::size_t> find_parameter(const ShaderParameters& declaration, s
 
 namespace {
 constexpr const char* kind_names[] = {"number", "point", "color", "texture"};
-constexpr const char* profile_names[] = {"fill-v1", "sdf-v1", "fill-texture-v1"};
+constexpr const char* profile_names[] = {"fill-v1", "sdf-v1", "fill-texture-v1", "effect-v1"};
 Diagnostic mismatch(const char* code, std::string path, std::string message) {
     return {code, Severity::error, std::move(path), std::move(message), {}};
 }
@@ -376,22 +376,35 @@ void check_values(const Request& request, const ShaderParameters& declaration, c
     for (std::size_t v = 0; v < values.size(); ++v)
         if (kind_of(values[v]) != declared[v].kind) kind(declared[v], std::to_string(v));
 }
+// How a request of each kind is checked: the code of a mismatch, what messages call it and the profiles it takes.
+struct RequestKind {
+    const char* code;
+    const char* name;
+    bool (*takes)(ShaderProfile);
+};
+constexpr RequestKind kind_of_request(const ProceduralFill&) {
+    return {"procedural_parameter_mismatch", "fill",
+            [](ShaderProfile p) { return p == ShaderProfile::fill_v1 || p == ShaderProfile::fill_texture_v1; }};
+}
+constexpr RequestKind kind_of_request(const CustomShape&) {
+    return {"shape_parameter_mismatch", "shape", [](ShaderProfile p) { return p == ShaderProfile::sdf_v1; }};
+}
+constexpr RequestKind kind_of_request(const LayerEffect&) {
+    return {"effect_parameter_mismatch", "layer effect", [](ShaderProfile p) { return p == ShaderProfile::effect_v1; }};
+}
 // Checks a request against a declaration that must have one of the request's profiles.
 template<class Request>
 void check_request(const Request& request, const ShaderParameters& declaration, const std::string& at,
                    std::vector<Diagnostic>& errors) {
-    constexpr bool fill = std::is_same_v<Request, ProceduralFill>;
-    const char* code = fill ? "procedural_parameter_mismatch" : "shape_parameter_mismatch";
-    const bool profile =
-        fill ? declaration.profile != ShaderProfile::sdf_v1 : declaration.profile == ShaderProfile::sdf_v1;
-    if (!profile) {
-        errors.push_back(mismatch(code, at + "/shader",
+    const auto kind = kind_of_request(request);
+    if (!kind.takes(declaration.profile)) {
+        errors.push_back(mismatch(kind.code, at + "/shader",
                                   "Shader " + request.shader + " is declared with profile " +
-                                      profile_names[std::size_t(declaration.profile)] + ", not as a " +
-                                      (fill ? "fill." : "shape.")));
+                                      profile_names[std::size_t(declaration.profile)] + ", not as a " + kind.name +
+                                      "."));
         return;
     }
-    check_values(request, declaration, at + "/parameters", code, errors);
+    check_values(request, declaration, at + "/parameters", kind.code, errors);
 }
 } // namespace
 
@@ -407,6 +420,12 @@ std::vector<Diagnostic> check_shader_values(const CustomShape& request, const Sh
     check_values(request, declaration, path, "shape_parameter_mismatch", errors);
     return errors;
 }
+std::vector<Diagnostic> check_shader_values(const LayerEffect& request, const ShaderParameters& declaration,
+                                            const std::string& path) {
+    std::vector<Diagnostic> errors;
+    check_values(request, declaration, path, "effect_parameter_mismatch", errors);
+    return errors;
+}
 
 std::vector<Diagnostic> check_shaders(const ShaderCatalog& catalog, StyleView styles) {
     std::vector<Diagnostic> errors;
@@ -414,6 +433,9 @@ std::vector<Diagnostic> check_shaders(const ShaderCatalog& catalog, StyleView st
         const auto& fill = styles[i].background_procedural;
         const auto& shape = styles[i].background_custom_shape;
         const auto node = "/nodes/" + std::to_string(i);
+        if (const auto& effect = styles[i].effect)
+            if (const auto found = catalog.effects.find(effect->shader); found != catalog.effects.end())
+                check_request(*effect, found->second, node + "/effect", errors);
         if (fill && shape)
             if (const auto pair = catalog.shaped_fills.find(std::pair(shape->shader, fill->shader));
                 pair != catalog.shaped_fills.end()) {

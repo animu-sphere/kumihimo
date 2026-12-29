@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kumihimo/style/custom_shape.hpp>
+#include <kumihimo/style/layer_effect.hpp>
 #include <kumihimo/style/procedural_fill.hpp>
 #include <kumihimo/ui/document.hpp>
 #include <cstddef>
@@ -18,8 +19,9 @@ namespace kumihimo {
 class StyleView;
 
 // Shader ABI profiles whose shaders declare typed parameters: procedural fills without textures
-// (fill-v1), custom shapes (sdf-v1) and procedural fills that sample host images (fill-texture-v1).
-enum class ShaderProfile : std::uint8_t { fill_v1, sdf_v1, fill_texture_v1 };
+// (fill-v1), custom shapes (sdf-v1), procedural fills that sample host images (fill-texture-v1) and layer effects
+// (effect-v1).
+enum class ShaderProfile : std::uint8_t { fill_v1, sdf_v1, fill_texture_v1, effect_v1 };
 
 // Suggested inclusive interval and optional positive increment for a number editor.
 struct ShaderParameterRange {
@@ -91,10 +93,12 @@ std::optional<std::size_t> find_parameter(const ShaderParameters&, std::string_v
 
 // Checks a request's values against the declaration a backend binds them with: named values supply every declared
 // parameter with its kind and no other name, and positional values exactly the declared kinds in order. A fill
-// reports procedural_parameter_mismatch and a shape shape_parameter_mismatch, at `path` (the request's parameters)
-// followed by the name or index, or at `path` itself for a positional count. Request validation is separate.
+// reports procedural_parameter_mismatch, a shape shape_parameter_mismatch and an effect effect_parameter_mismatch, at
+// `path` (the request's parameters) followed by the name or index, or at `path` itself for a positional count. Request
+// validation is separate.
 std::vector<Diagnostic> check_shader_values(const ProceduralFill&, const ShaderParameters&, const std::string& path);
 std::vector<Diagnostic> check_shader_values(const CustomShape&, const ShaderParameters&, const std::string& path);
+std::vector<Diagnostic> check_shader_values(const LayerEffect&, const ShaderParameters&, const std::string& path);
 
 // A shaped fill's two declarations, as its artifact was reflected: the shape's (sdf-v1) and the fill's.
 struct ShapedFillDeclaration {
@@ -104,20 +108,22 @@ struct ShapedFillDeclaration {
 };
 
 // The declarations of the shaders a host registers, by logical identity, in the identity spaces a backend keeps:
-// procedural fills (fill-v1 or fill-texture-v1), custom shapes (sdf-v1) and shaped fills keyed by (shape, fill).
+// procedural fills (fill-v1 or fill-texture-v1), custom shapes (sdf-v1), shaped fills keyed by (shape, fill) and layer
+// effects (effect-v1).
 struct ShaderCatalog {
     std::map<std::string, ShaderParameters, std::less<>> fills;
     std::map<std::string, ShaderParameters, std::less<>> shapes;
     std::map<std::pair<std::string, std::string>, ShapedFillDeclaration, std::less<>> shaped_fills;
+    std::map<std::string, ShaderParameters, std::less<>> effects;
     bool operator==(const ShaderCatalog&) const = default;
 };
 
 // Checks the shader requests of resolved styles against the catalog, selecting declarations as a backend selects
 // artifacts: a style that requests a shape and a fill whose pair is declared checks both against the pair, and
 // otherwise each request against its own space. A request whose shader the catalog lacks is not checked, since a
-// backend without it paints the declared fallback. Paths are /nodes/<index>/background_procedural or
-// /nodes/<index>/background_custom_shape, then /parameters/...; a declaration of the wrong profile reports the
-// request's mismatch code at its /shader.
+// backend without it paints the declared fallback. Paths are /nodes/<index>/background_procedural,
+// /nodes/<index>/background_custom_shape or /nodes/<index>/effect, then /parameters/...; a declaration of the
+// wrong profile reports the request's mismatch code at its /shader.
 std::vector<Diagnostic> check_shaders(const ShaderCatalog&, StyleView);
 
 } // namespace kumihimo

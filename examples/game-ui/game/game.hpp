@@ -54,7 +54,10 @@ struct World {
     double dash_ready = 0, flare_ready = 0; // When each skill can be used again.
     game::Pack pack = game::starting_pack();
     // The cold takes health while the player is outside.
-    int health() const { return std::max(10, 100 - 5 * static_cast<int>(seconds)); }
+    int health() const { return std::max(lowest_health, 100 - 5 * static_cast<int>(seconds)); }
+    // The cold is taking the last of it. What it leaves at the end is steady again.
+    bool failing() const { return health() <= 30 && health() > lowest_health; }
+    static constexpr int lowest_health = 10;
 };
 constexpr double dash_cooldown = 4, flare_cooldown = 10;
 struct Settings {
@@ -87,15 +90,20 @@ struct Shown {
 
 enum class Source { view, cpp };
 
-// The shader that shades a skill's cooldown, by the name the HUD's requests give it, and the file the view imports.
+// The shader that shades a skill's cooldown and the one that shakes a failing readout, by the names the HUD's requests
+// give them, and the files the view imports.
 constexpr std::string_view cooldown_shader = "game_ui.cooldown", cooldown_file = "shaders/cooldown.slang";
-// Its parameters, for a host that draws the declared fallback instead and so builds no shader. A host that builds it
-// passes the declaration the build reflected.
+constexpr std::string_view interference_shader = "game_ui.interference",
+                           interference_file = "shaders/interference.slang";
+// Their parameters, for a host that draws the declared fallbacks instead and so builds no shader. A host that builds
+// them passes the declarations the build reflected.
 inline ShaderCatalog declared_shaders() {
     using enum ProceduralValueKind;
     return {.fills = {{std::string(cooldown_shader),
                        {.profile = ShaderProfile::fill_v1,
-                        .parameters = {{"left", number}, {"shade", color}, {"hand", color}}}}}};
+                        .parameters = {{"left", number}, {"shade", color}, {"hand", color}}}}},
+            .effects = {{std::string(interference_shader),
+                         {.profile = ShaderProfile::effect_v1, .parameters = {{"amount", number}, {"band", number}}}}}};
 }
 
 // The look both presentations share, and what a view needs of its files.
@@ -138,6 +146,7 @@ public:
                                                                                 .profiler = profiler,
                                                                                 .composes_from_state = true}),
           objective_(app_.state("objective", std::string("Reach the north gate"))), health_(app_.state("health", 0.f)),
+          condition_(app_.state("condition", std::string("steady"))),
           skills_(app_.state("skills", std::vector<ui::ViewRecord>{})),
           notices_(app_.state("notices", std::vector<ui::ViewRecord>{})) {
         // Each composition asks again, so a replaced shader's declaration checks the view that uses it.
@@ -190,12 +199,18 @@ public:
 
 private:
     static std::optional<ui::ViewShader> imported(const ShaderCatalog& declared, std::string_view file) {
-        const auto found = declared.fills.find(cooldown_shader);
-        if (file != cooldown_file || found == declared.fills.end()) return std::nullopt;
-        return ui::ViewShader{found->first, found->second};
+        const auto of = [](const auto& kind, std::string_view shader) -> std::optional<ui::ViewShader> {
+            const auto found = kind.find(shader);
+            if (found == kind.end()) return std::nullopt;
+            return ui::ViewShader{found->first, found->second};
+        };
+        if (file == cooldown_file) return of(declared.fills, cooldown_shader);
+        if (file == interference_file) return of(declared.effects, interference_shader);
+        return std::nullopt;
     }
     void project(ui::Change& c, const World& world) {
         c.set(health_, world.health() / 100.f);
+        c.set(condition_, std::string(world.failing() ? "failing" : "steady"));
         const auto skill = [&](std::string id, std::string label, double ready_at, double cooldown) {
             const double left = std::max(0., ready_at - world.seconds), share = left / cooldown;
             return ui::ViewRecord{
@@ -262,8 +277,17 @@ private:
         auto side_gap = side;
         side_gap.gap = 8.f;
         side_gap.child_presence = fades;
+        // The readout shakes while the player's condition fails.
+        auto vitals = side;
+        if (condition_.read() == "failing")
+            vitals.effect = LayerEffect{.shader = std::string(interference_shader),
+                                        .time_rate = 1,
+                                        .reach = 3,
+                                        .named_parameters = NamedShaderParameters{{"amount", 3.f}, {"band", 5.f}}};
+        auto readout = ui::Column({ui::Column({std::move(health)}, {.classes = {style("HudPanel")}})},
+                                  {.id = "vitals", .style = std::move(vitals)});
         auto play = ui::Column(
-            {ui::Row({panel("vitals", {std::move(health)}, side),
+            {ui::Row({std::move(readout),
                       panel("goal", {ui::Text(objective_).id("objective")}, {.min_width = 0.f, .shrink = 1.f}),
                       ui::Column(std::move(notices),
                                  {.id = "notices", .style = std::move(side_gap), .pointer_through = true})},
@@ -291,6 +315,7 @@ private:
     ui::Runtime app_;
     Signal<std::string> objective_;
     Signal<float> health_;
+    Signal<std::string> condition_;
     Signal<std::vector<ui::ViewRecord>> skills_, notices_;
 };
 

@@ -4,6 +4,7 @@
 
 import "game-ui.style.kumihimo"
 import shader "shaders/cooldown.slang" as Cooldown
+import shader "shaders/interference.slang" as Interference
 
 // What the game says of a skill. `cooling` is the share of its cooldown that is left. The declared fields let a check
 // reach the skill's shader without a game.
@@ -43,10 +44,24 @@ component Skill {
     }
 }
 
+// The readout of the player's condition, which shakes while it fails. Where no backend draws the shader it stays still.
+style Vitals {
+    variant steady { }
+    variant failing {
+        effect: Interference {
+            amount: 3
+            band: 5
+            reach: 3
+            time_rate: 1
+        }
+    }
+}
+
 // Its panels keep presses from the world; the boxes that only place them let presses through.
 view GameHud {
     input objective: string
     input health: float
+    input condition: string
     input skills: list<SkillState>
     input notices: list<record>
 
@@ -70,10 +85,14 @@ view GameHud {
                 gap: 16
                 Column {
                     id: vitals
-                    style: HudPanel
+                    style: Vitals
+                    variant: (condition)
                     width: 240
                     shrink: 0
-                    ProgressBar { id: health  style: Health  label: "Health"  value: health }
+                    Column {
+                        style: HudPanel
+                        ProgressBar { id: health  style: Health  label: "Health"  value: health }
+                    }
                 }
                 Column {
                     id: goal

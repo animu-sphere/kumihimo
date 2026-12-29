@@ -2649,6 +2649,7 @@ void schema() {
                              : property.type == ViewValueType::keyword
                                  ? std::string(property.accepts.substr(0, property.accepts.find(',')))
                              : property.type == ViewValueType::shape    ? "S { }"
+                             : property.type == ViewValueType::effect   ? "none"
                              : property.type == ViewValueType::shadow   ? "shadow(0 1, 2, #102030)"
                              : property.type == ViewValueType::gradient ? "linear(0 0, 0 1, #102030, #10203000)"
                              : property.type == ViewValueType::matrix   ? "saturation(0.5)"
@@ -4409,6 +4410,76 @@ view V { Column { id: root  Column { id: badge  width: 40  height: 40  style: Ba
         check(reports(take(LoadedView::parse(source, "test.kumihimo")).sheet(scope), "view_value", source, "wobble"),
               "A style's shape value must not read a name");
     }
+}
+
+// `effect` takes an effect shader's instance, in an element or a style, and `none` clears it.
+void shader_effects() {
+    PlaceholderTextShaper text;
+    const ShaderParameters shake{
+        ShaderProfile::effect_v1,
+        {{"amount", ProceduralValueKind::number},
+         {"tint", ProceduralValueKind::color, ShaderParameterEditorMetadata{.default_value = Color{1, 1, 1, 1}}}}};
+    const ViewShaders shaders = [&](std::string_view file) -> std::optional<ViewShader> {
+        if (file == "shake.slang") return ViewShader{"test.shake", shake};
+        if (file == "wash.slang") return ViewShader{"test.wash", {ShaderProfile::fill_v1, {}}};
+        return std::nullopt;
+    };
+    ShaderCatalog catalog;
+    catalog.effects.emplace("test.shake", shake);
+    const std::string header = "import shader \"shake.slang\" as Shake\nimport shader \"wash.slang\" as Wash\n";
+    const auto source = header + R"view(token depth: number = 4
+style Failing {
+    effect: Shake { amount: token(depth)  reach: 6 }
+    hover { effect: none }
+}
+view V {
+    Column {
+        id: root
+        Column { id: own  height: 20  effect: Shake { amount: amount  time: 0.25  time_rate: 0.5  reach: 8 } }
+        Column { id: styled  height: 20  style: Failing }
+    }
+}
+)view";
+    Runtime view({.viewport = {160, 80}, .text = &text, .shaders = &catalog});
+    const auto amount = view.state("amount", 2.f);
+    view.view_shaders(shaders);
+    take(view.mount(take(Runtime::load_view(source, "effects.kumihimo"))));
+    const auto effect = [&](std::string_view id) {
+        const auto& inspection = view.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index]
+            .style.effect;
+    };
+    const auto expected = [](float value, float reach) {
+        LayerEffect made{.shader = "test.shake", .reach = reach};
+        made.named_parameters = NamedShaderParameters{{"amount", value}, {"tint", Color{1, 1, 1, 1}}};
+        return made;
+    };
+    auto own = expected(2, 8);
+    own.time = .25f;
+    own.time_rate = .5f;
+    check(effect("own") == own && effect("styled") == expected(4, 6) && !effect("root"),
+          "An effect's instance must request its shader with the values, defaults and settings it gives");
+    take(view.update([&](Change& change) { change.set(amount, 3.f); }));
+    own.named_parameters->at("amount") = 3.f;
+    check(effect("own") == own, "An effect's parameter must follow the host value it reads");
+    (void)take(view.dispatch({std::chrono::microseconds(1), PointerMove{{1}, {20, 30}}}, CommandSource::pointer));
+    check(!effect("styled"), "A state's `none` must clear the base rule's effect");
+
+    const auto scope = ViewScope().shaders(shaders).state("amount", amount);
+    const auto expect = [&](std::string_view property, std::string_view code, std::string_view covered,
+                            const char* message) {
+        const auto wrong = header + "view V { Column { " + std::string(property) + " } }";
+        check(reports(load(wrong, scope), code, wrong, covered), message);
+    };
+    expect("effect: Wash { }", "view_value", "Wash", "A fill shader must not give an effect");
+    expect("background: Shake { amount: 1  fallback: #000000 }", "view_value", "Shake",
+           "An effect shader must not fill a background");
+    expect("shape: Shake { amount: 1 }", "view_value", "Shake", "An effect shader must not give a shape");
+    expect("effect: 4", "view_value", "4", "An effect must be a shader instance");
+    expect("effect: Shake { amount: 1  reach: 257 }", "view_value", "257", "An effect reaches at most 256 points");
+    expect("effect: Shake { amount: 1  opacity: 1 }", "view_property", "opacity: 1",
+           "An effect must not take a fill's own setting");
+    expect("effect: Shake { }", "view_value", "Shake", "An effect's parameter without a default must be given");
 }
 
 // A Switch written in a view presents what the same C++ Switch presents, on and off, and a style's part blocks
@@ -10272,6 +10343,7 @@ int main() {
         combobox_parts();
         shaders();
         shader_shapes();
+        shader_effects();
         shaped_fill_pairs();
         font_imports();
         gradients();

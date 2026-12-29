@@ -406,6 +406,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "composition",
                 "backdrop_blur",
                 "blur",
+                "effect",
                 "clip_shape",
                 "mask",
                 "color_matrix",
@@ -536,6 +537,20 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
     if (const auto field = o.find("backdrop_blur"); field != o.end())
         s.backdrop_blur = real(field->second, path + "/backdrop_blur");
     if (const auto field = o.find("blur"); field != o.end()) s.blur = real(field->second, path + "/blur");
+    if (const auto field = o.find("effect"); field != o.end()) {
+        const auto at = path + "/effect";
+        const auto& effect =
+            object(field->second, at, {"shader", "parameters", "time"}, {"time_rate", "reach", "parameter_animation"});
+        LayerEffect parsed{string(effect.at("shader"), at + "/shader"), {}, real(effect.at("time"), at + "/time")};
+        read_shader_parameters(parsed, effect.at("parameters"), at + "/parameters", "effect");
+        if (const auto rate = effect.find("time_rate"); rate != effect.end())
+            parsed.time_rate = real(rate->second, at + "/time_rate");
+        if (const auto reach = effect.find("reach"); reach != effect.end())
+            parsed.reach = real(reach->second, at + "/reach");
+        if (const auto animation = effect.find("parameter_animation"); animation != effect.end())
+            parsed.parameter_animation = read_parameter_animation(animation->second, at + "/parameter_animation");
+        s.effect = std::move(parsed);
+    }
     if (const auto field = o.find("clip_shape"); field != o.end())
         s.clip_shape = choice<ClipShape>(field->second, path + "/clip_shape", clip_shape_names);
     if (const auto field = o.find("transform"); field != o.end()) {
@@ -1369,6 +1384,16 @@ JsonValue style_json(const ResolvedStyle& s) {
             encoded["glow"] =
                 JsonValue{Object{{"radius", real_json(shape.glow->radius)}, {"color", color_json(shape.glow->color)}}};
         result["background_custom_shape"] = JsonValue{std::move(encoded)};
+    }
+    if (s.effect) {
+        const auto& effect = *s.effect;
+        Object encoded{
+            {"shader", text(effect.shader)}, {"parameters", parameters_json(effect)}, {"time", real_json(effect.time)}};
+        if (effect.time_rate != 0) encoded["time_rate"] = real_json(effect.time_rate);
+        if (effect.reach != 0) encoded["reach"] = real_json(effect.reach);
+        if (!effect.parameter_animation.empty())
+            encoded["parameter_animation"] = parameter_animation_json(effect.parameter_animation);
+        result["effect"] = JsonValue{std::move(encoded)};
     }
     if (s.transition) {
         Array properties;

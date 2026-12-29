@@ -20,6 +20,7 @@ inline void clear_paint_fields(ResolvedStyle& style) {
     style.composition = neutral.composition;
     style.backdrop_blur = neutral.backdrop_blur;
     style.blur = neutral.blur;
+    style.effect.reset();
     style.clip_shape = neutral.clip_shape;
     style.mask.reset();
     style.color_matrix.reset();

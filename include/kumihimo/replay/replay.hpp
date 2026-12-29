@@ -115,9 +115,9 @@ struct ReplayText {
     bool operator==(const ReplayText&) const = default;
 };
 // How playback paints time-dependent output against the explicit animation clock.
-// fixed: the clock is only observed. Procedural fills and custom shapes paint at host time 0 and every node
-//        paints its accepted target style, as recordings without the declaration always have.
-// clock: each generation paints at its animation-clock time in seconds. Fills and shapes evaluate their phase
+// fixed: the clock is only observed. Procedural fills, custom shapes and layer effects paint at host time 0 and
+//        every node paints its accepted target style, as recordings without the declaration always have.
+// clock: each generation paints at its animation-clock time in seconds. Shader requests evaluate their phase
 //        and rate at that time, and property transitions ease as a StyleTransitions host presents them: a view
 //        replacement starts a track at the current clock time from the presented value, ticks advance it, boxes
 //        whose transition names `layout` move as a LayoutTransitions host presents them, and
