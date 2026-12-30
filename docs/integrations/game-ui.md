@@ -1,6 +1,6 @@
 # Game UI
 
-> Consumer design. The Proposed sections describe a workload, not support; no game has shipped on Kumihimo, and [the measured cost](#frame-cost) is that of the reference application. The [backlog](../roadmap/backlog.md#game-ui) owns the scenarios still to build and the [support matrix](../reference/support-matrix.md) the evidence.
+> Consumer design. The Proposed sections describe a workload, not support, and [the measured cost](#frame-cost) is that of the reference application. One small game, the solitaire [Kumi Klondike](https://github.com/snkmcb/kumi-klondike), has been released on Kumihimo; its [integration notes](https://github.com/snkmcb/kumi-klondike/blob/main/docs/integration.md) record how it draws its HUD and what it found. The [backlog](../roadmap/backlog.md#game-ui) owns the scenarios still to build and the [support matrix](../reference/support-matrix.md) the evidence.
 
 A game is another consumer of the one runtime, beside desktop, DCC, editor and agent UI. Its menus, HUD and inventory use the same documents, layout, input, semantics, paint and Replay, in C++ or `.kumihimo`. There is no game runtime, and a need found here becomes a general capability only when composition cannot meet it.
 
