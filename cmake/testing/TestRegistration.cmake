@@ -180,3 +180,37 @@ ${checks}
 }
 ")
 endfunction()
+
+# Bundles of a reference application's scenarios with the pinned real fonts, one per font backend this build has,
+# each verified. The first scenario is written twice: equal builds draw equal text, whatever fonts the system has.
+function(kumihimo_add_reference_font_checks name target suite)
+    if(NOT (KUMIHIMO_BUILD_FONTS_BUILTIN AND KUMIHIMO_BUILD_DEFAULT_FONTS))
+        return()
+    endif()
+    set(backends builtin)
+    if(KUMIHIMO_BUILD_FONTS)
+        list(APPEND backends profile)
+    endif()
+    list(GET ARGN 0 repeated)
+    foreach(backend IN LISTS backends)
+        set(check ${name}_fonts_${backend})
+        set(bundles ${CMAKE_CURRENT_BINARY_DIR}/reference-fonts/${name}/${backend})
+        foreach(scenario IN LISTS ARGN)
+            kumihimo_add_check(${check}.${scenario} ${target} smoke ${suite}
+                --snapshot ${scenario} ${bundles}/${scenario} --fonts ${backend})
+            set_tests_properties(${check}.${scenario} PROPERTIES FIXTURES_SETUP ${check}_${scenario})
+            if(TARGET kumihimo_snapshot_cli)
+                kumihimo_add_check(${check}_verify.${scenario} kumihimo_snapshot_cli smoke ${suite}
+                    verify ${bundles}/${scenario})
+                set_tests_properties(${check}_verify.${scenario} PROPERTIES FIXTURES_REQUIRED ${check}_${scenario})
+            endif()
+        endforeach()
+        kumihimo_add_check(${check}_repeat.${repeated} ${target} smoke ${suite}
+            --snapshot ${repeated} ${bundles}/repeat --fonts ${backend})
+        set_tests_properties(${check}_repeat.${repeated} PROPERTIES FIXTURES_SETUP ${check}_repeated)
+        kumihimo_add_command_check(${check}_equal smoke ${suite} "${CMAKE_COMMAND}"
+            -DEXPECTED=${bundles}/${repeated} -DACTUAL=${bundles}/repeat
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compare-directories.cmake)
+        set_tests_properties(${check}_equal PROPERTIES FIXTURES_REQUIRED "${check}_${repeated};${check}_repeated")
+    endforeach()
+endfunction()
