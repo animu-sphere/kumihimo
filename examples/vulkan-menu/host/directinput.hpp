@@ -45,6 +45,7 @@ public:
                 if (result != DIERR_OTHERAPPHASPRIO) release_device();
                 return std::nullopt;
             }
+            settling_.acquired(time);
             result = device_->Poll();
         }
         DIJOYSTATE2 state{};
@@ -54,6 +55,7 @@ public:
             release_device();
             return std::nullopt;
         }
+        if (!settling_.settled(time)) return std::nullopt;
         return state;
     }
 
@@ -111,6 +113,7 @@ private:
     IDirectInputDevice8W* device_ = nullptr;
     HWND window_ = nullptr;
     std::chrono::microseconds next_scan_{};
+    Settling settling_;
     HRESULT last_error_ = S_OK;
     WORD vendor_, product_;
     bool axes_;

@@ -71,6 +71,20 @@ constexpr float release = 7849 / 32767.0f;
 // A held direction navigates once, then repeats after the delay at the interval, at most once per sample.
 constexpr std::chrono::microseconds repeat_delay{400'000}, repeat_interval{120'000};
 
+// A device just acquired answers with the state it had before, or a neutral one, until its next report arrives, and a
+// controller just plugged in can report neutral for a while more. A button held meanwhile would then look like a new
+// press, so an adapter gives no sample until this much time has passed; the first one it gives is what is really held.
+constexpr std::chrono::microseconds settle_time{250'000};
+
+class Settling {
+public:
+    void acquired(std::chrono::microseconds now) { until_ = now + settle_time; }
+    bool settled(std::chrono::microseconds now) const { return now >= until_; }
+
+private:
+    std::chrono::microseconds until_{0};
+};
+
 class Navigator {
 public:
     // `sample` is empty while no controller is connected or the window does not receive input.

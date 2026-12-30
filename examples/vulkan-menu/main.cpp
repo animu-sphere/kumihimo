@@ -2361,6 +2361,20 @@ struct App {
             if (policy.update(c.sample, time) != expected)
                 return fail(std::string("Gamepad mapping mismatch: ") + c.what);
         }
+        // Circle held across an acquisition, whose first readings are neutral: only the press after its release acts.
+        const auto circle = [](int ms) { return (ms >= 117 && ms < 1000) || ms >= 1200; };
+        gamepad::Settling settling;
+        policy = {};
+        std::vector<kumihimo::InputEvent> commands;
+        settling.acquired(std::chrono::microseconds{0});
+        for (int ms = 0; ms < 1500; ms += 3) {
+            const std::chrono::microseconds time = std::chrono::milliseconds(ms);
+            std::optional<gamepad::Sample> reading;
+            if (settling.settled(time)) reading = circle(ms) ? gamepad::Sample{gamepad::back} : gamepad::Sample{};
+            for (const auto& event : policy.update(reading, time)) commands.push_back(event);
+        }
+        expect(commands == std::vector<kumihimo::InputEvent>{{std::chrono::milliseconds(1200), kumihimo::Cancel{}}},
+               "Gamepad button held across an acquisition acted, or its next press did not");
         std::cout << "Gamepad mapping checked with " << std::size(cases) << " scripted samples.\n";
     }
     POINT center(const char* id) const {
