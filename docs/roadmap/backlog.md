@@ -13,7 +13,7 @@ Unselected, unfinished candidates. [Current](current.md) owns selected work, the
 
 ## Order across areas
 
-The framework is built on [components and styles](../architecture/ui-model.md#implemented-kumihimo-views) in this dependency order. A step says which candidates come first when several could be chosen; it is not a release plan, and identity, accessibility and input contracts are considered from the first step rather than left to a later one.
+The framework is built on [components and styles](../architecture/ui-model.md#implemented-kumihimo-views) in this dependency order. A step says which candidates come first when several could be chosen; it is not a release plan and does not order the milestone that [current](current.md) selected, and identity, accessibility and input contracts are considered from the first step rather than left to a later one.
 
 1. **Reactive updates and the design system**: [stage invalidation](#reactive-evaluation-and-presentation), [motion tokens](#tokens-and-widget-looks) and [transactional reload](#authoring-and-tooling).
 2. **Interaction and meaning**: context under [reactive composition](#authoring-and-tooling), [overlays, focus, event routing and gestures](#p0--overlay-focus-and-interaction), and [commands and semantics](#p1--accessibility-and-os-integration) shared by people, programs and agents.
@@ -112,37 +112,33 @@ External OS drags are under [OS integration](#p1--accessibility-and-os-integrati
 
 ## P1 — Typography and text editing
 
-Practical text handling, including mixed Latin and Japanese text. The [text](../architecture/text.md) page owns the contract and the [fonts proposal](../proposals/fonts.md#slices) the font slices.
+What the [current](current.md) text milestone leaves out. These candidates build on its segmentation, caret geometry, truncation, shared editing and glyph atlas rather than bringing their own. The [text](../architecture/text.md) page owns the contract and the [fonts proposal](../proposals/fonts.md#slices) the F-numbered font slices.
 
 ### Text editing
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| [TextEditor](../guides/text-editor.md) | Double-click word selection, scrolling inside the editor and while drag-selecting, caret blinking, editing presentation in Replay and snapshot bundles, multiple-line fields in the [editor fixture](../integrations/path-finder.md) | Inspector Notes survives long documents, selection across viewport edges, cancellation and replay |
-| Undo and redo | Undo inside text fields with editing-first routing; Control+Z/Control+Shift+Z for ordinary label-history commands, one host-owned entry per accepted change and none for a rejected one | Editing-first undo routing is tested; a rejected change leaves no history entry |
-| Clipboard | Asynchronous results, further consumers and clipboard types beyond the [Inspector's synchronous name copy, cut and paste](../guides/inspector-hierarchy.md#host-and-observation-boundary), with host shortcut adapters | A second consumer copies and pastes through the same host boundary; a late or failed result is rejected without changing accepted state |
-| Japanese IME | Physical IME validation, clause decoration, candidate window position and reconversion after the [Inspector composition](../guides/inspector-hierarchy.md#japanese-ime-composition) | Composition, commit and cancel are validated with a physical IME, with the candidate window beside the caret |
-| Unicode editing | Grapheme-cluster caret movement and deletion, BiDi, Unicode line breaking and script segmentation (F7) | Input, selection and editing of Japanese, English, emoji and combining sequences have tests |
+| [TextEditor](../guides/text-editor.md) | Multiple-line fields in the [editor fixture](../integrations/path-finder.md); documents beyond the 4096-byte buffer, realizing only the rows in view, when a consumer needs them | The fixture edits a multiple-line field; a large document scrolls and edits at a cost that follows what is in view |
+| IME reconversion | Reconversion of committed text, and further operating systems and IMEs | Committed text is reconverted in place with a physical IME, and each added platform has its own validation |
+| Bidirectional text and complex scripts (F5, F7) | Paragraph direction and bidirectional reordering by line, script itemization, caret affinity and selection across directions, and Arabic and mixed-direction shaping fixtures, under [international text layout](../architecture/text.md#proposed-international-text-layout) | Conformance tests of a named Unicode version pass, and mixed-direction text is measured, painted, selected and edited consistently |
 
 ### Fonts and typography
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| F5 FreeType and HarfBuzz hardening | Complex shaping fixtures and metrics on the existing [font shaper](../architecture/text.md#implemented-font-shaper) | Combining marks, Arabic and mixed-direction fixtures verify within declared support |
-| F6 Snapshot and Inspector | Backend identity in snapshot manifests; resolved face, fallback, missing glyphs, cache and atlas measurements in the Inspector | Backend metadata, pinned fonts and measurements are observable from a bundle and the live panel |
-| Spacing and truncation | Letter spacing and truncation with an ellipsis, beside the existing line height | A narrow label truncates identically on every backend and keeps its full text in semantics |
-| Advanced font rendering | Real-font caret and selection geometry, color glyphs, variable fonts, MSDF and advanced OpenType (F8); font metadata and licensing hooks under [font licensing](../reference/dependencies.md#font-licensing) | The selected feature is pinned in deterministic font fixtures |
-| [RichText](../guides/rich-text.md) and MarkdownView | Baseline alignment, italic and decorations, wrapping inside long words and links; selection, copying and inline content; structured Markdown | A document or conversational message displays and copies predictably; links and content boundaries are safe |
-| CodeEditor | Line numbers, token highlighting, diagnostics, search/replace and indentation on TextEditor, on a text base shared with RichText; completion and folding as needed | A `.kumihimo` or Slang source is edited and its diagnostics located without a separate text engine |
-
-F4, the dynamic atlas, is the persistent glyph atlas [performance candidate](#render-preparation-and-gpu-resources).
+| Paragraph typography | Word spacing, a line limit with an ellipsis on the last line, and tab stops | A reference screen that needs one lays out alike in C++ and `.kumihimo` and keeps its full text in semantics |
+| Advanced font rendering (F8) | Color glyphs in stated formats, variable fonts, MSDF for scaled and transformed text, and OpenType features; font asset metadata under [font licensing](../reference/dependencies.md#font-licensing) | The selected feature is pinned in deterministic font fixtures, and small text keeps its grayscale rasters |
+| Font packs and system fonts | Packs for further languages and emoji, and lookup of the operating system's fonts, each an explicit opt-in | A host adds a pack or turns lookup on; nothing downloads, and verification runs never use system fonts |
+| Text paint and effects | Gradients, outlines, glow and shadows on glyphs through the shared [paint](#paint-images-and-color) and [effects](#effects-and-composition), and per-glyph transforms at presentation | A heading or HUD label is decorated without changing its text, layout, caret or semantics |
+| [RichText](../guides/rich-text.md) and MarkdownView | Italic and decorations, wrapping inside long words and links; selection, copying and inline content; structured Markdown | A document or conversational message displays and copies predictably; links and content boundaries are safe |
+| CodeEditor | Line numbers, token highlighting, diagnostics, search/replace and indentation on TextEditor, on a text base shared with RichText; completion and folding as needed; for `.kumihimo` and Slang first | A `.kumihimo` or Slang source is edited and its diagnostics located without a separate text engine |
 
 ### Localization and international layout
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
 | Messages and catalogs | Locale and message identity, typed arguments, provider integration; versioned catalogs, fallback, runtime switching and atomic replacement; plural/select and locale formatting | Locale transitions are inspectable and reproduce in Replay |
-| Direction-aware layout | Direction-aware layout, text and icons under the [proposed logical edges](../architecture/layout.md#proposed-logical-direction-and-edges) | A right-to-left fixture mirrors layout, focus order and icons |
+| Direction-aware layout | Direction-aware layout, focus order and icons under the [proposed logical edges](../architecture/layout.md#proposed-logical-direction-and-edges); [bidirectional text](#text-editing) is separate | A right-to-left fixture mirrors layout, focus order and icons |
 
 See [localization](../architecture/localization.md), [dependency choices](../reference/dependencies.md#proposed-localization-choices) and [fixture selection](../guides/testing.md#localization-fixtures). A concrete localization library stays outside core.
 
@@ -181,7 +177,7 @@ Everyday controls and containers, chosen from [Settings](../integrations/setting
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| [NumberInput](../guides/text-number-input.md) / [VectorInput](../guides/vector-input.md) | Caret painting and pointer placement, numeric range semantics, increment/decrement actions, unit/step handling, modifier-scaled or vertical scrubbing; linked vector fields | Inspector transform editing supports precise and coarse changes with one accepted history operation per gesture |
+| [NumberInput](../guides/text-number-input.md) / [VectorInput](../guides/vector-input.md) | The shared caret painting and pointer placement in number fields, numeric range semantics, increment/decrement actions, unit/step handling, modifier-scaled or vertical scrubbing; linked vector fields | Inspector transform editing supports precise and coarse changes with one accepted history operation per gesture |
 | Mixed-value property editing | Shared Inspector properties across a selection, with distinct mixed and unset states and an explicit multi-target change policy | Mixed values display correctly; a rejected group edit keeps the earlier accepted values under the chosen transaction contract |
 | [ColorPicker](../guides/color-picker.md) | Hex or numeric channel entry, alpha, revert on Escape, numeric range semantics for its area and strip; further color spaces or HDR when rendering permits | Numeric and pointer edits agree; cancel restores the original value; color-space conversion is tested |
 | Choice and validation | Multiple selection, type-ahead and option groups for ComboBox, Autocomplete, TagInput, field validation feedback and recoverable rejection feedback for a non-text operation; asynchronous suggestions through existing resource ownership | Keyboard and semantic selection, stale-suggestion rejection and invalid values work without shadow state; an invalid field has a token-driven look, shown in the UI Kit |
@@ -191,7 +187,7 @@ Everyday controls and containers, chosen from [Settings](../integrations/setting
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| [DataGrid](../guides/table.md) / [TreeTable](../guides/tree-table.md) | An application composing a DataGrid directly, sorting, an ellipsis on clipped cells, fitting a column to its text, pinned columns, richer cell editing | A large Inspector table supports keyboard navigation and stable selection through edits and sorting; virtual and fully realized references agree |
+| [DataGrid](../guides/table.md) / [TreeTable](../guides/tree-table.md) | An application composing a DataGrid directly, sorting, the shared ellipsis on clipped cells, fitting a column to its text, pinned columns, richer cell editing | A large Inspector table supports keyboard navigation and stable selection through edits and sorting; virtual and fully realized references agree |
 | Containers | Drawer, collapsible panel, stepper, Breadcrumb overflow, notification history | The selected container has defined layout, focus, visibility and lifetime behavior |
 | Display and navigation pieces | Badge, Avatar, Chip, Skeleton, Callout, EmptyState, Pagination and NavigationRail as compositions of Box and the UI Kit tokens | Each selected piece is a documented composition with parts, shown in the UI Kit, without a new node kind |
 
@@ -205,7 +201,8 @@ The semantic tree and ordinary action path reach the operating system. Each adap
 | Semantic completeness | Missing roles, range values, actions and relations, such as a [Tooltip](../guides/popup-tooltip.md)'s text with its anchor, for compound and custom-presented controls | Semantic actions use the ordinary validated change path and expose equivalent accepted state |
 | Command contract | Descriptors that state whether an operation can be undone, and one descriptor behind buttons, menus, toolbars, shortcuts, the palette and external requests, under the [proposed registry](../architecture/commands.md#proposed-command-registry) | One command run from each of those sources has the same arguments, eligibility, result and errors |
 | Keyboard, contrast and DPI | Keyboard-only operation of the reference applications, contrast of the shipped themes and DPI changes | Each reference application completes its main operation with the keyboard alone; contrast and DPI checks run on its snapshots |
-| OS drag and drop and clipboard types | External OS drags and clipboard types beyond [moves within one collection](../architecture/input.md#implemented-collection-item-dragging) and [typed pointer drags between nodes](../architecture/input.md#implemented-typed-drag-and-drop) | A file dropped from the OS reaches a typed drop target through a host adapter |
+| Command history | The shortcuts and history rules for changes other than text that the [Inspector](../guides/inspector-hierarchy.md#undo-and-redo) keeps for itself, usable by other hosts | A second application undoes and redoes its commands, with one entry per accepted change and none for a rejected one |
+| OS drag and drop and clipboard types | External OS drags; asynchronous clipboard results and types other than plain text, beyond [moves within one collection](../architecture/input.md#implemented-collection-item-dragging), [typed pointer drags between nodes](../architecture/input.md#implemented-typed-drag-and-drop) and the runtime's synchronous [plain-text clipboard](../architecture/ui-model.md#implemented-c-runtime-facade) | A file dropped from the OS reaches a typed drop target through a host adapter; a late or failed paste is rejected without changing accepted state |
 | Application shells | Consumer-driven native windows and menus, resources, context and extension boundaries as the application needs them | The selected shell feature has an explicit host lifetime |
 | Device-loss diagnostics | Resource and device-loss diagnostics in the runtime adapters | A lost device is reported and recovered without losing accepted UI state |
 
@@ -234,7 +231,7 @@ Further scenarios of the [game UI reference application](../integrations/game-ui
 | --- | --- | --- |
 | Character preview and minimap | [External textures](../guides/external-texture.md) with markers and controls over them | Markers stay on their targets and presses map back to the producer through resize, scale and fit changes |
 | Skill tree and radial menu | Free placement, [pan and zoom](#p0--composition-and-layout), [shape-aware hit testing](#shape-and-vector-graphics) and selection by direction | Every node and sector is reached by direction and by pointer, and paint agrees with hit testing |
-| Dialogue and results | Text revealed by grapheme cluster without shaping or laying it out again, with pause, skip and show all; choices, and subtitles with adjustable size and background | Mixed Latin and Japanese dialogue reveals the same way in Replay, never splits a cluster, and exposes its full text in semantics |
+| Dialogue and results | Text revealed by the text service's grapheme clusters without shaping or laying it out again, with pause, skip and show all; choices, and subtitles with adjustable size and background | Mixed Latin and Japanese dialogue reveals the same way in Replay, never splits a cluster, and exposes its full text in semantics |
 | Directional navigation | [Wrapping and explicit neighbors](../architecture/input.md#proposed-directional-navigation), for a screen that geometric movement serves badly | A menu whose layout defeats geometric movement is operated by gamepad alone, and every required control is reached |
 | Game UI Kit | An optional module of compositions the scenarios proved, such as gauges, item slots and dialogue boxes | A second screen uses the kit through public APIs, and core has no game-specific kind |
 
@@ -309,7 +306,7 @@ Done when, for every performance row: a concrete consumer, a baseline, reference
 
 | Candidate | Remaining scope |
 | --- | --- |
-| Benchmark workloads | Focus moves, mixed Japanese text, real fonts, DPI changes and resource churn in the [benchmark suite](../guides/development.md#performance-benchmark-suite), with cache statistics |
+| Benchmark workloads | Focus moves, DPI changes and resource churn in the [benchmark suite](../guides/development.md#performance-benchmark-suite) |
 | Performance Inspector | The remaining [proposal slices](../proposals/performance-inspector.md#remaining-slices); timing stays outside replay equality |
 | Regression comparisons | Stored work-count and timing baselines that a run is [compared](../guides/development.md#performance-benchmark-suite) with outside a developer's machine, outside required PR checks unless evidence justifies promotion |
 
@@ -339,7 +336,7 @@ From process launch to the first completed operation, under the [startup proposa
 | --- | --- |
 | Incremental layout | Beyond [following the layout before](../architecture/layout.md#implemented-incremental-layout): measurement that stops at a box whose size stays the same, subtrees that did not move taken over without visiting them, and node comparisons shared with style resolution |
 | Scroll fast paths | Proven layout boundaries that update clipping, hit testing and semantic geometry without remeasurement |
-| Incremental text | Analysis, shaping and wrapping reuse keyed by font, locale, constraint and resource revision |
+| Incremental text | Reuse of analysis and wrapping by locale, script and paragraph, beyond what [current](current.md) selects |
 | Spatial hit-test index | For large realized trees or canvases, preserving paint order, transforms, clips and input eligibility |
 | Item recycling | Keyed recycling with bounded retained state for [virtual collections](#collections-and-containers), carrying no state from the item shown before |
 
@@ -347,7 +344,7 @@ From process launch to the first completed operation, under the [startup proposa
 
 | Candidate | Remaining scope |
 | --- | --- |
-| Persistent glyph atlas | Pages, incremental uploads and completion-safe eviction beyond the [frame-local atlas](../architecture/rendering.md#implemented-frame-local-glyph-atlas): the [dynamic font atlas](../proposals/fonts.md#dynamic-font-atlas) |
+| Glyph preparation | Prewarming and asynchronous rasterization for the [dynamic font atlas](../proposals/fonts.md#dynamic-font-atlas), only if measurements show stalls on new glyphs |
 | Upload storage | Reusable mapped storage or frame-slot/ring allocation in place of the per-submission Vulkan vertex buffer |
 | Retained render packets | Partial buffer uploads and stable batch reuse when resolved paint permits |
 | Parameter-only updates | For [parameter animation](../architecture/rendering.md#implemented-procedural-parameter-animation) and procedural effects, without reevaluating unrelated stages |
@@ -406,7 +403,7 @@ Web hosting, WebGPU rendering and browser text and input on the common runtime, 
 | WASM core spike | The first app headless in WASM | Semantic, layout and paint parity hold, and its size is measured |
 | Minimal browser WebGPU host | The same first app in a browser | It displays, resizes, takes pointer and keyboard input, toggles its Checkbox and reports semantics |
 | TypeScript facade and Web lifecycle | Typed state and commands, disposal, asynchronous results, batched boundaries | Each is verified with native parity |
-| Web editing and accessibility | Japanese IME, focus round trips, clipboard, screen reader | Each is checked on real browsers |
+| Web editing and accessibility | The shared editing contract with a browser's Japanese IME, focus round trips, clipboard and screen reader | Each is checked on real browsers |
 | Web shaders, reload and replay | WGSL artifacts, HMR, accepted revisions | They replay with native/Web comparison |
 | World-space views | A UI drawn into a target the host places in its world, under the [game UI boundary](../integrations/game-ui.md#world-space-views): logical positions from the host's ray hits, focus among several views | A host shows an interactive panel on a turned surface, and one view at a time takes a pointer |
 | Playground and Path-finder | Editing UI and Slang, preview, diagnostics and snapshots | They work as one operation |

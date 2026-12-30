@@ -1,6 +1,6 @@
 # Fonts and default typography
 
-> Proposed design; the [installed fonts archive](../guides/development.md#bundled-font-dependencies), the [builtin font shaper](../architecture/text.md#implemented-builtin-font-shaper), the [default fonts](../architecture/text.md#implemented-default-fonts) [font roles](../architecture/text.md#implemented-font-roles) and the [Japanese pack](../architecture/text.md#implemented-japanese-font-pack) are implemented. Other type, target and option names below are candidates, not current APIs; each slice checks them against the existing ones when it starts. The [backlog](../roadmap/backlog.md#fonts-and-typography) orders the work; [text](../architecture/text.md) owns the implemented contracts this page builds on.
+> Proposed design; the [installed fonts archive](../guides/development.md#bundled-font-dependencies), the [builtin font shaper](../architecture/text.md#implemented-builtin-font-shaper), the [default fonts](../architecture/text.md#implemented-default-fonts) [font roles](../architecture/text.md#implemented-font-roles) and the [Japanese pack](../architecture/text.md#implemented-japanese-font-pack) are implemented. Other type, target and option names below are candidates, not current APIs; each slice checks them against the existing ones when it starts. [Current](../roadmap/current.md) and the [backlog](../roadmap/backlog.md#p1--typography-and-text-editing) select the work; [text](../architecture/text.md) owns the implemented contracts this page builds on.
 
 ## Goal
 
@@ -28,7 +28,7 @@ Most of the stack this direction describes already exists. Each slice reuses it 
 | Basic shaping and rasterization without external libraries | [`BuiltinFontShaper`](../architecture/text.md#implemented-builtin-font-shaper) in `kumihimo::fonts_builtin`, over vendored stb_truetype, with the same families and aliases | — |
 | Registry and resolver | Faces, fallback stacks, [families and logical aliases](../architecture/text.md#implemented-family-and-logical-alias-selection) in one registry both shapers share through `FontRegistrar`; [font roles](../architecture/text.md#implemented-font-roles) as theme variables; sealed [profiles](../architecture/text.md#implemented-in-process-font-profile) | — |
 | Glyph cache | [`GlyphCache`](../architecture/text.md#implemented-grayscale-raster-and-cache-contract) in core | Variation, hinting and render-mode keys when those policies become configurable |
-| Atlas | [Frame-local glyph atlas](../architecture/rendering.md#implemented-frame-local-glyph-atlas) | Persistent pages, the [performance candidate](../roadmap/backlog.md#render-preparation-and-gpu-resources) |
+| Atlas | [Frame-local glyph atlas](../architecture/rendering.md#implemented-frame-local-glyph-atlas) | Persistent pages, the [dynamic font atlas](#dynamic-font-atlas) |
 | Determinism | [Font profile JSON v1](../architecture/text.md#implemented-font-profile-json-v1), identified by digest in [Replay](../architecture/replay.md#implemented-replay-json-v1) | Backend identity, now that two backends exist |
 | Installed package | The `fonts` and `fonts_builtin` [package components](installed-sdk.md#package-components); the core archive carries `fonts_builtin`, and a second archive [bundles HarfBuzz and FreeType](../guides/development.md#bundled-font-dependencies) with `fonts` | The remaining [binary SDK](#binary-sdk) items |
 | Bundled fonts | Inter and JetBrains Mono compiled into the [`default_fonts`](../architecture/text.md#implemented-default-fonts) library with a manifest and license texts, registered with their roles by `register_default_fonts`; the optional [Japanese pack](../architecture/text.md#implemented-japanese-font-pack) of Noto Sans JP files registered on top; Noto Sans and Noto Sans JP are also [test fixtures](../reference/dependencies.md#adopted-text-choices) | — |
@@ -219,7 +219,7 @@ Multiple pages, a capacity limit, eviction and optional prewarming follow. Regio
 | IME | Composition range, candidate position, commit and cancel integrated with host input |
 | Emoji and color glyphs | A limited set of formats; unsupported formats are stated |
 
-Choose a Unicode library by comparing the needed features with distribution size. Adopting HarfBuzz does not solve these. [International text layout](../architecture/text.md#proposed-international-text-layout) and the [editing boundary](../architecture/input.md#proposed-editing-ime-and-clipboard-boundary) own the contracts.
+No Unicode library is chosen. Candidates such as utf8proc, ICU or ICU4X, FriBidi and libunibreak are compared by the algorithms they cover, the Unicode version of their data, license, build, size and redistribution terms, against tables generated for only what is needed. Whichever is adopted stays out of the public API, is recorded in [dependencies](../reference/dependencies.md#adopted-text-choices), and leaves core's lightweight build without a font library. Conformance is claimed only for a named Unicode version and the tests that ran, with Japanese tailoring stated separately. Adopting HarfBuzz does not solve these. [International text layout](../architecture/text.md#proposed-international-text-layout) and the [editing boundary](../architecture/input.md#proposed-editing-ime-and-clipboard-boundary) own the contracts.
 
 ## `.kumihimo`, themes and Inspector
 
@@ -248,18 +248,19 @@ A snapshot manifest records font file hashes, backend and version, size and DPI,
 
 ## Slices
 
-Each slice is an independent pull request; the [backlog](../roadmap/backlog.md#fonts-and-typography) orders them. Where FreeType or HarfBuzz already provides something, a slice separates, distributes and verifies it instead of reimplementing it.
+[Current](../roadmap/current.md) and the [backlog](../roadmap/backlog.md#p1--typography-and-text-editing) own which parts are selected, their remaining scope and when they are done. This table only maps the slice numbers those pages use to the design here. A slice takes one or more pull requests. Where FreeType or HarfBuzz already provides something, a slice separates, distributes and verifies it instead of reimplementing it.
 
-| Slice | Priority | Content | Done when |
-| --- | --- | --- | --- |
-| F4 | P1 | Dynamic atlas and caches | First-miss generation, reuse and GPU lifetime are verified |
-| F5 | P1 | FreeType and HarfBuzz hardening | Complex shaping fixtures and metrics are verified on the existing implementation |
-| F6 | P1 | Snapshot and Inspector | Backend metadata, pinned fonts and measurements are observable |
-| F7 | P2 | Unicode editing, BiDi, IME | Cluster operations, mixed direction and composition have tests |
-| F8 | P2 | Advanced rendering | Color glyphs, variable fonts and SDF/MSDF where needed |
+| Slice | Content | Design |
+| --- | --- | --- |
+| F4 | Dynamic atlas and caches | [Text API and caches](#text-api-and-caches), [dynamic font atlas](#dynamic-font-atlas) |
+| F5 | FreeType and HarfBuzz hardening | [Backend profiles](#backend-profiles), [verification](#verification) |
+| F6 | Snapshot and Inspector | [Deterministic fonts](#deterministic-fonts), [Inspector](#kumihimo-themes-and-inspector) |
+| F7 | Unicode editing, BiDi, IME | [Unicode and text editing](#unicode-and-text-editing) |
+| F8 | Color glyphs, variable fonts, SDF/MSDF | [Glyph raster strategy](../architecture/text.md#proposed-glyph-raster-strategy) |
 
 ## Open questions
 
+- Which Unicode data or library serves [segmentation and line breaking](#unicode-and-text-editing), and which module holds it, since logical editing lives in core.
 - Whether the 14 px role default replaces the current 16-unit [default text style](../architecture/styling.md), which would change existing layouts and fixtures.
 
 ## Non-goals and risks

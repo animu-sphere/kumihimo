@@ -43,7 +43,7 @@ The `KUMIHIMO_BUILD_FONTS` option defaults OFF and performs no HarfBuzz or FreeT
 | Module | Candidate requirements | Boundary |
 | --- | --- | --- |
 | Core UI/style/layout/input and common contracts | C++ standard library; optional fmt if justified | No GPU SDK, browser, engine/editor SDK, or font implementation dependency |
-| Text implementation | Adopted HarfBuzz/FreeType above; ICU/equivalent only if needed | Public text/layout contracts hide implementation types |
+| Text implementation | Adopted HarfBuzz/FreeType above; Unicode segmentation and line-breaking data [not chosen](../proposals/fonts.md#unicode-and-text-editing) | Public text/layout contracts hide implementation types |
 | Shader build | Adopted Slang compiler above | Build tool below the rendering boundary; not an authoring/runtime language requirement |
 | Vulkan backend | Adopted Vulkan SDK/toolchain above | SDK types remain within the concrete backend and host integration |
 | CPU reference backend | C++ standard library; ISA-specific SIMD paths optional beside the scalar reference | No GPU SDK, window, or image encoder; presentation and encoding stay in hosts and tooling |
