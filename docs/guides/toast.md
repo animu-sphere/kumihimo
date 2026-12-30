@@ -52,6 +52,10 @@ auto news = ui::Column({ui::Notice("The north gate is open", {.node = {.id = "ga
 
 `NoticeProps` holds the node props, `severity`, `action_label` and `action`, `dismiss_action` and `button`, as a `Toast` and its stack do. The notice's ID takes the place of `<id>-<key>` in the generated IDs, and a missing one is `notice_id`. `action_arguments` and `dismiss_arguments`, which a `Toast` has too, are what the buttons request their commands with, so one Dismiss command can take the notice's key.
 
+### Let presses through to a world
+
+A notice over a game's board keeps the presses on it from the board. Set `pointer_through` on the notice, `.node = {.id = "gate", .pointer_through = true}` in C++ or `pointer_through: true` in a view, when it only tells something: the card, mark, body and message then leave [pointer hits](../architecture/input.md#sharing-input-with-a-world), while the action and Dismiss buttons keep theirs. Its role and name stay the same. On a `ToastStack` the property covers the stack's own box only; for toasts that let presses through, place notices in a Column.
+
 ### In a `.kumihimo` view
 
 A view writes `Notice`, usually one for each record of a list the host owns:

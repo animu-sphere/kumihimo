@@ -147,7 +147,8 @@ inline constexpr P pointer_through{.name = "pointer_through",
                                    .type = boolean,
                                    .fallback = "false",
                                    .accepts = "a bool, or a name or expression that reads one; true leaves the element "
-                                              "itself, not its children, out of pointer hits"};
+                                              "and the parts it only shows, not its children or buttons, out of "
+                                              "pointer hits"};
 inline constexpr P container_properties[] = {pointer_through};
 
 inline constexpr P entry_properties[] = {
@@ -268,6 +269,7 @@ inline constexpr P card_properties[] = {
     {.name = "title",
      .type = text,
      .accepts = "a string, an expression or a text the view follows, above the children"},
+    pointer_through,
 };
 inline constexpr P dialog_properties[] = {
     {.name = "title",
@@ -849,6 +851,7 @@ inline constexpr P progress_bar_properties[] = {
      .type = boolean,
      .fallback = "true",
      .accepts = "a bool, or a name or expression that reads one; false leaves the percentage out"},
+    pointer_through,
 };
 inline constexpr P notice_properties[] = {
     {.name = "message", .type = string, .required = true, .accepts = "a nonempty string that says what happened"},
@@ -859,6 +862,7 @@ inline constexpr P notice_properties[] = {
     {.name = "action_label", .type = string, .accepts = "the action button's text, given with `on action`"},
     {.name = "action", .type = command, .event = true, .accepts = "a registered command the action button requests"},
     {.name = "dismiss", .type = command, .event = true, .accepts = "a registered command the Dismiss button requests"},
+    pointer_through,
 };
 inline constexpr P line_plot_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
@@ -874,6 +878,7 @@ inline constexpr P line_plot_properties[] = {
     {.name = "keys", .type = data, .accepts = "std::vector<std::uint64_t>"},
     {.name = "selected", .type = whole, .accepts = "the key of a sample to mark"},
     {.name = "references", .type = data, .accepts = "std::vector<PlotReference>"},
+    pointer_through,
 };
 
 // The public parts of the kinds that compose them; each lowers with the class `<class>::<part>` for every class of

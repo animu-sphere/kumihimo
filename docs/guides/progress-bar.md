@@ -47,7 +47,7 @@ view Hud {
 }
 ```
 
-`value` is the completed share, a number from 0 to 1 or a name or expression that reads one. `unknown: true` presents the indeterminate bar whatever `value` is, so a view states an amount that is not known yet without a second element. `show_value: false` leaves the percentage out. A bar without an `id` is `view_property`, and a share out of range `view_value` where it is read, which rejects the change. The share is the decimal a float state shows, so 0.9 is `90%`.
+`value` is the completed share, a number from 0 to 1 or a name or expression that reads one. `unknown: true` presents the indeterminate bar whatever `value` is, so a view states an amount that is not known yet without a second element. `show_value: false` leaves the percentage out. `pointer_through: true`, `Props::pointer_through` in C++, leaves the whole bar out of [pointer hits](../architecture/input.md#sharing-input-with-a-world), such as a health bar over a world. A bar without an `id` is `view_property`, and a share out of range `view_value` where it is read, which rejects the change. The share is the decimal a float state shows, so 0.9 is `90%`.
 
 ## Semantics and document vocabulary
 

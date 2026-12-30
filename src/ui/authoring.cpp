@@ -3987,8 +3987,10 @@ Element Card(std::vector<Element> children, CardProps props) {
     if (props.title) {
         auto id = props.node.id ? std::optional(*props.node.id + "-title") : std::nullopt;
         data->children.push_back(detail::Lowerer::part(
-            detail::Lowerer::looked(Text(std::move(*props.title), {.id = std::move(id), .source = props.node.source}),
-                                    dialog_title_look()),
+            detail::Lowerer::looked(
+                Text(std::move(*props.title),
+                     {.id = std::move(id), .source = props.node.source, .pointer_through = props.node.pointer_through}),
+                dialog_title_look()),
             "title"));
     }
     data->children.insert(data->children.end(), std::make_move_iterator(children.begin()),
@@ -5575,7 +5577,10 @@ Element ProgressBar(std::string label, std::optional<double> progress, ProgressB
     }
     const auto& looks = progress_looks();
     auto part = [&](const char* suffix, StyleDeclarations style = {}) {
-        return Props{.id = prefix + suffix, .style = std::move(style), .source = props.node.source};
+        return Props{.id = prefix + suffix,
+                     .style = std::move(style),
+                     .source = props.node.source,
+                     .pointer_through = props.node.pointer_through};
     };
     // Names the generated element a part of the bar, with the look it shares, if any.
     const auto named = [](Element element, const char* name, std::shared_ptr<const WidgetLook> look = {}) {
@@ -5651,7 +5656,10 @@ Element Spinner(std::string label, std::uint32_t step, SpinnerProps props) {
     constexpr float ring = 16, dot = 4, radius = 6;
     constexpr double turn = 6.283185307179586;
     auto part = [&](std::string suffix, StyleDeclarations style = {}) {
-        return Props{.id = prefix + suffix, .style = std::move(style), .source = props.node.source};
+        return Props{.id = prefix + suffix,
+                     .style = std::move(style),
+                     .source = props.node.source,
+                     .pointer_through = props.node.pointer_through};
     };
     const auto head = step % spinner_dots;
     std::vector<Element> dots;
@@ -5979,7 +5987,10 @@ Element detail::Lowerer::plot(std::string label, std::vector<PlotSeries> series,
     auto geometry = stacked ? stacked_bar_plot_geometry(series, props) : line_plot_geometry(series, props);
     for (auto& diagnostic : geometry.diagnostics) data->diagnostics.push_back(std::move(diagnostic));
     auto part = [&](std::string suffix, StyleDeclarations style = {}) {
-        return Props{.id = prefix + suffix, .style = std::move(style), .source = props.node.source};
+        return Props{.id = prefix + suffix,
+                     .style = std::move(style),
+                     .source = props.node.source,
+                     .pointer_through = props.node.pointer_through};
     };
     const auto& looks = line_plot_looks();
     // Names the generated element a part of the plot, with the look it shares, if any.
@@ -6198,7 +6209,11 @@ void detail::Lowerer::toast_card(ElementData& card_data, ElementData& owner, con
     const auto severity = static_cast<std::size_t>(toast.severity);
     if (severity >= marks.size()) error("toast_severity", "Choose info, success, warning or error.");
     auto part = [&](const std::string& suffix, StyleDeclarations style = {}) {
-        return Props{.id = id + suffix, .style = std::move(style), .source = source};
+        // What a notice only shows lets the pointer through with its card; the buttons below keep theirs.
+        return Props{.id = id + suffix,
+                     .style = std::move(style),
+                     .source = source,
+                     .pointer_through = card_data.props.pointer_through};
     };
     auto button = [&](const std::string& suffix, std::string name, std::shared_ptr<const WidgetLook> look) {
         auto result = std::make_shared<detail::ElementData>();
