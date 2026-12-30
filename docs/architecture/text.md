@@ -173,7 +173,7 @@ Index units are explicit: clusters are UTF-8 byte offsets. Unicode code points, 
 
 ## Implementation choices
 
-The baseline is HarfBuzz for shaping and OpenType features and FreeType for rasterization, accepting TTF, OTF, and TTC collections. Both are [adopted](../reference/dependencies.md#adopted-text-choices); both serve the implementation above, and further raster modes follow the proposal below. ICU or an equivalent dependency should be adopted only for a demonstrated Unicode requirement. The [builtin font shaper](#implemented-builtin-font-shaper) needs neither library: stb_truetype with a basic shaper behind the same interfaces. Font discovery/loading goes through the host asset boundary defined in [rendering](rendering.md#assets).
+The baseline is HarfBuzz for shaping and OpenType features and FreeType for rasterization, accepting TTF, OTF, and TTC collections. Both are [adopted](../reference/dependencies.md#adopted-text-choices); both serve the implementation above, and further raster modes follow the proposal below. ICU or an equivalent dependency should be adopted only for a demonstrated Unicode requirement, under the [fonts proposal's comparison](../proposals/fonts.md#unicode-and-text-editing). The [builtin font shaper](#implemented-builtin-font-shaper) needs neither library: stb_truetype with a basic shaper behind the same interfaces. Font discovery/loading goes through the host asset boundary defined in [rendering](rendering.md#assets).
 
 Web hosts are intended to run the same shaping and layout code in WASM instead of measuring DOM text, so native and Web geometry come from one implementation. Browser font serving remains a host concern.
 
@@ -251,6 +251,8 @@ Snapshot and agent-driven tests declare a font profile: fixed redistributable fo
 ## Measurement and rendering agreement
 
 Measurement and paint must use compatible shaping and line-break results. Asset replacement and font fallback changes invalidate both geometry and glyph resources as appropriate; incremental reuse follows the proposal below.
+
+Proposed letter spacing and truncation keep this agreement: measurement, paint, hit testing, selection and the caret read one layout result. An ellipsis is presentation only. The complete string stays the node's text in semantics, inspection and copying, and a cut never falls inside a grapheme cluster.
 
 ## Proposed incremental text invalidation
 
