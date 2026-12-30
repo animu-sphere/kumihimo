@@ -2,6 +2,10 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
+## Unreleased
+
+- A DualSense button held while the controller is plugged in, or while its window comes back to the foreground, no longer acts in the Win32 Vulkan menu. DirectInput answers a new acquisition with an old or neutral state, so the held button looked like a new press; the menu's [DirectInput adapter](docs/architecture/input.md#host-boundary) now gives no sample for the first 250 ms. A host that copied the adapter copies `gamepad.hpp` with it ([#757](https://github.com/animu-sphere/kumihimo/issues/757)).
+
 ## v0.12.1 — 2026-12-29
 
 - Text and wrapping rows no longer break in a box that was sized to hold them on one line, such as the widest label of a dialog. Only a host with a `TextShaper` of its own has something to adjust.
