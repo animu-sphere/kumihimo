@@ -2,8 +2,9 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
-## Unreleased
+## v0.12.3 — 2026-12-30
 
+- A widget that only shows something, such as a notice in a game's HUD, can leave presses on it to the world behind. Only a C++ host that already sets `pointer_through` on such a widget has the behavior change below to check.
 - A notice, card, progress bar or plot over a world can [leave the pointer to it](docs/guides/toast.md#let-presses-through-to-a-world): a view's Notice, Card, ProgressBar and LinePlot take `pointer_through`, and it covers the parts they generate, not a Notice's buttons or a Card's children. **Behavior change:** in C++, `Props::pointer_through` of these, a Spinner and a StackedBarPlot covered only their outer box, and now covers those parts too ([#761](https://github.com/animu-sphere/kumihimo/issues/761)).
 
 ## v0.12.2 — 2026-12-30
