@@ -145,6 +145,7 @@ To build from source instead, replace `find_package` with `add_subdirectory(<pat
 ## Built with Kumihimo
 
 - **[KumiUSD](https://github.com/animu-sphere/kumi-usd)** is a native OpenUSD workbench with scene inspection, a Hydra viewport and a timeline. It is in early development. What it needs from the UI runtime is reported and fixed here.
+- **[Kumi Klondike](https://github.com/snkmcb/kumi-klondike)** is a playable Klondike solitaire game for Windows. The game owns the cards and rules, and Kumihimo draws its HUD and dialogs on the same Vulkan device.
 - **[Hydra Toon](https://github.com/animu-sphere/hydra-toon)** is a toon renderer for avatars. Its optional example hosts draw a Kumihimo inspector beside a live avatar.
 
 ## Status
