@@ -2,8 +2,9 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
-## Unreleased
+## v0.12.2 — 2026-12-30
 
+- A gamepad button held while a DualSense is plugged in, or while the window comes back to the foreground, no longer acts in the Win32 Vulkan menu. Only the example host changes; the libraries are those of v0.12.1.
 - A DualSense button held while the controller is plugged in, or while its window comes back to the foreground, no longer acts in the Win32 Vulkan menu. DirectInput answers a new acquisition with an old or neutral state, so the held button looked like a new press; the menu's [DirectInput adapter](docs/architecture/input.md#host-boundary) now gives no sample for the first 250 ms. A host that copied the adapter copies `gamepad.hpp` with it ([#757](https://github.com/animu-sphere/kumihimo/issues/757)).
 
 ## v0.12.1 — 2026-12-29
