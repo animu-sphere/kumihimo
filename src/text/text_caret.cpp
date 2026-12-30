@@ -1,4 +1,5 @@
 #include <kumihimo/text/text_caret.hpp>
+#include "../detail/grapheme_breaks.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -89,6 +90,16 @@ Result<TextCaretLayout> layout_text_carets(TextShaper& shaper, std::string_view 
                      [](const Glyph& a, const Glyph& b) { return a.cluster < b.cluster; });
     TextCaretLayout layout;
     layout.line_height = shaped.value->metrics.line_height;
+    // Reads the text once along the glyphs, to tell which of their clusters begin a grapheme cluster.
+    detail::GraphemeBreaks breaks;
+    std::size_t read = 0, begun = 0; // The text read so far, and the start of its last grapheme cluster.
+    const auto begins = [&](std::size_t offset) {
+        while (read <= offset && read < utf8.size()) {
+            const auto at = read;
+            if (breaks.begins(detail::grapheme_properties_of(detail::decode_scalar(utf8, read)))) begun = at;
+        }
+        return begun == offset;
+    };
     std::size_t next = 0; // Next glyph in cluster order.
     float top = 0;
     // Closes `line` at `end`; a hard line's end stop follows its measured advance.
@@ -122,10 +133,10 @@ Result<TextCaretLayout> layout_text_carets(TextShaper& shaper, std::string_view 
                 line = {glyph.cluster, glyph.cluster, true, top, {}};
             }
             row = glyph.position.y;
-            if (line.stops.empty() || line.stops.back().offset != glyph.cluster)
-                line.stops.push_back({glyph.cluster, glyph.position.x});
-            else
+            if (!line.stops.empty() && line.stops.back().offset == glyph.cluster)
                 line.stops.back().x = std::min(line.stops.back().x, glyph.position.x);
+            else if (line.stops.empty() || begins(glyph.cluster))
+                line.stops.push_back({glyph.cluster, glyph.position.x});
         }
         if (auto errors = close(line, end, true); !errors.empty()) return {std::nullopt, std::move(errors)};
         if (found == std::string_view::npos) break;

@@ -17,3 +17,5 @@ tests/fixtures/fonts/*.txt -text
 third_party/stb/stb_truetype.h -text
 # Upstream font files and their license texts stay byte-identical.
 third_party/fonts/**/*.txt -text
+# The Unicode test data and license stay byte-identical to upstream.
+third_party/unicode/*.txt -text

@@ -258,7 +258,7 @@ cmake --build build --config Debug --target kumihimo_core
 cmake --install build --config Debug --prefix C:/sdk/kumihimo
 ```
 
-The prefix receives the public headers under `include/kumihimo`, the library under `lib` (`kumihimo_cored.lib` for Debug), the `kumihimo::core` export targets under `lib/cmake/kumihimo` with their paths relative to the prefix, and `LICENSE` and `THIRD_PARTY_NOTICES.md` under `share/kumihimo`; directory names follow `GNUInstallDirs`. `lib/cmake/kumihimo` also holds `kumihimoConfig.cmake` and its version file, so a host finds the prefix through `CMAKE_PREFIX_PATH`:
+The prefix receives the public headers under `include/kumihimo`, the library under `lib` (`kumihimo_cored.lib` for Debug), the `kumihimo::core` export targets under `lib/cmake/kumihimo` with their paths relative to the prefix, and `LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/unicode.txt` under `share/kumihimo`; directory names follow `GNUInstallDirs`. `lib/cmake/kumihimo` also holds `kumihimoConfig.cmake` and its version file, so a host finds the prefix through `CMAKE_PREFIX_PATH`:
 
 ```cmake
 find_package(kumihimo 0.12.3 EXACT CONFIG REQUIRED)

@@ -118,6 +118,9 @@ if(TARGET kumihimo_snapshot)
 endif()
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
     DESTINATION "${KUMIHIMO_INSTALL_DATADIR}")
+# Core contains tables made from the Unicode Character Database.
+install(FILES "${PROJECT_SOURCE_DIR}/third_party/unicode/LICENSE.txt"
+    DESTINATION "${KUMIHIMO_INSTALL_DATADIR}/licenses" RENAME unicode.txt)
 
 # The binary SDK archive name, kumihimo-<version>-<environment>, which
 # cmake/pack-sdk.cmake gives the archive and its top-level directory.

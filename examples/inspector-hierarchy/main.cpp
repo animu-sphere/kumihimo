@@ -7617,6 +7617,18 @@ void notes_smoke() {
     input(KeyDown{Key::x, {.control = true}});
     require(notes().text == "abcone\ntwo\nthreeabcdef", "Cut with an empty selection must do nothing");
 
+    // The caret and Backspace take an accented letter and an emoji sequence as one character each.
+    replace("e\xcc\x81\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7"); // e, U+0301; woman, ZWJ, girl
+    input(KeyDown{Key::left});
+    require(notes().caret == 3, "Left must cross a whole emoji sequence");
+    input(KeyDown{Key::left});
+    require(notes().caret == 0, "Left must cross a letter with its mark");
+    input(KeyDown{Key::end});
+    input(KeyDown{Key::backspace});
+    require(notes().text == "e\xcc\x81" && notes().caret == 3, "Backspace must remove a whole emoji sequence");
+    input(KeyDown{Key::backspace});
+    require(notes().text.empty(), "Backspace must remove a letter with its mark");
+
     // Japanese composition presents in the notes and places candidates on the caret's row.
     replace("ab\ncd");
     executions = app.executions;

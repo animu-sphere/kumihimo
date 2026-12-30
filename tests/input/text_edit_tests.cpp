@@ -41,6 +41,64 @@ void scalar_edits() {
     apply(state, TextEditMove{TextMove::right});
     check(state.text.empty(), "Empty boundaries are safe");
 }
+// Moves, erasure and selections take whole grapheme clusters, and no edit leaves the caret inside one.
+void cluster_edits() {
+    const std::string accent = "e\xcc\x81";                                    // e, U+0301 combining acute accent
+    const std::string family = "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7"; // Woman, ZWJ, girl
+    const std::string japan = "\xf0\x9f\x87\xaf\xf0\x9f\x87\xb5";              // Regional indicators J, P
+    const std::string ga = "\xe3\x81\x8b\xe3\x82\x99";                         // か, U+3099 combining voiced mark
+    const auto text = accent + family + japan + ga;
+    const std::vector<std::size_t> stops{0, 3, 14, 22, 28};
+    auto state = *make_text_edit_state(2, text).value;
+    for (std::size_t i = stops.size() - 1; i-- > 0;) {
+        apply(state, TextEditMove{TextMove::left});
+        check(state.caret == stops[i], "Left crosses one whole cluster");
+    }
+    for (std::size_t i = 1; i < stops.size(); ++i) {
+        apply(state, TextEditMove{TextMove::right, true});
+        check(state.anchor == 0 && state.caret == stops[i], "Right extends by one whole cluster");
+    }
+    apply(state, TextEditMove{TextMove::right});
+    for (std::size_t i = stops.size() - 1; i-- > 0;) {
+        apply(state, TextEditErase{});
+        check(state.text == text.substr(0, stops[i]) && state.caret == stops[i], "Backspace removes a whole cluster");
+    }
+    apply(state, TextEditInsert{text});
+    apply(state, TextEditMove{TextMove::home});
+    for (std::size_t i = 1; i < stops.size(); ++i) {
+        apply(state, TextEditErase{TextErase::forward});
+        check(state.text == text.substr(stops[i]) && state.caret == 0, "Delete removes a whole cluster");
+    }
+
+    apply(state, TextEditInsert{text});
+    apply(state, TextEditSelection{1, 7});
+    check(state.anchor == 0 && state.caret == 14, "A range grows to the clusters it touches");
+    apply(state, TextEditSelection{18, 1});
+    check(state.anchor == 22 && state.caret == 0, "A reverse range grows in both directions");
+    apply(state, TextEditSelection{10, 10});
+    check(state.anchor == 3 && state.caret == 3, "A caret inside a cluster goes to its start");
+
+    // Edits that join the text around the caret into one cluster leave the caret after it.
+    auto joined = *make_text_edit_state(3, "\xcc\x81x").value;
+    apply(joined, TextEditMove{TextMove::home});
+    apply(joined, TextEditInsert{"e"});
+    check(joined.text == accent + "x" && joined.anchor == 3 && joined.caret == 3, "Insertion before a mark");
+    joined = *make_text_edit_state(4, japan.substr(0, 4) + "x" + japan.substr(4)).value;
+    apply(joined, TextEditSelection{5, 5});
+    apply(joined, TextEditErase{});
+    check(joined.text == japan && joined.anchor == 8 && joined.caret == 8, "Erasure between flag halves");
+    joined = *make_text_edit_state(5, "\xe3\x82\x99").value;
+    apply(joined, TextEditMove{TextMove::home});
+    apply(joined, TextCompositionStart{});
+    apply(joined, TextCompositionCommit{joined.composition->id, ga.substr(0, 3)});
+    check(joined.text == ga && joined.anchor == 6 && joined.caret == 6, "Commit before a mark");
+
+    const auto words = "a " + accent + "b !\xcc\x81 " + family; // The mark after ! does not begin a word.
+    check(text_word_right(words, 0) == 2 && text_word_right(words, 2) == 7 && text_word_right(words, 7) == 11 &&
+              text_word_right(words, 11) == words.size() && text_word_left(words, words.size()) == 11 &&
+              text_word_left(words, 11) == 7 && text_word_left(words, 7) == 2,
+          "Words hold whole clusters");
+}
 void rejected_requests() {
     const auto state = *make_text_edit_state(11, "é😀").value;
     auto reject = [&](TextEditRequest request, std::string_view code, std::string_view path,
@@ -252,6 +310,7 @@ void word_edits() {
 int main() {
     try {
         scalar_edits();
+        cluster_edits();
         rejected_requests();
         japanese_composition();
         composition_rejections();
