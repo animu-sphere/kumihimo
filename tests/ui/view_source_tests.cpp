@@ -9333,6 +9333,144 @@ view Window {
     }
 }
 
+// What only shows something leaves the pointer over all it generates to the host, in a view as in C++, while a notice's
+// buttons and a card's children keep theirs, its meaning stays and an open Dialog still takes everything.
+void passive_input() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(
+view Hud {
+    input through: bool
+    input asking: bool
+    input frames: data
+    command news.undo
+    command news.dismiss
+    command ask.close
+    Column {
+        id: root
+        pointer_through: true
+        width: 100%
+        height: 100%
+        gap: 8
+        Notice { id: feedback  width: 220  message: "Move undone"  pointer_through: through }
+        Notice {
+            id: news
+            message: "Saved"
+            pointer_through: through
+            action_label: "Undo"
+            on action: news.undo
+            on dismiss: news.dismiss
+        }
+        ProgressBar { id: health  label: "Health"  value: 0.5  pointer_through: through }
+        ProgressBar { id: busy  label: "Busy"  value: 0  unknown: true  pointer_through: through }
+        Card { id: card  title: "Goal"  pointer_through: through  Box { id: held  width: 40  height: 20 } }
+        LinePlot { id: plot  label: "Frames"  series: frames  area_height: 40  pointer_through: through }
+        Dialog { id: ask  title: "Sure?"  open: asking  on close: ask.close  Text { text: "Leave?" } }
+    }
+}
+)view";
+    const std::vector<PlotSeries> frames{{"cpu", "CPU", {1., 3., 2.}}};
+    for (const bool from_view : {true, false}) {
+        const std::string form = from_view ? " in a view" : " in C++";
+        Runtime app({.viewport = {400, 700}, .text = &text});
+        const auto through = app.state("through", true), asking = app.state("asking", false);
+        const auto series = app.state("frames", frames);
+        int undone = 0, dismissed = 0;
+        (void)take(app.command(Command("news.undo", "Undo").run([&](Change&) { ++undone; })));
+        (void)take(app.command(Command("news.dismiss", "Dismiss").run([&](Change&) { ++dismissed; })));
+        (void)take(app.command(Command("ask.close", "Close").run([&](Change& c) { c.set(asking, false); })));
+        std::vector<std::string> passive{"feedback", "news", "health", "busy", "card", "plot"};
+        if (from_view) {
+            const auto loaded = take(Runtime::load_view(source, "test.kumihimo"));
+            check(check_view(loaded).empty(), "`pointer_through` must pass the check on what only shows something");
+            take(app.mount(loaded));
+        } else {
+            passive.insert(passive.end(), {"spinner", "bars"});
+            take(app.mount([&] {
+                const auto node = [&](const char* id) { return Props{.id = id, .pointer_through = through.read()}; };
+                auto feedback = node("feedback");
+                feedback.style.width = Dimension::points(220);
+                return Column(
+                    {Notice("Move undone", {.node = std::move(feedback)}),
+                     Notice("Saved", {.node = node("news"),
+                                      .action_label = "Undo",
+                                      .action = "news.undo",
+                                      .dismiss_action = "news.dismiss"}),
+                     ProgressBar("Health", .5, {.node = node("health")}),
+                     ProgressBar("Busy", std::nullopt, {.node = node("busy")}),
+                     Spinner("Loading", 0, {.node = node("spinner")}),
+                     Card({Box({}, {.id = "held",
+                                    .style = {.width = Dimension::points(40), .height = Dimension::points(20)}})},
+                          {.node = node("card"), .title = "Goal"}),
+                     LinePlot("Frames", series.read(), {.node = node("plot"), .height = 40}),
+                     StackedBarPlot("Stages", series.read(), {.node = node("bars"), .height = 40}),
+                     Dialog("Sure?", {Text("Leave?")},
+                            {.node = {.id = "ask"}, .open = asking.read(), .close = "ask.close"})},
+                    {.id = "root",
+                     .style = {.width = Dimension::percent(100), .height = Dimension::percent(100), .gap = 8.f},
+                     .pointer_through = true});
+            }));
+        }
+        std::int64_t time = 0;
+        const PointerId mouse{1};
+        const auto claims = [&](auto data) {
+            return take(app.dispatch({std::chrono::microseconds(++time), data}, CommandSource::pointer)).claimed;
+        };
+        const auto rect = [&](std::string_view id) {
+            const auto target = take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}));
+            return app.inspection().elements[target.index].geometry->border_box;
+        };
+        const auto middle = [&](std::string_view id) {
+            const auto box = rect(id);
+            return Point{box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
+        };
+        const auto press = [&](Point at) {
+            const bool down = claims(PointerDown{mouse, at}), up = claims(PointerUp{mouse, at});
+            check(down == up, "A release must go where its press went" + form);
+            return down;
+        };
+        // The middle of every box a widget makes, but its buttons, its child and what is not displayed.
+        const auto over = [&](std::string_view widget) {
+            std::vector<std::pair<std::string, Point>> points;
+            for (const auto& element : app.inspection().elements) {
+                if (!element.id || !element.geometry) continue;
+                const auto& id = *element.id;
+                if (id != widget && !id.starts_with(std::string(widget) + "-")) continue;
+                if (id.starts_with("news-action") || id.starts_with("news-dismiss")) continue;
+                const auto size = element.geometry->border_box.size;
+                if (size.width <= 0 || size.height <= 0 || id == "card" || id == "news") continue;
+                points.emplace_back(id, middle(id));
+            }
+            const auto box = rect(widget);
+            points.emplace_back(std::string(widget) + " corner", Point{box.origin.x + 9, box.origin.y + 3});
+            return points;
+        };
+        for (const auto& widget : passive) {
+            const auto points = over(widget);
+            check(points.size() >= 2, "Each widget must have parts to press: " + widget + form);
+            for (const auto& [id, at] : points)
+                check(!press(at) && !claims(PointerMove{mouse, at}) && !claims(Scroll{at, {0, 10}}),
+                      "The pointer over " + id + " must be the host's" + form);
+        }
+        check(press(middle("held")), "A card's child must keep its press" + form);
+        check(press(middle("news-dismiss")) && dismissed == 1 && press(middle("news-action")) && undone == 1,
+              "A notice's buttons must claim a press and act once" + form);
+        const auto status = take(app.semantic("feedback"));
+        check(status.role == SemanticRole::status && status.name == "Move undone" && !status.focusable,
+              "A notice that lets the pointer through must stay a named status without focus" + form);
+
+        take(app.update([&](Change& c) { c.set(asking, true); }));
+        check(press(middle("feedback-message")), "An open Dialog must keep a press over a notice" + form);
+        take(app.update([&](Change& c) {
+            c.set(asking, false);
+            c.set(through, false);
+        }));
+        for (const auto& widget : passive)
+            for (const auto& [id, at] : over(widget))
+                check(press(at) && claims(Scroll{at, {0, 10}}),
+                      "Without `pointer_through` the UI must keep the pointer over " + id + form);
+    }
+}
+
 void external_texture_parity() {
     PlaceholderTextShaper text;
     Runtime cpp({.viewport = {480, 240}, .text = &text}), view({.viewport = {480, 240}, .text = &text});
@@ -10391,6 +10529,7 @@ int main() {
         line_plot_parity();
         external_texture_parity();
         viewport_input();
+        passive_input();
         menu_parity();
         host_elements();
         passing_props();

@@ -2,6 +2,10 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
+## Unreleased
+
+- A notice, card, progress bar or plot over a world can [leave the pointer to it](docs/guides/toast.md#let-presses-through-to-a-world): a view's Notice, Card, ProgressBar and LinePlot take `pointer_through`, and it covers the parts they generate, not a Notice's buttons or a Card's children. **Behavior change:** in C++, `Props::pointer_through` of these, a Spinner and a StackedBarPlot covered only their outer box, and now covers those parts too ([#761](https://github.com/animu-sphere/kumihimo/issues/761)).
+
 ## v0.12.2 — 2026-12-30
 
 - A gamepad button held while a DualSense is plugged in, or while the window comes back to the foreground, no longer acts in the Win32 Vulkan menu. Only the example host changes; the libraries are those of v0.12.1.
