@@ -26,8 +26,11 @@
 #include <string_view>
 #ifdef KUMIHIMO_EXAMPLE_LIBRARY
 #include "screen.hpp"
-#elif defined(_WIN32)
+#else
+#include "../inspector-hierarchy/reference_fonts.hpp"
+#ifdef _WIN32
 #include "../settings-starter/native_win32.hpp"
+#endif
 #endif
 
 using namespace kumihimo;
@@ -103,18 +106,36 @@ std::string read_file(const char* path) {
     return source.str();
 }
 
+// What a screen measures and draws text with: the placeholder, which needs no font, or the borrowed real fonts of a
+// --fonts run, whose font roles every theme the screen shows then carries.
+struct ScreenText {
+    PlaceholderTextShaper placeholder;
+    TextShaper* fonts = nullptr;
+    FontRoles roles;
+    TextShaper* shaper() { return fonts ? fonts : &placeholder; }
+    Theme themed(Theme theme) const {
+        set_font_roles(theme, roles);
+        return theme;
+    }
+};
+
 // One runtime showing the whole screen: the loaded view, then the C++-only cards, under the view's Kit canvas.
 class Kit {
 public:
     // The view's styles resolve after the runtime's sheet, so the C++ cards can use its classes too.
-    explicit Kit(FrameProfiler* profiler = nullptr)
-        : view_(take(ui::Runtime::load_view(read_file(UI_KIT_VIEW), "ui-kit.kumihimo",
+    explicit Kit(FrameProfiler* profiler = nullptr, ScreenText text = {})
+        : text_(std::move(text)),
+          view_(take(ui::Runtime::load_view(read_file(UI_KIT_VIEW), "ui-kit.kumihimo",
                                             [](std::string_view file) {
                                                 return file == "icons/plus.svg" ? std::optional(read_file(UI_KIT_PLUS))
                                                                                 : std::nullopt;
                                             }))),
-          sheet_(take(view_.sheet())),
-          app_({.viewport = viewport, .text = &text_, .sheet = &sheet_, .profiler = profiler}),
+          sheet_(take(view_.sheet())), theme_(text_.themed(default_theme())),
+          app_({.viewport = viewport,
+                .text = text_.shaper(),
+                .sheet = &sheet_,
+                .theme = text_.fonts ? &theme_ : nullptr,
+                .profiler = profiler}),
           // Every control's action: the screen shows the look, so its commands change nothing.
           activate_(take(app_.command(ui::Command("ui_kit.activate", "Activate").run([](ui::Change&) {})))),
           scroll_(take(app_.command(ui::Command("ui_kit.scroll", "Scroll").run([](ui::Change&) {})))),
@@ -149,7 +170,10 @@ public:
     }
 
     ui::Runtime& app() { return app_; }
-    TextShaper& text() { return text_; }
+    TextShaper& text() { return *text_.shaper(); }
+    void show(Theme theme) {
+        take(app_.update([&](ui::Change& change) { change.theme(text_.themed(std::move(theme))); }));
+    }
     // Opens the named overlays: "overlays" for the anchored and floating ones, at most one of which is a menu at
     // a position, "choices" for the choice lists and a submenu, or "modal", "dialog", "panel" or "palette" for one
     // Modal. A Popup's anchor and a pointer are positions on the accepted screen, so the overlays open
@@ -374,9 +398,10 @@ private:
         return layers;
     }
 
-    PlaceholderTextShaper text_;
+    ScreenText text_;
     ui::LoadedView view_;
     StyleSheet sheet_;
+    Theme theme_;
     ui::Runtime app_;
     ui::ViewScope names_;
     ui::CommandHandle activate_, scroll_;
@@ -418,11 +443,15 @@ Point UiKitScreen::center(std::string_view id) { return ::center(app(), id); }
 class AppScreen {
 public:
     enum class Source { view, cpp };
-    AppScreen(Size viewport, Source source)
-        : view_(take(ui::LoadedView::parse(read_file(UI_KIT_APP_VIEW), "app-screen.kumihimo", app_sources))),
+    AppScreen(Size viewport, Source source, ScreenText text = {})
+        : text_(std::move(text)),
+          view_(take(ui::LoadedView::parse(read_file(UI_KIT_APP_VIEW), "app-screen.kumihimo", app_sources))),
           styles_(take(ui::LoadedStyles::parse(read_file(UI_KIT_APP_STYLES), app_styles))),
-          sheet_(take(source == Source::view ? view_.sheet() : styles_.sheet())),
-          app_({.viewport = viewport, .text = &text_, .sheet = &sheet_}),
+          sheet_(take(source == Source::view ? view_.sheet() : styles_.sheet())), theme_(text_.themed(default_theme())),
+          app_({.viewport = viewport,
+                .text = text_.shaper(),
+                .sheet = &sheet_,
+                .theme = text_.fonts ? &theme_ : nullptr}),
           activate_(take(app_.command(ui::Command("ui_kit.activate", "Activate").run([](ui::Change&) {})))) {
         names_.command(activate_);
         names_.scroll_boxes([this](std::string_view id) { return app_.scroll(id); });
@@ -431,7 +460,10 @@ public:
     }
 
     ui::Runtime& app() { return app_; }
-    TextShaper& text() { return text_; }
+    TextShaper& text() { return *text_.shaper(); }
+    void show(Theme theme) {
+        take(app_.update([&](ui::Change& change) { change.theme(text_.themed(std::move(theme))); }));
+    }
 
 private:
     // The files the view imports, which the C++ form loads itself: the one style module and an icon.
@@ -529,10 +561,11 @@ private:
              .style = {.width = Dimension::percent(100), .height = Dimension::percent(100)}});
     }
 
-    PlaceholderTextShaper text_;
+    ScreenText text_;
     ui::LoadedView view_;
     ui::LoadedStyles styles_;
     StyleSheet sheet_;
+    Theme theme_;
     ui::Runtime app_;
     ui::ViewScope names_;
     ui::CommandHandle activate_;
@@ -547,15 +580,18 @@ public:
     static constexpr Size viewport{640, 756};
     // Device pixels per logical unit, in the order the bundle holds them.
     static constexpr float scales[] = {1, 1.25f, 1.5f, 2, 3};
-    explicit EdgeBoard(bool dark)
-        : dark_(dark), theme_(dark ? dark_theme() : default_theme()),
-          app_({.viewport = viewport, .text = &text_, .sheet = &sheet_, .theme = &theme_}),
+    explicit EdgeBoard(bool dark, ScreenText text = {})
+        : dark_(dark), text_(std::move(text)), theme_(text_.themed(dark ? dark_theme() : default_theme())),
+          app_({.viewport = viewport, .text = text_.shaper(), .sheet = &sheet_, .theme = &theme_}),
           activate_(take(app_.command(ui::Command("ui_kit.activate", "Activate").run([](ui::Change&) {})))) {
         take(app_.mount([this] { return compose(); }));
     }
 
     ui::Runtime& app() { return app_; }
-    TextShaper& text() { return text_; }
+    TextShaper& text() { return *text_.shaper(); }
+    void show(Theme theme) {
+        take(app_.update([&](ui::Change& change) { change.theme(text_.themed(std::move(theme))); }));
+    }
 
 private:
     Color color(WidgetToken token) const {
@@ -769,7 +805,7 @@ private:
     }
 
     bool dark_;
-    PlaceholderTextShaper text_;
+    ScreenText text_;
     StyleSheet sheet_;
     Theme theme_;
     ui::Runtime app_;
@@ -809,9 +845,6 @@ struct Scenario {
     std::string_view summary;
     void (*run)(Kit&);
 };
-void theme(ui::Runtime& app, Theme theme) {
-    take(app.update([&](ui::Change& change) { change.theme(std::move(theme)); }));
-}
 // A theme of themes.kumihimo, by name.
 Theme authored_theme(std::string_view name) {
     static const auto themes = take(ui::LoadedStyles::parse(read_file(UI_KIT_THEMES), "themes.kumihimo"));
@@ -820,11 +853,11 @@ Theme authored_theme(std::string_view name) {
 constexpr Scenario scenarios[] = {
     {"baseline", "Launch state without a theme: every widget look falls back to the default values", [](Kit&) {}},
     {"dark", "The dark theme: the same widget looks and frame reading the dark token values",
-     [](Kit& kit) { theme(kit.app(), dark_theme()); }},
+     [](Kit& kit) { kit.show(dark_theme()); }},
     {"brand", "A brand theme over the default one: a teal accent and focus and rounder controls",
-     [](Kit& kit) { theme(kit.app(), authored_theme("Brand")); }},
+     [](Kit& kit) { kit.show(authored_theme("Brand")); }},
     {"brand-dark", "The brand theme in its dark appearance, over the dark palette",
-     [](Kit& kit) { theme(kit.app(), authored_theme("BrandDark")); }},
+     [](Kit& kit) { kit.show(authored_theme("BrandDark")); }},
     {"states", "Button states in the default theme: Cancel hovered, Add pressed and Save focused",
      [](Kit& kit) {
          auto& app = kit.app();
@@ -892,7 +925,7 @@ int check_focus() {
             Kit kit;
             auto& app = kit.app();
             scenario.run(kit);
-            if (std::string_view(name) == "dark") theme(app, dark_theme());
+            if (std::string_view(name) == "dark") kit.show(dark_theme());
             std::vector<std::string> ids;
             for (const auto& node : take(build_semantic_tree(app.presentation().semantic())).nodes)
                 if (node.focusable && node.id && checked.insert(*node.id).second) ids.push_back(*node.id);
@@ -1030,7 +1063,7 @@ int check_themes() {
     const auto placed = boxes(view.app());
     std::vector<std::vector<ResolvedStyle>> looks;
     for (const auto* name : {"Brand", "BrandDark", "Brand"}) {
-        for (auto* screen : {&view, &cpp}) theme(screen->app(), authored_theme(name));
+        for (auto* screen : {&view, &cpp}) screen->show(authored_theme(name));
         const auto painted = view.app().presentation(), twin = cpp.app().presentation();
         require(std::equal(painted.styles.begin(), painted.styles.end(), twin.styles.begin(), twin.styles.end()),
                 "The application screen's view and C++ disagree in the " + std::string(name) + " theme");
@@ -1056,7 +1089,7 @@ void list_scenarios() {
 }
 
 // Writes a scenario's screen, named in snapshot_scenarios(), as a snapshot bundle.
-int snapshot(std::string_view name, const std::string& directory) {
+int snapshot(std::string_view name, const std::string& directory, const reference_fonts::Fonts* fonts) {
     const auto scenario = std::find_if(std::begin(scenarios), std::end(scenarios),
                                        [&](const Scenario& candidate) { return candidate.name == name; });
     const auto size = std::find_if(std::begin(app_sizes), std::end(app_sizes),
@@ -1068,15 +1101,20 @@ int snapshot(std::string_view name, const std::string& directory) {
         list_scenarios();
         return 2;
     }
+    ScreenText real;
+    if (fonts) {
+        real.fonts = fonts->shaper.get();
+        real.roles = fonts->roles;
+    }
     std::optional<Kit> kit;
     std::optional<AppScreen> screen;
     std::optional<EdgeBoard> board;
     if (scenario != std::end(scenarios))
-        kit.emplace();
+        kit.emplace(nullptr, real);
     else if (size != std::end(app_sizes))
-        screen.emplace(size->viewport, AppScreen::Source::view);
+        screen.emplace(size->viewport, AppScreen::Source::view, real);
     else
-        board.emplace(edges->dark);
+        board.emplace(edges->dark, real);
     auto& app = kit ? kit->app() : screen ? screen->app() : board->app();
     auto& text = kit ? kit->text() : screen ? screen->text() : board->text();
     const auto recording_errors = app.record();
@@ -1084,12 +1122,13 @@ int snapshot(std::string_view name, const std::string& directory) {
     if (kit) scenario->run(*kit);
     if (board) take(app.update([](ui::Change& change) { change.focus("edge-button-focused"); }));
     auto recording = take(app.stop_recording());
+    if (fonts) recording.environment.text = fonts->declared;
     // The board was recorded at the first scale; each step presents the same screen at the next.
     if (board)
         for (const float scale : std::span(EdgeBoard::scales).subspan(1)) recording.steps.push_back(ReplayScale{scale});
 #ifdef _WIN32
     // Readable fixed-cell coverage for the placeholder glyphs from installed Windows fonts; images depend on them.
-    settings_native::Glyphs glyphs;
+    settings_native::Glyphs cells;
     const std::string glyph_identity = "win32-gdi-fixed-cell";
 #else
     struct Marks final : GlyphRasterizer {
@@ -1097,13 +1136,18 @@ int snapshot(std::string_view name, const std::string& directory) {
         Result<GlyphBitmap> rasterize(const GlyphRasterRequest&) override {
             return {GlyphBitmap{4, 6, 0, 6, std::vector<std::uint8_t>(24, 255)}, {}};
         }
-    } glyphs;
+    } cells;
     const std::string glyph_identity = "synthetic-fixture";
 #endif
-    GlyphCache cache(glyphs);
+    GlyphCache cache(fonts ? *fonts->rasterizer : static_cast<GlyphRasterizer&>(cells));
     CpuFrameCapture frames(&cache);
     const auto run = take(run_offscreen({&recording, &text, frames.backend(), &frames}));
-    SnapshotOptions options{.producer = "kumihimo_ui_kit", .scenario = std::string(name), .glyphs = glyph_identity};
+    if (fonts)
+        for (const auto& generation : run.output.generations) reference_fonts::require_glyphs(generation.paint);
+    SnapshotOptions options{.producer = "kumihimo_ui_kit",
+                            .scenario = std::string(name),
+                            .text_service = fonts ? fonts->service : std::nullopt,
+                            .glyphs = fonts ? fonts->glyphs : glyph_identity};
     if (board) { // One generation per scale: the last ones.
         const auto count = std::size(EdgeBoard::scales);
         require(run.output.generations.size() >= count, "The edge board did not present every scale");
@@ -1137,13 +1181,16 @@ int scenarios_registered(std::span<char* const> names) {
 }
 
 int usage() {
-    std::cerr << "Usage: kumihimo_ui_kit [--snapshot <scenario> <directory> | --snapshot-scenarios <scenario>...]\n"
+    std::cerr << "Usage: kumihimo_ui_kit [--snapshot <scenario> <directory> [--fonts <builtin | profile>] |\n"
+                 "                        --snapshot-scenarios <scenario>...]\n"
                  "Without arguments, checks that the screen shows every widget kind kumihimo_view schema lists and\n"
                  "every C++-only widget, an overlay on the screen of the scenario that opens it, and that every\n"
                  "focusable control shows focus; then that the application screen gives the same geometry from\n"
                  "app-screen.kumihimo and from C++ at a narrow, a medium and a wide window, and keeps a usable\n"
                  "arrangement at each, and that both forms switch alike between the themes of themes.kumihimo.\n"
-                 "--snapshot writes the scenario's screen as a snapshot bundle in the directory.\n"
+                 "--snapshot writes the scenario's screen as a snapshot bundle in the directory; --fonts measures and\n"
+                 "draws its text with the pinned real fonts instead of the placeholder. profile needs a build with\n"
+                 "KUMIHIMO_BUILD_FONTS=ON.\n"
                  "--snapshot-scenarios fails unless the names are exactly the scenarios it knows.\n"
                  "Scenarios:\n";
     list_scenarios();
@@ -1158,7 +1205,11 @@ int main(int argc, char** argv) {
             if (const int status = check_app_screen()) return status;
             return check_themes();
         }
-        if (argc == 4 && std::string_view(argv[1]) == "--snapshot") return snapshot(argv[2], argv[3]);
+        if (argc == 4 && std::string_view(argv[1]) == "--snapshot") return snapshot(argv[2], argv[3], nullptr);
+        if (argc == 6 && std::string_view(argv[1]) == "--snapshot" && std::string_view(argv[4]) == "--fonts") {
+            const auto fonts = reference_fonts::load(argv[5]);
+            return snapshot(argv[2], argv[3], &fonts);
+        }
         if (argc >= 3 && std::string_view(argv[1]) == "--snapshot-scenarios")
             return scenarios_registered({argv + 2, static_cast<std::size_t>(argc - 2)});
         return usage();

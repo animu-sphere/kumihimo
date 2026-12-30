@@ -48,6 +48,9 @@
 #include "clipboard_win32.hpp"
 #include "file_dialog_win32.hpp"
 #endif
+#ifndef KUMIHIMO_EXAMPLE_LIBRARY
+#include "reference_fonts.hpp"
+#endif
 
 using namespace kumihimo;
 using namespace std::chrono_literals;
@@ -2079,8 +2082,12 @@ std::vector<TextEditingPaint> editing_paint(const View& view, const LayoutResult
     return {};
 }
 struct TextService final : TextShaper {
-    inspector_text::CellTextShaper delegate;
+    inspector_text::CellTextShaper cells;
+    TextShaper& delegate; // The cells, or the real fonts of a --fonts run, borrowed for the App's life.
     bool reject = false;
+    explicit TextService(TextShaper* fonts) : delegate(fonts ? *fonts : cells) {}
+    TextService(const TextService&) = delete;
+    TextService& operator=(const TextService&) = delete;
     Result<TextMetrics> measure(std::string_view text, const TextStyle& style,
                                 const TextConstraints& constraints) override {
         if (reject)
@@ -2317,8 +2324,9 @@ private:
 public:
     View view{take(CommandSnapshot::publish(registry, 1, CommandMode::production, eligibility))};
 
-    explicit App(std::size_t extra_items = default_extra_items, FrameProfiler* profiler = nullptr)
-        : state(initial_state(extra_items)), profiler(profiler ? profiler : &owned_profiler) {
+    explicit App(std::size_t extra_items = default_extra_items, FrameProfiler* profiler = nullptr,
+                 TextShaper* fonts = nullptr)
+        : text(fonts), state(initial_state(extra_items)), profiler(profiler ? profiler : &owned_profiler) {
         present_material(state);
         sheet = appearance(state, {});
         (void)shown.write(std::make_shared<const State>(state));
@@ -8663,8 +8671,9 @@ int smoke_cases_registered(std::span<char* const> names) {
 // Scroll offsets and hover/press state reach the bundle only through the recorded document and styles.
 class SnapshotRecorder {
 public:
-    explicit SnapshotRecorder(App& app, ReplayAnimation animation = ReplayAnimation::fixed)
-        : app_(app), session_(take(ReplaySession::open(initial(app, animation), app.text))) {}
+    explicit SnapshotRecorder(App& app, ReplayAnimation animation = ReplayAnimation::fixed,
+                              const reference_fonts::Fonts* fonts = nullptr)
+        : app_(app), session_(take(ReplaySession::open(initial(app, animation, fonts), app.text))) {}
     void record() {
         (void)take(session_.apply(app_.recorded_view()));
         if (const auto id = app_.focused_id()) (void)take(session_.apply(ReplayFocus{AuthorIdTarget{*id}}));
@@ -8685,11 +8694,12 @@ public:
     const ReplaySession& session() const { return session_; }
 
 private:
-    static ReplayRecording initial(const App& app, ReplayAnimation animation) {
+    static ReplayRecording initial(const App& app, ReplayAnimation animation, const reference_fonts::Fonts* fonts) {
         ReplayRecording recording;
         recording.context = app.context;
         recording.viewport = app.viewport;
         recording.environment.animation = animation;
+        if (fonts) recording.environment.text = fonts->declared;
         recording.document = app.view.tree->document();
         recording.styles.assign(app.view.styles.begin(), app.view.styles.end());
         return recording;
@@ -8913,6 +8923,8 @@ std::string snapshot_usage() {
         "                                    --invoke <scenario> <command> <directory> | --smoke <case> |\n"
         "                                    --smoke-cases <case>... | --snapshot-scenarios <scenario>... |\n"
         "                                    --benchmark --help]\n"
+        "--snapshot, --export, --invoke and --native take --fonts <builtin | profile> at the end: the pinned real\n"
+        "fonts instead of fixed cells. profile needs a build with KUMIHIMO_BUILD_FONTS=ON.\n"
         "Smoke cases:";
     for (const auto& smoke_case : smoke_cases) usage += " " + std::string(smoke_case.name);
     usage += "\nSnapshot scenarios:\n";
@@ -9091,25 +9103,27 @@ int run_benchmark(std::span<char*> args) {
 
 // With explain_layout, layout.json also records why each box has its size, for kumihimo_snapshot explain.
 void write_bundle(App& app, const SnapshotScenario& scenario, SnapshotRecorder& recorder, const std::string& directory,
-                  bool explain_layout = false) {
+                  const reference_fonts::Fonts* fonts, bool explain_layout = false) {
     recorder.record();
     const auto& recording = recorder.session().recording();
 #ifdef _WIN32
     // Readable fixed-cell coverage from installed Windows fonts; images depend on those fonts.
-    settings_native::Glyphs glyphs;
-    glyphs.cells = inspector_text::cells;
+    settings_native::Glyphs cells;
+    cells.cells = inspector_text::cells;
     const std::string glyph_identity = "win32-gdi-fixed-cell";
 #else
-    SnapshotMarks glyphs;
+    SnapshotMarks cells;
     const std::string glyph_identity = "synthetic-fixture";
 #endif
-    GlyphCache cache(glyphs);
+    GlyphCache cache(fonts ? *fonts->rasterizer : static_cast<GlyphRasterizer&>(cells));
     CpuFrameCapture frames(&cache);
     auto run = take(run_offscreen({&recording, &app.text, frames.backend(), &frames, explain_layout}));
+    if (fonts)
+        for (const auto& generation : run.output.generations) reference_fonts::require_glyphs(generation.paint);
     SnapshotOptions options{.producer = "kumihimo_inspector_hierarchy",
                             .scenario = std::string(scenario.name),
-                            .text_service = "inspector-cell-text",
-                            .glyphs = glyph_identity};
+                            .text_service = fonts ? fonts->service : "inspector-cell-text",
+                            .glyphs = fonts ? fonts->glyphs : glyph_identity};
     if (scenario.capture_all_generations) {
         options.generations.resize(run.output.generations.size());
         std::iota(options.generations.begin(), options.generations.end(), std::size_t{0});
@@ -9121,24 +9135,26 @@ void write_bundle(App& app, const SnapshotScenario& scenario, SnapshotRecorder& 
     for (const auto& file : bundle.files) std::cout << "  " << file.path << '\n';
 }
 
-int snapshot(std::string_view name, const std::string& directory, bool explain_layout = false) {
+int snapshot(std::string_view name, const std::string& directory, const reference_fonts::Fonts* fonts,
+             bool explain_layout = false) {
     const auto* scenario = find_scenario(name);
     if (!scenario) return 2;
-    App app;
-    SnapshotRecorder recorder(app, scenario->animation);
+    App app(default_extra_items, nullptr, fonts ? fonts->shaper.get() : nullptr);
+    SnapshotRecorder recorder(app, scenario->animation, fonts);
     scenario->run(app, recorder);
-    write_bundle(app, *scenario, recorder, directory, explain_layout);
+    write_bundle(app, *scenario, recorder, directory, fonts, explain_layout);
     return 0;
 }
 
 // An agent's command request: run the scenario, then the command through the palette with the agent
 // source, as a person choosing its row does, and write the resulting screen as a bundle. A command the
 // palette does not list, or lists as disabled, prints why and writes nothing.
-int invoke(std::string_view name, std::string_view command, const std::string& directory) {
+int invoke(std::string_view name, std::string_view command, const std::string& directory,
+           const reference_fonts::Fonts* fonts) {
     const auto* scenario = find_scenario(name);
     if (!scenario) return 2;
-    App app;
-    SnapshotRecorder recorder(app, scenario->animation);
+    App app(default_extra_items, nullptr, fonts ? fonts->shaper.get() : nullptr);
+    SnapshotRecorder recorder(app, scenario->animation, fonts);
     scenario->run(app, recorder);
     const auto outcome = app.invoke(command);
     if (outcome.status != CommandOutcomeStatus::success) {
@@ -9148,7 +9164,7 @@ int invoke(std::string_view name, std::string_view command, const std::string& d
         return 1;
     }
     std::cout << "Inspector command '" << command << "' ran from the palette after '" << scenario->name << "'.\n";
-    write_bundle(app, *scenario, recorder, directory);
+    write_bundle(app, *scenario, recorder, directory, fonts);
     return 0;
 }
 
@@ -9242,18 +9258,18 @@ int semantic_diff(std::string_view name, const std::string& file) {
 // <directory>/capabilities.json and the semantic diff in <directory>/semantic-diff.json. Each is byte for byte
 // what --snapshot, --capabilities and --semantic-diff write for the scenario, as
 // inspector_hierarchy_export_equivalence checks, because capturing semantics changes no application state.
-int export_scenario(std::string_view name, const std::string& directory) {
+int export_scenario(std::string_view name, const std::string& directory, const reference_fonts::Fonts* fonts) {
     const auto* scenario = find_scenario(name);
     if (!scenario) return 2;
-    App app;
-    SnapshotRecorder recorder(app, scenario->animation);
+    App app(default_extra_items, nullptr, fonts ? fonts->shaper.get() : nullptr);
+    SnapshotRecorder recorder(app, scenario->animation, fonts);
     const auto before = accepted_semantics(app);
     scenario->run(app, recorder);
     const auto after = accepted_semantics(app);
     const auto root = std::filesystem::path(directory);
     write_capabilities(app, *scenario, after, (root / "capabilities.json").string());
     write_semantic_diff(*scenario, before, after, (root / "semantic-diff.json").string());
-    write_bundle(app, *scenario, recorder, (root / "snapshot").string());
+    write_bundle(app, *scenario, recorder, (root / "snapshot").string(), fonts);
     return 0;
 }
 
@@ -9275,10 +9291,10 @@ int snapshot_scenarios_registered(std::span<char* const> names) {
 }
 
 #ifdef _WIN32
-int native(bool smoke) {
-    App app;
+int native(bool smoke, const reference_fonts::Fonts* fonts) {
+    App app(default_extra_items, nullptr, fonts ? fonts->shaper.get() : nullptr);
     settings_native::Glyphs glyphs;
-    GlyphCache cache(glyphs);
+    GlyphCache cache(fonts ? *fonts->rasterizer : static_cast<GlyphRasterizer&>(glyphs));
     CpuFrameCapture frames(&cache);
     app.prepare_paint = [&](const UiDrawList& paint) { return prepare_glyph_atlas(paint, cache, 1, {1}).diagnostics; };
     settings_native::Window window;
@@ -9908,19 +9924,29 @@ int native(bool smoke) {
 
 int main(int argc, char** argv) {
     try {
+        // A trailing --fonts <backend> of the runs that draw text; the rest of the arguments read as without it.
+        std::optional<reference_fonts::Fonts> pinned;
+        if (argc >= 4 && std::string_view(argv[argc - 2]) == "--fonts") {
+            const std::string_view command(argv[1]);
+            require(command == "--snapshot" || command == "--export" || command == "--invoke" || command == "--native",
+                    snapshot_usage().c_str());
+            pinned = reference_fonts::load(argv[argc - 1]);
+            argc -= 2;
+        }
+        const auto* fonts = pinned ? &*pinned : nullptr;
         if (argc == 1) {
             smoke();
             return 0;
         }
         if (std::string_view(argv[1]) == "--benchmark")
             return run_benchmark({argv + 2, static_cast<std::size_t>(argc - 2)});
-        if (argc == 4 && std::string_view(argv[1]) == "--snapshot") return snapshot(argv[2], argv[3]);
+        if (argc == 4 && std::string_view(argv[1]) == "--snapshot") return snapshot(argv[2], argv[3], fonts);
         if (argc == 5 && std::string_view(argv[1]) == "--snapshot" && std::string_view(argv[4]) == "--explain-layout")
-            return snapshot(argv[2], argv[3], true);
+            return snapshot(argv[2], argv[3], fonts, true);
         if (argc == 4 && std::string_view(argv[1]) == "--capabilities") return capabilities(argv[2], argv[3]);
         if (argc == 4 && std::string_view(argv[1]) == "--semantic-diff") return semantic_diff(argv[2], argv[3]);
-        if (argc == 4 && std::string_view(argv[1]) == "--export") return export_scenario(argv[2], argv[3]);
-        if (argc == 5 && std::string_view(argv[1]) == "--invoke") return invoke(argv[2], argv[3], argv[4]);
+        if (argc == 4 && std::string_view(argv[1]) == "--export") return export_scenario(argv[2], argv[3], fonts);
+        if (argc == 5 && std::string_view(argv[1]) == "--invoke") return invoke(argv[2], argv[3], argv[4], fonts);
         if (argc == 3 && std::string_view(argv[1]) == "--smoke") return smoke_case(argv[2]);
         if (argc >= 3 && std::string_view(argv[1]) == "--smoke-cases")
             return smoke_cases_registered({argv + 2, static_cast<std::size_t>(argc - 2)});
@@ -9929,7 +9955,7 @@ int main(int argc, char** argv) {
         require(argc == 2 && (std::string_view(argv[1]) == "--native" || std::string_view(argv[1]) == "--native-smoke"),
                 snapshot_usage().c_str());
 #ifdef _WIN32
-        return native(std::string_view(argv[1]) == "--native-smoke");
+        return native(std::string_view(argv[1]) == "--native-smoke", fonts);
 #else
         throw std::runtime_error("The Inspector native host currently requires Windows");
 #endif

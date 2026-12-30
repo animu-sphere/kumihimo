@@ -56,3 +56,5 @@ foreach(scenario IN LISTS KUMIHIMO_UI_KIT_SCENARIOS)
         set_tests_properties(ui_kit_verify.${scenario} PROPERTIES FIXTURES_REQUIRED ui_kit_${scenario})
     endif()
 endforeach()
+# Real text at one scale, in choice lists, in a narrow window and at five scales.
+kumihimo_add_reference_font_checks(ui_kit kumihimo_ui_kit examples baseline choices app-narrow edges)

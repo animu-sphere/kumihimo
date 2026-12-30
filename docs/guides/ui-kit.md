@@ -64,7 +64,24 @@ Then it switches the running application screen from `Brand` to `BrandDark` and 
 | `edges` | The [edge board](#edge-board) in the default theme, at scales 1, 1.25, 1.5, 2 and 3 |
 | `edges-dark` | The edge board in the dark theme, at the same scales |
 
-The gallery is 1360 by 1540 logical units at scale 1, the application screen is the size its scenario names, and the edge board is 640 by 756. Text uses the placeholder shaper's metrics. On Windows, the glyphs come from installed fixed-pitch fonts, as in the [Inspector's bundles](inspector-hierarchy.md#snapshot-bundles); elsewhere they are synthetic marks. Equal builds write byte-identical bundles. Usage and exit statuses are in `kumihimo_ui_kit --help`.
+The gallery is 1360 by 1540 logical units at scale 1, the application screen is the size its scenario names, and the edge board is 640 by 756. Without `--fonts`, text uses the placeholder shaper's metrics. On Windows, the glyphs come from installed fixed-pitch fonts, as in the [Inspector's bundles](inspector-hierarchy.md#snapshot-bundles); elsewhere they are synthetic marks. Equal builds write byte-identical bundles. Usage and exit statuses are in `kumihimo_ui_kit --help`.
+
+### Real fonts
+
+Add `--fonts <backend>` to measure and draw the scenario's text with pinned real fonts, to judge typography, or a change that moves text:
+
+```powershell
+& .\build\Release\kumihimo_ui_kit.exe --snapshot baseline build\ui-kit\fonts --fonts builtin
+```
+
+The fonts are the [default fonts](../architecture/text.md#implemented-default-fonts), Inter and JetBrains Mono, with the [Japanese pack](../architecture/text.md#implemented-japanese-font-pack) from `third_party/fonts`, and every theme the screen shows carries their [font roles](../architecture/text.md#implemented-font-roles). No system font is read, so equal builds write byte-identical bundles on any machine. A run fails when shown text has a character that no pinned font has.
+
+| Backend | Text service | Build |
+| --- | --- | --- |
+| `builtin` | The [builtin font shaper](../architecture/text.md#implemented-builtin-font-shaper), named `reference-fonts-builtin` in the manifest | The default build |
+| `profile` | A sealed [font profile](../architecture/text.md#implemented-in-process-font-profile) over HarfBuzz and FreeType, whose digest the recording declares as `font-profile:reference-fonts` | `KUMIHIMO_BUILD_FONTS=ON`, in the [fonts workflow](development.md#optional-fonts-workflow) |
+
+`kumihimo_snapshot diff` compares bundles of one backend and refuses to judge bundles of different ones.
 
 ### Edge board
 
