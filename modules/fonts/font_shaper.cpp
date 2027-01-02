@@ -1,6 +1,6 @@
 #include <kumihimo/fonts/font_shaper.hpp>
 #include "../../src/detail/font_registry.hpp"
-#include "../../src/detail/menu_line_break.hpp"
+#include <kumihimo/text/text_boundary.hpp>
 #include <hb-ot.h>
 #include <hb.h>
 #include <ft2build.h>
@@ -105,10 +105,6 @@ double advance_width(const std::vector<Shaped>& glyphs, double size) {
     for (const auto& [face, units] : advances) width += units * (size / face->upem);
     return width;
 }
-
-using detail::Break;
-using detail::line_break;
-using detail::scalars;
 
 } // namespace
 
@@ -366,6 +362,7 @@ Result<GlyphRun> FontShaper::shape(std::string_view utf8, const TextStyle& style
         if (text.size() > INT_MAX) return too_long();
         const auto length = static_cast<std::uint32_t>(text.size());
         std::uint32_t consumed = 0;
+        std::vector<TextBreak> breaks; // Of `text`, once a line is too wide.
         do {
             const auto remaining = text.substr(consumed);
             hb_direction_t direction;
@@ -387,13 +384,13 @@ Result<GlyphRun> FontShaper::shape(std::string_view utf8, const TextStyle& style
                     if (glyph.cluster > 0 && (boundaries.empty() || boundaries.back() != glyph.cluster))
                         boundaries.push_back(glyph.cluster);
                 boundaries.push_back(taken);
-                const auto characters = scalars(remaining);
+                if (breaks.empty()) breaks = text_line_breaks(text);
                 std::vector<Shaped> accepted;
                 std::vector<Shaped> preferred;
                 std::uint32_t preferred_end = 0;
                 for (const auto boundary : boundaries) {
-                    const auto opportunity = line_break(characters, boundary);
-                    if (opportunity == Break::prohibited) continue;
+                    const auto opportunity = breaks[consumed + boundary];
+                    if (opportunity == TextBreak::prohibited) continue;
                     std::vector<Shaped> candidate;
                     if (!impl_->shape_line(face, primary, fallbacks, remaining.substr(0, boundary), candidate,
                                            direction))
@@ -404,7 +401,7 @@ Result<GlyphRun> FontShaper::shape(std::string_view utf8, const TextStyle& style
                     taken = boundary;
                     accepted = std::move(candidate);
                     if (overflow) break; // One indivisible group still makes progress.
-                    if (opportunity == Break::preferred) {
+                    if (opportunity == TextBreak::allowed) {
                         preferred_end = boundary;
                         preferred = accepted;
                     }

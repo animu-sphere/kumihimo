@@ -39,10 +39,10 @@ Each line is a Row with `flex_wrap: wrap` that holds the paragraph's text as uni
 
 A line may break:
 
-- after one or more spaces (U+0020 or U+3000) and after a hyphen (`-` or U+2010), never before a space;
+- after one or more spaces, after a hyphen between letters and after a `/`, never before a space;
 - between two Japanese characters, between Japanese and other text, and on either side of an inline element.
 
-A line never breaks around a no-break space, word joiner or U+FEFF, before closing punctuation, Japanese small kana and the other nonstarters of the fonts module's [menu wrapping profile](../architecture/text.md#implemented-menu-wrapping-profile), or after opening punctuation and any spaces that follow it. Inside a link it never breaks, so keep link text short. These are the same sets the fonts module uses when a single Text wraps, not the Unicode line-breaking algorithm.
+A line never breaks around a no-break space or word joiner, before closing punctuation or Japanese small kana, after opening punctuation and any spaces that follow it, or inside a number or an emoji sequence. These are the allowed breaks of the [Unicode rules](../architecture/text.md#implemented-line-breaking), the same as when a single Text wraps with a real font, read over the whole line, so a change of span makes no difference. Inside a link it never breaks, so keep link text short.
 
 Units are laid out with the ordinary [Flex wrapping](../architecture/layout.md#implemented-flex-wrapping) rules, centered on their line. Trailing spaces count toward a unit's width, so a line can break one word earlier than a single wrapped Text would. Lines grow with their tallest unit: a larger span or a padded badge makes its line taller, and units of different sizes are centered rather than aligned on their baselines.
 
@@ -58,7 +58,7 @@ In UI JSON v1 the paragraph is a Box with `collection_role` `paragraph`, which c
 
 ## Limits
 
-Text is read only: there is no selection, copying or caret, and the paragraph is not a text input. There are no italic, underline or strikethrough spans other than links, because text styles carry only font, size, line height and weight. Breaking is word by word, not the Unicode line-breaking algorithm; units of mixed sizes are not baseline aligned; a long link or word overflows instead of wrapping inside; and a paragraph has as many nodes as it has units, so keep it to a few sentences. Each LF line is its own Row, and lines have no spacing other than the paragraph's `gap`. The roles are exposed to Kumihimo's semantic tree, inspection and agents only, not to native accessibility.
+Text is read only: there is no selection, copying or caret, and the paragraph is not a text input. There are no italic, underline or strikethrough spans other than links, because text styles carry only font, size, line height and weight. A word is never divided in an emergency; units of mixed sizes are not baseline aligned; a long link or word overflows instead of wrapping inside; and a paragraph has as many nodes as it has units, so keep it to a few sentences. Each LF line is its own Row, and lines have no spacing other than the paragraph's `gap`. The roles are exposed to Kumihimo's semantic tree, inspection and agents only, not to native accessibility.
 
 ## Check it
 

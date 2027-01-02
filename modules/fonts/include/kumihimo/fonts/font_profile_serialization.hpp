@@ -5,7 +5,7 @@
 
 namespace kumihimo {
 
-// Self-contained font-profile JSON v1, separate from UI and Replay versions.
+// Self-contained font-profile JSON, separate from UI and Replay versions.
 // Asset bytes are lowercase hex on save; load also accepts uppercase hex.
 // The asset/expanded-face bounds remain those of FontProfile; 4 MiB allows escaped declarations.
 inline constexpr std::size_t max_serialized_font_profile_bytes = 2 * max_font_profile_bytes + 4 * 1024 * 1024;

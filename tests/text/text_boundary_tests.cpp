@@ -53,16 +53,20 @@ template<class Each> void conformance(const std::string& name, std::size_t expec
           "The conformance test names the version of the tables");
     std::size_t cases = 0;
     while (std::getline(file, line)) {
-        std::istringstream tokens(line.substr(0, line.find('#')));
-        std::string token, text;
+        std::string text;
         std::vector<std::size_t> boundaries;
-        while (tokens >> token) {
+        const auto size = std::min(line.find('#'), line.size());
+        for (std::size_t at = 0; at < size;) {
+            const auto end = std::min(line.find_first_of(" \t", at), size);
+            const auto token = line.substr(at, end - at);
+            at = end + 1;
+            if (token.empty()) continue;
             if (token == "\xc3\xb7") // ÷
                 boundaries.push_back(text.size());
             else if (token != "\xc3\x97") // ×
                 append(text, static_cast<std::uint32_t>(std::stoul(token, nullptr, 16)));
         }
-        if (boundaries.empty()) continue;
+        if (text.empty()) continue;
         each(text, boundaries, line);
         ++cases;
     }
@@ -89,6 +93,58 @@ void word_conformance(const std::string& text, const std::vector<std::size_t>& b
     check(japanese ? std::includes(boundaries.begin(), boundaries.end(), tailored.begin(), tailored.end())
                    : tailored == boundaries,
           line + ": tailored words");
+}
+
+// Published line breaks inside a grapheme cluster, such as between a space and its marks: text_line_breaks gives none.
+std::size_t refused = 0;
+void line_conformance(const std::string& text, const std::vector<std::size_t>& boundaries, const std::string& line) {
+    const auto breaks = text_line_breaks(text);
+    check(breaks.size() == text.size() + 1, line + ": one entry per offset");
+    for (std::size_t offset = 0; offset <= text.size(); ++offset) {
+        const bool published = std::binary_search(boundaries.begin(), boundaries.end(), offset);
+        const bool cluster = text_grapheme_boundary(text, offset);
+        check((breaks[offset] == TextBreak::allowed) == (published && cluster), line + ": line breaks");
+        check(cluster || breaks[offset] == TextBreak::prohibited, line + ": no break inside a cluster");
+        if (published && !cluster) ++refused;
+    }
+}
+
+// Splits `text` at its allowed breaks, and with `emergency` at those too.
+std::vector<std::string> wrap(const std::string& text, bool emergency = false) {
+    const auto breaks = text_line_breaks(text);
+    std::vector<std::string> parts;
+    std::size_t begin = 0;
+    for (std::size_t at = 1; at < breaks.size(); ++at)
+        if (breaks[at] == TextBreak::allowed || (emergency && breaks[at] == TextBreak::emergency)) {
+            parts.push_back(text.substr(begin, at - begin));
+            begin = at;
+        }
+    return parts;
+}
+
+void line_breaks() {
+    using Parts = std::vector<std::string>;
+    check(text_line_breaks("") == std::vector{TextBreak::prohibited}, "Empty text has nothing to break");
+    check(wrap("「東京」は、ちょっと……") == Parts{"「東", "京」", "は、", "ちょっ", "と……"},
+          "Japanese line starts and ends keep their punctuation and small kana");
+    check(wrap("スーパー々ー") == Parts{"スー", "パー々ー"}, "Prolonged sound and iteration marks begin no line");
+    check(wrap("Viewの「ID」を 3.5 倍") == Parts{"View", "の", "「ID」", "を ", "3.5 ", "倍"}, "Mixed text");
+    check(wrap("C:/dev/main.cpp -5 $1,234.50 well-known") ==
+              Parts{"C:/", "dev/", "main.cpp ", "-5 ", "$1,234.50 ", "well-", "known"},
+          "Paths break after a slash, and numbers stay whole");
+    check(wrap("か\xe3\x82\x99き") == Parts{"か\xe3\x82\x99", "き"}, "A combining voiced mark stays with its kana");
+    // In an emergency words divide between clusters, but punctuation stays and no-break characters hold.
+    check(wrap("don't!", true) == Parts{"d", "o", "n't!"}, "Quotation marks hold their neighbors");
+    check(wrap("ab\xc2\xa0"
+               "cd。",
+               true) == Parts{"a",
+                              "b\xc2\xa0"
+                              "c",
+                              "d。"},
+          "No-break spaces and closing marks hold");
+    check(wrap("e\xcc\x81\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7z", true) ==
+              Parts{"e\xcc\x81", "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7", "z"},
+          "No emergency divides a cluster");
 }
 
 // Splits `text` at its tailored word boundaries.
@@ -142,8 +198,11 @@ int main() {
         conformance("GraphemeBreakTest", 853, agrees);
         conformance("WordBreakTest", 1944, word_conformance);
         japanese_words();
+        conformance("LineBreakTest", 19346, line_conformance);
+        check(refused == 1381, "The published breaks refused inside clusters are the known ones");
+        line_breaks();
         bounds();
-        std::cout << "Grapheme cluster and word conformance, Japanese word and bounds checks passed.\n";
+        std::cout << "Grapheme cluster, word and line conformance, Japanese word and bounds checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

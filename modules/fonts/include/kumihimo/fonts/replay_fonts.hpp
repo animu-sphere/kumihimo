@@ -7,7 +7,7 @@
 namespace kumihimo {
 
 // Font profile identity for Replay v1 environments: lowercase hex SHA-256 of the profile's canonical font
-// profile JSON v1 (save_font_profile output, final LF included). Fails as save_font_profile fails.
+// profile JSON (save_font_profile output, final LF included). Fails as save_font_profile fails.
 Result<std::string> font_profile_sha256(const FontProfile&);
 
 // Checks that the recording declares this profile: a font_profile text service whose sha256 is the profile's.

@@ -87,7 +87,7 @@ FontProfile read(const JsonValue& value) {
     FontProfile result;
     result.version = integer(root.at("version"), "/version");
     if (result.version != font_profile_version)
-        fail("unsupported_version", "/version", "Expected font profile version 1.");
+        fail("unsupported_version", "/version", "Expected font profile version 2.");
     std::size_t total = 0;
     const auto& assets = array(root.at("assets"), "/assets");
     for (std::size_t i = 0; i < assets.size(); ++i) {

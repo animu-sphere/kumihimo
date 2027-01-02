@@ -21,7 +21,7 @@ namespace kumihimo {
 // bidirectional reordering or vertical text: text is laid out left to right in logical order.
 // Combining marks and variation selectors join the cluster of the scalar before them and
 // keep its face when it maps them. Default-ignorable scalars draw nothing and count as no
-// missing glyph. Constrained lines follow the menu wrapping profile of FontShaper at cluster
+// missing glyph. Constrained lines break by text_line_breaks, as in FontShaper, at cluster
 // boundaries. A FontId names either a concrete face, which ignores weight, or a logical
 // alias to an ordered family stack, which selects the nearest declared weight in each family
 // exactly as FontShaper does.

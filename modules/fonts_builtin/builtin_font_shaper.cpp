@@ -1,6 +1,7 @@
 #include <kumihimo/fonts_builtin/builtin_font_shaper.hpp>
+#include "../../src/detail/decode_scalar.hpp"
 #include "../../src/detail/font_registry.hpp"
-#include "../../src/detail/menu_line_break.hpp"
+#include <kumihimo/text/text_boundary.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -32,10 +33,6 @@
 
 namespace kumihimo {
 namespace {
-
-using detail::Break;
-using detail::line_break;
-using detail::scalars;
 
 // stb_truetype reads offsets as int and asserts on CFF buffers of 1 GiB or more.
 constexpr std::size_t max_font_bytes = std::size_t(1) << 30;
@@ -160,10 +157,10 @@ struct BuiltinFontShaper::Impl {
             if (glyph <= 0) return std::nullopt;
             return Shaped{&face, id, static_cast<std::uint32_t>(glyph), 0, 0, 0};
         };
-        for (const auto& scalar : scalars(text)) {
-            const auto c = scalar.value;
+        for (std::size_t at = 0; at < text.size();) {
+            auto cluster = static_cast<std::uint32_t>(at);
+            const auto c = detail::decode_scalar(text, at);
             std::optional<Shaped> glyph;
-            auto cluster = scalar.offset;
             if (ignorable(c)) {
                 // Drawn as the face's invisible space glyph, as HarfBuzz hides them.
                 if (primary.space)
@@ -362,6 +359,7 @@ Result<GlyphRun> BuiltinFontShaper::shape(std::string_view utf8, const TextStyle
         const auto glyphs = impl_->shape_line(face, primary, fallbacks, text);
         const auto length = static_cast<std::uint32_t>(text.size());
         std::uint32_t consumed = 0;
+        std::vector<TextBreak> breaks; // Of `text`, once a line is too wide.
         std::size_t first = 0;
         do {
             auto taken = length - consumed;
@@ -369,21 +367,21 @@ Result<GlyphRun> BuiltinFontShaper::shape(std::string_view utf8, const TextStyle
             if (constraints.max_width &&
                 exceeds(static_cast<float>(line_width(glyphs, first, last, size)), *constraints.max_width)) {
                 // Cluster boundaries are the only split points, as in FontShaper.
-                const auto characters = scalars(text.substr(consumed));
+                if (breaks.empty()) breaks = text_line_breaks(text);
                 std::size_t accepted = first, preferred = first;
                 std::uint32_t accepted_end = 0, preferred_end = 0;
                 for (auto i = first + 1; i <= glyphs.size(); ++i) {
                     if (i < glyphs.size() && glyphs[i].cluster == glyphs[i - 1].cluster) continue;
                     const auto boundary = (i < glyphs.size() ? glyphs[i].cluster : length) - consumed;
-                    const auto opportunity = line_break(characters, boundary);
-                    if (opportunity == Break::prohibited) continue;
+                    const auto opportunity = breaks[consumed + boundary];
+                    if (opportunity == TextBreak::prohibited) continue;
                     const bool overflow =
                         exceeds(static_cast<float>(line_width(glyphs, first, i, size)), *constraints.max_width);
                     if (overflow && accepted_end != 0) break;
                     accepted = i;
                     accepted_end = boundary;
                     if (overflow) break; // One indivisible group still makes progress.
-                    if (opportunity == Break::preferred) {
+                    if (opportunity == TextBreak::allowed) {
                         preferred = i;
                         preferred_end = boundary;
                     }

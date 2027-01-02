@@ -338,7 +338,7 @@ void wrapping() {
           "Constrained RTL must be explicitly rejected");
 }
 
-void menu_line_breaks() {
+void line_breaks() {
     auto shaper = fixture_shaper();
     check(shaper.set_fallback(latin, {japanese}).empty(), "Fallback stack rejected");
     kumihimo::TextStyle style;
@@ -369,16 +369,16 @@ void menu_line_breaks() {
         const auto actual = shaper.shape(source, style, {width});
         check(actual && actual.diagnostics.empty() && near(actual.value->metrics, expected.metrics) &&
                   actual.value->glyphs.size() == expected.glyphs.size(),
-              "Menu wrap metrics differ: " + std::string(source));
+              "Wrap metrics differ: " + std::string(source));
         for (std::size_t i = 0; i < expected.glyphs.size(); ++i) {
             const auto& a = actual.value->glyphs[i];
             const auto& e = expected.glyphs[i];
             check(a.id == e.id && a.font == e.font && a.cluster == e.cluster && near(a.position, e.position),
-                  "Menu wrap glyph differs: " + std::string(source));
+                  "Wrap glyph differs: " + std::string(source));
         }
         check(shaper.measure(source, style, {width}).value == actual.value->metrics &&
                   shaper.shape(source, style, {width}).value == actual.value,
-              "Menu wrap is not repeatable");
+              "Wrap is not repeatable");
     };
     expect("Hello world", 80, {"Hello ", "world"});
     expect("a bcd", 35, {"a ", "bcd"});
@@ -419,6 +419,9 @@ void menu_line_breaks() {
            "AB",
            20, {"Q\xcc\x81", "A", "B"});
     expect("ffiABC", 20, {"ffi", "A", "B", "C"});
+    expect("ab/cd", 35, {"ab/", "cd"});
+    expect("a 1.5", 35, {"a ", "1.5"});
+    expect("あか\xe3\x82\x99い", 40, {"あか\xe3\x82\x99", "い"}); // U+3099 combining voiced sound mark.
 }
 
 kumihimo::UiNode text(std::string content) {
@@ -539,7 +542,7 @@ int main() {
         family_alias_selection();
         faces_and_failures();
         wrapping();
-        menu_line_breaks();
+        line_breaks();
         layout_and_paint_agree();
         layout_and_paint_agree(true);
         std::cout
