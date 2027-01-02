@@ -101,6 +101,16 @@ Result<TextEditState> edit_text(const TextEditState&, const TextEditRequest&, Te
 // The offsets a word_left or word_right move reaches from `offset`, a scalar boundary of valid UTF-8.
 std::size_t text_word_left(std::string_view text, std::size_t offset);
 std::size_t text_word_right(std::string_view text, std::size_t offset);
+// The word that holds `offset`, a scalar boundary of valid UTF-8, or the run of spaces or punctuation there; at a
+// line's end, the last one of that line. Empty only on an empty line.
+struct TextWord {
+    std::size_t begin = 0, end = 0;
+    bool operator==(const TextWord&) const = default;
+};
+TextWord text_word_at(std::string_view text, std::size_t offset);
+// The selection of a double click at `offset`, its word, or with `extend` that of a drag which began so and has reached
+// `offset`: whole words from the one the observed selection began with, which stays selected in either direction.
+TextEditSelection text_word_selection(const TextEditState&, std::size_t offset, bool extend = false);
 // Observation checks shared with edit_text; empty means display_text_edit is valid.
 std::vector<Diagnostic> validate(const TextEditState&);
 Result<TextEditDisplay> display_text_edit(const TextEditState&);

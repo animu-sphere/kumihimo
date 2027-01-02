@@ -366,6 +366,25 @@ void text_editing() {
     check(name.read().anchor == 6 && name.read().caret == 6 && presses == 0 && name.read().text == "Grace ",
           "A press at the end must collapse the caret there without an activation");
 
+    // A second press soon after selects the word under the pointer, also on the right half of its last letter, and
+    // its drag whole words.
+    (void)send(kumihimo::TextInput{"Hopper"});
+    const auto presented = box(app, "field-value");
+    const float letter = (app.caret()->origin.x - presented.origin.x) / 12;
+    const auto within = [&](float column) { return Point{presented.origin.x + column * letter, start.y}; };
+    const auto before_words = edits;
+    (void)pointer(PointerDown{{5}, within(4.8f)});
+    (void)pointer(PointerUp{{5}, within(4.8f)});
+    const auto word = pointer(PointerDown{{5}, within(4.8f)});
+    check(word.executions.size() == 1 && name.read().anchor == 0 && name.read().caret == 5 && edits == before_words + 2,
+          "A double click must select the word through the field's command");
+    (void)pointer(PointerMove{{5}, within(7.5f)});
+    (void)pointer(PointerUp{{5}, within(7.5f)});
+    check(name.read().anchor == 0 && name.read().caret == 12 && name.read().text == "Grace Hopper",
+          "A double click's drag must select whole words");
+    (void)send(KeyDown{Key::end});
+    (void)send(KeyDown{Key::backspace, {.control = true}});
+
     // Enter inserts a line break only in a multiple-line field.
     (void)send(FocusNext{});
     (void)send(kumihimo::TextInput{"one"});

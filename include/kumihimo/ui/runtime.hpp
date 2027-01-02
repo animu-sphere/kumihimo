@@ -340,6 +340,9 @@ struct RuntimeOptions {
     // state it sets has that value already, as it always does for a mounted Element or a LoadedView without host elements. A function that
     // also reads the host's own data, as a LoadedView::element function may, must leave this off, or such an update would not show that data's change.
     bool composes_from_state = false;
+    // How soon after a press a second one in a text field is a double click, which selects a word, by the timestamps
+    // of the events. A host passes the platform's setting, such as GetDoubleClickTime; zero turns double clicks off.
+    std::chrono::microseconds double_click_time = TextPointerDispatcher::default_double_click_time;
 };
 
 // The accepted presentation's stages, for a host that routes some input with dispatchers of its own, which the
@@ -549,7 +552,8 @@ public:
     // clipboard_nul), and a rejected insertion is a failed execution. A primary press on a text field's value,
     // anywhere but its label, a SearchBox's clear button or a SearchableComboBox's arrow, focuses it and places the
     // caret at the pressed offset; Shift extends the selection from its anchor, and moving the pressed pointer
-    // extends it to the offset under the pointer until release or cancellation, clamped to the field's rows. The
+    // extends it to the offset under the pointer until release or cancellation, clamped to the field's rows. A
+    // second press within RuntimeOptions::double_click_time selects the word there, and its moves whole words. The
     // selection is requested through the field's command like a key's, without scrolling, and not while the
     // field has an open composition. A primary press on a Slider track, SplitPane handle or scrollbar thumb
     // captures that pointer until its release or cancellation, and moves request a new value, size or offset

@@ -300,6 +300,37 @@ void word_edits() {
               text_word_right("   ", 0) == 3,
           "Word offsets clamp to the text and cross space-only text");
 
+    const auto at = [](std::string_view value, std::size_t offset) {
+        const auto word = text_word_at(value, offset);
+        return value.substr(word.begin, word.end - word.begin);
+    };
+    check(at(text, 0) == "foo" && at(text, 2) == "foo" && at(text, 3) == "  " && at(text, 9) == "//" &&
+              at(text, 13) == "baz" && at(text, 14) == "  " && at(text, text.size()) == "qux" && at(text, 99) == "qux",
+          "A word, or a run of spaces or punctuation, holds the offset, and the last one of its line holds the end");
+    check(at(mixed, 3) == "設定" && at(mixed, 6) == "を" && at(mixed, 12) == "変更" && at(latin, 15) == "main.cpp" &&
+              at(faces, 4) == "\xf0\x9f\x98\x80",
+          "The word at an offset is the word that moves cross");
+    check(text_word_at("a\n\nb", 2) == TextWord{2, 2} && text_word_at("", 0) == TextWord{0, 0},
+          "An empty line has no word");
+
+    auto words = *make_text_edit_state(22, "one two\n\nthree four", TextLines::multiple).value;
+    const auto select = [&](std::size_t offset, bool extend) {
+        const auto selection = text_word_selection(words, offset, extend);
+        words.anchor = selection.anchor;
+        words.caret = selection.caret;
+        return std::pair{selection.anchor, selection.caret};
+    };
+    using Selected = std::pair<std::size_t, std::size_t>;
+    check(select(5, false) == Selected{4, 7} && select(6, true) == Selected{4, 7}, "A double click selects its word");
+    check(select(11, true) == Selected{4, 14} && select(8, true) == Selected{4, 8} &&
+              select(1, true) == Selected{7, 0} && select(3, true) == Selected{7, 3} &&
+              select(4, true) == Selected{4, 7},
+          "A drag selects whole words in either direction and keeps the first");
+    check(select(8, false) == Selected{8, 8} && select(10, true) == Selected{8, 14} &&
+              select(8, true) == Selected{8, 8} && select(5, true) == Selected{8, 4} &&
+              select(8, true) == Selected{8, 8},
+          "A drag from an empty line returns to it");
+
     auto state = *make_text_edit_state(21, "foo bar baz").value;
     apply(state, TextEditMove{TextMove::word_left, true});
     check(state.anchor == 11 && state.caret == 8, "Extended word move keeps the anchor");

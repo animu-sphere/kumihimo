@@ -2280,6 +2280,7 @@ private:
     std::unique_ptr<ProfileClock> profile_clock;
     FrameProfiler owned_profiler = take(FrameProfiler::create());
     FrameProfiler* profiler = nullptr;
+    std::chrono::microseconds double_click_time;
     ui::Runtime runtime{{.viewport = viewport,
                          .text = &text,
                          .sheet = &sheet,
@@ -2300,7 +2301,8 @@ private:
                          .prepare = [this](const UiDrawList& paint) -> std::vector<Diagnostic> {
                              return prepare_paint ? prepare_paint(paint) : std::vector<Diagnostic>{};
                          },
-                         .profiler = profiler}};
+                         .profiler = profiler,
+                         .double_click_time = double_click_time}};
     // The state the runtime presents: the accepted state, or a change's candidate while it is prepared.
     Signal<std::shared_ptr<const State>> shown = runtime.state("inspector", std::make_shared<const State>(state));
     // The Hierarchy row drag the runtime routes and presents through this state.
@@ -2319,8 +2321,10 @@ public:
     View view{take(CommandSnapshot::publish(registry, 1, CommandMode::production, eligibility))};
 
     explicit App(std::size_t extra_items = default_extra_items, FrameProfiler* profiler = nullptr,
-                 TextShaper* fonts = nullptr)
-        : text(fonts), state(initial_state(extra_items)), profiler(profiler ? profiler : &owned_profiler) {
+                 TextShaper* fonts = nullptr,
+                 std::chrono::microseconds double_click_time = TextPointerDispatcher::default_double_click_time)
+        : text(fonts), state(initial_state(extra_items)), profiler(profiler ? profiler : &owned_profiler),
+          double_click_time(double_click_time) {
         present_material(state);
         sheet = appearance(state, {});
         (void)shown.write(std::make_shared<const State>(state));
@@ -7557,6 +7561,30 @@ void notes_smoke() {
     press(PointerDown{{1}, at(7), PointerButton::primary, {.shift = true}});
     press(PointerUp{{1}, at(7)});
     require(notes().anchor == 2 && notes().caret == 7, "Shift+press must extend from the anchor");
+    // A double click selects the word, and its drag whole words back over the row above.
+    time += TextPointerDispatcher::default_double_click_time;
+    replace("alpha beta\ngamma");
+    const auto words = app.caret_layout(TextField::notes, notes().text)->first;
+    const auto inside = [&](std::size_t offset) {
+        const auto caret = words.caret(offset);
+        return Point{presented_at.x + caret.origin.x + 1, presented_at.y + caret.origin.y + caret.size.height / 2};
+    };
+    executions = app.executions;
+    press(PointerDown{{1}, inside(12)});
+    press(PointerUp{{1}, inside(12)});
+    press(PointerDown{{1}, inside(12)});
+    require(notes().anchor == 11 && notes().caret == 16 && app.executions == executions + 2,
+            "A double click must select the word with one command");
+    press(PointerMove{{1}, inside(7)});
+    press(PointerUp{{1}, inside(7)});
+    require(notes().anchor == 16 && notes().caret == 6 && app.executions == executions + 3,
+            "Dragging on must select whole words and keep the first one");
+    replace("abcdef\nx\nabcdef");
+    input(KeyDown{Key::home, {.control = true}});
+    press(PointerDown{{1}, at(2)});
+    press(PointerUp{{1}, at(2)});
+    press(PointerDown{{1}, at(7), PointerButton::primary, {.shift = true}});
+    press(PointerUp{{1}, at(7)});
     const auto painted = [&](Rect rect) {
         rect.origin = {presented_at.x + rect.origin.x, presented_at.y + rect.origin.y};
         return std::any_of(app.view.paint.commands.begin(), app.view.paint.commands.end(),
@@ -9326,7 +9354,7 @@ int snapshot_scenarios_registered(std::span<char* const> names) {
 
 #ifdef _WIN32
 int native(bool smoke, const reference_fonts::Fonts* fonts) {
-    App app(default_extra_items, nullptr, fonts ? fonts->shaper.get() : nullptr);
+    App app(default_extra_items, nullptr, fonts ? fonts->shaper.get() : nullptr, settings_native::double_click_time());
     settings_native::Glyphs glyphs;
     GlyphCache cache(fonts ? *fonts->rasterizer : static_cast<GlyphRasterizer&>(glyphs));
     CpuFrameCapture frames(&cache);

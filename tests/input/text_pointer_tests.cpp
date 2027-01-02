@@ -162,6 +162,62 @@ void press_and_drag() {
     check(!result.consumed && !result.ended && pointer.pressed(), "KeyUp keeps capture");
 }
 
+void double_clicks() {
+    Fixture f;
+    f.build();
+    const auto point = f.cell(0, 2.2f);
+    const auto click = [&](TextPointerDispatcher& pointer, Point at, Modifiers modifiers = {}, std::uint32_t id = 1) {
+        const auto pressed = take(pointer.dispatch(f.hit(), down(at, modifiers, id)));
+        const auto released = take(pointer.dispatch(f.hit(), up(at, id)));
+        check(pressed.words == released.words, "A release must report what its press did");
+        return pressed.words;
+    };
+    TextPointerDispatcher pointer;
+    check(!click(pointer, point), "A first press must not be a double click");
+    auto result = take(pointer.dispatch(f.hit(), down({point.x + 3, point.y})));
+    check(result.words && result.consumed && !result.extend && result.focus == f.node("notes"),
+          "A second press near the first must be a double click");
+    result = take(pointer.dispatch(f.hit(), move(f.cell(1, 1))));
+    check(result.words && result.extend, "A double click's drag must select words");
+    (void)take(pointer.dispatch(f.hit(), up(f.cell(1, 1))));
+    check(!click(pointer, point) && click(pointer, point) && !click(pointer, point),
+          "The press after a double click must begin a new count");
+
+    // What parts two presses.
+    const auto parted = [&](auto between, std::string_view message) {
+        TextPointerDispatcher fresh;
+        (void)click(fresh, point);
+        between(fresh);
+        check(!click(fresh, point), message);
+    };
+    const auto send = [&](TextPointerDispatcher& to, InputEvent sent) { (void)take(to.dispatch(f.hit(), sent)); };
+    parted([&](auto&) { clock += 500ms; }, "A late press must not be a double click");
+    parted([&](auto& to) { send(to, move(f.cell(0, 5))); }, "Moving away must part two presses");
+    parted([&](auto& to) { send(to, event(Scroll{point, {0, 5}})); }, "A Scroll must part two presses");
+    parted([&](auto& to) { send(to, event(KeyDown{Key::right})); }, "A key must part two presses");
+    parted([&](auto& to) { send(to, event(PointerCancel{{1}})); }, "A cancellation must part two presses");
+    parted([&](auto& to) { send(to, down(point, {}, 1, PointerButton::secondary)); },
+           "Another button must part two presses");
+    parted([&](auto& to) { (void)click(to, f.center("name-value")); }, "Another field must part two presses");
+    TextPointerDispatcher other;
+    check(!click(other, point) && !click(other, point, {}, 2), "Another pointer's press must not be a double click");
+    other.reset();
+    check(!click(other, point, {}, 2), "reset must forget the press");
+    other.reset();
+    check(!click(other, point, {.shift = true}) && !click(other, point) && !click(other, point, {.shift = true}),
+          "Shift extends and must not count");
+    (void)take(other.dispatch(f.hit(), down(point)));
+    (void)take(other.dispatch(f.hit(), up(point)));
+    (void)take(other.dispatch(f.hit(), move({point.x + 2, point.y})));
+    check(click(other, point), "A small move must not part two presses");
+
+    TextPointerDispatcher off(0us), slow(2s);
+    check(!click(off, point) && !click(off, point), "Zero must turn double clicks off");
+    (void)click(slow, point);
+    clock += 1s;
+    check(click(slow, point), "The platform's setting must count");
+}
+
 void replacement() {
     Fixture f;
     f.build();
@@ -198,8 +254,10 @@ int main() {
     try {
         targets();
         press_and_drag();
+        double_clicks();
         replacement();
-        std::cout << "Text pointer targeting, caret placement, drag selection and replacement checks passed.\n";
+        std::cout
+            << "Text pointer targeting, caret placement, drag selection, double click and replacement checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
