@@ -33,9 +33,11 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -108,13 +110,13 @@ struct Buffer {
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkDeviceSize size = 0;
 };
+// One page of the glyph atlas, made with its first upload and bound until the end.
 struct Page {
-    ImageHandle handle;
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
-    Buffer staging;
-    bool bound = false;
+    bool recorded = false; // The frame being recorded writes it.
+    bool written = false;  // A submitted frame wrote it, so it has contents to keep.
 };
 struct FrameSlot {
     // `layers` holds the glyph uploads and the renderer's layer passes and runs before `commands`.
@@ -122,7 +124,7 @@ struct FrameSlot {
     VkSemaphore acquired = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
     std::uint64_t frame = 0; // The renderer's frame that the fence covers.
-    std::vector<Page> pages; // Its glyphs, kept until then.
+    Buffer staging;          // Its new glyphs, kept until then.
 };
 struct Target {
     VkImage image = VK_NULL_HANDLE;
@@ -148,6 +150,9 @@ struct App {
     Game game;
     settings_native::Glyphs glyphs; // Readable fixed cells for the placeholder text.
     GlyphCache cache{glyphs};
+    GlyphAtlas atlas{cache, ImageHandle{1}, atlas_limits};
+    std::map<std::uint64_t, Page> pages;                   // By handle.
+    unsigned frames_drawn = 0, frames_with_new_glyphs = 0; // Smoke-only.
     HWND window = nullptr;
     float scale = 1;
     bool quit = false, minimized = false;
@@ -346,7 +351,7 @@ struct App {
                                                                   .vertex_spirv = vertex,
                                                                   .fragment_spirv = fragment,
                                                                   .image_spirv = image,
-                                                                  .max_images = atlas_limits.pages * frames_in_flight,
+                                                                  .max_images = atlas_limits.pages,
                                                                   .batch_vertex_spirv = batch});
         shaders.emplace(*renderer, shader_set(), shader_dir, VulkanShaderReloadOptions{reload_poll, reload_settle});
         for (const auto& report : shaders->load())
@@ -432,13 +437,19 @@ struct App {
         shaders.reset(); // Waits for a shader that is being prepared.
         if (device) {
             vkDeviceWaitIdle(device);
-            if (renderer) renderer->retire(submitted);
+            if (renderer) retire(submitted);
             renderer.reset();
             for (auto& slot : slots) {
-                clear_pages(slot);
+                destroy(slot.staging);
                 if (slot.fence) vkDestroyFence(device, slot.fence, nullptr);
                 if (slot.acquired) vkDestroySemaphore(device, slot.acquired, nullptr);
             }
+            for (const auto& [handle, page] : pages) {
+                if (page.view) vkDestroyImageView(device, page.view, nullptr);
+                if (page.image) vkDestroyImage(device, page.image, nullptr);
+                if (page.memory) vkFreeMemory(device, page.memory, nullptr);
+            }
+            pages.clear();
             destroy(readback);
             destroy_targets();
             if (swapchain) vkDestroySwapchainKHR(device, swapchain, nullptr);
@@ -469,7 +480,7 @@ struct App {
     // Fits the swapchain and the game's screen to the window; false while the window has no area.
     bool fit_window() {
         vk(vkDeviceWaitIdle(device), "wait before a new swapchain");
-        renderer->retire(submitted);
+        retire(submitted);
         VkSurfaceCapabilitiesKHR surface_now;
         vk(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &surface_now), "query surface");
         const auto size = surface_now.currentExtent; // Win32 always gives the client area.
@@ -538,19 +549,19 @@ struct App {
     }
 
     // ---- Glyphs ----------------------------------------------------------------------------
-    void clear_pages(FrameSlot& slot) {
-        for (auto& page : slot.pages) {
-            if (page.bound && renderer)
-                if (const auto errors = renderer->unbind_image(page.handle); !errors.empty()) {
-                    print(errors);
-                    throw std::runtime_error("A glyph page is still in use");
-                }
-            if (page.view) vkDestroyImageView(device, page.view, nullptr);
-            if (page.image) vkDestroyImage(device, page.image, nullptr);
-            if (page.memory) vkFreeMemory(device, page.memory, nullptr);
-            destroy(page.staging);
+    // The frames up to this one completed on the GPU.
+    void retire(std::uint64_t completed) {
+        renderer->retire(completed);
+        atlas.retire(completed);
+    }
+    GlyphAtlasUpdate prepare(const UiDrawList& frame) {
+        auto update = atlas.prepare(frame, scale);
+        if (!update && update.diagnostics.back().code == "glyph_atlas_busy") {
+            vk(vkDeviceWaitIdle(device), "wait for glyph pages");
+            retire(submitted);
+            update = atlas.prepare(frame, scale);
         }
-        slot.pages.clear();
+        return take(std::move(update));
     }
     static void transition(VkCommandBuffer commands, VkImage image, VkImageLayout from, VkImageLayout to,
                            VkPipelineStageFlags after, VkAccessFlags written, VkPipelineStageFlags before,
@@ -565,24 +576,54 @@ struct App {
         barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         vkCmdPipelineBarrier(commands, after, before, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     }
-    // Records the upload of a page of glyph coverage, as white with that alpha, and binds it.
-    void upload(FrameSlot& slot, const GlyphAtlasPage& source) {
-        auto& page = slot.pages.emplace_back();
-        page.handle = source.image;
-        create_buffer(page.staging, VkDeviceSize(source.coverage.size()) * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    // Records the uploads of new glyph coverage, as white with that alpha.
+    void upload(FrameSlot& slot, std::span<const GlyphAtlasUpload> uploads) {
+        ++frames_drawn;
+        for (auto& [handle, page] : pages) page.recorded = false; // A refused frame's commands never ran.
+        if (uploads.empty()) return;
+        ++frames_with_new_glyphs;
+        VkDeviceSize size = 0;
+        for (const auto& source : uploads) size += source.coverage.size() * 4;
+        create_buffer(slot.staging, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         void* mapped = nullptr;
-        vk(vkMapMemory(device, page.staging.memory, 0, VK_WHOLE_SIZE, 0, &mapped), "map glyphs");
+        vk(vkMapMemory(device, slot.staging.memory, 0, VK_WHOLE_SIZE, 0, &mapped), "map glyphs");
         auto* bytes = static_cast<std::uint8_t*>(mapped);
-        for (const auto coverage : source.coverage) {
-            bytes[0] = bytes[1] = bytes[2] = 255;
-            bytes[3] = coverage;
-            bytes += 4;
+        VkDeviceSize offset = 0;
+        for (const auto& source : uploads) {
+            for (const auto coverage : source.coverage) {
+                bytes[0] = bytes[1] = bytes[2] = 255;
+                bytes[3] = coverage;
+                bytes += 4;
+            }
+            auto& page = pages[source.image.value];
+            if (!page.view) create_page(page, source.image);
+            const bool has_contents = page.recorded || page.written;
+            // The frame in flight may still sample the page's other glyphs.
+            transition(slot.layers, page.image,
+                       has_contents ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       has_contents ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
+                       VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+            VkBufferImageCopy copy{};
+            copy.bufferOffset = offset;
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageOffset = {std::int32_t(source.x), std::int32_t(source.y), 0};
+            copy.imageExtent = {source.width, source.height, 1};
+            vkCmdCopyBufferToImage(slot.layers, slot.staging.buffer, page.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                   1, &copy);
+            transition(slot.layers, page.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            page.recorded = true;
+            offset += source.coverage.size() * 4;
         }
-        vkUnmapMemory(device, page.staging.memory);
+        vkUnmapMemory(device, slot.staging.memory);
+    }
+    void create_page(Page& page, ImageHandle handle) {
         VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         info.imageType = VK_IMAGE_TYPE_2D;
         info.format = VK_FORMAT_R8G8B8A8_UNORM;
-        info.extent = {source.size, source.size, 1};
+        info.extent = {atlas_limits.page_size, atlas_limits.page_size, 1};
         info.mipLevels = info.arrayLayers = 1;
         info.samples = VK_SAMPLE_COUNT_1_BIT;
         info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -592,21 +633,10 @@ struct App {
         page.memory = allocate(needs, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         vk(vkBindImageMemory(device, page.image, page.memory, 0), "bind glyph page");
         page.view = view(page.image, info.format);
-        transition(slot.layers, page.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                   VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-        VkBufferImageCopy copy{};
-        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageExtent = info.extent;
-        vkCmdCopyBufferToImage(slot.layers, page.staging.buffer, page.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
-                               &copy);
-        transition(slot.layers, page.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                   VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-        if (const auto errors = renderer->bind_image(page.handle, page.view, sampler); !errors.empty()) {
+        if (const auto errors = renderer->bind_image(handle, page.view, sampler); !errors.empty()) {
             print(errors);
             throw std::runtime_error("A glyph page was refused");
         }
-        page.bound = true;
     }
 
     // ---- Frame -----------------------------------------------------------------------------
@@ -617,8 +647,8 @@ struct App {
         if (!smoke && presented == frame) return false;
         auto& slot = slots[slot_index];
         vk(vkWaitForFences(device, 1, &slot.fence, VK_TRUE, UINT64_MAX), "wait for a frame");
-        renderer->retire(slot.frame);
-        clear_pages(slot);
+        retire(slot.frame);
+        destroy(slot.staging);
         if (!held_target) {
             std::uint32_t next = 0;
             const auto result =
@@ -638,9 +668,8 @@ struct App {
             vk(vkResetCommandBuffer(commands, 0), "reset commands");
             vk(vkBeginCommandBuffer(commands, &begin), "begin commands");
         }
-        const auto atlas =
-            take(prepare_glyph_atlas(frame, cache, scale, {1 + slot_index * atlas_limits.pages}, atlas_limits));
-        for (const auto& page : atlas.pages) upload(slot, page);
+        const auto prepared = prepare(frame);
+        upload(slot, prepared.uploads);
         VkClearValue black{};
         black.color.float32[3] = 1;
         VkRenderPassBeginInfo area{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -651,7 +680,7 @@ struct App {
         area.pClearValues = &black;
         vkCmdBeginRenderPass(slot.commands, &area, VK_SUBPASS_CONTENTS_INLINE);
         renderer->set_target({.commands = slot.commands, .extent = extent, .layers = slot.layers});
-        if (const auto errors = renderer->submit({submitted + 1, logical_size(), scale}, atlas.draw_list);
+        if (const auto errors = renderer->submit({submitted + 1, logical_size(), scale}, prepared.draw_list);
             !errors.empty()) {
             // Nothing is executed or presented, so the window keeps its frame and the next one uses the same image.
             print(errors);
@@ -679,6 +708,8 @@ struct App {
         vk(vkQueueSubmit(queue, 2, batches, slot.fence), "submit frame");
         held_target.reset();
         slot.frame = submitted;
+        for (auto& [handle, page] : pages) page.written |= page.recorded;
+        atlas.submitted(submitted);
         VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
         present.waitSemaphoreCount = 1;
         present.pWaitSemaphores = &target.rendered;
@@ -1248,10 +1279,13 @@ int wmain(int argc, wchar_t** argv) {
         app.shutdown();
         if (validation_errors) app.fail(std::to_string(validation_errors) + " Vulkan validation errors");
         if (smoke && app.failure.empty() && app.step != 17) app.fail("The smoke ended early");
+        if (smoke && app.frames_with_new_glyphs * 2 >= app.frames_drawn)
+            app.fail("Frames uploaded glyphs that the atlas already held");
         if (!app.failure.empty()) throw std::runtime_error(app.failure);
         if (smoke)
             std::cout << "Hot reload smoke passed: " << app.reports.size() << " replacements and " << app.captures
-                      << " captures over " << app.submitted << " frames.\n";
+                      << " captures over " << app.submitted << " frames, " << app.frames_with_new_glyphs
+                      << " with new glyphs.\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
