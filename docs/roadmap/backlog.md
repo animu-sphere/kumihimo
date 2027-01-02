@@ -13,7 +13,7 @@ Unselected, unfinished candidates. [Current](current.md) owns selected work, the
 
 ## Order across areas
 
-The framework is built on [components and styles](../architecture/ui-model.md#implemented-kumihimo-views) in this dependency order. A step says which candidates come first when several could be chosen; it is not a release plan and does not order the milestone that [current](current.md) selected, and identity, accessibility and input contracts are considered from the first step rather than left to a later one.
+The framework is built on [components and styles](../architecture/ui-model.md#implemented-kumihimo-views) in this dependency order. A step says which candidates come first when several could be chosen; it is not a release plan, and identity, accessibility and input contracts are considered from the first step rather than left to a later one.
 
 1. **Reactive updates and the design system**: [stage invalidation](#reactive-evaluation-and-presentation), [motion tokens](#tokens-and-widget-looks) and [transactional reload](#authoring-and-tooling).
 2. **Interaction and meaning**: context under [reactive composition](#authoring-and-tooling), [overlays, focus, event routing and gestures](#p0--overlay-focus-and-interaction), and [commands and semantics](#p1--accessibility-and-os-integration) shared by people, programs and agents.
@@ -112,13 +112,14 @@ External OS drags are under [OS integration](#p1--accessibility-and-os-integrati
 
 ## P1 — Typography and text editing
 
-What the [current](current.md) text milestone leaves out. These candidates build on its segmentation, caret geometry, truncation, shared editing and glyph atlas rather than bringing their own. The [text](../architecture/text.md) page owns the contract and the [fonts proposal](../proposals/fonts.md#slices) the F-numbered font slices.
+What the v0.13.0 text milestone left out. These candidates build on its segmentation, caret geometry, truncation, shared editing and glyph atlas rather than bringing their own. The [text](../architecture/text.md) page owns the contract and the [fonts proposal](../proposals/fonts.md#slices) the F-numbered font slices.
 
 ### Text editing
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
 | [TextEditor](../guides/text-editor.md) | Multiple-line fields in the [editor fixture](../integrations/path-finder.md); documents beyond the 4096-byte buffer, realizing only the rows in view, when a consumer needs them | The fixture edits a multiple-line field; a large document scrolls and edits at a cost that follows what is in view |
+| Physical IME validation | [Sessions with a physical Windows IME](../guides/inspector-hierarchy.md#check-a-physical-ime), also after scrolling and a DPI change, and what they show to be wrong | The [support matrix](../reference/support-matrix.md) records conversion, selection replacement, commit and cancel with the candidate window beside the clause, with the IME, its version and the scales |
 | IME reconversion | Reconversion of committed text, and further operating systems and IMEs | Committed text is reconverted in place with a physical IME, and each added platform has its own validation |
 | Bidirectional text and complex scripts (F5, F7) | Paragraph direction and bidirectional reordering by line, script itemization, caret affinity and selection across directions, and Arabic and mixed-direction shaping fixtures, under [international text layout](../architecture/text.md#proposed-international-text-layout) | Conformance tests of a named Unicode version pass, and mixed-direction text is measured, painted, selected and edited consistently |
 
@@ -336,7 +337,7 @@ From process launch to the first completed operation, under the [startup proposa
 | --- | --- |
 | Incremental layout | Beyond [following the layout before](../architecture/layout.md#implemented-incremental-layout): measurement that stops at a box whose size stays the same, subtrees that did not move taken over without visiting them, and node comparisons shared with style resolution |
 | Scroll fast paths | Proven layout boundaries that update clipping, hit testing and semantic geometry without remeasurement |
-| Incremental text | Reuse of analysis and wrapping by locale, script and paragraph, beyond what [current](current.md) selects |
+| Incremental text | Reuse of analysis and wrapping by locale, script and paragraph, beyond the [glyph cache and persistent atlas](../architecture/rendering.md#implemented-persistent-glyph-atlas) |
 | Spatial hit-test index | For large realized trees or canvases, preserving paint order, transforms, clips and input eligibility |
 | Item recycling | Keyed recycling with bounded retained state for [virtual collections](#collections-and-containers), carrying no state from the item shown before |
 

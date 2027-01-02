@@ -1,26 +1,6 @@
 # Current
 
-## v0.13.0 candidate: Text, typography and editing foundations
+No milestone is selected. The next one is chosen from the [backlog](backlog.md), under its [order across areas](backlog.md#order-across-areas) and the [planning rules](README.md#planning-rules).
 
-Make mixed Latin and Japanese text readable, reliably editable and observable on the existing text and rendering boundaries, with bounded GPU resources and reproducible real-font evidence. The [text](../architecture/text.md), [input](../architecture/input.md) and [rendering](../architecture/rendering.md) pages own the contracts and the [fonts proposal](../proposals/fonts.md) the design; this page names only outcomes. Each slice is its own pull request.
-
-The [Hierarchy / Inspector](../guides/inspector-hierarchy.md) is the reference application, with its names, long paths, Notes and Japanese editing. The [UI Kit](../guides/ui-kit.md) is the reference for typography, and the [Win32 Vulkan menu](../architecture/rendering.md#implemented-win32-vulkan-example-host) or the [game UI](../integrations/game-ui.md#reference-application) shows GPU text and DPI changes. No slice adds a demo of its own.
-
-| Outcome | Remaining scope | Done when |
-| --- | --- | --- |
-| Japanese IME | [Sessions with a physical Windows IME](../guides/inspector-hierarchy.md#check-a-physical-ime) and what they show to be wrong | Conversion, selection replacement, commit and cancel are validated with a physical IME, with the candidate window beside the caret after scrolling and a DPI change |
-
-### Exit criteria
-
-- The Inspector and the UI Kit show the selected behavior with pinned real fonts, and C++ and `.kumihimo` give equal logical results where both express it.
-- CPU and Vulkan frames of one font backend and profile agree within declared tolerances. No pixel equality is claimed between font backends.
-- The [support matrix](../reference/support-matrix.md) records the physical IME and GPU sessions with their limits.
-- Editing replays on the host clock from recorded input. Candidate windows and clipboard contents are never reproduced implicitly, and protected text stays out of inspection, recordings and diagnostics.
-- Cold and warm text workloads have recorded costs that two builds can compare, and resource limits and lifetimes have tests.
-- Core-only, builtin and Advanced builds and their [installed packages](../proposals/installed-sdk.md#package-components) still pass their consumer checks.
-
-Bidirectional text, complex scripts, color glyphs, Markdown and code editing are not selected.
-
-Unselected candidates: [backlog](backlog.md).
 Implemented capabilities and limits: [support matrix](../reference/support-matrix.md).
 Delivered work: [changelog](../../CHANGELOG.md).
