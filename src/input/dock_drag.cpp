@@ -25,9 +25,9 @@ std::vector<Diagnostic> input_errors(const HitTestInput& input, std::string_view
 // Whether move_panel accepts the placement for this panel and stack.
 bool accepted(const DockLayout& layout, std::string_view panel, const DockNode& stack, DockPlacement placement) {
     const auto source = dock_panel_stack(layout, panel);
-    if (!source) return false;
+    if (!source || !dock_panel_open(layout, panel) || !stack.displayed()) return false;
     if (*source != stack.key) return true;
-    return placement != DockPlacement::center && stack.panels.size() > 1;
+    return placement != DockPlacement::center && stack.open_panels().size() > 1;
 }
 
 struct Geometry {
@@ -83,7 +83,9 @@ std::optional<DockDropTarget> target_at(const HitTestInput& input, const detail:
         const auto visible = box.visible_bounds();
         if (!detail::inside(visible, position)) continue;
         auto placement = DockPlacement::center;
-        const auto list = input.tree->find(id + "-stack-" + stack->key + "-list");
+        // The bar that holds the tabs and the close button, or the tabs alone.
+        auto list = input.tree->find(id + "-stack-" + stack->key + "-bar");
+        if (!list) list = input.tree->find(id + "-stack-" + stack->key + "-list");
         const bool over_tabs = list && targeting.eligible(*list) &&
                                detail::inside(input.layout->boxes[targeting.box(*list)].visible_bounds(), position);
         if (!over_tabs) {

@@ -333,7 +333,7 @@ private:
                           card("card-dock", "Docking",
                                {ui::DockSpace("Panels", dock,
                                               {{"scene", "Scene", act, {ui::Text("Scene panel")}},
-                                               {"properties", "Properties", act, {ui::Text("Properties panel")}},
+                                               {"properties", "Properties", act, {ui::Text("Properties panel")}, act},
                                                {"log", "Log", act, {ui::Text("Log panel")}}},
                                               {.node = {.id = "dock-space", .style = {.height = Dimension::points(96)}},
                                                .resize_action = act})})}),

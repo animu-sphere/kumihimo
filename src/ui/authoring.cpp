@@ -144,6 +144,7 @@ struct ElementData {
     std::optional<HsvColor> color_picker;         // A ColorPicker trigger's presented color, under its author ID.
     std::optional<CollectionReorder> reorder;     // A ListView's or TreeView's row dragging, under its author ID.
     std::optional<DockControl> dock;              // A DockSpace's tab dragging, under its author ID.
+    std::string dock_close;                       // A DockSpace tab's close command, under its author ID.
     std::shared_ptr<const VirtualControl> virtual_items; // A virtual collection's arrangement, under its author ID.
     std::optional<float> tooltip;                        // A routed Tooltip's delay, under its anchor's author ID.
     CommandArguments arguments; // What a Button's activation requests its command with, under its author ID.
@@ -699,7 +700,7 @@ struct Lowerer {
                      presence_styles, edit_lines, action, events, properties, children, diagnostics, part, owns_parts,
                      part_classes, defaults, look, again, reusable, slider, scrollbar, column, split, combobox,
                      searchable, menu, menu_bar, palette, modal_close, floating_close, color_picker, reorder, dock,
-                     virtual_items, tooltip, arguments, sheet, bindings, deferred, extensions, loaded] = a;
+                     dock_close, virtual_items, tooltip, arguments, sheet, bindings, deferred, extensions, loaded] = a;
         (void)children, (void)again, (void)reusable;
         return !deferred && !b.deferred && kind == b.kind && same(text, b.text) && action == b.action &&
                properties == b.properties && same(props, b.props) && same(checked, b.checked) &&
@@ -712,8 +713,8 @@ struct Lowerer {
                combobox == b.combobox && searchable == b.searchable && same(menu, b.menu) && menu_bar == b.menu_bar &&
                same(palette, b.palette) && modal_close == b.modal_close && floating_close == b.floating_close &&
                color_picker == b.color_picker && same(reorder, b.reorder) && same(dock, b.dock) &&
-               same(virtual_items, b.virtual_items) && tooltip == b.tooltip && arguments == b.arguments &&
-               same(sheet, b.sheet) &&
+               dock_close == b.dock_close && same(virtual_items, b.virtual_items) && tooltip == b.tooltip &&
+               arguments == b.arguments && same(sheet, b.sheet) &&
                std::ranges::equal(
                    bindings, b.bindings,
                    [](const auto& x, const auto& y) { return x.first == y.first && same(x.second, y.second); }) &&
@@ -899,10 +900,11 @@ struct Lowerer {
     // `path` gives the node's pointer, for an error.
     static bool registers(const ElementData& data) {
         return !data.bindings.empty() || data.tooltip || data.sheet ||
-               (data.props.id && (data.slider || data.scrollbar || data.column || data.split || data.combobox ||
-                                  !data.searchable.empty() || data.menu || data.menu_bar || data.palette ||
-                                  !data.modal_close.empty() || data.floating_close || data.color_picker ||
-                                  data.reorder || data.dock || data.virtual_items || !data.arguments.empty()));
+               (data.props.id &&
+                (data.slider || data.scrollbar || data.column || data.split || data.combobox ||
+                 !data.searchable.empty() || data.menu || data.menu_bar || data.palette || !data.modal_close.empty() ||
+                 data.floating_close || data.color_picker || data.reorder || data.dock || !data.dock_close.empty() ||
+                 data.virtual_items || !data.arguments.empty()));
     }
     template<class Path> void record(const ElementData& data, std::uint32_t index, const Path& path) {
         for (const auto& [action, command] : data.bindings) {
@@ -933,6 +935,7 @@ struct Lowerer {
             if (data.color_picker) result.color_pickers[*data.props.id] = *data.color_picker;
             if (data.reorder) result.reorders.emplace(*data.props.id, *data.reorder);
             if (data.dock) result.docks.emplace(*data.props.id, *data.dock);
+            if (!data.dock_close.empty()) result.dock_closes.emplace(*data.props.id, data.dock_close);
             if (data.virtual_items) result.virtuals.emplace(*data.props.id, *data.virtual_items);
             if (!data.arguments.empty()) result.arguments.emplace(*data.props.id, data.arguments);
         }
@@ -7015,6 +7018,9 @@ Element VerticalSplitPane(Element first, Element second, float size, std::string
 
 Element detail::Lowerer::dock_node(const std::string& id, const std::string& label, const DockNode& node,
                                    std::map<std::string, DockPanel, std::less<>>& panels, const DockSpaceProps& props) {
+    // A pane whose panels are all closed leaves its space to the other one. The caller checked that one is displayed.
+    if (node.split() && !(node.panes[0].displayed() && node.panes[1].displayed()))
+        return dock_node(id, label, node.panes[node.panes[0].displayed() ? 0 : 1], panels, props);
     if (node.split()) {
         auto first = dock_node(id, label, node.panes[0], panels, props);
         auto second = dock_node(id, label, node.panes[1], panels, props);
@@ -7028,7 +7034,7 @@ Element detail::Lowerer::dock_node(const std::string& id, const std::string& lab
     std::vector<TabOption> options;
     std::vector<Element> content;
     std::string names;
-    for (const auto& key : node.panels) {
+    for (const auto& key : node.open_panels()) {
         auto& panel = panels.at(key);
         names += (names.empty() ? "" : ", ") + panel.title;
         options.push_back({key, panel.title, panel.action});
@@ -7036,7 +7042,43 @@ Element detail::Lowerer::dock_node(const std::string& id, const std::string& lab
     }
     CollectionProps stack{.node = {.id = id + "-stack-" + node.key, .source = props.node.source}};
     stack.node.style.gap = 6.f;
-    return tabs(std::move(names), node.active, std::move(options), std::move(content), std::move(stack), true);
+    const auto prefix = *stack.node.id;
+    const auto source = stack.node.source;
+    auto composed = std::make_shared<ElementData>(
+        *tabs(std::move(names), node.active, std::move(options), std::move(content), std::move(stack), true).data_);
+    auto list = std::make_shared<ElementData>(*composed->children.front().data_);
+    for (auto& child : list->children)
+        for (const auto& key : node.open_panels())
+            if (const auto& close = panels.at(key).close;
+                !close.empty() && child.data_->props.id == prefix + "-tab-" + key) {
+                auto tab = std::make_shared<ElementData>(*child.data_);
+                tab->dock_close = close;
+                child = Element(std::move(tab));
+            }
+    const auto& shown = panels.at(node.active);
+    if (shown.close.empty()) {
+        composed->children.front() = Element(std::move(list));
+        return Element(std::move(composed));
+    }
+    // A tab list holds tabs only, so the button that closes the shown panel stands beside it.
+    list->props.style.grow = 1.f;
+    list->props.style.shrink = 1.f;
+    list->props.style.min_width = 0.f;
+    const auto part = [&](const char* suffix, StyleDeclarations style) {
+        return Props{.id = prefix + suffix, .style = std::move(style), .source = source};
+    };
+    auto close = std::make_shared<ElementData>();
+    close->props = part(
+        "-close", {.direction = FlexDirection::row, .justify = Justify::center, .align = Align::center, .shrink = 0.f});
+    close->part = "close";
+    close->look = toast_dismiss_look();
+    close->action = shown.close;
+    close->children.push_back(Text("\xc3\x97", {.source = source})); // U+00D7
+    close->children.push_back(Text("Close " + shown.title, part("-close-label", {.display = Display::none})));
+    close->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-close-label"};
+    composed->children.front() = Row({Element(std::move(list)), Element(std::move(close))},
+                                     part("-bar", {.align = Align::center, .gap = 4.f, .shrink = 0.f}));
+    return Element(std::move(composed));
 }
 
 Element DockSpace(std::string label, const DockLayout& layout, std::vector<DockPanel> panels, DockSpaceProps props) {
@@ -7061,7 +7103,7 @@ Element DockSpace(std::string label, const DockLayout& layout, std::vector<DockP
     for (const auto& key : listed)
         if (!by_key.contains(key)) error("dock_space_panels", "Supply a DockPanel for the layout panel " + key + ".");
     for (const auto& [key, panel] : by_key)
-        if (std::find(listed.begin(), listed.end(), key) == listed.end())
+        if (!dock_panel_stack(layout, key))
             error("dock_space_panels", "Place the dock panel " + key + " in the layout.");
     if (props.indicator) {
         const auto& box = *props.indicator;
@@ -7074,12 +7116,14 @@ Element DockSpace(std::string label, const DockLayout& layout, std::vector<DockP
     if (!data->diagnostics.empty()) return detail::Lowerer::attach(again, Element(std::move(data)));
 
     if (props.rearrange) data->dock = DockControl{*props.rearrange, layout, props.limits.handle_size};
-    auto tree = detail::Lowerer::dock_node(id, label, layout.root, by_key, props);
-    auto filled = std::make_shared<detail::ElementData>(*tree.data_);
-    filled->props.style.grow = 1.f;
-    filled->props.style.shrink = 1.f;
-    filled->props.style.min_height = 0.f;
-    data->children.push_back(Element(std::move(filled)));
+    if (layout.root.displayed()) {
+        auto tree = detail::Lowerer::dock_node(id, label, layout.root, by_key, props);
+        auto filled = std::make_shared<detail::ElementData>(*tree.data_);
+        filled->props.style.grow = 1.f;
+        filled->props.style.shrink = 1.f;
+        filled->props.style.min_height = 0.f;
+        data->children.push_back(Element(std::move(filled)));
+    }
     if (props.indicator) {
         const auto& box = *props.indicator;
         data->children.push_back(Spacer({.id = id + "-indicator",

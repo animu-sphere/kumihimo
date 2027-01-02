@@ -47,7 +47,7 @@ Use `Release` for the other configuration. Without arguments the executable runs
 - Change any property and a blue Modified badge appears on the property card's top edge; Reset, or a property returning to its reset value, removes it. See [Scale hint and Modified badge](#scale-hint-and-modified-badge).
 - Select another item and return. Every item retains its own name and notes owners, revisions, UTF-8 byte selections, enabled flag, amount, accepted scale and pending scale draft, visibility, shadows value, purpose, display color and material. The edited display name also appears in the Hierarchy.
 - Wheel either panel or drag the handle between them. Focus navigation reveals controls; scrolling and panel/window resizing do not change item values. Side-by-side panels keep at least 140 (first) and 320 (second) logical units, stacked ones 120 each, plus the 8-unit handle; smaller windows clip overflowing minima.
-- Drag the Inspector or Hierarchy tab to dock that panel below, above or beside the other one, or into its tabs; a blue rectangle shows where it will go and the panel's title follows the pointer. Reset panel layout in the palette puts them back. See [Dock panels](#dock-panels).
+- Drag the Inspector or Hierarchy tab to dock that panel below, above or beside the other one, or into its tabs; a blue rectangle shows where it will go and the panel's title follows the pointer. Press the × beside a panel's tab, or Delete on the tab, to close the panel, and View > Panels to open it where it was. Reset panel layout in the palette puts them back. The window opens again with the arrangement it was closed with. See [Dock panels](#dock-panels).
 - Use the [menu bar](#menu-bar) along the top of the window: click Edit, Item, View or Help, or press F10 and use the arrow keys, to run a command the palette also offers. A command returns focus to where it was.
 - Use the header [toolbar](tabs-toolbar.md): Tab enters at Item actions, and Left/Right/Home/End move to Rename and Reset without running them. Reset restores every selected item's properties except its name. See [Item tools](#item-tools).
 - Press Ctrl+Z to undo the last edit and Ctrl+Y or Ctrl+Shift+Z to redo it, or use the toolbar's Undo and Redo. Typing into one field undoes as a whole, and so does a drag. Undo shows the item and tab the edit was made on. See [Undo and Redo](#undo-and-redo).
@@ -189,7 +189,7 @@ Control+Shift+P or F1 opens a [CommandPalette](command-palette.md) (`palette`) o
 | Edit | Undo (`edit.undo`, Ctrl+Z), Redo (`edit.redo`, Ctrl+Y) |
 | Item | Rename, Toggle enabled, Toggle cast shadows, Reset properties |
 | Hierarchy | Select all (Ctrl+A), Clear search, Expand or collapse Scene |
-| View | Show General, Show Display, Reset panel layout |
+| View | Show General, Show Display, Reset panel layout, and Show and Close for each [panel](#dock-panels) |
 | Visibility | Inherited, Visible, Hidden |
 | Purpose | Default, Render, Proxy, Guide |
 | Help | Toggle Items help, Toggle Text editing help |
@@ -224,7 +224,10 @@ The Hierarchy and the Inspector are panels of a [DockSpace](docking.md) (`dock`)
 - A panel can also leave its own group when that group holds both panels: drag its tab to an edge of the group.
 - In a group with both panels, click a tab, or focus it and press Left/Right/Home/End, to show that panel. Only the shown panel's controls exist, so the hidden one's Tab stops are gone until it is shown again.
 - Drag a handle between stacked groups up or down, or focus it and press Up/Down, to resize them. The native window shows the vertical resize cursor over it.
+- Close the shown panel with the × at the end of its group's tabs, a focused tab's panel with Delete, or any panel with `dock.close.<panel>` (Close Hierarchy panel, and so on) in the palette. Its place is kept: View > Panels and the palette's Show commands (`dock.show.<panel>`) open it in the same group, tab position and size. A group whose panels are all closed leaves its space to the others. Every panel can be closed. Closing from the tab or the × focuses the tab of a panel still shown, or else the View menu.
 - Reset panel layout (`dock.reset`, View) in the palette restores the default arrangement, which closes the [Performance panel](#performance-panel). It is disabled with "The panels are in their default layout." when there is nothing to reset.
+
+The window stores the arrangement as it closes, if it changed, and opens with it the next time. The file is `%LOCALAPPDATA%\Kumihimo\inspector-layout.json`, or the one that `--native --layout <file>` names; `--native-smoke` and the window-free runs read and write none. The [rules for a stored layout](docking.md#store-the-layout) apply: a panel this version does not have is left out, and a damaged or newer file leaves the default layout with a notice that says so. Such a file stays as it is until the panels are arranged differently. The new file replaces the old one only once it is written whole.
 
 Every move goes through one node-free typed command, `dock.move` (Move panel):
 
@@ -237,6 +240,8 @@ Every move goes through one node-free typed command, `dock.move` (Move panel):
 The runtime routes the tab drags through the DockSpace's `DockRearrange` and stages each on a `tab_drag` state, which the composition reads for the blue rectangle and the title chip, after the Inspector's popup and other drag dispatchers and before the Hierarchy row drags; a drop clears it and requests `dock.move`. The host computes a new split's size as half of the target group's accepted extent, so a drop and an agent's request with the same arguments give the same layout. A missing group, a `center` move into the panel's own group and an edge of a group holding only the moved panel reject with `dock_move`. Each tab requests `dock.show.<panel>` (Show Hierarchy panel, Show Inspector panel), and every split handle requests `dock.resize`, which carries the size from that split's dispatcher.
 
 The window-free smoke checks the default layout, names and the typed descriptor, a tab click without a move, the center and bottom previews and the indicator's geometry and pointer transparency, the title chip's position, text, pointer transparency and missing semantic entry, its flip above the pointer near the window's bottom edge and its removal on drop and Escape, one `dock.move` per drop with edits, selection and history kept, the stacked groups' shared width and resolved size, keyboard and pointer resizing with the vertical cursor, Escape and an outside release, rejected agent moves, joining tabs and switching them by click and arrow keys, splitting a panel out of its own group, Reset panel layout, and Undo leaving the layout alone. The [`dock-drag`, `docked` and `tabbed` snapshots](#snapshot-bundles) show a preview and both kinds of result. The injected native smoke drags the Inspector tab below the Hierarchy under OS capture, checks the vertical cursor and resets the layout.
+
+The window-free `panels` smoke checks the named close buttons, a click that gives the whole workspace to the other group, opening a panel at its old place and size, Delete on tabs with a neighbor, a modifier and a held key, every panel closed and opened again in another order, no history, and a second application that opens with the arrangement the first one stored, also with an unknown panel in the file, and with the default after an empty, a cut off and a newer file. The [`panel-closed` snapshot](#snapshot-bundles) shows the Hierarchy alone.
 
 ## Performance panel
 
@@ -675,6 +680,7 @@ An unknown name prints the scenario list. The scenarios are:
 | `dock-drag` | The Inspector tab dragged near the bottom of the Hierarchy, with the blue rectangle over its lower half and the title chip flipped above the pointer |
 | `docked` | The Inspector dropped below the Hierarchy, with its tab focused |
 | `tabbed` | The Hierarchy dropped onto the Inspector's tabs, so one group shows both tabs and the Hierarchy |
+| `panel-closed` | The Inspector closed with Delete on its tab, so the Hierarchy fills the workspace with its tab focused |
 | `check-collecting` | Check items run from the palette while it collects its items, with the `Collecting items` Spinner on its fourth step above Cancel |
 | `check` | Check items run from the palette and advanced to 8 of 17 items, with the progress bar at `47%` below the Hierarchy |
 | `check-done` | Cube hidden from the palette, then a finished check listing `Cube casts shadows while hidden` |

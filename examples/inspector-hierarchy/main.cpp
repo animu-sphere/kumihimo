@@ -105,26 +105,64 @@ DockLayout default_dock() {
     return {dock_split("main", DockAxis::horizontal, 220, dock_stack("left", {"hierarchy"}),
                        dock_stack("right", {"inspector"}))};
 }
-// The layout with `panel` added as the last tab of the stack listing `beside`; the layout itself when it already
-// lists the panel.
-DockLayout add_panel(DockLayout layout, const std::string& panel, std::string_view beside) {
-    if (dock_panel_stack(layout, panel)) return layout;
-    const auto stack = dock_panel_stack(layout, beside);
-    require(stack.has_value(), "A panel opens beside a listed panel");
-    const std::function<void(DockNode&)> visit = [&](DockNode& node) {
-        if (node.key == *stack) node.panels.push_back(panel);
-        for (auto& pane : node.panes) visit(pane);
-    };
-    visit(layout.root);
-    return layout;
+// The layout with `panel` shown: where it was, or as the last tab of the Inspector's group when the layout does not
+// list it, as the default one does not list the Performance panel.
+DockLayout show_panel(const DockLayout& layout, const std::string& panel) {
+    if (dock_panel_stack(layout, panel)) return take(activate_panel(layout, panel));
+    const auto stack = dock_panel_stack(layout, "inspector");
+    return take(add_panel(layout, panel, stack ? *stack : dock_stacks(layout).front()->key));
 }
 // Whether the layout shows the panel in its stack.
 bool panel_shown(const DockLayout& dock, std::string_view panel) {
     const auto stack = dock_panel_stack(dock, panel);
     if (!stack) return false;
-    const auto* node = find_dock_node(dock, *stack);
-    return node->active.empty() ? node->panels.front() == panel : node->active == panel;
+    return find_dock_node(dock, *stack)->active == panel;
 }
+// The file that keeps the panel layout between runs of the window. A missing file is the first run; one that cannot be
+// read, or that read_dock_layout rejects, leaves the default layout and is replaced once the panels are arranged
+// differently.
+class LayoutFile {
+public:
+    explicit LayoutFile(std::filesystem::path path) : path_(std::move(path)) {}
+
+    // The stored layout, or none with what is wrong with the file, if anything is.
+    Result<std::optional<DockLayout>> load() {
+        std::error_code failed;
+        if (!std::filesystem::exists(path_, failed) && !failed) return {std::optional<DockLayout>{}, {}};
+        std::ifstream file(path_, std::ios::binary);
+        // One byte past the limit is enough for read_dock_layout to reject the size.
+        std::string json(max_dock_layout_bytes + 1, '\0');
+        file.read(json.data(), static_cast<std::streamsize>(json.size()));
+        json.resize(static_cast<std::size_t>(file.gcount()));
+        if (file.bad() || (json.empty() && !file.eof()))
+            return {std::nullopt, {{"layout_file", Severity::error, "", "The stored panel layout could not be read."}}};
+        std::vector<std::string> known;
+        for (const auto& [key, title] : panel_titles) known.push_back(key);
+        auto layout = read_dock_layout(json, known);
+        if (!layout) return {std::nullopt, std::move(layout.diagnostics)};
+        return {std::move(layout.value), std::move(layout.diagnostics)};
+    }
+    // Writes the layout beside the file and then puts it in its place, so a failed write keeps the earlier one.
+    std::vector<Diagnostic> save(const DockLayout& layout) const {
+        auto json = write_dock_layout(layout);
+        if (!json) return std::move(json.diagnostics);
+        std::error_code failed;
+        if (!path_.parent_path().empty()) std::filesystem::create_directories(path_.parent_path(), failed);
+        auto staged = path_;
+        staged += ".new";
+        std::ofstream file(staged, std::ios::binary | std::ios::trunc);
+        file << *json.value;
+        file.close();
+        if (file) std::filesystem::rename(staged, path_, failed);
+        if (file && !failed) return {};
+        std::error_code ignored;
+        std::filesystem::remove(staged, ignored);
+        return {{"layout_file", Severity::error, "", "The panel layout could not be stored."}};
+    }
+
+private:
+    std::filesystem::path path_;
+};
 // The Performance panel observes the Inspector's own runtime through its frame profiler. It plots the newest frames
 // and shows a new snapshot at most every performance_refresh seconds while the display is live, so its own updates
 // are part of what it shows.
@@ -967,8 +1005,11 @@ CommandObjectIds item_ids(const State& state) {
 ValidationContext action_context(const State& state) {
     ValidationContext context{{"scene.toggle", "item.rename", "item.reset", "menu.open", "menu.close", "menu.context",
                                "dock.resize", "edit.undo", "edit.redo", "selection.show", "hierarchy.select_all"}};
-    // Each panel's tab shows it in its stack.
-    for (const auto& [key, title] : panel_titles) context.actions.insert("dock.show." + key);
+    // Each panel's tab shows it in its stack, and the button beside the tabs closes it.
+    for (const auto& [key, title] : panel_titles) {
+        context.actions.insert("dock.show." + key);
+        context.actions.insert("dock.close." + key);
+    }
     // Every editor the reflected properties generate requests one of the schema's actions.
     for (const auto& action : item_schema.actions()) context.actions.insert(action);
     context.actions.insert("hierarchy.search");
@@ -1034,10 +1075,16 @@ const std::map<std::string, CommandText, std::less<>> command_texts{
     {"submenu.panels", {"Panels menu", "View", "Open or close the View menu's Panels submenu."}},
     {"dock.reset",
      {"Reset panel layout", "View", "Put the Hierarchy back beside the Inspector and close the Performance panel."}},
-    {"dock.show.hierarchy", {"Show Hierarchy panel", "View", "Show the Hierarchy tab of its panel group."}},
-    {"dock.show.inspector", {"Show Inspector panel", "View", "Show the Inspector tab of its panel group."}},
+    {"dock.show.hierarchy",
+     {"Show Hierarchy panel", "View", "Show the Hierarchy tab, opening the panel where it was."}},
+    {"dock.show.inspector",
+     {"Show Inspector panel", "View", "Show the Inspector tab, opening the panel where it was."}},
     {"dock.show.performance",
      {"Show Performance panel", "View", "Open the Performance panel beside the Inspector, or show its tab."}},
+    {"dock.close.hierarchy", {"Close Hierarchy panel", "View", "Close the Hierarchy; Show opens it where it was."}},
+    {"dock.close.inspector", {"Close Inspector panel", "View", "Close the Inspector; Show opens it where it was."}},
+    {"dock.close.performance",
+     {"Close Performance panel", "View", "Close the Performance panel; Show opens it where it was."}},
     {"performance.capture",
      {"Toggle profiling capture", "Performance", "Start or stop recording the Inspector's frame times."}},
     {"performance.pause",
@@ -1064,36 +1111,15 @@ const std::map<std::string, CommandText, std::less<>> command_texts{
 // The commands the palette offers, in the order an empty query lists them, with the shortcut text it
 // shows. Commands that need a gesture or a typed value, such as item.move or the text fields, stay out.
 const std::vector<PaletteCommand> palette_commands{
-    {"edit.undo", "Ctrl+Z"},
-    {"edit.redo", "Ctrl+Y"},
-    {"item.rename"},
-    {"item.enabled"},
-    {"item.shadows"},
-    {"item.reset"},
-    {"item.texture.browse"},
-    {"hierarchy.select_all", "Ctrl+A"},
-    {"hierarchy.clear_search"},
-    {"scene.toggle"},
-    {"section.general"},
-    {"section.display"},
-    {"section.items"},
-    {"dock.reset"},
-    {"dock.show.performance"},
-    {"performance.capture"},
-    {"performance.pause"},
-    {"performance.clear"},
-    {"check.start"},
-    {"check.cancel"},
-    {"check.close"},
-    {"visibility.inherited"},
-    {"visibility.visible"},
-    {"visibility.hidden"},
-    {"purpose.default"},
-    {"purpose.render"},
-    {"purpose.proxy"},
-    {"purpose.guide"},
-    {"help.items"},
-    {"help.editing"},
+    {"edit.undo", "Ctrl+Z"},    {"edit.redo", "Ctrl+Y"},  {"item.rename"},          {"item.enabled"},
+    {"item.shadows"},           {"item.reset"},           {"item.texture.browse"},  {"hierarchy.select_all", "Ctrl+A"},
+    {"hierarchy.clear_search"}, {"scene.toggle"},         {"section.general"},      {"section.display"},
+    {"section.items"},          {"dock.reset"},           {"dock.show.hierarchy"},  {"dock.show.inspector"},
+    {"dock.show.performance"},  {"dock.close.hierarchy"}, {"dock.close.inspector"}, {"dock.close.performance"},
+    {"performance.capture"},    {"performance.pause"},    {"performance.clear"},    {"check.start"},
+    {"check.cancel"},           {"check.close"},          {"visibility.inherited"}, {"visibility.visible"},
+    {"visibility.hidden"},      {"purpose.default"},      {"purpose.render"},       {"purpose.proxy"},
+    {"purpose.guide"},          {"help.items"},           {"help.editing"},
 };
 CommandRegistry command_registry(const ValidationContext& context) {
     std::vector<CommandDescriptor> descriptors;
@@ -1161,6 +1187,8 @@ CommandStates view_states(CommandStates states, const State& state) {
     if (state.search.text.empty()) states["hierarchy.clear_search"] = {false, false, "The search is empty."};
     if (state.palette) states["palette.open"] = {false, false, "The command palette is open."};
     if (state.dock == default_dock()) states["dock.reset"] = {false, false, "The panels are in their default layout."};
+    for (const auto& [key, title] : panel_titles)
+        if (!dock_panel_open(state.dock, key)) states["dock.close." + key] = {false, false, "The panel is closed."};
     if (!state.editing_table_name) states["table.done"] = {false, false, "No table name is being edited."};
     if (state.section != "items")
         for (const auto& item : state.items) {
@@ -1966,7 +1994,8 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
          "Hierarchy",
          "dock.show.hierarchy",
          {ui::Column(std::move(pane), {.id = "hierarchy-pane",
-                                       .style = {.min_height = 0.f, .gap = search_gap, .grow = 1.f, .shrink = 1.f}})}});
+                                       .style = {.min_height = 0.f, .gap = search_gap, .grow = 1.f, .shrink = 1.f}})},
+         "dock.close.hierarchy"});
     const ui::Props inspector_props{
         .id = "inspector",
         .style = {.min_height = 0.f, .padding = Edges{0, 6, 0, 6}, .gap = 12.f, .grow = 1.f, .shrink = 1.f}};
@@ -1990,7 +2019,7 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
                               ui::HorizontalSeparator({.id = "help-separator"}),
                               ui::Accordion(std::move(help), {.node = {.id = "help"}})},
                              inspector_props);
-    panels.push_back({"inspector", "Inspector", "dock.show.inspector", {std::move(inspector)}});
+    panels.push_back({"inspector", "Inspector", "dock.show.inspector", {std::move(inspector)}, "dock.close.inspector"});
     // The Performance panel joins the layout on request and composes only while its tab is shown.
     std::vector<ui::Element> observation;
     if (panel_shown(state.dock, "performance")) {
@@ -2024,7 +2053,8 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
              .style = {.min_height = 0.f, .padding = Edges{0, 6, 0, 6}, .gap = 12.f, .grow = 1.f, .shrink = 1.f}}));
     }
     if (dock_panel_stack(state.dock, "performance"))
-        panels.push_back({"performance", "Performance", "dock.show.performance", std::move(observation)});
+        panels.push_back(
+            {"performance", "Performance", "dock.show.performance", std::move(observation), "dock.close.performance"});
     const auto tab = tab_drag.read();
     const auto dropping = tab && tab->target ? tab : std::nullopt;
     std::vector<ui::Element> content{
@@ -2519,8 +2549,9 @@ private:
     // Whether view_states can disable the command.
     static bool varies(std::string_view id) {
         return id == "edit.undo" || id == "edit.redo" || id == "item.move" || id == "hierarchy.clear_search" ||
-               id == "palette.open" || id == "dock.reset" || id == "table.done" || id.starts_with("table.edit.") ||
-               id.starts_with("table.enabled.") || id.starts_with("check.") || id.starts_with("notice.dismiss.");
+               id == "palette.open" || id == "dock.reset" || id.starts_with("dock.close.") || id == "table.done" ||
+               id.starts_with("table.edit.") || id.starts_with("table.enabled.") || id.starts_with("check.") ||
+               id.starts_with("notice.dismiss.");
     }
 
     // One Performance panel command: it changes the panel's state and the profiler, never the items.
@@ -2733,9 +2764,9 @@ private:
             key = key.substr(prefix.size(), key.size() - prefix.size() - suffix.size());
             candidate.dock = take(resize_split(candidate.dock, key, *change.size()));
         } else if (command.starts_with("dock.show.")) {
-            // The Performance panel opens beside the Inspector when the layout does not list it.
-            const auto panel = command.substr(10);
-            candidate.dock = take(activate_panel(add_panel(std::move(candidate.dock), panel, "inspector"), panel));
+            candidate.dock = show_panel(candidate.dock, command.substr(10));
+        } else if (command.starts_with("dock.close.")) {
+            candidate.dock = take(close_panel(candidate.dock, command.substr(11)));
         } else if (command == "dock.move") {
             // Arguments are validated against the descriptor; the target and the move against the layout.
             const auto panel = std::get<std::string>(arguments.at("panel"));
@@ -2892,7 +2923,8 @@ private:
     // Where focus goes after a command. A chosen Purpose returns focus to its trigger as the list closes. Once the
     // command's presentation is accepted and the popups it closed have returned focus, the name editor takes it after
     // Rename, the edited cell after Done, the partner of a history button that runs out of entries, and the shown
-    // item's row when the pressed control leaves with its notice, check status or breadcrumb step.
+    // item's row when the pressed control leaves with its notice, check status or breadcrumb step. Closing a panel from
+    // its tab or close button focuses the tab of a panel still shown.
     void focus_after(const std::string& command, const State& candidate, ui::Change& change) {
         if (command.starts_with("purpose.") && command != "purpose.toggle" && state.menu == OpenMenu::purpose)
             return change.focus("purpose");
@@ -2917,10 +2949,39 @@ private:
             if (!candidate.notice(key)) target = row;
         } else if (pressed && pressed->starts_with("path-") && command.starts_with("select."))
             target = row; // A breadcrumb step becomes the current location, which takes no focus.
+        else if (pressed && pressed->starts_with("dock-stack-") && command.starts_with("dock.close.")) {
+            // Focus stays in the group while it shows another panel, and else goes to the next group or the View menu,
+            // which opens the panels again.
+            const auto stacks = dock_stacks(candidate.dock);
+            const auto group = dock_panel_stack(candidate.dock, command.substr(11));
+            auto next = std::find_if(stacks.begin(), stacks.end(),
+                                     [&](const DockNode* stack) { return stack->key == group && stack->displayed(); });
+            if (next == stacks.end())
+                next = std::find_if(stacks.begin(), stacks.end(),
+                                    [](const DockNode* stack) { return stack->displayed(); });
+            target = next == stacks.end() ? "menubar-view"
+                                          : std::string(dock_id) + "-stack-" + (*next)->key + "-tab-" + (*next)->active;
+        }
         if (target) change.on_accept([this, target] { then = target; });
     }
 
 public:
+    // Presents a stored panel layout, when the file holds one. A file that cannot be used is reported and leaves the
+    // layout as it is.
+    void restore_layout(LayoutFile& file) {
+        auto stored = file.load();
+        if (stored && *stored.value) {
+            state.dock = std::move(**stored.value);
+            refresh();
+            settle();
+        }
+        if (!stored)
+            report("Restoring the panel layout", "the window", stored.diagnostics);
+        else // Panels left out are no failure.
+            for (const auto& diagnostic : stored.diagnostics)
+                std::cerr << "Panel layout: " << diagnostic.code << " at " << diagnostic.path << ": "
+                          << diagnostic.message << '\n';
+    }
     // Opens the requested chooser, after dispatch returned and outside core traversal, and applies its answer.
     void open_file_dialog() {
         if (!browse) return;
@@ -3883,6 +3944,8 @@ private:
             feedback += "The texture changed while the chooser was open.";
         else if (code == "file_dialog_unavailable")
             feedback += "No file chooser is available.";
+        else if (operation == "Restoring the panel layout")
+            feedback += "The panels are in their default layout.";
         else
             feedback += "Try again.";
         if (feedback != previous) show_feedback();
@@ -4443,8 +4506,8 @@ void breadcrumb_smoke() {
     require(selected.origin.x == card.origin.x && selected.size.width < card.size.width / 2,
             "The fit-content Selected button must be as wide as its label, not the card");
 
-    // Tab reaches the Scene step after the Inspector's panel tab and before the Selected button.
-    app.focus_id("dock-stack-right-tab-inspector");
+    // Tab reaches the Scene step after the Inspector panel's close button and before the Selected button.
+    app.focus_id("dock-stack-right-close");
     input(KeyDown{Key::tab});
     require(focused("path-scene"), "Tab enters the card at the Scene step");
     input(KeyDown{Key::tab});
@@ -7274,14 +7337,17 @@ void toolbar_smoke() {
     input(KeyDown{Key::tab, {.shift = true}});
     require(focused("search"), "Shift+Tab from the Hierarchy must reach the search box above it");
     input(KeyDown{Key::tab, {.shift = true}});
+    require(focused("dock-stack-left-close"), "Shift+Tab from the search box must reach the panel's close button");
+    input(KeyDown{Key::tab, {.shift = true}});
     require(focused("dock-stack-left-tab-hierarchy"),
-            "Shift+Tab from the search box must reach the Hierarchy panel tab");
+            "Shift+Tab from the close button must reach the Hierarchy panel tab");
     input(KeyDown{Key::tab, {.shift = true}});
     require(focused("actions"), "Shift+Tab must enter the toolbar at its first control");
     input(KeyDown{Key::tab});
     require(focused("dock-stack-left-tab-hierarchy"), "Tab must leave the toolbar after one stop");
     input(KeyDown{Key::tab});
-    require(focused("search"), "Tab must continue from the panel tab into the search box");
+    input(KeyDown{Key::tab});
+    require(focused("search"), "Tab must continue from the panel tab past its close button into the search box");
     input(KeyDown{Key::tab});
     require(focused("hierarchy-item-scene"), "Tab must continue from the search box into the Hierarchy");
     app.focus_id("actions");
@@ -8661,6 +8727,118 @@ void dock_smoke() {
     std::cout << "Inspector docking: tab click, drag preview and drop, stacked resize, cancellation, typed moves, "
                  "tabs, split-out and reset passed.\n";
 }
+// Panels close from their tabs, open where they were and come back after a restart through the layout file, whose
+// damaged or newer contents leave the default layout.
+void panels_smoke() {
+    App app;
+    std::chrono::microseconds time{};
+    auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
+        app.input({++time, event}, source);
+    };
+    const auto shows = [&](std::string_view id) { return app.view.tree->find(id).has_value(); };
+    const auto focused = [&](std::string_view id) { return app.view.focused == app.view.tree->find(id); };
+    const auto enabled = [&](std::string_view id) { return take(app.view.commands.lookup(id)).state.enabled; };
+    const auto width = [&](std::string_view id) { return app.view.box(std::string(id)).border_box.size.width; };
+    const auto success = CommandOutcomeStatus::success;
+    const auto history = app.state.history.entries.size();
+
+    // The close button, named for the panel it closes, leaves the whole workspace to the other group.
+    const auto right = app.view.box("dock-stack-right").border_box;
+    require(app.observed("dock-stack-right-close").name == "Close Inspector" &&
+                app.observed("dock-stack-left-close").name == "Close Hierarchy" &&
+                app.view.box("dock-stack-right-close").border_box.origin.x > app.view.center("dock-stack-right").x,
+            "Each group must have a button that closes its shown panel");
+    const auto close = app.view.reachable("dock-stack-right-close");
+    input(PointerDown{{1}, close}, CommandSource::pointer);
+    input(PointerUp{{1}, close}, CommandSource::pointer);
+    require(!dock_panel_open(app.state.dock, "inspector") && !shows("dock-stack-right") && !shows("inspector") &&
+                !shows("dock-split-main") && width("dock-stack-left") == width(dock_id) &&
+                focused("dock-stack-left-tab-hierarchy") && !enabled("dock.close.inspector") && enabled("dock.reset"),
+            "A closed panel must leave its space to the other group and focus to its tab");
+    // Showing it puts it back with its size.
+    require(app.invoke("dock.show.inspector").status == success && app.state.dock == default_dock() &&
+                app.view.box("dock-stack-right").border_box == right && enabled("dock.close.inspector"),
+            "A closed panel must open where it was");
+
+    // Delete on a tab closes its panel; the group then shows its neighbor.
+    require(app.invoke("dock.show.performance").status == success, "The Performance panel must open");
+    app.focus_id("dock-stack-right-tab-performance");
+    input(KeyDown{Key::delete_key});
+    require(!shows("performance") && shows("inspector") && focused("dock-stack-right-tab-inspector") &&
+                !app.observing() && dock_panel_stack(app.state.dock, "performance") == "right",
+            "Delete must close the focused tab's panel and show the one beside it");
+    input(KeyDown{Key::delete_key, {.shift = true}});
+    require(shows("inspector"), "Delete with a modifier must close nothing");
+    input(KeyDown{Key::delete_key});
+    input(KeyDown{Key::delete_key, {}, true});
+    require(!shows("inspector") && shows("hierarchy"), "A held Delete must close one panel");
+    input(KeyDown{Key::delete_key});
+    require(!app.state.dock.root.displayed() && !shows("hierarchy") && focused("menubar-view"),
+            "Every panel can close, which leaves focus on the menu that opens them");
+    // Group by group, in any order, each returns to its place.
+    for (const auto* panel : {"performance", "hierarchy", "inspector"})
+        require(app.invoke("dock.show." + std::string(panel)).status == success, "A closed panel must open again");
+    require(app.state.dock.root.key == "main" && app.state.dock.root.size == default_dock().root.size &&
+                app.state.dock.root.panes[1].panels == std::vector<std::string>{"inspector", "performance"} &&
+                app.state.dock.root.panes[1].active == "inspector",
+            "Panels closed together must return to their groups and order");
+    require(app.state.history.entries.size() == history, "Closing and opening panels must record no history");
+
+    // A restart: the next application opens with the arrangement the last one stored.
+    struct Folder {
+        std::filesystem::path path = std::filesystem::temp_directory_path() /
+                                     ("kumihimo-inspector-layout-" +
+                                      std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        ~Folder() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } folder;
+    const auto path = folder.path / "nested" / "layout.json";
+    LayoutFile file(path);
+    require(!take(file.load()), "A first run must find no layout");
+    require(app.dock("inspector", "left", DockPlacement::bottom).status == success &&
+                app.invoke("dock.close.performance").status == success,
+            "The panels must move");
+    const auto left = app.state.dock;
+    require(file.save(left).empty(), "The layout must be stored");
+    {
+        App next;
+        next.restore_layout(file);
+        require(next.state.dock == left && next.feedback.empty() &&
+                    next.view.box("dock-stack-stack-1").border_box == app.view.box("dock-stack-stack-1").border_box &&
+                    !next.view.tree->find("performance"),
+                "A restart must show the arrangement it was left in");
+        require(next.invoke("dock.show.performance").status == success &&
+                    dock_panel_stack(next.state.dock, "performance") == dock_panel_stack(left, "performance"),
+                "A panel closed before the restart must open where it was");
+    }
+    // An unknown panel is left out; damage and a newer version are rejected, and the default stays.
+    const auto restored = [&](const std::string& json) {
+        std::ofstream(path, std::ios::binary | std::ios::trunc) << json;
+        auto next = std::make_unique<App>();
+        next->restore_layout(file);
+        return next;
+    };
+    auto json = take(write_dock_layout(left));
+    const auto replaced = [&](std::string_view from, std::string_view to) {
+        auto text = json;
+        const auto at = text.find(from);
+        require(at != std::string::npos, "The stored layout has unexpected text");
+        return text.replace(at, from.size(), to);
+    };
+    const auto pruned = restored(replaced("\"hierarchy\"]", "\"hierarchy\",\"console\"]"));
+    require(pruned->state.dock == left && pruned->feedback.empty(), "An unknown stored panel must be left out");
+    for (const auto& damaged :
+         {std::string(), json.substr(0, json.size() / 2), replaced("\"version\":1", "\"version\":2")}) {
+        const auto next = restored(damaged);
+        require(next->state.dock == default_dock() && next->feedback_shown() &&
+                    next->feedback.ends_with("The panels are in their default layout."),
+                "An unusable stored layout must leave the default and say so");
+    }
+    std::cout << "Inspector panels: close button, Delete, reopening in place, every panel closed, restart and "
+                 "unusable stored layouts passed.\n";
+}
 void workflow_smoke() {
     App app;
     std::chrono::microseconds time{};
@@ -8978,6 +9156,7 @@ constexpr std::array smoke_cases{
     SmokeCase{"breadcrumb", breadcrumb_smoke},
     SmokeCase{"palette", palette_smoke},
     SmokeCase{"dock", dock_smoke},
+    SmokeCase{"panels", panels_smoke},
     SmokeCase{"performance", performance_smoke},
     SmokeCase{"visibility", visibility_smoke},
     SmokeCase{"shadows", shadows_smoke},
@@ -9243,6 +9422,11 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          recorder.input(PointerMove{{1}, tabs}, CommandSource::pointer);
          recorder.input(PointerUp{{1}, tabs}, CommandSource::pointer);
      }},
+    {"panel-closed", "Inspector closed from its tab, leaving the workspace to the Hierarchy",
+     [](App& app, SnapshotRecorder& recorder) {
+         app.focus_id("dock-stack-right-tab-inspector");
+         recorder.input(KeyDown{Key::delete_key});
+     }},
     {"check-collecting", "Check items collecting its items, with a Spinner on its fourth step above Cancel",
      [](App& app, SnapshotRecorder&) {
          (void)app.invoke("check.start");
@@ -9299,7 +9483,7 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
 
 std::string snapshot_usage() {
     std::string usage =
-        "Usage: kumihimo_inspector_hierarchy [--native | --native-smoke | --clipboard-smoke |\n"
+        "Usage: kumihimo_inspector_hierarchy [--native [--layout <file>] | --native-smoke | --clipboard-smoke |\n"
         "                                    --snapshot <scenario> <directory> [--explain-layout] |\n"
         "                                    --capabilities <scenario> <file> | --semantic-diff <scenario> <file> |\n"
         "                                    --export <scenario> <directory> |\n"
@@ -9308,6 +9492,8 @@ std::string snapshot_usage() {
         "                                    --benchmark --help]\n"
         "--snapshot, --export, --invoke, --native and --benchmark take --fonts <builtin | profile> at the end: the pinned real\n"
         "fonts instead of fixed cells. profile needs a build with KUMIHIMO_BUILD_FONTS=ON.\n"
+        "--native opens with the panel layout it was closed with, which it keeps in\n"
+        "%LOCALAPPDATA%\\Kumihimo\\inspector-layout.json, or in the file that --layout names.\n"
         "Smoke cases:";
     for (const auto& smoke_case : smoke_cases) usage += " " + std::string(smoke_case.name);
     usage += "\nSnapshot scenarios:\n";
@@ -9681,7 +9867,15 @@ int snapshot_scenarios_registered(std::span<char* const> names) {
 }
 
 #ifdef _WIN32
-int native(std::string_view mode, const reference_fonts::Fonts* fonts) {
+// Where the window keeps its panel layout unless --layout names a file; empty without a local application data folder.
+std::filesystem::path default_layout_path() {
+    wchar_t folder[MAX_PATH];
+    const auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", folder, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) return {};
+    return std::filesystem::path(folder) / "Kumihimo" / "inspector-layout.json";
+}
+
+int native(std::string_view mode, const reference_fonts::Fonts* fonts, const std::filesystem::path& layout_path) {
     const bool smoke = mode != "--native", exchange = mode == "--clipboard-smoke";
     if (exchange) settings_native::require_private_clipboard();
     App app(default_extra_items, nullptr, fonts, settings_native::double_click_time());
@@ -10390,7 +10584,15 @@ int native(std::string_view mode, const reference_fonts::Fonts* fonts) {
     };
     if (exchange) return window.run(exchange_notes);
     if (smoke) return window.run(verify);
-    return window.run();
+    if (layout_path.empty()) return window.run();
+    LayoutFile layout(layout_path);
+    app.restore_layout(layout);
+    const auto opened = app.state.dock;
+    const auto status = window.run();
+    // An unchanged arrangement leaves the file alone, also one that could not be used.
+    if (app.state.dock != opened)
+        for (const auto& diagnostic : layout.save(app.state.dock)) std::cerr << diagnostic.message << '\n';
+    return status;
 }
 #endif
 } // namespace
@@ -10426,11 +10628,13 @@ int main(int argc, char** argv) {
             return smoke_cases_registered({argv + 2, static_cast<std::size_t>(argc - 2)});
         if (argc >= 3 && std::string_view(argv[1]) == "--snapshot-scenarios")
             return snapshot_scenarios_registered({argv + 2, static_cast<std::size_t>(argc - 2)});
-        const std::string_view mode = argc == 2 ? argv[1] : "";
+        const bool laid_out =
+            argc == 4 && std::string_view(argv[1]) == "--native" && std::string_view(argv[2]) == "--layout";
+        const std::string_view mode = argc == 2 || laid_out ? argv[1] : "";
         require(mode == "--native" || mode == "--native-smoke" || mode == "--clipboard-smoke",
                 snapshot_usage().c_str());
 #ifdef _WIN32
-        return native(argv[1], fonts);
+        return native(argv[1], fonts, laid_out ? std::filesystem::path(argv[3]) : default_layout_path());
 #else
         throw std::runtime_error("The Inspector native host currently requires Windows");
 #endif

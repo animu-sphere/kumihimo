@@ -1877,14 +1877,21 @@ struct DockPanel {
     std::string title;            // The tab label naming the panel.
     std::string action;           // Requested by the tab to show the panel, for example through activate_panel.
     std::vector<Element> content; // Composed in the stack's panel part while the stack shows this panel.
+    // The command that closes the panel, for example through close_panel; empty for one that cannot be closed. The
+    // button beside the tabs requests it while the panel is shown, and so does Delete on the panel's tab, which the
+    // runtime facade routes.
+    std::string close;
 };
 // Controlled docking workspace: the host owns the DockLayout and recomposes after every move, resize
 // or activation. A clipping Column <id> holding the layout: each split is a Horizontal/VerticalSplitPane
 // <id>-split-<key> (parts -first, -handle, -handle-label, -second) named "Resize <label>" and requesting
 // resize_action, and each stack is a Tabs <id>-stack-<key> (parts -list, -title, -tab-<panel>,
-// -label-<panel>, -panel) named by its panels' titles, whose -panel part fills the rest of the stack and
-// clips. Then the optional <id>-indicator, an absolute pointer-transparent preview. Every layout panel needs
-// exactly one DockPanel and every DockPanel a layout panel (dock_space_panels); an invalid layout reports
+// -label-<panel>, -panel) named by its open panels' titles, whose -panel part fills the rest of the stack
+// and clips. While the shown panel can be closed, a Row -bar holds the -list and the -close button, named
+// "Close <title>" by its display-none -close-label. A stack or split whose panels are all closed composes
+// nothing, and the pane beside it takes the space. Then the optional <id>-indicator, an absolute pointer-transparent preview. Every open layout panel
+// needs exactly one DockPanel, a closed one may have one, and every DockPanel needs a layout panel
+// (dock_space_panels); an invalid layout reports
 // its validate() diagnostics. Route split handles with one SplitPaneDispatcher per split and tab drags
 // with DockDragDispatcher, or let the runtime facade route both with DockSpaceProps::rearrange; see
 // docs/guides/docking.md.
@@ -2015,6 +2022,8 @@ struct Presentation {
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace with DockSpaceProps::rearrange, under its author ID.
     std::map<std::string, DockControl, std::less<>> docks;
+    // The close command of each DockSpace tab whose panel can be closed, under the tab's author ID.
+    std::map<std::string, std::string, std::less<>> dock_closes;
     // The arguments each control requests its command with, under the author ID of the node whose activation
     // requests it: a Button's, Checkbox's or Switch's own, a scrollbar's <id>-thumb, and a ListView, TreeView, menu,
     // MenuBar or CommandPalette row's <id>-item-<key>.
