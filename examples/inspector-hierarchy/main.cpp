@@ -1705,6 +1705,7 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
                              .styles = {{"amount", {.padding = Edges{6, 0, 6, 0}}},
                                         {"visibility",
                                          {.direction = FlexDirection::row, .flex_wrap = FlexWrap::wrap, .gap = 4.f}}},
+                             .max_field_height = 160.f,
                              .statuses = {{"texture", state.texture_status}}}));
     if (!show_items && state.section == "display") fields.rows.emplace_back(material_swatches());
     std::vector<ui::TabOption> tabs;
@@ -2963,14 +2964,18 @@ public:
                    return now - *notice.shown >= *duration;
                }) > 0;
     }
+    // Whether a selection dragged beyond a long text scrolls it, so the host keeps advancing.
+    bool scrolls_selection() const { return runtime.scrolls_selection(); }
     // Does the item check's work due by host time `now`, in nondecreasing seconds, and publishes its progress
     // as an ordinary view replacement. The first call after Check items starts its clock. Returns whether the
     // view changed. Items reordered meanwhile are still checked once each, in the order the check started with.
     bool advance(double now) {
+        // A selection dragged beyond a long text goes on; nothing else of the runtime follows its clock here.
+        const bool scrolled = runtime.scrolls_selection() && take(call([&] { return runtime.advance(now); })).replaced;
         const bool expired = expire(now);
         if (!working()) {
             if (expired) refresh();
-            return expired;
+            return expired || scrolled;
         }
         auto next = *state.check;
         if (!next.started) next.started = now;
@@ -2991,7 +2996,7 @@ public:
                              next.checked != state.check->checked || next.spin != state.check->spin;
         const bool cancel_focused = focused_id() == "check-cancel";
         state.check = std::move(next);
-        if (!changed) return false;
+        if (!changed) return scrolled;
         refresh();
         // Finishing removes Cancel; focus moves to Close in its place.
         if (cancel_focused && !working()) focus_id("check-close");
@@ -7668,6 +7673,42 @@ void notes_smoke() {
             "Notes without focus must paint no editing state");
     app.focus_id("notes");
 
+    // Long notes scroll inside their field: typing keeps the caret in sight, a wheel looks elsewhere, and a selection
+    // dragged below the field goes on while the pointer is held there.
+    std::string many = "1";
+    for (int row = 2; row <= 30; ++row) many += "\n" + std::to_string(row);
+    replace(many);
+    const auto field = [&] { return app.view.box("notes-field"); };
+    const auto in_sight = [&] {
+        const auto caret = *app.caret_rect();
+        const auto sight = field().padding_box();
+        return caret.origin.y >= sight.origin.y &&
+               caret.origin.y + caret.size.height <= sight.origin.y + sight.size.height;
+    };
+    const float bottom = field().scroll_limit().y;
+    require(field().border_box.size.height == 160 && bottom > 0 && field().scroll->offset.y == bottom && in_sight(),
+            "Long notes must keep the field's height and show the caret at their end");
+    input(KeyDown{Key::home, {.control = true}});
+    require(field().scroll->offset.y == 0 && in_sight(), "The caret must bring the first row into sight");
+    const auto middle = field().padding_box();
+    const Point over{middle.origin.x + 20, middle.origin.y + middle.size.height / 2};
+    press(Scroll{over, {0, 60}});
+    require(field().scroll->offset.y == 60 && !in_sight(), "A wheel must scroll the notes away from the caret");
+    input(KeyDown{Key::right});
+    require(in_sight(), "A moved caret must come back into sight");
+    press(PointerDown{{1}, over});
+    const auto pressed_at = notes().anchor;
+    press(PointerMove{{1}, {over.x, middle.origin.y + middle.size.height + 40}});
+    const auto reached = notes().caret;
+    now += 1;
+    app.advance(now);
+    for (int frame = 0; frame < 200 && app.scrolls_selection(); ++frame) app.advance(now += .016);
+    require(reached > pressed_at && reached < many.size() && notes().anchor == pressed_at &&
+                notes().caret == many.size() && field().scroll->offset.y == bottom && app.feedback.empty(),
+            "A selection held below the field must go on to the last row");
+    press(PointerUp{{1}, {over.x, middle.origin.y + middle.size.height + 40}});
+    require(!app.scrolls_selection(), "A release must end the scrolling");
+
     // Long text wraps in the narrow pane, where the notes sit below their caption; Up/Down and End follow the
     // wrapped rows.
     app.resize({492, 360 + status_bar_height});
@@ -9487,7 +9528,9 @@ int native(bool smoke, const reference_fonts::Fonts* fonts) {
             {app.view.commands.generation(), app.viewport, 1, take(capture_extent(app.viewport, 1)), &paint, 0us}));
     };
     // Even a slow raster pass must get a final settled frame after an intermediate sample.
-    window.animating = [&] { return app.working() || app.waiting() || app.animating(sampled_time); };
+    window.animating = [&] {
+        return app.working() || app.waiting() || app.animating(sampled_time) || app.scrolls_selection();
+    };
     window.changes_in = [&]() -> std::optional<double> {
         const auto at = app.caret_changes_at(sampled_time);
         return at ? std::optional(*at - clock()) : std::nullopt;

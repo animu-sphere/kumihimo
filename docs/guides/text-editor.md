@@ -1,6 +1,6 @@
 # TextEditor
 
-`authoring::TextEditor` presents a host-owned multiple-line `TextEditState` as a labelled editor. Its text may contain LF line breaks, wraps to the field width and grows with its rows. The [Inspector](inspector-hierarchy.md#notes-text-editor) uses one for each item's Notes.
+`authoring::TextEditor` presents a host-owned multiple-line `TextEditState` as a labelled editor. Its text may contain LF line breaks, wraps to the field width and grows with its rows, up to a [height you give](#limit-its-height). The [Inspector](inspector-hierarchy.md#notes-text-editor) uses one for each item's Notes.
 
 ## Compose an editor
 
@@ -10,9 +10,25 @@ auto notes = take(make_text_edit_state(owner, "First line\nSecond", TextLines::m
 auto editor = ui::TextEditor("Notes", notes, "item.notes", {.node = {.id = "notes"}});
 ```
 
-The editor takes the same label, `Value<TextEditState>` and `TextEditorProps::disabled` (the `TextInputProps` type) as a [TextInput](text-number-input.md), and the same stable nonempty ID requirement (`text_editor_id`). It generates the same parts: a Column of `<id>-label`, an `<id>-field` Row holding `<id>-value` (the presented text), whose [look](text-number-input.md#restyle-its-parts) starts the lines at the top, and an unnamed `Selection <anchor>:<caret>` Text, which reads `Composition <begin>:<end> caret <caret>` during composition.
+The editor takes the same label, `Value<TextEditState>` and `TextEditorProps::disabled` as a [TextInput](text-number-input.md), and the same stable nonempty ID requirement (`text_editor_id`). It generates the same parts: a Column of `<id>-label`, an `<id>-field` Row holding `<id>-value` (the presented text), whose [look](text-number-input.md#restyle-its-parts) starts the lines at the top, and an unnamed `Selection <anchor>:<caret>` Text, which reads `Composition <begin>:<end> caret <caret>` during composition.
 
 The state must be created with `TextLines::multiple`. Lowering rejects a single-line state at the value Text's `text` property with `edit_lines`, and TextInput and NumberInput reject a multiple-line state the same way. Other malformed observations fail with the [logical editor's](../architecture/input.md#implemented-logical-string-editing) diagnostics, such as `carriage_return`.
+
+## Limit its height
+
+```cpp
+auto editor = ui::TextEditor("Notes", notes, "item.notes", {.node = {.id = "notes"}, .max_field_height = 160.f});
+```
+
+`max_field_height` is the most the `<id>-field` part grows to, in logical units with its border and padding. Longer text scrolls inside the field, a scroll box under that ID, and the label stays in place. Zero, a negative or a non-finite height is rejected with `text_editor_height`. Without it the field shows every row, and the page around it scrolls.
+
+On the runtime facade, either kind of editor keeps its caret in sight:
+
+- Typing, moving the caret, a preedit and focus from the keyboard scroll the field, and then the boxes around it, as little as it takes to show the caret. An editor that fits its page is still shown whole. A wheel looks elsewhere until the next of these.
+- A selection dragged above or below the field takes the last row in sight and goes on while the pointer is held there. The field scrolls on the time `advance()` is given, ten units a second for each unit of distance, from 40 up to 1200. Once the field is at its end, or when it does not scroll, the page around it scrolls. `transitioning()` is true meanwhile, so a host that already advances while it is true needs no change; `scrolls_selection()` answers for this alone.
+- It starts only when the pointer leaves the box, so in a window without room around the box, such as a maximized one, a pointer at the screen's edge does not scroll. Columns do not scroll sideways, as rows wrap.
+
+A host without the runtime routes the wheel with [`route_scroll`](../architecture/input.md#implemented-scroll-routing) and shows the caret with `scroll_into_view(input, value, caret)`, given the `<id>-value` node and the rectangle from its [caret layout](#caret-geometry).
 
 ## Line breaks and limits
 
@@ -88,10 +104,10 @@ On the runtime facade the runtime routes every key below to the editor's command
 ## Build and check
 
 ```powershell
-cmake --build build --config Debug --target kumihimo_text_edit_tests kumihimo_text_caret_tests kumihimo_text_editor_tests kumihimo_text_pointer_tests kumihimo_caret_blink_tests kumihimo_paint_tests kumihimo_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^(text_edit|text_caret|text_editor|text_pointer|caret_blink|paint|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
+cmake --build build --config Debug --target kumihimo_runtime_tests kumihimo_scroll_tests kumihimo_text_edit_tests kumihimo_text_caret_tests kumihimo_text_editor_tests kumihimo_text_pointer_tests kumihimo_caret_blink_tests kumihimo_paint_tests kumihimo_inspector_hierarchy
+ctest --test-dir build -C Debug -R '^(runtime|scroll|text_edit|text_caret|text_editor|text_pointer|caret_blink|paint|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
 The [logical editing](../../tests/input/text_edit_tests.cpp), [caret geometry](../../tests/text/text_caret_tests.cpp), [text pointer](../../tests/input/text_pointer_tests.cpp), [caret blink](../../tests/input/caret_blink_tests.cpp), [paint](../../tests/render/paint_tests.cpp) and [TextEditor](../../tests/input/text_editor_tests.cpp) owner tests cover LF editing and CR rejection, line modes, word moves and erasure, hard/soft rows, stops, ranges and clamped lookups, cluster stops, pointer targets, capture, double clicks and replacement, the times a caret blinks, editing paint order and validation, generated parts, wrapped presentation, preedit, semantics, Tab order, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2 and lowering rejection.
 
-Triple-click line selection, scrolling inside the editor or while drag-selecting, editing presentation in Replay, undo/redo inside the widget, bidirectional caret movement, native editable accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.
+Triple-click line selection, a scrollbar for a limited field, editing presentation in Replay, undo/redo inside the widget, bidirectional caret movement, native editable accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.

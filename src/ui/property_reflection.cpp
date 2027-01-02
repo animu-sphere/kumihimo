@@ -389,7 +389,8 @@ Result<PropertyFieldParts> PropertyFields(const PropertySchema& schema, const Pr
                 control = TextInput(name, std::get<TextEditState>(value), command, {.node = std::move(node)});
                 break;
             case PropertyEditor::multiline:
-                control = TextEditor(name, std::get<TextEditState>(value), command, {.node = std::move(node)});
+                control = TextEditor(name, std::get<TextEditState>(value), command,
+                                     {.node = std::move(node), .max_field_height = props.max_field_height});
                 break;
             case PropertyEditor::checkbox:
                 control = Checkbox(name, std::get<bool>(value), command, {.node = std::move(node)});

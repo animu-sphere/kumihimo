@@ -537,6 +537,120 @@ void editing_paint() {
                               }),
           "A NumberInput must show its caret too");
 }
+// A TextEditor with max_field_height scrolls inside its field, and a selection dragged beyond it goes on with the clock.
+void editor_scrolling() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {240, 200}, .text = &text});
+    std::string rows = "1";
+    for (int row = 2; row <= 40; ++row) rows += "\n" + std::to_string(row);
+    const auto notes = app.state("notes", take(make_text_edit_state(1, rows, TextLines::multiple)));
+    const auto plain = app.state("plain", take(make_text_edit_state(2, rows, TextLines::multiple)));
+    // The bounded editor, and one that shows every row inside a page shorter than it.
+    const auto bounded = app.state("bounded", true);
+    take(app.mount([&] {
+        auto editor =
+            bounded.read()
+                ? TextEditor("Notes", bind(notes),
+                             {.node = {.id = "notes"}, .show_selection_details = false, .max_field_height = 100.f})
+                : TextEditor("Plain", bind(plain), {.node = {.id = "plain"}});
+        return Column({ScrollView({std::move(editor)}).id("page").height(160.f)}).id("root");
+    }));
+    std::int64_t tick = 0;
+    const auto send = [&](auto data) {
+        return take(app.dispatch({std::chrono::microseconds{++tick * 1'000'000}, data}, CommandSource::pointer));
+    };
+    const auto part = [&](const char* id) {
+        const auto view = app.presentation();
+        const auto node = *view.tree.find(id);
+        return *std::ranges::find_if(view.layout.boxes, [&](const LayoutBox& box) { return box.node == node; });
+    };
+    const auto offset = [&](const char* id) { return part(id).scroll->offset.y; };
+    const auto sight = [&](const char* id) { return part(id).visual_padding_box(); };
+    const auto in_sight = [&](const char* id) {
+        const auto caret = *app.caret();
+        const auto area = sight(id);
+        return caret.origin.y >= area.origin.y &&
+               caret.origin.y + caret.size.height <= area.origin.y + area.size.height;
+    };
+    const float limit = part("notes-field").scroll_limit().y;
+    check(part("notes-field").border_box.size.height == 100 && limit > 0 && offset("notes-field") == 0,
+          "The field must stop growing at its height");
+
+    // Focus and keys keep the caret in sight, with the field's padding at either end; a wheel looks elsewhere.
+    (void)send(FocusNext{});
+    check(offset("notes-field") == limit && in_sight("notes-field"), "Focus must show the caret at the end");
+    (void)send(KeyDown{Key::home, {.control = true}});
+    check(offset("notes-field") == 0 && in_sight("notes-field"), "The first row must come back whole");
+    for (int row = 0; row < 12; ++row) (void)send(KeyDown{Key::down});
+    check(offset("notes-field") > 0 && in_sight("notes-field"), "Down must scroll the rows it reaches into sight");
+    const auto area = sight("notes-field");
+    const Point over{area.origin.x + 30, area.origin.y + 30};
+    const auto before = offset("notes-field");
+    (void)send(Scroll{over, {0, 200}});
+    check(offset("notes-field") == before + 200 && !in_sight("notes-field"), "A wheel must leave the caret behind");
+    (void)take(app.ime({ImeStep::Kind::start}));
+    (void)take(app.ime({ImeStep::Kind::update, "ab", 2}));
+    check(in_sight("notes-field"), "A preedit must bring its caret into sight");
+    (void)take(app.ime({ImeStep::Kind::cancel}));
+    (void)send(KeyDown{Key::home, {.control = true}});
+
+    // A drag below the field reaches the last row in sight, and the clock takes it on from the next frame.
+    check(app.record({.animation = ReplayAnimation::clock}).empty(), "Recording must start");
+    (void)send(PointerDown{{1}, over});
+    const auto anchor = notes.read().anchor;
+    check(!app.scrolls_selection() && !app.transitioning(), "A press inside must not scroll");
+    const Point below{over.x, area.origin.y + area.size.height + 20};
+    (void)send(PointerMove{{1}, below});
+    const auto reached = notes.read().caret;
+    check(app.scrolls_selection() && app.transitioning() && !app.transitions_settle() && offset("notes-field") == 0 &&
+              reached > anchor && reached < 20,
+          "A drag must reach the last row in sight and ask for frames");
+    check(!take(app.advance(50)).replaced && offset("notes-field") == 0, "The first frame must only start the time");
+    auto update = take(app.advance(50.05));
+    check(update.replaced && std::abs(offset("notes-field") - 10) < .01f && app.time() == 50.05,
+          "The field must scroll by the distance and the time");
+    check(take(app.advance(60)).replaced && std::abs(offset("notes-field") - 30) < .01f &&
+              notes.read().caret > reached && notes.read().anchor == anchor,
+          "A pause must not make a jump, and the selection must follow");
+    double now = 60;
+    while (app.scrolls_selection() && now < 90) (void)take(app.advance(now += .1));
+    check(offset("notes-field") == limit && notes.read().caret == rows.size() && !app.transitioning(),
+          "The drag must end at the last row and ask for no more frames");
+    // Above the field it goes back, until the release.
+    (void)send(PointerMove{{1}, {over.x, area.origin.y - 400}});
+    (void)take(app.advance(now += .1));
+    (void)take(app.advance(now += .1));
+    check(std::abs(offset("notes-field") - (limit - 120)) < .01f && notes.read().caret < rows.size(),
+          "The speed must have a limit");
+    (void)send(PointerUp{{1}, {over.x, area.origin.y - 400}});
+    const auto rest = offset("notes-field");
+    check(!app.scrolls_selection() && !take(app.advance(now += .1)).replaced && offset("notes-field") == rest,
+          "A release must end the scrolling");
+    const auto recording = take(app.stop_recording());
+    const auto played = take(play_replay(recording, text));
+    check(!played.generations.empty() && played.generations.back().paint == app.frame(),
+          "A recording must play back the scrolled selection");
+
+    // An editor taller than its page keeps its caret in sight there, and a drag scrolls the page.
+    (void)take(app.update([&](Change& change) { change.set(bounded, false); }));
+    (void)take(app.focus(*app.presentation().tree.find("plain")));
+    check(in_sight("page") && offset("page") > 0, "Focus must show the caret of a tall editor");
+    (void)send(KeyDown{Key::home, {.control = true}});
+    check(in_sight("page"), "The page must follow the caret up");
+    for (int row = 0; row < 15; ++row) (void)send(KeyDown{Key::down});
+    check(in_sight("page") && offset("page") > 0, "The page must follow the caret down");
+    const auto stayed = offset("page");
+    (void)send(KeyDown{Key::up});
+    check(offset("page") == stayed, "A caret in sight must not move the page");
+    const auto page = sight("page");
+    (void)send(PointerDown{{1}, {over.x, page.origin.y + 60}});
+    (void)send(PointerMove{{1}, {over.x, page.origin.y + page.size.height + 20}});
+    (void)take(app.advance(now += .1));
+    (void)take(app.advance(now += .1));
+    check(std::abs(offset("page") - stayed - 20) < .01f, "A drag below the page must scroll it");
+    (void)send(PointerCancel{{1}});
+    check(!app.scrolls_selection(), "A cancelled pointer must end the scrolling");
+}
 // Control+C, X and V in a focused text field go through the host's clipboard and the field's command.
 void clipboard() {
     PlaceholderTextShaper text;
@@ -6809,6 +6923,7 @@ int main() {
         resize();
         scrolling();
         text_editing();
+        editor_scrolling();
         editing_paint();
         clipboard();
         slider_capture();

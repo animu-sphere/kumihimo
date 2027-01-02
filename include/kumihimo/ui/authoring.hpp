@@ -249,7 +249,14 @@ struct NumberInputProps {
     // host writes takes no such option.
     bool apply_on_blur = false;
 };
-using TextEditorProps = TextInputProps;
+struct TextEditorProps {
+    Props node;
+    Value<bool> disabled = false;
+    bool show_selection_details = true; // As TextInputProps::show_selection_details.
+    // The most logical units the <id>-field part grows to with its rows, including its border and padding; longer text
+    // scrolls inside it. Without it the field shows every row.
+    std::optional<float> max_field_height;
+};
 struct SearchBoxProps {
     Props node; // Required stable ID; generated parts use it as a prefix.
     Value<bool> disabled = false;

@@ -7,6 +7,7 @@
 #include "../check.hpp"
 #include <algorithm>
 #include <iostream>
+#include <limits>
 
 using namespace kumihimo;
 using kumihimo::test::check;
@@ -200,6 +201,12 @@ void rejection() {
     const auto single = take(make_text_edit_state(2, "a"));
     check(has(lower(ui::TextEditor("Notes", multiple, "notes.edit")).diagnostics, "text_editor_id", "/root/children/0"),
           "TextEditor requires a stable ID");
+    for (const float height : {0.f, -1.f, std::numeric_limits<float>::infinity()})
+        check(has(lower(ui::TextEditor("Notes", multiple, "notes.edit",
+                                       {.node = {.id = "notes"}, .max_field_height = height}))
+                      .diagnostics,
+                  "text_editor_height", "/root/children/0"),
+              "TextEditor requires a positive field height");
     check(has(lower(ui::TextEditor("Notes", single, "notes.edit", {.node = {.id = "notes"}})).diagnostics, "edit_lines",
               "/root/children/0/children/1/children/0/properties/text"),
           "TextEditor rejects a single-line state at its value Text");

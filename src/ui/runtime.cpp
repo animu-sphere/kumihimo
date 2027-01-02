@@ -673,15 +673,64 @@ struct Runtime::View {
         const auto found = entry(node);
         return found && found->enabled;
     }
-    // Offsets that reveal focus in the scroll boxes that keep theirs, those with an author ID.
-    Result<std::map<std::string, Point>> reveal() const {
-        std::map<std::string, Point> offsets;
+    using Offsets = std::map<std::string, Point>;
+    // The focused multiple-line field's state, whose caret is revealed with it.
+    const TextEditState* focused_lines() const {
+        const auto& id = focused ? tree->get(*focused)->id : std::nullopt;
+        const auto state = id ? edits.find(*id) : edits.end();
+        return state != edits.end() && state->second.lines == TextLines::multiple ? &state->second : nullptr;
+    }
+    // Offsets that reveal the focused control in the scroll boxes that keep theirs, those with an author ID. An editor
+    // taller than such a box stays where it is there, for reveal_caret() to place.
+    Result<Offsets> reveal_control() const {
+        Offsets offsets;
         if (!focused) return {std::move(offsets), {}};
         auto updates = scroll_into_view(targets(), *focused);
+        if (!updates) return {std::nullopt, std::move(updates.diagnostics)};
+        const bool lines = focused_lines() != nullptr;
+        for (const auto& update : *updates.value) {
+            const auto& id = tree->get(update.container)->id;
+            if (!id) continue;
+            auto offset = update.offset;
+            if (const auto* container = box(layout, update.container);
+                lines &&
+                box(layout, *focused)->visual_bounds().size.height > container->visual_padding_box().size.height) {
+                offset.y = container->scroll->offset.y;
+                if (offset == container->scroll->offset) continue;
+            }
+            offsets[*id] = offset;
+        }
+        return {std::move(offsets), {}};
+    }
+    // The same for the caret of a focused multiple-line field, with the padding of a field that scrolls.
+    Result<Offsets> reveal_caret(TextShaper& text) const {
+        Offsets offsets;
+        const auto* state = focused_lines();
+        const auto value = state ? tree->find(*tree->get(*focused)->id + "-value") : std::nullopt;
+        const auto* shown = value ? box(layout, *value) : nullptr;
+        if (!shown) return {std::move(offsets), {}};
+        const auto display = display_text_edit(*state);
+        if (!display) return {std::nullopt, display.diagnostics};
+        const auto carets = layout_text_carets(text, display.value->text, styles[value->index]->text,
+                                               {shown->content_box().size.width});
+        if (!carets) return {std::nullopt, carets.diagnostics};
+        auto caret = carets.value->caret(display.value->caret);
+        if (const auto& field = layout.boxes[shown->parent]; field.scroll) {
+            caret.origin.y -= field.padding.top;
+            caret.size.height += field.padding.top + field.padding.bottom;
+        }
+        auto updates = scroll_into_view(targets(), *value, caret);
         if (!updates) return {std::nullopt, std::move(updates.diagnostics)};
         for (const auto& update : *updates.value)
             if (const auto& id = tree->get(update.container)->id) offsets[*id] = update.offset;
         return {std::move(offsets), {}};
+    }
+    // Whether focus, with its caret, is where revealing it would leave it.
+    Result<bool> revealed(TextShaper& text) const {
+        auto offsets = reveal_control();
+        if (offsets && offsets.value->empty()) offsets = reveal_caret(text);
+        if (!offsets) return {std::nullopt, std::move(offsets.diagnostics)};
+        return {offsets.value->empty(), {}};
     }
 };
 
@@ -1105,8 +1154,8 @@ Result<RuntimeUpdate> Runtime::reload(const LoadedView& view) {
         auto styles = view.sheet(names_);
         if (!styles) return fail<RuntimeUpdate>(styles);
         // Focus in view stays in view, as after a resize; focus the user scrolled away from stays where it is.
-        auto offsets = accepted_->reveal();
-        if (!offsets) return fail<RuntimeUpdate>(offsets);
+        auto revealed = accepted_->revealed(*options_.text);
+        if (!revealed) return fail<RuntimeUpdate>(revealed);
         // The candidate composes the reloaded view; the accepted composition returns unless it is accepted, even when
         // a stage throws.
         struct Composing {
@@ -1135,7 +1184,7 @@ Result<RuntimeUpdate> Runtime::reload(const LoadedView& view) {
         merged_sheet_ = merged(*host_sheet_, view_sheet_.get());
         sheet_ = merged_sheet_ ? merged_sheet_.get() : host_sheet_;
         Change change;
-        auto staged = stage(change, viewport_, {}, offsets.value->empty());
+        auto staged = stage(change, viewport_, {}, *revealed.value);
         composing.kept = styling.kept = static_cast<bool>(staged);
         if (staged) reads_only_state_ = view.scope_.elements_.empty() || options_.composes_from_state;
         return recorded(settle(std::move(staged), CommandSource::agent));
@@ -1566,11 +1615,13 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         view->enter_panels(*view, std::nullopt);
     // Revealing changes offsets alone, so every text of the candidate's own layout stands.
     const kumihimo::detail::PriorLayout measured{view->tree.get(), view->styles, &view->layout, &view->pass};
+    view->edits = std::move(authored.value->edits);
     if (reveal) {
-        // Lays the same tree out again with the offsets that bring focus into view.
-        auto revealed = view->reveal();
-        if (!revealed) return reject(revealed);
-        if (!revealed.value->empty()) {
+        // Lays the same tree out again with the offsets that bring focus into view, and then its caret.
+        for (const bool caret : {false, true}) {
+            auto revealed = caret ? view->reveal_caret(*options_.text) : view->reveal_control();
+            if (!revealed) return reject(revealed);
+            if (revealed.value->empty()) continue;
             for (const auto& [id, offset] : *revealed.value) {
                 requested[view->tree->find(id)->index] = offset;
                 view->requested[id] = offset;
@@ -1604,7 +1655,6 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         view->layout = std::move(*layout.value);
         view->hold_snapshot();
     }
-    view->edits = std::move(authored.value->edits);
     view->sliders = std::move(authored.value->sliders);
     view->columns = std::move(authored.value->columns);
     view->tooltips = std::move(authored.value->tooltips);
@@ -2101,9 +2151,9 @@ Result<RuntimeUpdate> Runtime::request(NodeHandle node, RuntimeUpdate update, Ch
 }
 
 Result<RuntimeUpdate> Runtime::reveal(RuntimeUpdate update) {
-    auto offsets = accepted_->reveal();
-    if (!offsets) return fail<RuntimeUpdate>(offsets);
-    if (offsets.value->empty()) return {std::move(update), {}};
+    auto revealed = accepted_->revealed(*options_.text);
+    if (!revealed) return fail<RuntimeUpdate>(revealed);
+    if (*revealed.value) return {std::move(update), {}};
     Change change;
     return stage(change, viewport_, std::move(update), true);
 }
@@ -3720,7 +3770,12 @@ std::optional<Result<RuntimeUpdate>> Runtime::rows(const InputEvent& event, Node
 Result<RuntimeUpdate> Runtime::edit(NodeHandle field, const TextEditState& state,
                                     decltype(TextEditRequest::operation) operation, RuntimeUpdate update,
                                     CommandSource source, bool reveal) {
-    Change change;
+    return edit(field, state, std::move(operation), std::move(update), source, reveal, {});
+}
+
+Result<RuntimeUpdate> Runtime::edit(NodeHandle field, const TextEditState& state,
+                                    decltype(TextEditRequest::operation) operation, RuntimeUpdate update,
+                                    CommandSource source, bool reveal, Change change) {
     auto edited = edit_text(state, {state.owner, state.revision, std::move(operation)});
     if (edited)
         change.edited_ = std::move(*edited.value);
@@ -3838,13 +3893,26 @@ std::optional<Result<RuntimeUpdate>> Runtime::step(const InputEvent& event, Comm
     return std::nullopt;
 }
 
+struct Runtime::SelectionScroll {
+    NodeHandle input, value;
+    const LayoutBox& box;
+    float beyond; // Negative above it.
+};
+
 // A primary press on a text field focuses it and places the caret; moves of that pointer extend the selection.
 std::optional<Result<RuntimeUpdate>> Runtime::place(const InputEvent& event, CommandSource source) {
     auto& view = *accepted_;
     auto result = text_pointer_.dispatch(view.hit(), event);
     if (!result) return fail<RuntimeUpdate>(result);
     const auto placed = *result.value;
+    if (!text_pointer_.pressed()) selection_drag_.reset();
     if (!placed.consumed) return std::nullopt;
+    if (text_pointer_.pressed() && placed.point) {
+        // Time counts from the first advance() that finds the pointer beyond the field.
+        const auto since = selection_drag_ ? selection_drag_->since : std::nullopt;
+        selection_drag_ = SelectionDrag{*placed.point, placed.words, source, since};
+        if (placed.focus || !selection_scroll()) selection_drag_->since.reset();
+    }
     RuntimeUpdate update;
     update.consumed = true;
     if (placed.focus) {
@@ -3857,32 +3925,113 @@ std::optional<Result<RuntimeUpdate>> Runtime::place(const InputEvent& event, Com
         panel_.reset();
     }
     if (!placed.input || !placed.value || !placed.point) return Result<RuntimeUpdate>{std::move(update), {}};
-    const auto& id = view.tree->get(*placed.input)->id;
+    return select_to(*placed.input, *placed.value, *placed.point, placed.words, placed.extend, std::move(update),
+                     source);
+}
+
+Result<RuntimeUpdate> Runtime::select_to(NodeHandle input, NodeHandle value, Point to, bool words, bool extend,
+                                         RuntimeUpdate update, CommandSource source, Change change, float scrolled) {
+    auto& view = *accepted_;
+    const auto& id = view.tree->get(input)->id;
+    const auto kept = [&]() -> Result<RuntimeUpdate> {
+        if (change.scrolls_.empty()) return {std::move(update), {}};
+        return stage(change, viewport_, std::move(update), false);
+    };
     // The field's own open composition keeps its selection; another field's is cancelled when focus leaves it.
-    if (composing_ && id == composing_->id) return Result<RuntimeUpdate>{std::move(update), {}};
+    if (composing_ && id == composing_->id) return kept();
     const auto state = id ? view.edits.find(*id) : view.edits.end();
-    const auto* box = view.box(*placed.value);
-    if (state == view.edits.end() || !box || !box->visible) return Result<RuntimeUpdate>{std::move(update), {}};
+    const auto* box = view.box(value);
+    if (state == view.edits.end() || !box || !box->visible) return kept();
+    // Beyond rows that scroll out of sight, a drag reaches the last one in sight, and scrolling shows more.
+    if (extend && state->second.lines == TextLines::multiple)
+        for (auto index = box->parent; index != no_layout_parent; index = view.shown_layout().boxes[index].parent) {
+            const auto& around = view.shown_layout().boxes[index];
+            if (!(around.scroll_limit().y > 0)) continue;
+            const auto sight =
+                around.clip ? intersect(around.visual_padding_box(), *around.clip) : around.visual_padding_box();
+            if (!(sight.size.height > 0)) continue;
+            const float bottom = sight.origin.y + sight.size.height;
+            to.y = std::clamp(to.y, sight.origin.y, std::nextafter(bottom, sight.origin.y));
+        }
+    to.y += scrolled; // The rows that this change scrolls there.
     const auto content = box->content_box();
-    auto carets = layout_text_carets(*options_.text, state->second.text, view.styles[placed.value->index]->text,
-                                     {content.size.width});
+    auto carets =
+        layout_text_carets(*options_.text, state->second.text, view.styles[value.index]->text, {content.size.width});
     if (!carets) return fail<RuntimeUpdate>(carets);
-    const auto point = box->transform.unmap(*placed.point);
+    const auto point = box->transform.unmap(to);
     const Point local{point.x - content.origin.x, point.y - content.origin.y};
     TextEditSelection selection;
-    if (placed.words) {
-        selection = text_word_selection(state->second, carets.value->character_at(local), placed.extend);
+    if (words) {
+        selection = text_word_selection(state->second, carets.value->character_at(local), extend);
     } else {
         selection.caret = carets.value->offset_at(local);
-        selection.anchor = placed.extend ? state->second.anchor : selection.caret;
+        selection.anchor = extend ? state->second.anchor : selection.caret;
     }
-    if (selection.anchor == state->second.anchor && selection.caret == state->second.caret)
-        return Result<RuntimeUpdate>{std::move(update), {}};
-    auto requested = edit(*placed.input, state->second, selection, std::move(update), source, false);
+    if (selection.anchor == state->second.anchor && selection.caret == state->second.caret) return kept();
+    auto requested = edit(input, state->second, selection, std::move(update), source, false, std::move(change));
     // A rejected selection ends the drag, so later moves request nothing more.
     if (requested && requested.value->executions.back().outcome.status != CommandOutcomeStatus::success)
         text_pointer_.reset();
     return requested;
+}
+
+std::optional<Runtime::SelectionScroll> Runtime::selection_scroll() const {
+    if (!accepted_ || !selection_drag_ || !text_pointer_.pressed() || composing_) return std::nullopt;
+    const auto& view = *accepted_;
+    const auto id = *text_pointer_.captured();
+    const auto state = view.edits.find(id);
+    const auto input = view.tree->find(id), value = view.tree->find(id + "-value");
+    const auto* shown = value ? view.box(*value) : nullptr;
+    if (!input || state == view.edits.end() || state->second.lines != TextLines::multiple || !shown || !shown->visible)
+        return std::nullopt;
+    const float y = selection_drag_->point.y;
+    // The innermost box first; one that is at its end leaves the rest to the boxes around it.
+    for (auto index = shown->parent; index != no_layout_parent; index = view.shown_layout().boxes[index].parent) {
+        const auto& box = view.shown_layout().boxes[index];
+        const float limit = box.scroll_limit().y;
+        if (!(limit > 0) || !view.tree->get(box.node)->id) continue;
+        const auto sight = box.clip ? intersect(box.visual_padding_box(), *box.clip) : box.visual_padding_box();
+        const float top = sight.origin.y, bottom = top + sight.size.height;
+        const float beyond = y < top ? y - top : y > bottom ? y - bottom : 0;
+        if (beyond == 0) return std::nullopt;
+        if (beyond < 0 ? box.scroll->offset.y > 0 : box.scroll->offset.y < limit)
+            return SelectionScroll{*input, *value, box, beyond};
+    }
+    return std::nullopt;
+}
+
+bool Runtime::scrolls_selection() const { return selection_scroll().has_value(); }
+
+std::optional<Result<RuntimeUpdate>> Runtime::scroll_selection(double time) {
+    const auto scroll = selection_scroll();
+    if (!scroll) {
+        if (selection_drag_) selection_drag_->since.reset();
+        return std::nullopt;
+    }
+    auto& drag = *selection_drag_;
+    const auto since = std::exchange(drag.since, time);
+    if (!since || time <= *since) return std::nullopt;
+    // Logical units a second: ten times the distance, and no jump after a pause in the frames.
+    const double speed = std::clamp(std::abs(scroll->beyond) * 10., 40., 1200.);
+    const double step = std::copysign(speed * std::min(time - *since, .1), scroll->beyond);
+    const double scale = scroll->box.transform.d;
+    const auto offset = scroll->box.scroll->offset;
+    const float y = float(std::clamp(offset.y + step / scale, 0., double(scroll->box.scroll_limit().y)));
+    const auto& id = *accepted_->tree->get(scroll->box.node)->id;
+    Change change;
+    change.scrolls_[id] = {offset.x, y};
+    change.direct_.insert(id);
+    const auto from = std::exchange(time_, time);
+    const auto source = drag.source;
+    auto result = select_to(scroll->input, scroll->value, drag.point, drag.words, true, {}, source, std::move(change),
+                            float((y - offset.y) * scale));
+    if (!result) {
+        time_ = from;
+        text_pointer_.reset();
+        return result;
+    }
+    if (selection_drag_ && !selection_scroll()) selection_drag_->since.reset();
+    return settle(std::move(result), source);
 }
 
 Result<RuntimeUpdate> Runtime::ime(ImeStep step, CommandSource source) {
@@ -4240,10 +4389,10 @@ Result<RuntimeUpdate> Runtime::resize(Size viewport) {
     return profiled([&]() -> Result<RuntimeUpdate> {
         if (!accepted_) return unmounted();
         // Focus in view stays in view; focus the user scrolled away from stays where it is.
-        auto offsets = accepted_->reveal();
-        if (!offsets) return fail<RuntimeUpdate>(offsets);
+        auto revealed = accepted_->revealed(*options_.text);
+        if (!revealed) return fail<RuntimeUpdate>(revealed);
         Change change;
-        auto result = settle(stage(change, viewport, {}, offsets.value->empty()), CommandSource::agent);
+        auto result = settle(stage(change, viewport, {}, *revealed.value), CommandSource::agent);
         if (replay_ && result) mirror(ReplayResize{viewport});
         return recorded(std::move(result));
     });
@@ -4273,6 +4422,10 @@ Result<RuntimeUpdate> Runtime::advance(double time) {
                 update.replaced = true;
                 return recorded({std::move(update), {}});
             }
+        }
+        if (auto scrolled = scroll_selection(time)) {
+            if (*scrolled) mirror_clock();
+            return recorded(std::move(*scrolled));
         }
         // A frame that shows the targets already, none of which follows time, stands at any later time.
         if (!accepted_->eased && !accepted_->moving.running(time_) && !accepted_->follows_time()) {
@@ -4356,7 +4509,8 @@ Result<std::vector<ExternalTextureRequest>> Runtime::external_texture_requests(f
 }
 
 bool Runtime::transitioning() const {
-    return accepted_ && (accepted_->tip.pending() || (options_.transitions && accepted_->moving.running(time_)));
+    return accepted_ && (accepted_->tip.pending() || scrolls_selection() ||
+                         (options_.transitions && accepted_->moving.running(time_)));
 }
 
 std::optional<double> Runtime::transitions_settle() const {
