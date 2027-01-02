@@ -15,6 +15,7 @@
 #include <kumihimo/input/scrollbar.hpp>
 #include <kumihimo/input/split_pane.hpp>
 #include <kumihimo/input/caret_blink.hpp>
+#include <kumihimo/input/text_history.hpp>
 #include <kumihimo/input/text_pointer.hpp>
 #include <kumihimo/inspection/inspection.hpp>
 #include <kumihimo/inspection/profiling.hpp>
@@ -356,6 +357,10 @@ struct RuntimeOptions {
     // are no part of the presentation: recordings, snapshots, inspection, frame_without() and the paint that `prepare`
     // is given leave them out. Off by default.
     std::optional<TextEditingLook> text_editing;
+    // Keeps undo and redo steps of each text field's accepted edits. Control+Z, and Control+Y or Control+Shift+Z, in a
+    // focused field then request the earlier or later text through its command, as Change::edited(). Without such a
+    // step the key is not consumed, so a host's own history takes it next. Off for a host that records text in its own.
+    bool text_undo = true;
 };
 
 // The accepted presentation's stages, for a host that routes some input with dispatchers of its own, which the
@@ -554,6 +559,7 @@ public:
     // focuses the control it presses. A focus move scrolls its control into view; a wheel moves the scroll
     // boxes under the pointer and leaves focus where it is. A command that pointer input requests keeps the
     // offsets, so a click never moves its control out from under the pointer, unless the change focuses a control.
+    // Control+Z, Control+Y and Control+Shift+Z follow RuntimeOptions::text_undo in the focused text field.
     // Shift or Control+Space on a focused ListView or TreeView row, or a table's selectable one, activates it, so that
     // its command reads Change::modifiers(). Otherwise KeyDown and TextInput edit the focused text field
     // (TextInput, TextEditor, NumberInput, SearchBox): its command runs with Change::edited(), and a rejected
@@ -944,7 +950,11 @@ private:
                                CommandSource, bool reveal = true);
     // The same with more that the command's replacement changes.
     Result<RuntimeUpdate> edit(NodeHandle, const TextEditState&, decltype(TextEditRequest::operation), RuntimeUpdate,
-                               CommandSource, bool reveal, Change);
+                               CommandSource, bool reveal, Change, TextChange = TextChange::separate);
+    // Control+Z, Control+Y or Control+Shift+Z in the focused text field while it has such a step.
+    std::optional<Result<RuntimeUpdate>> retrace(const KeyDown&, NodeHandle, const TextEditState&, RuntimeUpdate&,
+                                                 CommandSource);
+    TextHistory* text_history(std::uint64_t owner);
     // Control+C, X or V in the focused text field.
     Result<RuntimeUpdate> clip(NodeHandle, TextEditState, Key, RuntimeUpdate, CommandSource);
     // Home, End, Up and Down in a focused multiple-line field, which address its presented rows.
@@ -1126,6 +1136,8 @@ private:
     std::optional<VerticalGoal> vertical_;
     // The text field a pointer drags a selection in, by author ID and pointer identity.
     TextPointerDispatcher text_pointer_;
+    // The steps of the editing lifetimes edited last, by owner, the latest at the end.
+    std::vector<std::pair<std::uint64_t, TextHistory>> text_histories_;
     // Where that pointer was last, and the host time its field last scrolled for it.
     struct SelectionDrag {
         Point point;
