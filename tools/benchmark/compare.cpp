@@ -140,7 +140,8 @@ int compare(const std::string& before_path, const std::string& after_path) {
         };
         const bool same_device = device(before) == device(after);
         if (!same_device) std::cout << "The reports differ in device.\n";
-        const bool same_conditions = same({"machine", "logical_processors", "profiling"}) && same_device && same_build;
+        const bool same_conditions =
+            same({"machine", "logical_processors", "profiling", "text_service"}) && same_device && same_build;
         if (!same_build) std::cout << "Allocations are not compared.\n";
         if (!same_conditions) std::cout << "Times are not compared.\n";
         bool differ = false;

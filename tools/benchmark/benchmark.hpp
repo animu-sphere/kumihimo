@@ -2,6 +2,7 @@
 
 // The benchmark mode of the reference applications: repeats their workloads and writes one JSON report.
 #include <kumihimo/inspection/profiling.hpp>
+#include <kumihimo/text/text.hpp>
 #include <chrono>
 #include <cstddef>
 #include <functional>
@@ -81,6 +82,29 @@ private:
         operations.back().profile = profiler->snapshot();
         profiler->clear();
     }
+};
+
+// A text service that times each measurement and shaping as the profiler's text stage, which the stages around it then
+// exclude. Borrows both.
+class TimedText final : public TextShaper {
+public:
+    TimedText(TextShaper& text, FrameProfiler& profiler) : text_(text), profiler_(profiler) {}
+    Result<TextMetrics> measure(std::string_view utf8, const TextStyle& style,
+                                const TextConstraints& constraints = {}) override {
+        const auto scope = profiler_.stage(CpuStage::text);
+        return text_.measure(utf8, style, constraints);
+    }
+    Result<GlyphRun> shape(std::string_view utf8, const TextStyle& style,
+                           const TextConstraints& constraints = {}) override {
+        const auto scope = profiler_.stage(CpuStage::text);
+        return text_.shape(utf8, style, constraints);
+    }
+    std::optional<std::uint64_t> shaping_revision() const override { return text_.shaping_revision(); }
+    std::vector<FontId> face_stack(const TextStyle& style) const override { return text_.face_stack(style); }
+
+private:
+    TextShaper& text_;
+    FrameProfiler& profiler_;
 };
 
 struct Workload {

@@ -9259,7 +9259,7 @@ std::string snapshot_usage() {
         "                                    --invoke <scenario> <command> <directory> | --smoke <case> |\n"
         "                                    --smoke-cases <case>... | --snapshot-scenarios <scenario>... |\n"
         "                                    --benchmark --help]\n"
-        "--snapshot, --export, --invoke and --native take --fonts <builtin | profile> at the end: the pinned real\n"
+        "--snapshot, --export, --invoke, --native and --benchmark take --fonts <builtin | profile> at the end: the pinned real\n"
         "fonts instead of fixed cells. profile needs a build with KUMIHIMO_BUILD_FONTS=ON.\n"
         "Smoke cases:";
     for (const auto& smoke_case : smoke_cases) usage += " " + std::string(smoke_case.name);
@@ -9287,45 +9287,104 @@ kumihimo::benchmark::Counters benchmark_counts(const App& app) {
             {"viewport_height", static_cast<std::size_t>(app.viewport.height)}};
 }
 
-kumihimo::benchmark::Counters benchmark_name_edit(kumihimo::benchmark::Sample& sample, std::size_t extra_items) {
-    App app(extra_items, sample.profiler);
+// The pinned fonts of one sample, whose shaping counts as the text stage when it profiles; null for the cells.
+class BenchmarkFonts {
+public:
+    BenchmarkFonts(const reference_fonts::Fonts* fonts, FrameProfiler* profiler) : fonts_(fonts) {
+        if (!fonts || !profiler) return;
+        timed_ = *fonts;
+        timed_->shaper = std::make_shared<kumihimo::benchmark::TimedText>(*fonts->shaper, *profiler);
+    }
+    operator const reference_fonts::Fonts*() const { return timed_ ? &*timed_ : fonts_; }
+
+private:
+    const reference_fonts::Fonts* fonts_;
+    std::optional<reference_fonts::Fonts> timed_;
+};
+
+// Japanese names with Latin words for every item, and notes of both that wrap.
+void mix_text(App& app) {
+    const auto replace = [&](std::string text) {
+        app.input({0us, KeyDown{Key::a, {.control = true}}});
+        app.input({0us, kumihimo::TextInput{std::move(text)}});
+    };
+    std::size_t number = 0;
+    for (const auto& item : std::vector(app.state.items)) {
+        app.action("hierarchy-item-" + item.id);
+        app.action("tool-rename");
+        replace("\xe5\xb1\x8b\xe4\xb8\x8a\xe3\x82\xab\xe3\x83\xa1\xe3\x83\xa9 Camera " + // Rooftop camera.
+                std::to_string(number++));
+    }
+    app.action("hierarchy-item-cube");
+    app.focus_id("notes");
+    replace(
+        "\xe5\xb1\x8b\xe4\xb8\x8a\xe3\x81\xae Camera \xe3\x81\xa7 office \xe3\x82\x92\xe6\x92\xae\xe5\xbd\xb1\xe3\x81\x99"
+        "\xe3\x82\x8b\xe3\x80\x82Wide angle \xe3\x81\xae\xe8\xa8\xad\xe5\xae\x9a\xe3\x82\x92\xe5\xa4\x89\xe6\x9b\xb4"
+        "\xe3\x81\x97\xe3\x81\xaa\xe3\x81\x84\xe3\x80\x82");
+}
+
+kumihimo::benchmark::Counters benchmark_name_edit(kumihimo::benchmark::Sample& sample, std::size_t extra_items,
+                                                  const reference_fonts::Fonts* fonts, bool mixed = false) {
+    const BenchmarkFonts timed(fonts, sample.profiler);
+    App app(extra_items, sample.profiler, timed);
+    if (mixed) mix_text(app);
+    const auto edits = app.state.history.cursor;
     app.focus_id("name");
     app.input({1us, KeyDown{Key::a, {.control = true}}});
-    constexpr auto name = "Edited cube";
+    const std::string name = mixed ? "\xe7\xab\x8b\xe6\x96\xb9\xe4\xbd\x93 Cube" : "Edited cube"; // Rippotai: cube.
     const auto before = app.view.commands.generation();
     sample.time([&] { app.input({2us, kumihimo::TextInput{name}}); });
     require(app.state.item().name.text == name && app.observed("name").value == name && app.focused_on("name") &&
-                app.state.history.cursor == 1 && app.view.commands.generation() > before,
+                app.state.history.cursor == edits + 1 && app.view.commands.generation() > before,
             "Benchmark name edit must publish the new value, retain focus and add one history entry");
     auto counts = benchmark_counts(app);
     counts.emplace("edited_items", 1);
     return counts;
 }
 
-int run_benchmark(std::span<char*> args) {
+kumihimo::benchmark::Counters benchmark_narrow_resize(kumihimo::benchmark::Sample& sample,
+                                                      const reference_fonts::Fonts* fonts, bool mixed = false) {
+    const BenchmarkFonts timed(fonts, sample.profiler);
+    App app(default_extra_items, sample.profiler, timed);
+    if (mixed) mix_text(app);
+    const auto name = app.observed("name").value;
+    constexpr Size narrow{492, 384};
+    const auto before = app.view.commands.generation();
+    sample.time([&] { app.resize(narrow); });
+    require(app.view.box("application").border_box.size == narrow && app.view.commands.generation() > before &&
+                app.observed("name").value == name,
+            "Benchmark resize must publish the narrow Cube view");
+    return benchmark_counts(app);
+}
+
+int run_benchmark(std::span<char*> args, const reference_fonts::Fonts* fonts) {
     using kumihimo::benchmark::Sample;
     using kumihimo::benchmark::Workload;
     const std::array workloads{
         Workload{"launch", "Construct the Inspector and publish its initial view",
-                 [](Sample& sample) {
-                     auto app = sample.time([&] { return App(default_extra_items, sample.profiler); });
+                 [=](Sample& sample) {
+                     const BenchmarkFonts timed(fonts, sample.profiler);
+                     auto app = sample.time([&] { return App(default_extra_items, sample.profiler, timed); });
                      require(app.state.selected == "cube" && app.observed("name").value == "Cube" &&
                                  !app.view.paint.commands.empty(),
                              "Benchmark launch must publish the initial Cube view");
                      return benchmark_counts(app);
                  }},
         Workload{"name-edit", "Commit one name edit in the 17-item Inspector",
-                 [](Sample& sample) { return benchmark_name_edit(sample, default_extra_items); }},
+                 [=](Sample& sample) { return benchmark_name_edit(sample, default_extra_items, fonts); }},
+        Workload{"name-edit-mixed", "Commit a Japanese and Latin name where every item has one",
+                 [=](Sample& sample) { return benchmark_name_edit(sample, default_extra_items, fonts, true); }},
         Workload{"name-edit-128", "Commit the same name edit in a 128-item Inspector",
-                 [](Sample& sample) {
+                 [=](Sample& sample) {
                      constexpr std::size_t initial_items = 5;
-                     auto counts = benchmark_name_edit(sample, 128 - initial_items);
+                     auto counts = benchmark_name_edit(sample, 128 - initial_items, fonts);
                      require(counts.at("scene_items") == 128, "Benchmark scene must have 128 items");
                      return counts;
                  }},
         Workload{"hover", "Move the pointer from the Cube row to the Sphere row of the 17-item Inspector",
-                 [](Sample& sample) {
-                     App app(default_extra_items, sample.profiler);
+                 [=](Sample& sample) {
+                     const BenchmarkFonts timed(fonts, sample.profiler);
+                     App app(default_extra_items, sample.profiler, timed);
                      const auto style = [&](std::string_view id) -> const ResolvedStyle& {
                          return app.view.styles[app.view.tree->find(id)->index];
                      };
@@ -9341,19 +9400,12 @@ int run_benchmark(std::span<char*> args) {
                      return benchmark_counts(app);
                  }},
         Workload{"narrow-resize", "Resize the Inspector from its default viewport to 492 x 384",
-                 [](Sample& sample) {
-                     App app(default_extra_items, sample.profiler);
-                     constexpr Size narrow{492, 384};
-                     const auto before = app.view.commands.generation();
-                     sample.time([&] { app.resize(narrow); });
-                     require(app.view.box("application").border_box.size == narrow &&
-                                 app.view.commands.generation() > before && app.observed("name").value == "Cube",
-                             "Benchmark resize must publish the narrow Cube view");
-                     return benchmark_counts(app);
-                 }},
+                 [=](Sample& sample) { return benchmark_narrow_resize(sample, fonts); }},
+        Workload{"narrow-resize-mixed", "The same resize with Japanese and Latin names and wrapping notes",
+                 [=](Sample& sample) { return benchmark_narrow_resize(sample, fonts, true); }},
         Workload{"layout", "Compute full layout for the initial resolved Inspector tree",
-                 [](Sample& sample) {
-                     App app;
+                 [=](Sample& sample) {
+                     App app(default_extra_items, nullptr, fonts);
                      std::vector<Point> offsets(app.view.tree->size());
                      for (const auto& box : app.view.layout->boxes)
                          if (box.scroll) offsets[box.node.index] = box.scroll->offset;
@@ -9380,9 +9432,9 @@ int run_benchmark(std::span<char*> args) {
                      return counts;
                  }},
         Workload{"replay", "Play the Inspector edit-name snapshot recording in memory",
-                 [](Sample& sample) {
-                     App app;
-                     SnapshotRecorder recorder(app);
+                 [=](Sample& sample) {
+                     App app(default_extra_items, nullptr, fonts);
+                     SnapshotRecorder recorder(app, ReplayAnimation::fixed, fonts);
                      find_scenario("edit-name")->run(app, recorder);
                      recorder.record();
                      const auto& recording = recorder.session().recording();
@@ -9396,10 +9448,10 @@ int run_benchmark(std::span<char*> args) {
                  }},
         Workload{
             "cpu-render", "Capture the initial Inspector paint list at device scale 1",
-            [reference = std::optional<CapturedImage>{}](Sample& sample) mutable {
-                App app;
-                SnapshotMarks glyphs;
-                GlyphCache cache(glyphs);
+            [fonts, reference = std::optional<CapturedImage>{}](Sample& sample) mutable {
+                App app(default_extra_items, nullptr, fonts);
+                SnapshotMarks marks;
+                GlyphCache cache(fonts ? *fonts->rasterizer : static_cast<GlyphRasterizer&>(marks));
                 CpuFrameCapture frames(&cache);
                 frames.set_profiler(sample.profiler);
                 const CaptureRequest request{app.view.commands.generation(), app.viewport, 1,
@@ -9421,9 +9473,10 @@ int run_benchmark(std::span<char*> args) {
                 counts.emplace("device_scale", 1);
                 return counts;
             },
-            "cpu-scalar", "synthetic-fixture"},
+            "cpu-scalar", fonts ? std::string_view(fonts->glyphs) : "synthetic-fixture"},
     };
-    return kumihimo::benchmark::run(args, {"kumihimo_inspector_hierarchy", "inspector-cell-text", workloads});
+    const auto service = fonts ? fonts->backend.name + " " + fonts->backend.version : "inspector-cell-text";
+    return kumihimo::benchmark::run(args, {"kumihimo_inspector_hierarchy", service, workloads});
 }
 
 // With explain_layout, layout.json also records why each box has its size, for kumihimo_snapshot explain.
@@ -10302,7 +10355,8 @@ int main(int argc, char** argv) {
         std::optional<reference_fonts::Fonts> pinned;
         if (argc >= 4 && std::string_view(argv[argc - 2]) == "--fonts") {
             const std::string_view command(argv[1]);
-            require(command == "--snapshot" || command == "--export" || command == "--invoke" || command == "--native",
+            require(command == "--snapshot" || command == "--export" || command == "--invoke" ||
+                        command == "--native" || command == "--benchmark",
                     snapshot_usage().c_str());
             pinned = reference_fonts::load(argv[argc - 1]);
             argc -= 2;
@@ -10313,7 +10367,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (std::string_view(argv[1]) == "--benchmark")
-            return run_benchmark({argv + 2, static_cast<std::size_t>(argc - 2)});
+            return run_benchmark({argv + 2, static_cast<std::size_t>(argc - 2)}, fonts);
         if (argc == 4 && std::string_view(argv[1]) == "--snapshot") return snapshot(argv[2], argv[3], fonts);
         if (argc == 5 && std::string_view(argv[1]) == "--snapshot" && std::string_view(argv[4]) == "--explain-layout")
             return snapshot(argv[2], argv[3], fonts, true);
