@@ -47,6 +47,13 @@ Geometry assumes left-to-right rows and does not reorder bidirectional text; off
 
 The host presents editing state through `PaintInput::text_editing`, at most one `TextEditingPaint` per Text node. Give the editor's `<id>-value` node, `selection` rectangles from `range(anchor, caret)` and the `caret` rectangle from `caret(caret)`, all relative to the value's content box, with their colors. Paint draws the selection after the node's background and border and before its glyphs, and the caret after them, with the node's opacity, visibility and recorded clip, so the presentation stays inside a scrolled card and below popups. During composition a host can pass the preedit range as a thin underline instead of a selection. Present nothing for an editor without focus.
 
+`CaretBlink` in `<kumihimo/input/caret_blink.hpp>` says when a blinking caret is shown, on the host's clock in seconds. It reads no clock and requests no frame.
+
+- Call `restart(now)` on the first frame that shows the caret in another field or for a new revision of its state, so a caret that moves or types is shown at once.
+- Leave `caret` out of the `TextEditingPaint` while `visible(now)` is false, and keep the selection. Only paint changes, not styles or layout.
+- Paint again at `changes_at(now)`, for example with one timer; between changes no frame is needed.
+- It blinks every 0.53 seconds and stops, with the caret shown, 5 seconds after the last restart, so an idle window rests. `CaretBlinkOptions` takes the platform's settings, such as `GetCaretBlinkTime` and `SPI_GETCARETTIMEOUT` on Windows; an interval of zero or infinity does not blink.
+
 Editing presentation is host state: it is not part of the document, semantics or Replay, so [snapshot bundles](inspector-hierarchy.md#snapshot-bundles) replayed from a recording show no caret.
 
 ## Place the caret with the pointer
@@ -79,10 +86,10 @@ On the runtime facade the runtime routes every key below to the editor's command
 ## Build and check
 
 ```powershell
-cmake --build build --config Debug --target kumihimo_text_edit_tests kumihimo_text_caret_tests kumihimo_text_editor_tests kumihimo_text_pointer_tests kumihimo_paint_tests kumihimo_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^(text_edit|text_caret|text_editor|text_pointer|paint|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
+cmake --build build --config Debug --target kumihimo_text_edit_tests kumihimo_text_caret_tests kumihimo_text_editor_tests kumihimo_text_pointer_tests kumihimo_caret_blink_tests kumihimo_paint_tests kumihimo_inspector_hierarchy
+ctest --test-dir build -C Debug -R '^(text_edit|text_caret|text_editor|text_pointer|caret_blink|paint|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
-The [logical editing](../../tests/input/text_edit_tests.cpp), [caret geometry](../../tests/text/text_caret_tests.cpp), [text pointer](../../tests/input/text_pointer_tests.cpp), [paint](../../tests/render/paint_tests.cpp) and [TextEditor](../../tests/input/text_editor_tests.cpp) owner tests cover LF editing and CR rejection, line modes, word moves and erasure, hard/soft rows, stops, ranges and clamped lookups, cluster stops, pointer targets, capture, double clicks and replacement, editing paint order and validation, generated parts, wrapped presentation, preedit, semantics, Tab order, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2 and lowering rejection.
+The [logical editing](../../tests/input/text_edit_tests.cpp), [caret geometry](../../tests/text/text_caret_tests.cpp), [text pointer](../../tests/input/text_pointer_tests.cpp), [caret blink](../../tests/input/caret_blink_tests.cpp), [paint](../../tests/render/paint_tests.cpp) and [TextEditor](../../tests/input/text_editor_tests.cpp) owner tests cover LF editing and CR rejection, line modes, word moves and erasure, hard/soft rows, stops, ranges and clamped lookups, cluster stops, pointer targets, capture, double clicks and replacement, the times a caret blinks, editing paint order and validation, generated parts, wrapped presentation, preedit, semantics, Tab order, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2 and lowering rejection.
 
-Triple-click line selection, scrolling inside the editor or while drag-selecting, caret blinking, editing presentation in Replay, undo/redo inside the widget, bidirectional caret movement, native editable accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.
+Triple-click line selection, scrolling inside the editor or while drag-selecting, editing presentation in Replay, undo/redo inside the widget, bidirectional caret movement, native editable accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.

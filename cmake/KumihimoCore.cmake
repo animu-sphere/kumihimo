@@ -57,6 +57,7 @@ add_library(kumihimo_core
     src/input/popup.cpp
     src/input/number_drag.cpp
     src/input/text_pointer.cpp
+    src/input/caret_blink.cpp
     src/input/collection_drag.cpp
     src/input/dock_drag.cpp
     src/input/drag_drop.cpp

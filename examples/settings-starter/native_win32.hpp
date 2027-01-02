@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <imm.h>
+#include <kumihimo/input/caret_blink.hpp>
 #include <kumihimo/input/event.hpp>
 #include <kumihimo/commands/commands.hpp>
 #include <kumihimo/render/cpu_renderer.hpp>
@@ -25,6 +26,14 @@
 namespace settings_native {
 // The user's double-click setting, for RuntimeOptions::double_click_time.
 inline std::chrono::microseconds double_click_time() { return std::chrono::milliseconds(GetDoubleClickTime()); }
+// The user's caret settings. A blink time of INFINITE, or one Windows cannot give, keeps the caret shown.
+inline kumihimo::CaretBlinkOptions caret_blink() {
+    const auto seconds = [](DWORD ms) { return ms == INFINITE ? INFINITY : ms / 1000.; };
+    kumihimo::CaretBlinkOptions options{.interval = seconds(GetCaretBlinkTime())};
+    if (DWORD timeout = 0; SystemParametersInfoW(SPI_GETCARETTIMEOUT, 0, &timeout, 0) != FALSE)
+        options.timeout = seconds(timeout);
+    return options;
+}
 inline void check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
@@ -107,6 +116,9 @@ public:
     // While it is, a frame timer repaints about every 16 ms; it stops when the application settles or the window
     // is minimized, and the next ordinary paint presents the frame for the time it runs.
     std::function<bool()> animating;
+    // Optional: in how many seconds the presented frame changes by itself once, such as a blinking caret, checked
+    // after each presentation. One timer repaints then, so the time between costs no frames.
+    std::function<std::optional<double>()> changes_in;
     // Optional: called about every 100 ms while the window is open, such as to reload files the host watches; true
     // repaints the window.
     std::function<bool()> poll;
@@ -487,12 +499,19 @@ private:
     }
     static constexpr UINT_PTR frame_timer = 1;
     static constexpr UINT_PTR poll_timer = 2;
+    static constexpr UINT_PTR change_timer = 3;
     bool changing() const { return animating && animating() && !IsIconic(handle); }
     void schedule_frame() {
         if (changing())
             SetTimer(handle, frame_timer, 16, nullptr);
         else
             KillTimer(handle, frame_timer);
+        const auto wait = changes_in && !IsIconic(handle) ? changes_in() : std::nullopt;
+        if (wait)
+            SetTimer(handle, change_timer, static_cast<UINT>(std::clamp(std::ceil(*wait * 1000), 1., 60'000.)),
+                     nullptr);
+        else
+            KillTimer(handle, change_timer);
     }
     void paint() {
         PAINTSTRUCT state{};
@@ -671,6 +690,11 @@ private:
             case WM_TIMER:
                 if (w == poll_timer) {
                     if (poll && poll()) InvalidateRect(handle, nullptr, FALSE);
+                    return 0;
+                }
+                if (w == change_timer) {
+                    KillTimer(handle, change_timer);
+                    InvalidateRect(handle, nullptr, FALSE);
                     return 0;
                 }
                 if (w != frame_timer) break;
