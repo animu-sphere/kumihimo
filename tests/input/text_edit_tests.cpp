@@ -269,19 +269,34 @@ void multiple_lines() {
 }
 }
 void word_edits() {
-    const std::string text = "foo  bar.baz\n  qux";
+    const std::string text = "foo  bar//baz\n  qux";
     std::vector<std::size_t> right{0}, left{text.size()};
     while (right.back() < text.size()) right.push_back(text_word_right(text, right.back()));
     while (left.back() > 0) left.push_back(text_word_left(text, left.back()));
-    check(right == std::vector<std::size_t>{0, 5, 8, 9, 12, 13, 15, 18},
-          "Word right skips a run and its spaces and steps over one LF");
-    check(left == std::vector<std::size_t>{18, 15, 13, 12, 9, 8, 5, 0},
-          "Word left skips spaces and a run, stopping at a line start before stepping over its LF");
+    check(right == std::vector<std::size_t>{0, 5, 8, 10, 13, 14, 16, 19},
+          "Word right skips a word, or a run of punctuation, and its spaces and steps over one LF");
+    check(left == std::vector<std::size_t>{19, 16, 14, 13, 10, 8, 5, 0},
+          "Word left skips spaces and a word, stopping at a line start before stepping over its LF");
     const std::string japanese = "日本語。テスト";
     check(text_word_right(japanese, 0) == 9 && text_word_right(japanese, 9) == 12 &&
               text_word_left(japanese, 21) == 12 && text_word_left(japanese, 12) == 9,
           "CJK punctuation separates non-ASCII word runs");
-    check(text_word_left(text, 99) == 15 && text_word_right(text, 99) == text.size() && text_word_left("", 0) == 0 &&
+    const std::string mixed = "設定を変更する";
+    std::vector<std::size_t> forward{0}, backward{mixed.size()};
+    while (forward.back() < mixed.size()) forward.push_back(text_word_right(mixed, forward.back()));
+    while (backward.back() > 0) backward.push_back(text_word_left(mixed, backward.back()));
+    check(forward == std::vector<std::size_t>{0, 6, 9, 15, 21} && backward == std::vector<std::size_t>{21, 15, 9, 6, 0},
+          "A run of kanji or of hiragana is one word");
+    const std::string latin = "don't open main.cpp 2.5"; // Punctuation between letters or digits is in the word.
+    check(text_word_right(latin, 0) == 6 && text_word_right(latin, 11) == 20 && text_word_right(latin, 20) == 23 &&
+              text_word_left(latin, 23) == 20 && text_word_left(latin, 20) == 11 && text_word_left(latin, 15) == 11 &&
+              text_word_right(latin, 15) == 20 && text_word_left(latin, 4) == 0,
+          "Words hold their inner punctuation, also from inside them");
+    const std::string faces = "\xf0\x9f\x98\x80\xf0\x9f\x98\x80!"; // Two emoji
+    check(text_word_right(faces, 0) == 4 && text_word_right(faces, 4) == 8 && text_word_left(faces, 9) == 8 &&
+              text_word_left(faces, 8) == 4,
+          "Each emoji is a word");
+    check(text_word_left(text, 99) == 16 && text_word_right(text, 99) == text.size() && text_word_left("", 0) == 0 &&
               text_word_right("   ", 0) == 3,
           "Word offsets clamp to the text and cross space-only text");
 

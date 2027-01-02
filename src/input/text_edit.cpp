@@ -1,5 +1,6 @@
 #include <kumihimo/input/text_edit.hpp>
 #include <kumihimo/text/text_boundary.hpp>
+#include "../detail/word_breaks.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <limits>
@@ -20,30 +21,48 @@ std::size_t cluster_start(std::string_view text, std::size_t offset) {
 std::size_t cluster_end(std::string_view text, std::size_t offset) {
     return text_grapheme_boundary(text, offset) ? offset : text_grapheme_right(text, offset);
 }
-// Classes for word movement. A grapheme cluster has the class of its first scalar.
-enum class WordClass : std::uint8_t { word, punctuation, space, line };
-char32_t decode(std::string_view text, std::size_t offset) {
-    const auto lead = static_cast<unsigned char>(text[offset]);
-    const int length = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
-    char32_t value = length == 1 ? lead : lead & (0x7f >> length);
-    for (int i = 1; i < length && offset + i < text.size(); ++i)
-        value = (value << 6) | (static_cast<unsigned char>(text[offset + i]) & 0x3f);
-    return value;
+// Words, and runs of scalars that are not in words, on the line that holds an offset.
+enum class WordKind : std::uint8_t { word, punctuation, space };
+struct WordPart {
+    std::size_t begin = 0, end = 0;
+    WordKind kind = WordKind::word;
+};
+bool space(char32_t c) {
+    return c == ' ' || c == 0x09 || c == 0x0b || c == 0x0c || c == 0xa0 || c == 0x1680 ||
+           (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000;
 }
-WordClass word_class(char32_t c) {
-    if (c == 0x0a) return WordClass::line;
-    if (c == ' ' || c == 0x09 || c == 0x0b || c == 0x0c || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) ||
-        c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000)
-        return WordClass::space;
-    if (c < 0x80) {
-        const bool alnum = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
-        return alnum ? WordClass::word : WordClass::punctuation;
+WordKind word_kind(char32_t c, const detail::WordProperties& properties) {
+    using enum detail::WordBreak;
+    if (space(c)) return WordKind::space;
+    switch (properties.word) {
+        case regional_indicator:
+        case katakana:
+        case hebrew_letter:
+        case a_letter:
+        case numeric:
+        case extend_num_let:
+        case han:
+        case hiragana:
+            return WordKind::word;
+        default:
+            return properties.pictographic ? WordKind::word : WordKind::punctuation;
     }
-    // General punctuation, CJK symbols and full-width ASCII punctuation.
-    if ((c >= 0x2010 && c <= 0x205e) || (c >= 0x3001 && c <= 0x303f) || (c >= 0xff01 && c <= 0xff0f) ||
-        (c >= 0xff1a && c <= 0xff20) || (c >= 0xff3b && c <= 0xff40) || (c >= 0xff5b && c <= 0xff65))
-        return WordClass::punctuation;
-    return WordClass::word;
+}
+// Splits `line`, which holds no LF and begins at `begin` of its text. A boundary inside a grapheme cluster does not
+// count, and neighboring parts that are not words are one.
+std::vector<WordPart> word_parts(std::string_view line, std::size_t begin) {
+    std::vector<WordPart> parts;
+    detail::GraphemeBreaks clusters;
+    for (const auto& scalar : detail::word_breaks(line, detail::WordTailoring::japanese)) {
+        auto at = scalar.offset;
+        const auto c = detail::decode_scalar(line, at);
+        const bool starts = clusters.begins(detail::grapheme_properties_of(c)) && scalar.boundary;
+        const auto kind = word_kind(c, scalar.properties);
+        if (parts.empty() || (starts && (kind == WordKind::word || kind != parts.back().kind)))
+            parts.push_back({begin + scalar.offset, 0, kind});
+        parts.back().end = begin + at;
+    }
+    return parts;
 }
 Result<TextEditState> validate_text(const std::string& text, TextLines lines, const std::string& path = "/edit/text") {
     if (text.size() > max_text_edit_bytes)
@@ -94,25 +113,30 @@ std::uint64_t composition_id(const TextEditRequest& request) {
 }
 std::size_t text_word_left(std::string_view text, std::size_t offset) {
     offset = std::min(offset, text.size());
-    const auto before = [&] { return word_class(decode(text, text_grapheme_left(text, offset))); };
-    const auto start = offset;
-    while (offset && before() == WordClass::space) offset = text_grapheme_left(text, offset);
-    if (!offset) return offset;
-    const auto kind = before();
-    if (kind == WordClass::line) return offset == start ? text_grapheme_left(text, offset) : offset;
-    while (offset && before() == kind) offset = text_grapheme_left(text, offset);
-    return offset;
+    if (!offset) return 0;
+    if (text[offset - 1] == '\n') return offset - 1;
+    const auto lf = text.rfind('\n', offset - 1);
+    const auto begin = lf == std::string_view::npos ? 0 : lf + 1;
+    // The whole line, as what follows `offset` can decide whether its word goes on.
+    const auto parts = word_parts(text.substr(begin, text.find('\n', offset) - begin), begin);
+    for (auto part = parts.rbegin(); part != parts.rend(); ++part)
+        if (part->begin < offset && part->kind != WordKind::space) return part->begin;
+    return begin;
 }
 std::size_t text_word_right(std::string_view text, std::size_t offset) {
     offset = std::min(offset, text.size());
     if (offset == text.size()) return offset;
-    const auto at = [&] { return word_class(decode(text, offset)); };
-    const auto kind = at();
-    if (kind == WordClass::line) return text_grapheme_right(text, offset);
-    if (kind != WordClass::space)
-        while (offset < text.size() && at() == kind) offset = text_grapheme_right(text, offset);
-    while (offset < text.size() && at() == WordClass::space) offset = text_grapheme_right(text, offset);
-    return offset;
+    if (text[offset] == '\n') return offset + 1;
+    const auto lf = offset ? text.rfind('\n', offset - 1) : std::string_view::npos;
+    const auto begin = lf == std::string_view::npos ? 0 : lf + 1;
+    const auto end = std::min(text.find('\n', offset), text.size());
+    bool crossed = false;
+    for (const auto& part : word_parts(text.substr(begin, end - begin), begin)) {
+        if (part.end <= offset) continue;
+        if (crossed && part.kind != WordKind::space) return part.begin;
+        crossed = true;
+    }
+    return end;
 }
 Result<TextEditState> make_text_edit_state(std::uint64_t owner, std::string text, TextLines lines) {
     if (!owner) return error("invalid_owner", "/edit/owner", "Host must supply a nonzero editing lifetime.");

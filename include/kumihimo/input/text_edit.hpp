@@ -45,12 +45,11 @@ enum class TextErase : std::uint8_t { backward, forward, word_backward, word_for
 struct TextEditErase {
     TextErase direction = TextErase::backward;
 };
-// left and right move by one grapheme cluster. Word moves start from the caret and classify
-// each cluster by its first scalar as word, punctuation, horizontal space
-// or LF. word_left skips preceding spaces, then the run of the class before it; an LF
-// reached without skipping anything is one step of its own. word_right steps over one LF at the
-// caret, or skips the run of the class at the caret and the spaces after it. Non-ASCII scalars
-// other than spaces and CJK symbols count as word scalars; there is no dictionary segmentation.
+// left and right move by one grapheme cluster. Word moves cross one word of Unicode's
+// default boundaries, or a run of what is in no word, such as punctuation; a run of kanji or of
+// hiragana is one word too, without a dictionary. word_left skips preceding spaces and goes to the
+// start of the word before them; an LF reached without skipping anything is one step of its own.
+// word_right steps over one LF at the caret, or goes past the word there and the spaces after it.
 enum class TextMove : std::uint8_t { left, right, home, end, word_left, word_right };
 struct TextEditMove {
     TextMove direction = TextMove::left;
