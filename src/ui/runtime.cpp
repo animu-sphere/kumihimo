@@ -22,6 +22,7 @@
 #include "slider_stops.hpp"
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <charconv>
 #include <cmath>
 #include <unordered_map>
@@ -954,7 +955,8 @@ struct Runtime::Host final : CommandHost {
 Runtime::Runtime(RuntimeOptions options)
     : options_(options), sheet_(options.sheet ? options.sheet : &no_sheet), theme_(options.theme), host_sheet_(sheet_),
       shaders_(options.shaders), motion_(options.motion), viewport_(options.viewport),
-      text_pointer_(options.double_click_time) {
+      text_pointer_(options.double_click_time),
+      caret_blink_(options.text_editing ? options.text_editing->blink : CaretBlinkOptions{}) {
     auto& reactive = session_.runtime_;
     const auto own = reactive.owner(reactive.root(), "runtime");
     session_.open_list_ = reactive.signal(own, "open_list", std::string());
@@ -976,7 +978,7 @@ Runtime::~Runtime() = default;
 
 template<class Work> Result<RuntimeUpdate> Runtime::profiled(Work&& work) {
     auto* profiler = options_.profiler;
-    if (!profiler) return work();
+    if (!profiler) return with_text_editing(work());
     // A call that throws ends its frame as rejected.
     struct Frame {
         FrameProfiler* profiler;
@@ -986,7 +988,7 @@ template<class Work> Result<RuntimeUpdate> Runtime::profiled(Work&& work) {
         }
     } frame{profiler};
     profiler->begin();
-    auto result = work();
+    auto result = with_text_editing(work());
     frame.ended = true;
     if (!result) {
         profiler->end(FrameOutcome::rejected);
@@ -4650,7 +4652,7 @@ bool Runtime::catch_up() {
     return replayed();
 }
 
-const UiDrawList& Runtime::frame() const { return accepted_->paint; }
+const UiDrawList& Runtime::frame() const { return edited_frame_ ? edited_frame_->paint : accepted_->paint; }
 
 Result<UiDrawList> Runtime::frame_without(std::span<const NodeHandle> nodes) const {
     if (!accepted_) return fail<UiDrawList>(error("runtime_unmounted", "Mount the runtime first."));
@@ -4748,26 +4750,107 @@ std::optional<std::string> Runtime::composing() const {
     return composing_->id;
 }
 
-std::optional<Rect> Runtime::caret() const {
+struct Runtime::EditedText {
+    const std::string& id;
+    const TextEditState& state;
+    NodeHandle value;
+    const LayoutBox& box;
+    TextEditDisplay shown;
+    TextCaretLayout carets;
+};
+
+std::optional<Runtime::EditedText> Runtime::edited_text() const {
     if (!accepted_) return std::nullopt;
+    const auto& view = *accepted_;
     std::optional<std::string> id;
     if (composing_)
         id = composing_->id;
     else if (editing())
-        id = accepted_->tree->get(*accepted_->focused)->id;
-    const auto state = id ? accepted_->edits.find(*id) : accepted_->edits.end();
-    const auto value = id ? accepted_->tree->find(*id + "-value") : std::nullopt;
-    const auto* box = value ? accepted_->box(*value) : nullptr;
-    if (state == accepted_->edits.end() || !box || !box->visible) return std::nullopt;
+        id = view.tree->get(*view.focused)->id;
+    const auto state = id ? view.edits.find(*id) : view.edits.end();
+    const auto value = id ? view.tree->find(*id + "-value") : std::nullopt;
+    const auto* box = value ? view.box(*value) : nullptr;
+    if (state == view.edits.end() || !box || !box->visible) return std::nullopt;
     auto shown = display_text_edit(state->second);
     if (!shown) return std::nullopt;
-    const auto content = box->content_box();
-    auto carets = layout_text_carets(*options_.text, shown.value->text, accepted_->styles[value->index]->text,
-                                     {content.size.width});
+    auto carets = layout_text_carets(*options_.text, shown.value->text, view.shown_styles()[value->index].text,
+                                     {box->content_box().size.width});
     if (!carets) return std::nullopt;
-    auto caret = carets.value->caret(shown.value->caret);
+    return EditedText{state->first, state->second, *value, *box, std::move(*shown.value), std::move(*carets.value)};
+}
+
+std::optional<Rect> Runtime::caret() const {
+    const auto edited = edited_text();
+    if (!edited) return std::nullopt;
+    const auto content = edited->box.content_box();
+    auto caret = edited->carets.caret(edited->shown.caret);
     caret.origin = {content.origin.x + caret.origin.x, content.origin.y + caret.origin.y};
-    return box->transform.bounds(caret);
+    return edited->box.transform.bounds(caret);
+}
+
+void Runtime::caret_blink(CaretBlinkOptions options) {
+    caret_blink_ = CaretBlink(options);
+    caret_key_.reset(); // The next call starts it again.
+}
+
+std::optional<double> Runtime::caret_changes_at() const {
+    return edited_frame_ ? caret_blink_.changes_at(time_) : std::nullopt;
+}
+
+Result<RuntimeUpdate> Runtime::with_text_editing(Result<RuntimeUpdate> result) {
+    if (!options_.text_editing || !accepted_) return result;
+    const auto edited = edited_text();
+    if (!edited) {
+        caret_key_.reset();
+        if (std::exchange(edited_frame_, std::nullopt) && result) result.value->replaced = true;
+        return result;
+    }
+    const auto& look = *options_.text_editing;
+    if (CaretKey key{edited->id, edited->state.owner, edited->state.revision}; key != caret_key_) {
+        caret_key_ = std::move(key);
+        caret_blink_.restart(time_);
+    }
+    TextEditingPaint editing{edited->value};
+    editing.caret_color = look.caret.value_or(accepted_->shown_styles()[edited->value.index].color);
+    if (edited->shown.composing) {
+        editing.selection_color = editing.caret_color;
+        editing.selection = edited->carets.range(edited->shown.preedit_begin, edited->shown.preedit_end);
+        // A two-unit underline at the bottom of each preedit row.
+        for (auto& rect : editing.selection) {
+            const float height = std::min(rect.size.height, 2.f);
+            rect.origin.y += rect.size.height - height;
+            rect.size.height = height;
+        }
+    } else {
+        editing.selection_color = look.selection;
+        editing.selection = edited->carets.range(edited->shown.anchor, edited->shown.caret);
+    }
+    if (caret_blink_.visible(time_)) editing.caret = edited->carets.caret(edited->shown.caret);
+    // A call that failed may have moved part of the presentation, such as focus, before it did.
+    if (result && !result.value->replaced && edited_frame_ && edited_frame_->editing == editing) return result;
+
+    auto scope = profile_stage(options_.profiler, CpuStage::paint);
+    const std::array presented{editing};
+    const PaintInput input{
+        accepted_->tree.get(), accepted_->shown_styles(), &accepted_->shown_layout(), options_.text, time_, presented,
+        external_textures_};
+    // The accepted paint already moved the fades to this time; these copies change nothing of it.
+    auto children = accepted_->moving.children;
+    const auto prior = accepted_->prior_paint(*accepted_);
+    kumihimo::detail::PaintPass painted;
+    auto paint = kumihimo::detail::build_paint_list(input, options_.transitions ? &children : nullptr, &prior, painted);
+    if (!paint) {
+        // The presentation stands; only its caret and selection cannot be shown.
+        const bool shown = std::exchange(edited_frame_, std::nullopt).has_value();
+        if (result) {
+            result.value->replaced = result.value->replaced || shown;
+            std::ranges::move(paint.diagnostics, std::back_inserter(result.value->diagnostics));
+        }
+        return result;
+    }
+    if (result && !(edited_frame_ && edited_frame_->paint == *paint.value)) result.value->replaced = true;
+    edited_frame_ = EditedFrame{std::move(editing), std::move(*paint.value)};
+    return result;
 }
 
 std::optional<std::string> Runtime::pressed(PointerId pointer) const {

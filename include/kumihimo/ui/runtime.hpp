@@ -14,6 +14,7 @@
 #include <kumihimo/input/popup.hpp>
 #include <kumihimo/input/scrollbar.hpp>
 #include <kumihimo/input/split_pane.hpp>
+#include <kumihimo/input/caret_blink.hpp>
 #include <kumihimo/input/text_pointer.hpp>
 #include <kumihimo/inspection/inspection.hpp>
 #include <kumihimo/inspection/profiling.hpp>
@@ -293,6 +294,14 @@ struct RuntimeClipboard {
     std::function<std::vector<Diagnostic>(std::string_view)> write;
 };
 
+// How the runtime paints the caret and the selection of the focused text field. While a composition is open, its
+// preedit is underlined in the caret's color instead of a selection.
+struct TextEditingLook {
+    std::optional<Color> caret; // The color of the field's text when absent, so it follows the theme.
+    Color selection{.2f, .4f, .85f, .3f};
+    CaretBlinkOptions blink; // On the clock advance() supplies; without it the caret stays shown.
+};
+
 struct RuntimeOptions {
     Size viewport;
     TextShaper* text = nullptr;        // Required.
@@ -343,6 +352,10 @@ struct RuntimeOptions {
     // How soon after a press a second one in a text field is a double click, which selects a word, by the timestamps
     // of the events. A host passes the platform's setting, such as GetDoubleClickTime; zero turns double clicks off.
     std::chrono::microseconds double_click_time = TextPointerDispatcher::default_double_click_time;
+    // Paints the focused text field's caret and selection in frame(), for a host that does not paint them itself. They
+    // are no part of the presentation: recordings, snapshots, inspection, frame_without() and the paint that `prepare`
+    // is given leave them out. Off by default.
+    std::optional<TextEditingLook> text_editing;
 };
 
 // The accepted presentation's stages, for a host that routes some input with dispatchers of its own, which the
@@ -704,6 +717,9 @@ public:
     // Whether RuntimeOptions::transitions has a transition that the paint at time() has not finished, or a Tooltip
     // waits for its delay, so the host should keep advancing; the host time at which the last of them ends, if any.
     bool transitioning() const;
+    // The host time after time() at which the caret of RuntimeOptions::text_editing appears or disappears by itself, if
+    // it will. The host advances to it once; the time between needs no frames. It is no transition.
+    std::optional<double> caret_changes_at() const;
     std::optional<double> transitions_settle() const;
     // The motion preference the accepted presentation resolved with, or the next one will before mount.
     Motion motion() const noexcept { return motion_; }
@@ -764,6 +780,8 @@ public:
     // presents it with any preedit, for the host to place the platform's composition and candidate windows; absent without
     // such a field or when its value Text is not laid out.
     std::optional<Rect> caret() const;
+    // For a host whose platform reports another caret setting while it runs, as RuntimeOptions::text_editing gave it.
+    void caret_blink(CaretBlinkOptions);
     // Author ID of the Slider, SplitPane, scrollbar, reordering collection or DockSpace whose drag holds a pointer, of
     // the column handle a drag holds, <table>-resize-<key>, of
     // the source of a typed drag, or of the NumberInput or VectorInput component a scrub holds from its press, for example to keep a resize cursor
@@ -812,6 +830,11 @@ private:
     };
     template<class T, class U> static Result<T> located(const View&, Result<U>&);
     Result<NodeHandle> resolve(std::string_view author_id) const;
+    // The text field whose caret is shown, with the caret stops of its value Text as it is presented.
+    struct EditedText;
+    std::optional<EditedText> edited_text() const;
+    // Paints the caret and selection over the accepted paint when they or it changed, after each public call.
+    Result<RuntimeUpdate> with_text_editing(Result<RuntimeUpdate>);
     // Runs one public call as a profiled frame when RuntimeOptions::profiler is set.
     template<class Work> Result<RuntimeUpdate> profiled(Work&&);
     Result<std::optional<Restyled>> restyle(const View&, const InteractionState&, View* candidate = nullptr) const;
@@ -1088,6 +1111,20 @@ private:
     std::optional<VerticalGoal> vertical_;
     // The text field a pointer drags a selection in, by author ID and pointer identity.
     TextPointerDispatcher text_pointer_;
+    // What frame() shows while RuntimeOptions::text_editing has something to show: the accepted paint with it.
+    struct EditedFrame {
+        TextEditingPaint editing;
+        UiDrawList paint;
+    };
+    std::optional<EditedFrame> edited_frame_;
+    CaretBlink caret_blink_;
+    // The field and the revision of its text that the caret blinks for.
+    struct CaretKey {
+        std::string id;
+        std::uint64_t owner = 0, revision = 0;
+        bool operator==(const CaretKey&) const = default;
+    };
+    std::optional<CaretKey> caret_key_;
     // Row dragging in each ListView and TreeView that reorders, and tab dragging in each DockSpace that rearranges,
     // by author ID: its dispatcher, what the accepted presentation routes, which names the state and command it
     // requests, and the drag it last staged, before the state's checks.

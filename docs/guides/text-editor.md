@@ -45,7 +45,9 @@ Geometry assumes left-to-right rows and does not reorder bidirectional text; off
 
 ## Paint the caret and selection
 
-The host presents editing state through `PaintInput::text_editing`, at most one `TextEditingPaint` per Text node. Give the editor's `<id>-value` node, `selection` rectangles from `range(anchor, caret)` and the `caret` rectangle from `caret(caret)`, all relative to the value's content box, with their colors. Paint draws the selection after the node's background and border and before its glyphs, and the caret after them, with the node's opacity, visibility and recorded clip, so the presentation stays inside a scrolled card and below popups. During composition a host can pass the preedit range as a thin underline instead of a selection. Present nothing for an editor without focus.
+On the runtime facade, set [`RuntimeOptions::text_editing`](../architecture/ui-model.md#implemented-c-runtime-facade) and `Runtime::frame()` shows both for every text field, in the text's color, blinking on the time `advance()` is given. Advance again at `caret_changes_at()`; the [Settings starter](settings-starter.md#run-in-a-windows-window) does so with one timer. Do not paint them a second time.
+
+A host that paints its own frames presents editing state through `PaintInput::text_editing`, at most one `TextEditingPaint` per Text node. Give the editor's `<id>-value` node, `selection` rectangles from `range(anchor, caret)` and the `caret` rectangle from `caret(caret)`, all relative to the value's content box, with their colors. Paint draws the selection after the node's background and border and before its glyphs, and the caret after them, with the node's opacity, visibility and recorded clip, so the presentation stays inside a scrolled card and below popups. During composition a host can pass the preedit range as a thin underline instead of a selection. Present nothing for an editor without focus.
 
 `CaretBlink` in `<kumihimo/input/caret_blink.hpp>` says when a blinking caret is shown, on the host's clock in seconds. It reads no clock and requests no frame.
 

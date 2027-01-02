@@ -280,8 +280,13 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     // The application's clipboard, kept in memory; a desktop host would read and write the platform's instead.
     std::string clipboard;
     auto double_click_time = TextPointerDispatcher::default_double_click_time;
+    // The window shows the caret and selection; the scripted session's frames are compared with its recording's.
+    std::optional<ui::TextEditingLook> text_editing;
 #ifdef _WIN32
-    if (native) double_click_time = settings_native::double_click_time();
+    if (native) {
+        double_click_time = settings_native::double_click_time();
+        text_editing = {.blink = settings_native::caret_blink()};
+    }
 #endif
     ui::Runtime app({.viewport = viewport,
                      .text = &text,
@@ -291,7 +296,8 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                                        clipboard = copied;
                                        return std::vector<Diagnostic>{};
                                    }},
-                     .double_click_time = double_click_time});
+                     .double_click_time = double_click_time,
+                     .text_editing = text_editing});
     // The draft and UI state the form is composed from. Commands stage changes to them, and the runtime
     // writes them back if the replacement presentation fails.
     const auto username = app.state("username", take(make_text_edit_state(1, "Ada")));
@@ -479,7 +485,18 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
         CpuFrameCapture native_frames(&native_cache);
         settings_native::Window window;
         window.input = input;
+        const auto origin = std::chrono::steady_clock::now();
+        const auto clock = [origin] {
+            return std::chrono::duration<double>(std::chrono::steady_clock::now() - origin).count();
+        };
+        // The caret blinks on the time each frame is painted for, and one timer paints its next change.
+        window.changes_in = [&]() -> std::optional<double> {
+            const auto at = app.caret_changes_at();
+            return at ? std::optional(*at - clock()) : std::nullopt;
+        };
+        window.settings_changed = [&] { app.caret_blink(settings_native::caret_blink()); };
         window.capture = [&] {
+            take(app.advance(clock()));
             return take(native_frames.capture({static_cast<std::size_t>(app.inspection().generation), app.viewport(), 1,
                                                take(capture_extent(app.viewport(), 1)), &app.frame(), 0us}));
         };
@@ -547,6 +564,8 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
             key(VK_RETURN);
             require(username.read() == before_click && window.editing(),
                     "A TextInput click or Enter changed the username");
+            require(app.caret_changes_at() || GetCaretBlinkTime() == INFINITE,
+                    "A focused field's caret does not blink");
             for (const wchar_t unit : std::wstring_view(L" 本\U0001f600")) native_window.message(WM_CHAR, unit);
             require(username.read().text == "Ada 本😀", "Native UTF-16 text mapping differs");
             // Injected IME session: the window reads strings from these services instead of an IME.
