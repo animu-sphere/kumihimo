@@ -313,6 +313,12 @@ Result<SnapshotBundle> build_snapshot_bundle(const ReplayRecording& recording, c
     if (options.text_service && !identity(*options.text_service))
         errors.push_back(error("invalid_bundle_option", "/options/text_service",
                                "Use a 1-256 byte UTF-8 identity without controls."));
+    if (options.font_backend)
+        for (const auto& [field, value] :
+             {std::pair("name", &options.font_backend->name), std::pair("version", &options.font_backend->version)})
+            if (!identity(*value))
+                errors.push_back(error("invalid_bundle_option", std::string("/options/font_backend/") + field,
+                                       "Use a 1-256 byte UTF-8 identity without controls."));
     if (options.glyphs && !identity(*options.glyphs))
         errors.push_back(
             error("invalid_bundle_option", "/options/glyphs", "Use a 1-256 byte UTF-8 identity without controls."));
@@ -439,14 +445,18 @@ Result<SnapshotBundle> build_snapshot_bundle(const ReplayRecording& recording, c
     const auto declared_text = environment.text.kind == ReplayText::Kind::placeholder
                                    ? std::string("placeholder")
                                    : "font-profile:" + environment.text.id;
-    std::string manifest =
-        "{\n  \"format\": \"kumihimo-snapshot-bundle\",\n  \"version\": " +
-        number(std::uint64_t(snapshot_bundle_version)) + ",\n  \"producer\": " + quote(options.producer) +
-        ",\n  \"scenario\": " + optional_string(options.scenario) +
-        ",\n  \"replay_version\": " + number(std::uint64_t(recording.version)) +
-        ",\n  \"environment\": {\"scale\": " + number(environment.scale) +
-        ", \"locale\": " + quote(environment.locale) + ", \"text\": " + quote(declared_text) +
-        ", \"text_service\": " + quote(options.text_service.value_or(declared_text)) + "}" + ",\n  \"capture\": ";
+    std::string manifest = "{\n  \"format\": \"kumihimo-snapshot-bundle\",\n  \"version\": " +
+                           number(std::uint64_t(snapshot_bundle_version)) +
+                           ",\n  \"producer\": " + quote(options.producer) +
+                           ",\n  \"scenario\": " + optional_string(options.scenario) +
+                           ",\n  \"replay_version\": " + number(std::uint64_t(recording.version)) +
+                           ",\n  \"environment\": {\"scale\": " + number(environment.scale) +
+                           ", \"locale\": " + quote(environment.locale) + ", \"text\": " + quote(declared_text) +
+                           ", \"text_service\": " + quote(options.text_service.value_or(declared_text));
+    if (options.font_backend)
+        manifest += ", \"font_backend\": {\"name\": " + quote(options.font_backend->name) +
+                    ", \"version\": " + quote(options.font_backend->version) + "}";
+    manifest += "},\n  \"capture\": ";
     if (captured) {
         const auto& capture = *run.manifest.capture;
         manifest += "{\"backend\": " + quote(capture.backend) + ", \"device\": " + quote(capture.device) +

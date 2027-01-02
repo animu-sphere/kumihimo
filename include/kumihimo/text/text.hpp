@@ -66,6 +66,15 @@ struct GlyphRun {
     bool operator==(const GlyphRun&) const = default;
 };
 
+// The libraries a real-font service shapes and rasterizes with, as a record of what drew some text: equal
+// fonts give other advances and pixels under another name or version. Both are 1-256 UTF-8 bytes without
+// ASCII controls.
+struct FontBackend {
+    std::string name;    // e.g. "stb_truetype".
+    std::string version; // Of each library the name lists, in its order.
+    bool operator==(const FontBackend&) const = default;
+};
+
 // Borrowed by layout and paint for one call; implementations may cache internally.
 // Results are owned values. Implementation (font library) types never cross this boundary.
 class TextShaper {

@@ -38,6 +38,7 @@ struct Fonts {
     kumihimo::ReplayText declared;
     std::optional<std::string> service;
     std::string glyphs; // The bundle's glyph coverage source.
+    kumihimo::FontBackend backend;
 };
 
 inline void check(const std::vector<kumihimo::Diagnostic>& diagnostics) {
@@ -124,7 +125,13 @@ inline Fonts load(std::string_view backend) {
     if (backend == "builtin") {
         auto shaper = std::make_shared<kumihimo::BuiltinFontShaper>();
         auto roles = register_all(*shaper);
-        return {shaper, shaper, std::move(roles), {}, "reference-fonts-builtin", "stb-truetype-grayscale"};
+        return {shaper,
+                shaper,
+                std::move(roles),
+                {},
+                "reference-fonts-builtin",
+                "stb-truetype-grayscale",
+                kumihimo::BuiltinFontShaper::backend()};
     }
     if (backend == "profile") {
 #ifdef REFERENCE_FONTS_PROFILE
@@ -135,10 +142,13 @@ inline Fonts load(std::string_view backend) {
         auto created = kumihimo::ProfileFontShaper::create(std::move(writer.profile));
         if (!created) check(created.diagnostics);
         auto shaper = std::make_shared<kumihimo::ProfileFontShaper>(std::move(*created.value));
-        return {
-            shaper,           shaper,
-            std::move(roles), {kumihimo::ReplayText::Kind::font_profile, "reference-fonts", std::move(*digest.value)},
-            std::nullopt,     "freetype-grayscale"};
+        return {shaper,
+                shaper,
+                std::move(roles),
+                {kumihimo::ReplayText::Kind::font_profile, "reference-fonts", std::move(*digest.value)},
+                std::nullopt,
+                "freetype-grayscale",
+                kumihimo::FontShaper::backend()};
 #else
         throw std::runtime_error("--fonts profile requires a build with KUMIHIMO_BUILD_FONTS=ON");
 #endif

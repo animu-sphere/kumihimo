@@ -535,6 +535,8 @@ void layout_and_paint_agree(bool use_alias = false) {
 
 int main() {
     try {
+        check(kumihimo::FontShaper::backend() == kumihimo::FontBackend{"harfbuzz+freetype", "10.2.0+2.13.3"},
+              "The backend names both libraries and their versions");
         latin_shaping();
         japanese_shaping();
         missing_glyphs();

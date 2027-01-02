@@ -81,7 +81,7 @@ The fonts are the [default fonts](../architecture/text.md#implemented-default-fo
 | `builtin` | The [builtin font shaper](../architecture/text.md#implemented-builtin-font-shaper), named `reference-fonts-builtin` in the manifest | The default build |
 | `profile` | A sealed [font profile](../architecture/text.md#implemented-in-process-font-profile) over HarfBuzz and FreeType, whose digest the recording declares as `font-profile:reference-fonts` | `KUMIHIMO_BUILD_FONTS=ON`, in the [fonts workflow](development.md#optional-fonts-workflow) |
 
-`kumihimo_snapshot diff` compares bundles of one backend and refuses to judge bundles of different ones.
+The manifest's `font_backend` names the libraries that drew the text and their versions. `kumihimo_snapshot diff` compares bundles of one backend and version, and refuses to judge bundles of different ones.
 
 ### Edge board
 

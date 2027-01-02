@@ -61,6 +61,9 @@ public:
     Result<GlyphRun> shape(std::string_view utf8, const TextStyle&, const TextConstraints& = {}) override;
     // Changes with every successful registration, and differs between services.
     std::optional<std::uint64_t> shaping_revision() const override;
+    // "harfbuzz+freetype" and the versions of the libraries this process runs, e.g. "10.2.0+2.13.3".
+    // A ProfileFontShaper has the same backend.
+    static FontBackend backend();
 
 private:
     struct Impl;
