@@ -20,7 +20,8 @@ struct TextComposition {
 // Host owns observations and issues nonzero owner IDs that are never reused,
 // including after removal/recreation. Revisions cover text, selection and
 // composition. Offsets are UTF-8 bytes at Unicode scalar boundaries, not
-// grapheme indices.
+// grapheme indices. Every edit leaves anchor and caret at boundaries of extended
+// grapheme clusters (text_boundary.hpp); a preedit caret stays where the IME put it.
 struct TextEditState {
     std::uint64_t owner = 0, revision = 0;
     std::string text;
@@ -29,20 +30,24 @@ struct TextEditState {
     TextLines lines = TextLines::single;        // Fixed for the editing lifetime.
     bool operator==(const TextEditState&) const = default;
 };
+// A range that begins or ends inside a grapheme cluster grows to the whole cluster, and
+// a caret inside one moves to its start.
 struct TextEditSelection {
     std::size_t anchor = 0, caret = 0;
 };
 struct TextEditInsert {
     std::string text;
 }; // Replace selected committed bytes.
+// backward and forward remove one grapheme cluster when the selection is empty.
 // Word erasure removes the bytes a word move in that direction would cross when the
 // selection is empty; a nonempty selection is erased like any other.
 enum class TextErase : std::uint8_t { backward, forward, word_backward, word_forward };
 struct TextEditErase {
     TextErase direction = TextErase::backward;
 };
-// Word moves start from the caret and classify scalars as word, punctuation, horizontal space
-// or LF. word_left skips preceding spaces, then the run of the scalar class before it; an LF
+// left and right move by one grapheme cluster. Word moves start from the caret and classify
+// each cluster by its first scalar as word, punctuation, horizontal space
+// or LF. word_left skips preceding spaces, then the run of the class before it; an LF
 // reached without skipping anything is one step of its own. word_right steps over one LF at the
 // caret, or skips the run of the class at the caret and the spaces after it. Non-ASCII scalars
 // other than spaces and CJK symbols count as word scalars; there is no dictionary segmentation.
@@ -90,7 +95,7 @@ struct TextEditDisplay {
 };
 // Pure bounded transforms; failures return no candidate. No UI
 // traversal, callbacks, history, normalization, platform input or publication.
-// No clipboard, grapheme navigation or automatic Text editability. Ordinary
+// No clipboard or automatic Text editability. Ordinary
 // selection/insert/erase/move requests fail while a composition is open.
 Result<TextEditState> make_text_edit_state(std::uint64_t owner, std::string text, TextLines lines = TextLines::single);
 Result<TextEditState> edit_text(const TextEditState&, const TextEditRequest&, TextEditPolicy = {});

@@ -91,6 +91,19 @@ public:
     int measures = 0;
 };
 
+// The placeholder gives each scalar its own cluster, as a font without the needed glyph does.
+void grapheme_clusters() {
+    PlaceholderTextShaper shaper;
+    // a, e with U+0301, woman ZWJ girl, b.
+    const auto layout = take(
+        layout_text_carets(shaper, "ae\xcc\x81\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7\x62\ne\xcc\x81", style20()));
+    check(layout.lines.size() == 2 && layout.lines[0].stops == Stops{{0, 0}, {1, 10}, {4, 30}, {15, 60}, {16, 70}} &&
+              layout.lines[1].stops == Stops{{17, 0}, {20, 20}},
+          "No stop lies inside a grapheme cluster");
+    check(layout.offset_at(0, 52) == 15 && layout.offset_at(0, 41) == 4 && layout.caret(8).origin.x == 30,
+          "Lookup skips the scalars inside a cluster");
+}
+
 void clusters_and_failures() {
     LigatureShaper ligature;
     const auto layout = take(layout_text_carets(ligature, "fix", {}));
@@ -111,6 +124,7 @@ int main() {
     try {
         hard_lines();
         wrapped_lines();
+        grapheme_clusters();
         clusters_and_failures();
         std::cout << "Text caret line, stop, wrap and lookup checks passed.\n";
     } catch (const std::exception& error) {

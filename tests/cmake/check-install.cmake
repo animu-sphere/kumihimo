@@ -25,7 +25,8 @@ endif()
 set(problems "")
 set(cmake_dir "${PREFIX}/${LIBDIR}/cmake/kumihimo")
 foreach(file IN ITEMS "${LIBDIR}/${LIBRARY}" "${LIBDIR}/cmake/kumihimo/kumihimoCoreTargets.cmake"
-        "${DATADIR}/kumihimo/LICENSE" "${DATADIR}/kumihimo/THIRD_PARTY_NOTICES.md")
+        "${DATADIR}/kumihimo/LICENSE" "${DATADIR}/kumihimo/THIRD_PARTY_NOTICES.md"
+        "${DATADIR}/kumihimo/licenses/unicode.txt")
     if(NOT EXISTS "${PREFIX}/${file}")
         list(APPEND problems "missing ${file}")
     endif()

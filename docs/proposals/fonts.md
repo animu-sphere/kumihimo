@@ -212,14 +212,15 @@ Multiple pages, a capacity limit, eviction and optional prewarming follow. Regio
 | Feature | Direction |
 | --- | --- |
 | UTF-8 validation | Document how invalid sequences are handled |
-| Grapheme segmentation | Caret, deletion and selection based on UAX #29 |
+| Grapheme segmentation | [Implemented](../architecture/text.md#implemented-grapheme-clusters) for the caret, deletion and selection; wrapping follows with line breaking |
+| Word boundaries | UAX #29, tailored so that a run of kanji, of hiragana or of katakana is one word, without a dictionary |
 | Bidirectional text | UAX #9 as a separate work item |
 | Line breaking | UAX #14 and Japanese line-break rules in stages, beyond the [menu wrapping profile](../architecture/text.md#implemented-menu-wrapping-profile) |
 | Font fallback | Respects clusters and scripts; never splits combining sequences |
 | IME | Composition range, candidate position, commit and cancel integrated with host input |
 | Emoji and color glyphs | A limited set of formats; unsupported formats are stated |
 
-No Unicode library is chosen. Candidates such as utf8proc, ICU or ICU4X, FriBidi and libunibreak are compared by the algorithms they cover, the Unicode version of their data, license, build, size and redistribution terms, against tables generated for only what is needed. Whichever is adopted stays out of the public API, is recorded in [dependencies](../reference/dependencies.md#adopted-text-choices), and leaves core's lightweight build without a font library. Conformance is claimed only for a named Unicode version and the tests that ran, with Japanese tailoring stated separately. Adopting HarfBuzz does not solve these. [International text layout](../architecture/text.md#proposed-international-text-layout) and the [editing boundary](../architecture/input.md#proposed-editing-ime-and-clipboard-boundary) own the contracts.
+Segmentation and line breaking use tables generated for only what is needed and rules written in core, where logical editing lives; [dependencies](../reference/dependencies.md#adopted-text-choices) records the data and why no library was adopted. A library for bidirectional text, such as FriBidi, is a separate comparison and stays out of the public API. Conformance is claimed only for a named Unicode version and the tests that ran, with Japanese tailoring stated separately. Adopting HarfBuzz does not solve these. [International text layout](../architecture/text.md#proposed-international-text-layout) and the [editing boundary](../architecture/input.md#proposed-editing-ime-and-clipboard-boundary) own the contracts.
 
 ## `.kumihimo`, themes and Inspector
 
@@ -260,7 +261,6 @@ A snapshot manifest records font file hashes, backend and version, size and DPI,
 
 ## Open questions
 
-- Which Unicode data or library serves [segmentation and line breaking](#unicode-and-text-editing), and which module holds it, since logical editing lives in core.
 - Whether the 14 px role default replaces the current 16-unit [default text style](../architecture/styling.md), which would change existing layouts and fixtures.
 
 ## Non-goals and risks

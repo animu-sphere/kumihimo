@@ -1,4 +1,5 @@
 #include <kumihimo/input/text_edit.hpp>
+#include <kumihimo/text/text_boundary.hpp>
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <limits>
@@ -12,19 +13,14 @@ bool boundary(std::string_view text, std::size_t offset) {
     return offset <= text.size() &&
            (offset == text.size() || (static_cast<unsigned char>(text[offset]) & 0xc0) != 0x80);
 }
-std::size_t previous(std::string_view text, std::size_t offset) {
-    if (offset) do {
-            --offset;
-        } while (!boundary(text, offset));
-    return offset;
+// The start, or the end, of the grapheme cluster that holds `offset`; a cluster boundary stays.
+std::size_t cluster_start(std::string_view text, std::size_t offset) {
+    return text_grapheme_boundary(text, offset) ? offset : text_grapheme_left(text, offset);
 }
-std::size_t next(std::string_view text, std::size_t offset) {
-    if (offset < text.size()) do {
-            ++offset;
-        } while (!boundary(text, offset));
-    return offset;
+std::size_t cluster_end(std::string_view text, std::size_t offset) {
+    return text_grapheme_boundary(text, offset) ? offset : text_grapheme_right(text, offset);
 }
-// Scalar classes for word movement.
+// Classes for word movement. A grapheme cluster has the class of its first scalar.
 enum class WordClass : std::uint8_t { word, punctuation, space, line };
 char32_t decode(std::string_view text, std::size_t offset) {
     const auto lead = static_cast<unsigned char>(text[offset]);
@@ -98,13 +94,13 @@ std::uint64_t composition_id(const TextEditRequest& request) {
 }
 std::size_t text_word_left(std::string_view text, std::size_t offset) {
     offset = std::min(offset, text.size());
-    const auto before = [&] { return word_class(decode(text, previous(text, offset))); };
+    const auto before = [&] { return word_class(decode(text, text_grapheme_left(text, offset))); };
     const auto start = offset;
-    while (offset && before() == WordClass::space) offset = previous(text, offset);
+    while (offset && before() == WordClass::space) offset = text_grapheme_left(text, offset);
     if (!offset) return offset;
     const auto kind = before();
-    if (kind == WordClass::line) return offset == start ? previous(text, offset) : offset;
-    while (offset && before() == kind) offset = previous(text, offset);
+    if (kind == WordClass::line) return offset == start ? text_grapheme_left(text, offset) : offset;
+    while (offset && before() == kind) offset = text_grapheme_left(text, offset);
     return offset;
 }
 std::size_t text_word_right(std::string_view text, std::size_t offset) {
@@ -112,10 +108,10 @@ std::size_t text_word_right(std::string_view text, std::size_t offset) {
     if (offset == text.size()) return offset;
     const auto at = [&] { return word_class(decode(text, offset)); };
     const auto kind = at();
-    if (kind == WordClass::line) return next(text, offset);
+    if (kind == WordClass::line) return text_grapheme_right(text, offset);
     if (kind != WordClass::space)
-        while (offset < text.size() && at() == kind) offset = next(text, offset);
-    while (offset < text.size() && at() == WordClass::space) offset = next(text, offset);
+        while (offset < text.size() && at() == kind) offset = text_grapheme_right(text, offset);
+    while (offset < text.size() && at() == WordClass::space) offset = text_grapheme_right(text, offset);
     return offset;
 }
 Result<TextEditState> make_text_edit_state(std::uint64_t owner, std::string text, TextLines lines) {
@@ -174,22 +170,25 @@ Result<TextEditState> edit_text(const TextEditState& state, const TextEditReques
         if (!boundary(state.text, select->anchor) || !boundary(state.text, select->caret))
             return error("invalid_selection", "/edit/selection",
                          "Selection must be in bounds at UTF-8 scalar boundaries.");
-        result.anchor = select->anchor;
-        result.caret = select->caret;
+        // A selection never splits a cluster: a range grows to whole ones, and a caret inside one goes to its start.
+        const bool reversed = select->caret < select->anchor;
+        result.anchor = reversed ? cluster_end(state.text, select->anchor) : cluster_start(state.text, select->anchor);
+        result.caret = select->caret > select->anchor ? cluster_end(state.text, select->caret)
+                                                      : cluster_start(state.text, select->caret);
     } else if (const auto* insert = std::get_if<TextEditInsert>(&operation)) {
         if (auto valid = validate_text(insert->text, state.lines); !valid) return valid;
         if (!fits(state, begin, end, insert->text.size()))
             return error("text_too_long", "/edit/text", "Replacement exceeds the 4096-byte buffer limit.");
         result.text.replace(begin, end - begin, insert->text);
-        result.anchor = result.caret = begin + insert->text.size();
+        result.anchor = result.caret = cluster_end(result.text, begin + insert->text.size());
     } else if (const auto* erase = std::get_if<TextEditErase>(&operation)) {
         if (begin == end) {
             switch (erase->direction) {
                 case TextErase::backward:
-                    begin = previous(state.text, begin);
+                    begin = text_grapheme_left(state.text, begin);
                     break;
                 case TextErase::forward:
-                    end = next(state.text, end);
+                    end = text_grapheme_right(state.text, end);
                     break;
                 case TextErase::word_backward:
                     begin = text_word_left(state.text, begin);
@@ -204,14 +203,14 @@ Result<TextEditState> edit_text(const TextEditState& state, const TextEditReques
             return error("invalid_operation", "/edit/operation", "Unknown erase direction.");
         }
         result.text.erase(begin, end - begin);
-        result.anchor = result.caret = begin;
+        result.anchor = result.caret = cluster_end(result.text, begin);
     } else if (const auto* move = std::get_if<TextEditMove>(&operation)) {
         switch (move->direction) {
             case TextMove::left:
-                result.caret = !move->extend && begin != end ? begin : previous(state.text, state.caret);
+                result.caret = !move->extend && begin != end ? begin : text_grapheme_left(state.text, state.caret);
                 break;
             case TextMove::right:
-                result.caret = !move->extend && begin != end ? end : next(state.text, state.caret);
+                result.caret = !move->extend && begin != end ? end : text_grapheme_right(state.text, state.caret);
                 break;
             case TextMove::home:
                 result.caret = 0;
@@ -244,7 +243,7 @@ Result<TextEditState> edit_text(const TextEditState& state, const TextEditReques
         if (!fits(state, begin, end, commit->text.size()))
             return error("text_too_long", "/edit/text", "Replacement exceeds the 4096-byte buffer limit.");
         result.text.replace(begin, end - begin, commit->text);
-        result.anchor = result.caret = begin + commit->text.size();
+        result.anchor = result.caret = cluster_end(result.text, begin + commit->text.size());
         result.composition.reset();
     } else {
         result.composition.reset();

@@ -4,6 +4,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- The caret, Backspace, Delete and selections take what a reader sees as one character, such as an accented letter written with a combining mark, a family emoji or a flag, instead of splitting it: [grapheme clusters](docs/architecture/text.md#implemented-grapheme-clusters) of Unicode 18.0.0, in every text field and in C++ as `text_grapheme_left`, `text_grapheme_right` and `text_grapheme_boundary`. **Behavior change:** `edit_text` widens a selection that begins or ends inside a cluster, and `layout_text_carets` gives no stop inside one. An application that ships core also ships the Unicode license, installed as `share/kumihimo/licenses/unicode.txt`.
 - The [UI Kit](docs/guides/ui-kit.md#real-fonts) and the [Inspector](docs/guides/inspector-hierarchy.md#snapshot-bundles) can be captured with real text: `--fonts builtin` measures and draws a snapshot with Inter, JetBrains Mono and Noto Sans JP from the repository, and `--fonts profile` does so through HarfBuzz and FreeType in a build with `KUMIHIMO_BUILD_FONTS=ON`. No system font is read. Runs without the option are unchanged, and so are the libraries.
 
 ## v0.12.3 — 2026-12-30

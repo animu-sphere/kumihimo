@@ -119,16 +119,22 @@ With the builtin shaper alone, every face maps `Kumihimo UI / GPU 16.67 ms` with
 
 Without the pack, `日本語 UI / GPU 16.67 ms` in the ui role shapes its Latin text with Inter and its three Japanese scalars as `.notdef` with one `missing_glyph` warning. With it, every role shapes and rasterizes that text with no missing glyph, on both shapers with the same faces and line metrics. [Default font checks](../../tests/text/default_fonts_tests.cpp) cover the records, the files' hashes, rejected registrations, each role's faces and the missing-glyph case; [backend parity](../../tests/text/font_backend_parity_tests.cpp) compares mixed text on both shapers.
 
+## Implemented grapheme clusters
+
+[text_boundary.hpp](../../include/kumihimo/text/text_boundary.hpp) finds the extended grapheme clusters of [UAX #29](https://www.unicode.org/reports/tr29/) in valid UTF-8, as Unicode 18.0.0 (`text_unicode_version`) defines them: a letter with its combining marks, an emoji sequence, a flag, or a Hangul syllable. `text_grapheme_boundary`, `text_grapheme_left` and `text_grapheme_right` take byte offsets, clamp to the text and need no locale, font or shaper. [Editing](input.md#implemented-logical-string-editing) and caret geometry use them; wrapping does not yet.
+
+The rules are in [grapheme_breaks.hpp](../../src/detail/grapheme_breaks.hpp), without tailoring, over a 30 KB table [generated](../../third_party/unicode/README.md) from the Unicode Character Database. [Boundary checks](../../tests/text/text_boundary_tests.cpp) run all 853 cases of the published `GraphemeBreakTest.txt` through the three functions at every byte offset.
+
 ## Implemented caret geometry
 
 [text_caret.hpp](../../include/kumihimo/text/text_caret.hpp) derives logical caret geometry for one Text box from any `TextShaper`. `layout_text_carets(shaper, utf8, style, constraints)` shapes once with the supplied constraints, which callers keep equal to layout and paint, and measures each hard line without constraints; shaper diagnostics pass through unchanged.
 
 - **Rows.** `TextCaretLayout::lines` holds at least one `TextCaretLine` per visual row, top-down at multiples of the run's line height. LF ends a hard line, whose byte range excludes the LF; a change in glyph baseline within an LF segment starts a soft row at that glyph's cluster. Empty and trailing LF lines keep a row.
-- **Stops.** Each row lists increasing stops: its start, each later shaped cluster start with the glyph pen x, and for a hard line its end at the measured advance. Offsets inside a cluster present at the cluster start. A wrap boundary presents at the following row's start, so a soft row's end is not one of its stops; `line_end` returns its last stop.
+- **Stops.** Each row lists increasing stops: its start, each later shaped cluster start that also begins a [grapheme cluster](#implemented-grapheme-clusters), with the glyph pen x, and for a hard line its end at the measured advance. Offsets inside either kind of cluster present at the preceding stop, so an emoji sequence whose font has no glyph for it still takes one caret step. Wrapping can still start a row inside a grapheme cluster, and the start of a row is always a stop. A wrap boundary presents at the following row's start, so a soft row's end is not one of its stops; `line_end` returns its last stop.
 - **Lookups.** `line_of`, `caret` (1 unit wide, line-height tall, relative to the Text box), `offset_at(row, x)` and `offset_at(point)` clamp to existing rows and take the earlier stop on ties.
 - **Ranges.** Each row records `right`, the x of its trailing edge: a hard line's end stop, or the measured advance of a soft row's text, which includes its last cluster. `range(begin, end)` returns one rectangle per row presenting part of a byte range, reaching `right` where the range continues and adding half a line height for a selected LF.
 
-Geometry assumes left-to-right rows: glyphs are ordered by cluster without bidirectional reordering, and a stop's x is its glyph origin. It reports byte offsets, not grapheme boundaries, and paints nothing itself; hosts pass ranges and carets to [paint](rendering.md#implemented-paint-generation) as `TextEditingPaint`. The [TextEditor](../guides/text-editor.md) host, its pointer caret placement and the Inspector's IME candidate placement use it. [Caret checks](../../tests/text/text_caret_tests.cpp) cover hard, empty and trailing lines, UTF-8 stops, wrapped rows, clamped lookups, ranges through breaks and wraps, multi-scalar clusters and diagnostic pass-through.
+Geometry assumes left-to-right rows: glyphs are ordered by cluster without bidirectional reordering, and a stop's x is its glyph origin. It reports byte offsets and paints nothing itself; hosts pass ranges and carets to [paint](rendering.md#implemented-paint-generation) as `TextEditingPaint`. The [TextEditor](../guides/text-editor.md) host, its pointer caret placement and the Inspector's IME candidate placement use it. [Caret checks](../../tests/text/text_caret_tests.cpp) cover hard, empty and trailing lines, UTF-8 stops, wrapped rows, clamped lookups, ranges through breaks and wraps, multi-scalar and grapheme clusters and diagnostic pass-through.
 
 ## Implemented grayscale raster and cache contract
 
@@ -169,7 +175,7 @@ measureText(text, font/style, constraints) -> TextMetrics
 shapeText(text, font/style, shaping options) -> GlyphRun
 ```
 
-Index units are explicit: clusters are UTF-8 byte offsets. Unicode code points, grapheme clusters, and glyph indices are not interchangeable with them; any later grapheme-aware API must state its own unit.
+Index units are explicit: clusters are UTF-8 byte offsets. Unicode code points, grapheme clusters, and glyph indices are not interchangeable with them; the [grapheme functions](#implemented-grapheme-clusters) also take and return UTF-8 byte offsets.
 
 ## Implementation choices
 
@@ -177,7 +183,7 @@ The baseline is HarfBuzz for shaping and OpenType features and FreeType for rast
 
 Web hosts are intended to run the same shaping and layout code in WASM instead of measuring DOM text, so native and Web geometry come from one implementation. Browser font serving remains a host concern.
 
-Begin with UTF-8, Latin, Japanese, and basic fallback fonts. Specify missing-glyph behavior and diagnostics, invalid UTF-8 handling, font/style fallback, line metrics, and wrapping before making coverage claims. Bidirectional layout, grapheme segmentation, line breaking, and IME support need explicit scope; shaping alone does not prove them.
+Begin with UTF-8, Latin, Japanese, and basic fallback fonts. Specify missing-glyph behavior and diagnostics, invalid UTF-8 handling, font/style fallback, line metrics, and wrapping before making coverage claims. Bidirectional layout, line breaking, and IME support need explicit scope; shaping alone does not prove them.
 
 Japanese verification requires declared font fixtures and real mixed-script examples. Do not infer coverage of every script or writing mode from a library choice. Vertical writing and rich-text editor suites are outside early scope. Editing/selection/IME and clipboard contracts are owned by [input](input.md#proposed-editing-ime-and-clipboard-boundary); shaping alone cannot establish editing support.
 
