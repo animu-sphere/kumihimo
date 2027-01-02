@@ -99,6 +99,14 @@ view AppScreen {
             padding: 8 16
             border: 1 0 0 0
             Text { id: synced  text: "Synced just now"  style: Muted }
+            // The path ends with an ellipsis where the window is too narrow for it.
+            Text {
+                id: location
+                text: "C:/projects/atlas/デザイン/website/landing-page/hero-image.png"
+                style: Muted
+                shrink: 1
+                text_overflow: ellipsis
+            }
             Box { id: "footer-spacer"  grow: 1 }
             Text { id: version  text: "v0.9"  style: Muted }
         }

@@ -2527,6 +2527,8 @@ struct detail::ViewLoader {
             if (const auto value = number(property)) style.text.size = *value;
         } else if (name == "font_role") {
             if (const auto value = keyword(property, font_role_words)) props.font_role = *value;
+        } else if (name == "text_overflow") {
+            if (const auto value = keyword(property, text_overflow_words)) style.text_overflow = *value;
         } else if (name == "grid_column" || name == "grid_row") {
             if (const auto value = whole(property)) {
                 if (*value < 0 || *value > 255)

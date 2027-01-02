@@ -6542,7 +6542,11 @@ Element Breadcrumb(std::string label, std::vector<BreadcrumbItem> items, Breadcr
         if (i > 0) data->children.push_back(separator());
         const auto id = prefix + "-" + item.key;
         if (i + 1 == count) {
-            data->children.push_back(Text(std::move(item.text), step_props(id)));
+            auto current = step_props(id);
+            // The current step alone narrows when its text can end with an ellipsis, so the ones before it stay whole.
+            if (!props.item.style.shrink && current.style.text_overflow == TextOverflow::ellipsis)
+                current.style.shrink = 1.f;
+            data->children.push_back(Text(std::move(item.text), std::move(current)));
             continue;
         }
         auto step = button(id, std::move(item.action));

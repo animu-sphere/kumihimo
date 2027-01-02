@@ -106,6 +106,7 @@ constexpr std::array<std::string_view, 3> position_names{"flow", "absolute", "st
 constexpr std::array<std::string_view, 2> containing_names{"parent", "positioned"};
 constexpr std::array<std::string_view, 2> composition_names{"direct", "layer"};
 constexpr std::array<std::string_view, 2> clip_shape_names{"box", "background"};
+constexpr std::array<std::string_view, 2> text_overflow_names{"wrap", "ellipsis"};
 constexpr std::array<std::string_view, 4> inset_names{"left", "top", "right", "bottom"};
 constexpr std::array<std::string_view, 5> easing_names{"linear", "ease", "ease_in", "ease_out", "ease_in_out"};
 // TransitionProperties fields in declaration order.
@@ -408,6 +409,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "blur",
                 "effect",
                 "clip_shape",
+                "text_overflow",
                 "mask",
                 "color_matrix",
                 "background_gradient",
@@ -551,6 +553,8 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
             parsed.parameter_animation = read_parameter_animation(animation->second, at + "/parameter_animation");
         s.effect = std::move(parsed);
     }
+    if (const auto field = o.find("text_overflow"); field != o.end())
+        s.text_overflow = choice<TextOverflow>(field->second, path + "/text_overflow", text_overflow_names);
     if (const auto field = o.find("clip_shape"); field != o.end())
         s.clip_shape = choice<ClipShape>(field->second, path + "/clip_shape", clip_shape_names);
     if (const auto field = o.find("transform"); field != o.end()) {
@@ -1306,6 +1310,7 @@ JsonValue style_json(const ResolvedStyle& s) {
     if (s.composition != Composition::direct) result["composition"] = name(s.composition, composition_names);
     if (s.backdrop_blur != 0) result["backdrop_blur"] = real_json(s.backdrop_blur);
     if (s.blur != 0) result["blur"] = real_json(s.blur);
+    if (s.text_overflow != TextOverflow::wrap) result["text_overflow"] = name(s.text_overflow, text_overflow_names);
     if (s.clip_shape != ClipShape::box) result["clip_shape"] = name(s.clip_shape, clip_shape_names);
     if (s.transform != BoxTransform{}) {
         Object transform{{"translation", point_json(s.transform.translation)},

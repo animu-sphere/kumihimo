@@ -200,7 +200,8 @@ public:
         if (!same_text_) return nullptr;
         const auto earlier = find(box);
         if (!earlier || earlier->box->content_box().size.width != box.content_box().size.width ||
-            (earlier->style != &style && earlier->style->text != style.text))
+            (earlier->style != &style &&
+             (earlier->style->text != style.text || earlier->style->text_overflow != style.text_overflow)))
             return nullptr;
         if (prior_->tree != input_.tree) {
             const auto text = [](const UiNode& node) {
@@ -798,8 +799,8 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                 property == node.properties.end() ? nullptr : std::get_if<std::string>(&property->second);
             const auto* kept = repeats.glyphs(box, style);
             auto shaped = kept ? Result<GlyphRun>{*kept, {}}
-                               : input.text->shape(text ? std::string_view(*text) : std::string_view(), style.text,
-                                                   {box.content_box().size.width});
+                               : shape_text(*input.text, text ? std::string_view(*text) : std::string_view(),
+                                            style.text, {box.content_box().size.width}, style.text_overflow);
             if (!shaped) {
                 failed = true;
                 if (!has_error(shaped.diagnostics))

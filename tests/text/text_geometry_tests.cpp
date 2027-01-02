@@ -2,6 +2,7 @@
 #include <kumihimo/fonts_builtin/builtin_font_shaper.hpp>
 #include <kumihimo/text/text_boundary.hpp>
 #include <kumihimo/text/text_caret.hpp>
+#include <kumihimo/text/text_overflow.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <cmath>
@@ -164,6 +165,36 @@ void marks(FontShaper& advanced, BuiltinFontShaper& builtin) {
           "A mark with an advance widens the builtin text");
 }
 
+// Cut texts keep to their room, whole characters and their source offsets on real fonts too.
+void ellipses(TextShaper& shaper, const std::string& backend) {
+    for (const auto font : {noto, japanese, inter, mono})
+        for (const std::string text :
+             {"office/affine/waffle", "e\xcc\x81q\xcc\x83x\xcc\xa3 caf", "assets/屋上カメラ/か\xe3\x82\x99 office.txt"})
+            for (float width = 0; width < 1400; width += 37) {
+                const auto name = backend + " font " + std::to_string(font.value) + " cut at " + std::to_string(width);
+                const auto style = style_of(font);
+                const auto run = shape_text(shaper, text, style, {width}, TextOverflow::ellipsis);
+                const auto measured = measure_text(shaper, text, style, {width}, TextOverflow::ellipsis);
+                const auto whole = shaped(shaper, text, font);
+                const float mark = shaper.measure("…", style).value->size.width;
+                check(run && measured && run.value->metrics == *measured.value && run.value->metrics.lines == 1,
+                      name + ": measurement differs");
+                if (!exceeds(whole.metrics.size.width, width)) {
+                    check(*run.value == whole, name + ": a text that fits changed");
+                    continue;
+                }
+                const auto& last = run.value->glyphs.back();
+                check(near(run.value->metrics.size.width, std::max(width, mark)) &&
+                          !exceeds(last.position.x + mark, std::max(width, mark)),
+                      name + ": the ellipsis leaves its room");
+                // The ellipsis comes as soon as the next character has no room beside it.
+                const auto stops = carets(shaper, text, font).lines[0].stops;
+                const auto hidden = std::ranges::find(stops, std::size_t(last.cluster), &TextCaretStop::offset);
+                check(hidden != stops.end() && hidden + 1 != stops.end(), name + ": a cut divides a character");
+                check(text[last.cluster] == ' ' || (hidden + 1)->x + mark > width - 8, name + ": the cut is too early");
+            }
+}
+
 struct Drawn {
     std::uint32_t font, cluster;
     bool missing;
@@ -210,6 +241,8 @@ int main() {
         marks(advanced, builtin);
         fallback(advanced, "Advanced");
         fallback(builtin, "Builtin");
+        ellipses(advanced, "Advanced");
+        ellipses(builtin, "Builtin");
         agreement(advanced, "Advanced");
         agreement(builtin, "Builtin");
         std::cout << "Mark, ligature, fallback and caret geometry checks passed on both shapers.\n";

@@ -62,7 +62,7 @@ In UI JSON v1 the path is a Box with `collection_role` `breadcrumb`. Like a tool
 
 ## Limits
 
-Steps are text only: there are no icons, menus inside steps, editable paths or drop targets. Text never wraps or ends in an ellipsis by itself; the host shortens names, and a narrow path clips its end, so set `max_items` where depth varies. Steps are separate Tab stops rather than one roving stop. The role is exposed to Kumihimo's semantic tree, inspection and agents only, not to native accessibility.
+Steps are text only: there are no icons, menus inside steps, editable paths or drop targets. Text never wraps. Set `text_overflow` to `TextOverflow::ellipsis` in `BreadcrumbProps::item.style` to let a long current step [end with an ellipsis](../architecture/text.md#implemented-ellipsis) in a narrow path; the steps before it keep their width. Otherwise, or when those steps alone do not fit, a narrow path clips its end, so set `max_items` where depth varies. Steps are separate Tab stops rather than one roving stop. The role is exposed to Kumihimo's semantic tree, inspection and agents only, not to native accessibility.
 
 ## Check it
 

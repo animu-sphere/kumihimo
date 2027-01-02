@@ -25,6 +25,7 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     check.enumeration(style.grid_horizontal, Align::stretch, path + "/grid_horizontal");
     check.enumeration(style.grid_vertical, Align::stretch, path + "/grid_vertical");
     check.enumeration(style.overflow, Overflow::scroll, path + "/overflow");
+    check.enumeration(style.text_overflow, TextOverflow::ellipsis, path + "/text_overflow");
     check.enumeration(style.position, Position::sticky, path + "/position");
     check.enumeration(style.containing, Containing::positioned, path + "/containing");
     check.enumeration(style.visibility, Visibility::hidden, path + "/visibility");

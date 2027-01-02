@@ -170,7 +170,7 @@ A [Breadcrumb](breadcrumb.md) with stable ID `path`, named Item path, is the fir
 | Scene | `path-scene`, the current location: `Scene` |
 | Any other item, such as Cube | `path-scene`, a button requesting `select.scene`, then `›` and `path-cube`, the current location: `Cube` |
 
-Every item other than Scene is Scene's child, so a path has at most these two steps. A step shows at most 32 characters and ends a longer name with `…`; an item whose name was erased shows its ID, as the Selected button does.
+Every item other than Scene is Scene's child, so a path has at most these two steps. A name that does not fit beside Scene ends with an [ellipsis](../architecture/text.md#implemented-ellipsis), as it does in its Hierarchy row, and semantics keeps all of it; an item whose name was erased shows its ID, as the Selected button does.
 
 - The Scene step is a Tab stop after the Inspector's panel tab and before the Selected button. Enter, Space, gamepad Activate or a click runs `select.scene`, which selects Scene alone, as a plain click on its row does, and shows it. It records no [history](#undo-and-redo).
 - The Scene step then becomes the current location, which takes no focus, so focus moves to Scene's Hierarchy row. While the Hierarchy panel is behind the Inspector's tab, nothing takes focus.
@@ -647,6 +647,7 @@ An unknown name prints the scenario list. The scenarios are:
 | `display` | Display tab with the Visibility choices |
 | `shadows-motion` | Cast shadows Switch halfway through turning off at the recorded 90 ms tick |
 | `notice-motion` | Reset notice entering at 90 ms, fading out at 275 ms after Dismiss removed its controls, and settled at 360 ms |
+| `long-names` | In the 492×384 window, Camera renamed to a long Japanese and Latin name, which ends with an ellipsis in its Hierarchy row and in the path |
 | `items-grid` | Items tab with Cube's inline name editor focused and Sphere's Enabled checkbox turned off |
 | `material` | The Display tab in a 960×624 window, with `metal` typed into Material: its list shows Brushed metal and Painted metal, with Painted metal active |
 | `texture` | The Display tab in a 960×624 window: Browse answered with `textures/brick.png`, then the path edited to `textures/brick.jpg`, with `File not found.` below the field |
