@@ -46,6 +46,18 @@ A move to the left skips the preceding spaces and then goes to the start of the 
 
 `text_word_at` returns the word that holds an offset, or the run of spaces or punctuation there; at a line's end it is the line's last one. `text_word_selection` gives the selection of a [double click](#place-the-caret-with-the-pointer) and its drag.
 
+## Undo and redo
+
+On the runtime facade, every text field, a TextInput as well as a TextEditor, undoes its own text: Ctrl+Z steps back, and Ctrl+Y or Ctrl+Shift+Z forward. Each step goes through the field's command as `Change::edited()`, so a bound field needs nothing more, a state's rules still check it, and a rejected one changes nothing and can be tried again.
+
+- **What is a step.** Typing is one step until a new word begins after white space, and a run of Backspace or of Delete is one. A paste, a cut, an erased word or selection, a committed composition and a text an agent sets are steps of their own. A caret move between two edits ends a step but is none, and neither is a rejected edit or an uncommitted preedit. Undo restores the selection too.
+- **The host's own history comes after.** The field takes the key only while it has a step. Otherwise `RuntimeUpdate::consumed` is false and the host can undo in its document, except while the key repeats or the field composes.
+- **Where the steps end.** Steps belong to the `owner` of the `TextEditState`, so they wait while another field has focus. A text that changes without an edit in the field, such as one the host loads or a number that Enter reformats, leaves no step that fits. The runtime keeps up to 200 steps for each of the 32 owners edited last, in memory only.
+
+A host that records text in its own history, as the [Inspector](inspector-hierarchy.md#undo-and-redo) does, sets `RuntimeOptions::text_undo` to false. Otherwise each step would also enter the host's history as a new edit.
+
+A host without the runtime keeps one `TextHistory` from `<kumihimo/input/text_history.hpp>` for each owner. Report each accepted edit with `record(before, after, change)`. Request what `undo(state)` or `redo(state)` returns through the field's command, and call `undone()` or `redone()` once it is accepted.
+
 ## Caret geometry
 
 `layout_text_carets(shaper, text, style, constraints)` in `<kumihimo/text/text_caret.hpp>` returns the `TextCaretLayout` of one Text box. Pass the same text, resolved `TextStyle` and content width that layout and paint use. Each `TextCaretLine` is one visual row: LF ends a hard line and wrapping ends a soft one, which is where the next row begins. Stops are grapheme cluster starts, also between the letters of a ligature, plus each hard line's end, with x taken from glyph pen positions or the line's measured advance.
@@ -104,10 +116,10 @@ On the runtime facade the runtime routes every key below to the editor's command
 ## Build and check
 
 ```powershell
-cmake --build build --config Debug --target kumihimo_runtime_tests kumihimo_scroll_tests kumihimo_text_edit_tests kumihimo_text_caret_tests kumihimo_text_editor_tests kumihimo_text_pointer_tests kumihimo_caret_blink_tests kumihimo_paint_tests kumihimo_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^(runtime|scroll|text_edit|text_caret|text_editor|text_pointer|caret_blink|paint|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
+cmake --build build --config Debug --target kumihimo_runtime_tests kumihimo_scroll_tests kumihimo_text_edit_tests kumihimo_text_caret_tests kumihimo_text_editor_tests kumihimo_text_pointer_tests kumihimo_caret_blink_tests kumihimo_text_history_tests kumihimo_paint_tests kumihimo_inspector_hierarchy
+ctest --test-dir build -C Debug -R '^(runtime|scroll|text_edit|text_caret|text_editor|text_pointer|caret_blink|text_history|paint|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
-The [logical editing](../../tests/input/text_edit_tests.cpp), [caret geometry](../../tests/text/text_caret_tests.cpp), [text pointer](../../tests/input/text_pointer_tests.cpp), [caret blink](../../tests/input/caret_blink_tests.cpp), [paint](../../tests/render/paint_tests.cpp) and [TextEditor](../../tests/input/text_editor_tests.cpp) owner tests cover LF editing and CR rejection, line modes, word moves and erasure, hard/soft rows, stops, ranges and clamped lookups, cluster stops, pointer targets, capture, double clicks and replacement, the times a caret blinks, editing paint order and validation, generated parts, wrapped presentation, preedit, semantics, Tab order, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2 and lowering rejection.
+The [logical editing](../../tests/input/text_edit_tests.cpp), [caret geometry](../../tests/text/text_caret_tests.cpp), [text pointer](../../tests/input/text_pointer_tests.cpp), [caret blink](../../tests/input/caret_blink_tests.cpp), [text history](../../tests/input/text_history_tests.cpp), [paint](../../tests/render/paint_tests.cpp) and [TextEditor](../../tests/input/text_editor_tests.cpp) owner tests cover LF editing and CR rejection, line modes, word moves and erasure, hard/soft rows, stops, ranges and clamped lookups, cluster stops, pointer targets, capture, double clicks and replacement, the times a caret blinks, undo and redo steps, editing paint order and validation, generated parts, wrapped presentation, preedit, semantics, Tab order, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2 and lowering rejection.
 
-Triple-click line selection, a scrollbar for a limited field, editing presentation in Replay, undo/redo inside the widget, bidirectional caret movement, native editable accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.
+Triple-click line selection, a scrollbar for a limited field, editing presentation in Replay, bidirectional caret movement, native editable accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.

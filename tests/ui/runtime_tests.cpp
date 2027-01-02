@@ -651,6 +651,124 @@ void editor_scrolling() {
     (void)send(PointerCancel{{1}});
     check(!app.scrolls_selection(), "A cancelled pointer must end the scrolling");
 }
+// Control+Z, Control+Y and Control+Shift+Z step through the focused field's accepted edits before the host sees them.
+void text_undo() {
+    PlaceholderTextShaper text;
+    std::string board = "pasted";
+    const RuntimeClipboard clipboard{[&]() -> Result<std::string> { return {board, {}}; },
+                                     [&](std::string_view copied) {
+                                         board = copied;
+                                         return std::vector<Diagnostic>{};
+                                     }};
+    Runtime app({.viewport = viewport, .text = &text, .clipboard = clipboard});
+    const auto name = app.state("name", take(make_text_edit_state(1, "Ada")));
+    const auto city = app.state("city", take(make_text_edit_state(2, "")));
+    const auto locked = app.state("locked", false);
+    bool refuse = false;
+    (void)app.validate(name, [&](TextEditState& value, Change& change) {
+        if (refuse || value.text.size() > 12) change.fail("name_limit", "Use at most 12 bytes.");
+    });
+    take(app.mount([&] {
+        return Column({authoring::TextInput("Name", bind(name), {.node = {.id = "name"}, .disabled = locked}),
+                       authoring::TextInput("City", bind(city)).id("city")})
+            .id("form");
+    }));
+    std::int64_t tick = 0;
+    const auto send = [&](auto data) {
+        return take(app.dispatch({std::chrono::microseconds{++tick}, data}, CommandSource::keyboard));
+    };
+    const auto type = [&](std::string_view typed) {
+        for (const char c : typed) (void)send(kumihimo::TextInput{std::string(1, c)});
+    };
+    const auto undo = [&](bool repeat = false) { return send(KeyDown{Key::z, {.control = true}, repeat}); };
+    const auto redo = [&] { return send(KeyDown{Key::y, {.control = true}}); };
+
+    // Without a step the keys are the host's, but not while one is held.
+    (void)send(FocusNext{});
+    auto update = undo();
+    check(!update.consumed && update.executions.empty() && !redo().consumed && undo(true).consumed,
+          "Keys without a step must be left to the host");
+    type(" B C");
+    update = undo();
+    check(update.consumed && update.replaced && update.executions.size() == 1 &&
+              update.executions[0].invocation.command == "state.name" &&
+              update.executions[0].invocation.source == CommandSource::keyboard && name.read().text == "Ada B " &&
+              name.read().caret == 6,
+          "Undo must request the earlier text through the field's command");
+    (void)undo();
+    (void)undo();
+    check(name.read().text == "Ada" && !undo().consumed && redo().consumed &&
+              send(KeyDown{Key::z, {.shift = true, .control = true}}).consumed && name.read().text == "Ada B ",
+          "Redo must step forward with either key");
+
+    // A rejected edit makes no step, and a rejected undo keeps its own.
+    (void)send(KeyDown{Key::v, {.control = true}});
+    check(name.read().text == "Ada B pasted", "The paste must fit");
+    type("x");
+    check(name.read().text == "Ada B pasted", "The edit must be rejected");
+    refuse = true;
+    update = undo();
+    check(update.consumed && update.executions[0].outcome.status == CommandOutcomeStatus::error &&
+              name.read().text == "Ada B pasted",
+          "A rejected undo must change nothing");
+    refuse = false;
+    (void)undo();
+    check(name.read().text == "Ada B ", "The next undo must take the same step");
+
+    // Each field has its own steps, which wait while another has focus or the field is disabled.
+    (void)send(FocusNext{});
+    check(app.focused() == "city" && !undo().consumed, "Another field must not undo this one's text");
+    type("Kyoto");
+    (void)undo();
+    check(city.read().text.empty() && name.read().text == "Ada B ", "Undo must stay in the focused field");
+    (void)send(FocusPrevious{});
+    (void)redo();
+    check(name.read().text == "Ada B pasted", "The steps must wait for the field's focus");
+    (void)take(app.update([&](Change& change) { change.set(locked, true); }));
+    check(!undo().consumed && name.read().text == "Ada B pasted", "A disabled field must keep its text");
+    (void)take(app.update([&](Change& change) { change.set(locked, false); }));
+    (void)take(app.focus(*app.presentation().tree.find("name")));
+
+    // An agent's text and an IME commit are steps too; an open composition takes the key and keeps its preedit.
+    (void)take(app.set_text(*app.presentation().tree.find("name"), "Grace", CommandSource::agent));
+    (void)undo();
+    check(name.read().text == "Ada B pasted" && name.read().caret == 12, "A replaced text must return whole");
+    (void)redo();
+    (void)take(app.ime({ImeStep::Kind::start}));
+    (void)take(app.ime({ImeStep::Kind::update, "ab", 1}));
+    update = undo();
+    check(update.consumed && update.executions.empty() && app.composing() == "name", "A preedit must not be undone");
+    (void)take(app.ime({ImeStep::Kind::commit, "ab"}));
+    check(name.read().text == "Graceab", "The commit must be accepted");
+    check(app.record().empty(), "Recording must start");
+    (void)undo();
+    check(name.read().text == "Grace", "A commit must be one step");
+    const auto played = take(play_replay(take(app.stop_recording()), text));
+    check(!played.generations.empty() && played.generations.back().paint == app.frame(),
+          "A recording must play back an undo");
+
+    // A text the host loads leaves no step that fits it.
+    (void)take(app.update([&](Change& change) {
+        auto loaded = name.read();
+        loaded.text = "Loaded";
+        loaded.anchor = loaded.caret = 6;
+        ++loaded.revision;
+        change.set(name, loaded);
+    }));
+    check(!undo().consumed && !redo().consumed && name.read().text == "Loaded", "A loaded text must stand");
+
+    // A host that records text in its own history turns the steps off.
+    Runtime plain({.viewport = viewport, .text = &text, .text_undo = false});
+    const auto note = plain.state("note", take(make_text_edit_state(1, "")));
+    take(plain.mount(Column({authoring::TextInput("Note", bind(note)).id("note")})));
+    (void)take(plain.focus(*plain.presentation().tree.find("note")));
+    (void)take(plain.dispatch({std::chrono::microseconds{1}, kumihimo::TextInput{"a"}}, CommandSource::keyboard));
+    check(!take(plain.dispatch({std::chrono::microseconds{2}, KeyDown{Key::z, {.control = true}}},
+                               CommandSource::keyboard))
+                  .consumed &&
+              note.read().text == "a",
+          "Without the option the keys must be the host's");
+}
 // Control+C, X and V in a focused text field go through the host's clipboard and the field's command.
 void clipboard() {
     PlaceholderTextShaper text;
@@ -6924,6 +7042,7 @@ int main() {
         scrolling();
         text_editing();
         editor_scrolling();
+        text_undo();
         editing_paint();
         clipboard();
         slider_capture();

@@ -2313,7 +2313,8 @@ private:
                              return prepare_paint ? prepare_paint(paint) : std::vector<Diagnostic>{};
                          },
                          .profiler = profiler,
-                         .double_click_time = double_click_time}};
+                         .double_click_time = double_click_time,
+                         .text_undo = false}}; // The Inspector's own history records text with its other edits.
     // The state the runtime presents: the accepted state, or a change's candidate while it is prepared.
     Signal<std::shared_ptr<const State>> shown = runtime.state("inspector", std::make_shared<const State>(state));
     // The Hierarchy row drag the runtime routes and presents through this state.

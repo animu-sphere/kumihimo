@@ -212,7 +212,8 @@ constexpr int composition_limit = 4;
 // A replacement whose virtual collections still realize other lines than they show after this many compositions is rejected.
 // Each composition realizes twice as many more lines, so the limit is reached only past the lines a grid may realize.
 constexpr int virtual_composition_limit = 12;
-constexpr int virtual_load_limit = 16; // Requests for more rows after one call.
+constexpr std::size_t max_text_histories = 32; // Editing lifetimes that keep undo steps.
+constexpr int virtual_load_limit = 16;         // Requests for more rows after one call.
 // Stage diagnostics address preorder nodes as /nodes/<index>, and the source map addresses document pointers;
 // translating one into the other lets a rejected stage name the expression its node was composed from.
 std::vector<Diagnostic> locate(const UiDocument& document, const DocumentSourceMap& sources,
@@ -3712,10 +3713,53 @@ Result<RuntimeUpdate> Runtime::edit(const InputEvent& event, CommandSource sourc
         update.consumed = true;
         return clear(*focused, state->second, std::move(update), source, true);
     }
+    if (const auto* pressed = std::get_if<KeyDown>(&event.data))
+        if (auto retraced = retrace(*pressed, *focused, state->second, update, source)) return std::move(*retraced);
     auto key = text_key(event, state->second);
     update.consumed = key.taken;
     if (!key.operation) return {std::move(update), {}};
-    return edit(*focused, state->second, std::move(*key.operation), std::move(update), source);
+    auto change = TextChange::separate;
+    if (std::holds_alternative<TextEditInsert>(*key.operation)) change = TextChange::typed;
+    if (const auto* erase = std::get_if<TextEditErase>(&*key.operation);
+        erase && state->second.anchor == state->second.caret) {
+        if (erase->direction == TextErase::backward) change = TextChange::erased_backward;
+        if (erase->direction == TextErase::forward) change = TextChange::erased_forward;
+    }
+    return edit(*focused, state->second, std::move(*key.operation), std::move(update), source, true, {}, change);
+}
+
+TextHistory* Runtime::text_history(std::uint64_t owner) {
+    const auto found = std::ranges::find(text_histories_, owner, [](const auto& kept) { return kept.first; });
+    return found == text_histories_.end() ? nullptr : &found->second;
+}
+
+std::optional<Result<RuntimeUpdate>> Runtime::retrace(const KeyDown& key, NodeHandle field, const TextEditState& state,
+                                                      RuntimeUpdate& update, CommandSource source) {
+    const bool undo = key.key == Key::z && key.modifiers == Modifiers{.control = true};
+    const bool redo = (key.key == Key::y && key.modifiers == Modifiers{.control = true}) ||
+                      (key.key == Key::z && key.modifiers == Modifiers{.shift = true, .control = true});
+    if (!options_.text_undo || (!undo && !redo) || !accepted_->enabled(field)) return std::nullopt;
+    const auto* history = text_history(state.owner);
+    auto next = !history ? std::nullopt : undo ? history->undo(state) : history->redo(state);
+    if (!next) {
+        // A held key that ran out of steps, or one during a composition, does not go on in the host's history.
+        update.consumed = key.repeat || state.composition.has_value();
+        return update.consumed ? std::optional(Result<RuntimeUpdate>{std::move(update), {}}) : std::nullopt;
+    }
+    update.consumed = true;
+    // Copies: the request replaces the view that holds them.
+    const auto id = *accepted_->tree->get(field)->id;
+    const auto owner = state.owner;
+    const auto text = next->text;
+    Change change;
+    change.edited_ = std::move(*next);
+    auto requested = request(field, std::move(update), std::move(change), source, true);
+    // The step is taken once the command accepted its text.
+    const auto accepted = accepted_->edits.find(id);
+    if (auto* kept = text_history(owner); kept && requested && accepted != accepted_->edits.end() &&
+                                          accepted->second.owner == owner && accepted->second.text == text)
+        undo ? kept->undone() : kept->redone();
+    return requested;
 }
 
 // Rows follow the caret layout of the field's <id>-value Text, as layout and paint present it. Without a presented
@@ -3775,13 +3819,34 @@ Result<RuntimeUpdate> Runtime::edit(NodeHandle field, const TextEditState& state
 
 Result<RuntimeUpdate> Runtime::edit(NodeHandle field, const TextEditState& state,
                                     decltype(TextEditRequest::operation) operation, RuntimeUpdate update,
-                                    CommandSource source, bool reveal, Change change) {
+                                    CommandSource source, bool reveal, Change change, TextChange kind) {
+    const bool changes = std::holds_alternative<TextEditInsert>(operation) ||
+                         std::holds_alternative<TextEditErase>(operation) ||
+                         std::holds_alternative<TextCompositionCommit>(operation);
     auto edited = edit_text(state, {state.owner, state.revision, std::move(operation)});
     if (edited)
         change.edited_ = std::move(*edited.value);
     else
         change.failure_ = std::move(edited.diagnostics.front());
-    return request(field, std::move(update), std::move(change), source, reveal);
+    const auto* node = accepted_->tree->get(field);
+    const auto held = node && node->id ? accepted_->edits.find(*node->id) : accepted_->edits.end();
+    if (!options_.text_undo || !changes || !change.edited_ || held == accepted_->edits.end())
+        return request(field, std::move(update), std::move(change), source, reveal);
+    // Copies: the request replaces the view that holds them. Only what the command accepts makes a step.
+    const auto [id, before] = *held;
+    auto requested = request(field, std::move(update), std::move(change), source, reveal);
+    const auto after = accepted_->edits.find(id);
+    if (!requested || after == accepted_->edits.end() || after->second.owner != before.owner ||
+        after->second.text == before.text)
+        return requested;
+    const auto found = std::ranges::find(text_histories_, before.owner, [](const auto& kept) { return kept.first; });
+    if (found != text_histories_.end())
+        std::rotate(found, found + 1, text_histories_.end());
+    else
+        text_histories_.emplace_back(before.owner, TextHistory());
+    text_histories_.back().second.record(before, after->second, kind);
+    if (text_histories_.size() > max_text_histories) text_histories_.erase(text_histories_.begin());
+    return requested;
 }
 
 Result<RuntimeUpdate> Runtime::clear(NodeHandle field, const TextEditState& state, RuntimeUpdate update,
