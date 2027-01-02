@@ -1,0 +1,4 @@
+// The style main.kumihimo imports, which check-embedded-views.cmake edits.
+style Panel {
+    width: 200
+}

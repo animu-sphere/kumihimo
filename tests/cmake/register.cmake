@@ -93,4 +93,13 @@ if(KUMIHIMO_INSTALL)
             add_dependencies(kumihimo_suite_core ${module})
         endif()
     endforeach()
+    # A host of that install that carries its checked views in the executable.
+    if(TARGET kumihimo_view)
+        kumihimo_add_command_check(embedded_views contract core "${CMAKE_COMMAND}"
+            "-DBUILD=${CMAKE_BINARY_DIR}" "-DSOURCE=${PROJECT_SOURCE_DIR}"
+            "-DBINARY=${CMAKE_CURRENT_BINARY_DIR}/embedded-checks/$<CONFIG>" "-DCONFIG=$<CONFIG>"
+            "-DGENERATOR=${CMAKE_GENERATOR}" "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+            "-DINSTANCE=${CMAKE_GENERATOR_INSTANCE}" "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+            "-DCOMPILER=${CMAKE_CXX_COMPILER}" -P "${CMAKE_CURRENT_LIST_DIR}/check-embedded-views.cmake")
+    endif()
 endif()
