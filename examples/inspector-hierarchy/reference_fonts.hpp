@@ -5,10 +5,6 @@
 // is looked up, and the same build gives the same text on every machine. "builtin" shapes and rasterizes through
 // kumihimo::fonts_builtin; "profile" through a sealed font profile of the optional kumihimo::fonts, whose digest the
 // recording declares.
-#ifdef KUMIHIMO_EXAMPLE_LIBRARY // A program that only draws an application's screen needs the types, not the fonts.
-#undef REFERENCE_FONTS_JAPANESE
-#undef REFERENCE_FONTS_PROFILE
-#endif
 #include <kumihimo/replay/replay.hpp>
 #include <kumihimo/style/font_roles.hpp>
 #include <kumihimo/text/glyph_cache.hpp>

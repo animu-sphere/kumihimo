@@ -78,6 +78,16 @@ const JsonValue* gpu_times(const JsonValue& workload) {
     return gpu != profiled.end() && std::get<Object>(gpu->second.value).contains("median") ? &gpu->second : nullptr;
 }
 
+// The times of the parts that the workload's host timed itself, or nothing when there are none.
+const Object* host_times(const JsonValue& workload) {
+    const auto& object = std::get<Object>(workload.value);
+    const auto profile = object.find("profile");
+    if (profile == object.end()) return nullptr;
+    const auto& profiled = std::get<Object>(profile->second.value);
+    const auto parts = profiled.find("host_ns");
+    return parts != profiled.end() ? &std::get<Object>(parts->second.value) : nullptr;
+}
+
 // Whether the workload did other work. Its times are printed only when the runs' conditions match.
 bool compare_workload(const JsonValue& before, const JsonValue& after, bool same_build, bool same_conditions) {
     bool differ = counts_differ(before, after, "counters");
@@ -111,6 +121,16 @@ bool compare_workload(const JsonValue& before, const JsonValue& after, bool same
             std::cout << "  gpu " << statistic << ": " << microseconds(from) << " -> " << microseconds(to) << " us ("
                       << change(from, to) << ")\n";
         }
+        if (const auto *parts = host_times(before), *others = host_times(after); parts && others)
+            for (const auto& [part, was] : *parts) {
+                const auto now = others->find(part);
+                if (now == others->end()) continue;
+                for (const auto* statistic : {"median", "p95", "p99"}) {
+                    const auto from = get<double>(was, statistic), to = get<double>(now->second, statistic);
+                    std::cout << "  " << part << ' ' << statistic << ": " << microseconds(from) << " -> "
+                              << microseconds(to) << " us (" << change(from, to) << ")\n";
+                }
+            }
     }
     return differ;
 }

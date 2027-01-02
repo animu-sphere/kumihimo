@@ -674,7 +674,7 @@ Each example should prove one boundary and identify placeholder behavior. Schedu
 
 ## Performance Benchmark Suite
 
-Two reference applications have a window-free benchmark mode: the [Hierarchy / Inspector application](inspector-hierarchy.md) for editing a desktop tool, and the [game UI](../integrations/game-ui.md#reference-application) for sequences of frames. Build them in Release. Both use their ordinary host and a placeholder text service, and the Inspector can use [real fonts](#benchmark-with-real-fonts) instead.
+Two reference applications have a window-free benchmark mode: the [Hierarchy / Inspector application](inspector-hierarchy.md) for editing a desktop tool, and the [game UI](../integrations/game-ui.md#reference-application) for sequences of frames. Build them in Release. Both use their ordinary host and a placeholder text service, and the Inspector can use [real fonts](#benchmark-with-real-fonts) instead, as can the Vulkan benchmark below.
 
 ```powershell
 cmake --build build --config Release --target kumihimo_inspector_hierarchy kumihimo_game_ui
@@ -714,7 +714,7 @@ $inspector = '.\build\Release\kumihimo_inspector_hierarchy.exe'
 & $inspector --benchmark all --profile --out build\fonts.json --fonts builtin
 ```
 
-With `--profile` the cost of text then has figures of its own. The `text` stage is measuring and shaping, which the `layout` and `paint` times leave out, and `text_calls` counts them. `render_prepare` is rasterizing glyphs and preparing the atlas in the updates that accept a frame, and the [glyph counters](../architecture/inspection.md#implemented-frame-profiling) say how many glyphs the cache held or had to rasterize and how large the atlas is. `launch` starts with an empty glyph cache; the edits, `hover` and the resizes start with a filled one. `layout` and `replay` time no stages. The Vulkan benchmark below draws placeholder text, so uploading glyphs to a GPU is not measured.
+With `--profile` the cost of text then has figures of its own. The `text` stage is measuring and shaping, which the `layout` and `paint` times leave out, and `text_calls` counts them. `render_prepare` is rasterizing glyphs and preparing the atlas in the updates that accept a frame, and the [glyph counters](../architecture/inspection.md#implemented-frame-profiling) say how many glyphs the cache held or had to rasterize and how large the atlas is. `launch` starts with an empty glyph cache; the edits, `hover` and the resizes start with a filled one. `layout` and `replay` time no stages. Uploading glyphs to a GPU is measured by the [Vulkan benchmark](#glyph-uploads).
 
 ### Frame workloads
 
@@ -751,6 +751,21 @@ Its workloads each time 60 frames, a frame being the UI update and the recording
 
 The benchmark waits for the GPU after each frame, outside the timed interval. With `--profile` the report adds `profile.gpu_ns`, the median, p95 and p99 of the frames' [GPU intervals](../architecture/rendering.md#implemented-vulkan-gpu-timing) with how many were `measured` and `missing` over all samples, and `profile.work` counts draw calls, render passes and uploads. What the renderer and the glyph cache hold, such as surfaces and their memory, is reported as a sample's highest value rather than a sum. `device` names the GPU and its driver. A leading `--validate` enables the Khronos validation layer and fails on its errors; leave it out when timing. The [recorded baseline](../architecture/rendering.md#recorded-frame-cost) is with the renderer.
 
+#### Glyph uploads
+
+A trailing `--fonts builtin` or `--fonts profile` draws the UI Kit and the Inspector with the pinned real fonts. The game HUD and the menu are left out, and two workloads with the names and notes of `name-edit-mixed` join:
+
+| Workload | Timed operations |
+| --- | --- |
+| `inspector-mixed-cold` | One frame of the Inspector, already laid out, with an empty glyph cache: every glyph is rasterized, uploaded and drawn. |
+| `inspector-mixed-hover` | The 60 frames of `inspector-hover` with that text and the Notes focused. |
+
+```powershell
+& $benchmark --benchmark all --profile --out build\vulkan-fonts.json --fonts builtin
+```
+
+Each frame prepares its [glyph atlas](../architecture/rendering.md#implemented-frame-local-glyph-atlas) and uploads every page of it into new images, as the Vulkan menu does; creating them is timed and destroying them is not. The counters `glyph_upload_pages` and `glyph_upload_bytes` sum the sample's timed frames. They are apart from the profile's `upload_bytes`, which is what the renderer uploads for its primitives. With `--profile`, `render_prepare` is preparing the atlas, and `profile.host_ns` has the two parts of the upload: `glyph_upload`, the CPU time of filling the staging memory, creating the images and recording the copies, and `glyph_copy_gpu`, the GPU time of the copies, which `gpu_ns` leaves out.
+
 Each sample prepares its starting state outside the timed interval. The Inspector's benchmark checks the published name, focus, history and resized geometry. It compares layout and Replay results with the reference fixtures and checks repeated CPU pixels. The game UI's checks that every active frame differs, that the idle HUD stays as it is without being presented again and that the screens open and scroll. The Vulkan benchmark's checks which frames change and that no shader falls back. The versioned JSON report writes deterministic workload counters separately from wall-clock times. `timing_ns` contains every operation in collection order, minimum, median, nearest-rank p95 and p99 and maximum. A percentile needs enough operations to mean something: p99 of 20 is their maximum. For a sequence, `slowest_operation` names the one with the highest median over the samples, which is slow every time, unlike a maximum that the machine caused once. The process publishes a report after all selected checks succeed and returns a nonzero status on invalid arguments or a failed workload.
 
 Compare the reports of two builds:
@@ -759,7 +774,7 @@ Compare the reports of two builds:
 & $benchmark --benchmark --compare build\before.json build\after.json
 ```
 
-It prints each count that differs, allocations included, then the change of median, p95 and p99, and of the GPU's when both reports have them. It exits with 0 when both did the same work, 1 when the work differs and 2 when it cannot read a report. Times never decide the status. They are compared only between runs that agree on build, machine label, GPU, text service and profiling, and allocations only between equal builds.
+It prints each count that differs, allocations included, then the change of median, p95 and p99, and of the GPU's and the glyph uploads' when both reports have them. It exits with 0 when both did the same work, 1 when the work differs and 2 when it cannot read a report. Times never decide the status. They are compared only between runs that agree on build, machine label, GPU, text service and profiling, and allocations only between equal builds.
 
 For before/after measurements, keep the compiler, build configuration, machine, warmup, sample count and workload inputs fixed. Use the counters to identify workload changes, such as an edited item against a larger document tree, and compare repeated runs when shifts are close to the observed timing spread. The suite measures in-process host and core work plus scalar CPU capture. Only the Vulkan benchmark executes on a GPU. The suite's reporting excludes native presentation, file IO and process startup.
 
