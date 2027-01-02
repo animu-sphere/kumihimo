@@ -90,6 +90,23 @@ benchmark::Workload gpu_frames() {
                 return Counters{};
             }};
 }
+// Measures, then shapes, one text inside a frame, as a host with real fonts times them.
+benchmark::Workload timed_text() {
+    return {"text", "One text", [](Sample& sample) {
+                PlaceholderTextShaper cells;
+                std::optional<benchmark::TimedText> timed;
+                if (sample.profiler) timed.emplace(cells, *sample.profiler);
+                TextShaper& text = timed ? static_cast<TextShaper&>(*timed) : cells;
+                CHECK(text.shaping_revision() == cells.shaping_revision());
+                sample.time([&] {
+                    if (sample.profiler) sample.profiler->begin();
+                    CHECK(text.measure("ab", {}).value == cells.measure("ab", {}).value);
+                    CHECK(text.shape("ab", {}).value == cells.shape("ab", {}).value);
+                    if (sample.profiler) sample.profiler->end(FrameOutcome::accepted);
+                });
+                return Counters{};
+            }};
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -118,6 +135,14 @@ int main(int argc, char** argv) try {
     const auto& profile = at(workload, "profile");
     CHECK(number(at(profile, "work"), "frames") == 10 && number(at(profile, "work"), "outcome_accepted") == 10);
     CHECK(number(at(at(profile, "stage_exclusive_ns"), "paint"), "operations") == 10);
+
+    // Text work is a stage of its own.
+    const std::array text{timed_text()};
+    CHECK(measured(path("text"), text) == 0);
+    const auto texts = report(path("text"));
+    const auto& text_profile = at(std::get<JsonValue::Array>(at(texts, "workloads").value).front(), "profile");
+    CHECK(number(at(text_profile, "work"), "text_calls") == 2);
+    CHECK(number(at(at(text_profile, "stage_exclusive_ns"), "text"), "operations") == 1);
 
     // Two runs of the same work are equal whatever their times; other work or allocations are not.
     CHECK(benchmark::compare(path("few"), path("again")) == 0);

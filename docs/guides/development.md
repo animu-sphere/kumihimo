@@ -674,7 +674,7 @@ Each example should prove one boundary and identify placeholder behavior. Schedu
 
 ## Performance Benchmark Suite
 
-Two reference applications have a window-free benchmark mode: the [Hierarchy / Inspector application](inspector-hierarchy.md) for editing a desktop tool, and the [game UI](../integrations/game-ui.md#reference-application) for sequences of frames. Build them in Release. Both use their ordinary host and a placeholder text service.
+Two reference applications have a window-free benchmark mode: the [Hierarchy / Inspector application](inspector-hierarchy.md) for editing a desktop tool, and the [game UI](../integrations/game-ui.md#reference-application) for sequences of frames. Build them in Release. Both use their ordinary host and a placeholder text service, and the Inspector can use [real fonts](#benchmark-with-real-fonts) instead.
 
 ```powershell
 cmake --build build --config Release --target kumihimo_inspector_hierarchy kumihimo_game_ui
@@ -697,11 +697,26 @@ The Inspector's workloads each time one operation:
 | --- | --- |
 | `launch` | Construct a fresh 17-item Inspector through publication of its first view. |
 | `name-edit`, `name-edit-128` | Commit a single text input through the normal keyboard and command path with the Cube name already focused and selected. The scenes have 17 and 128 items, respectively. |
+| `name-edit-mixed` | Commit `立方体 Cube` where all 17 items have names of Japanese and Latin text and the Cube has notes of both that wrap. |
 | `hover` | Move the pointer from the Cube row to the Sphere row of the default Inspector, which restyles both rows within the accepted tree. |
 | `narrow-resize` | Resize the default Inspector to 492 × 384 logical units and publish the resulting view. |
+| `narrow-resize-mixed` | The same resize with the mixed names and notes of `name-edit-mixed`. |
 | `layout` | Run full-tree layout on the initial Inspector's resolved styles and scroll offsets. `text_measurements` counts the measurements the pass asks of the text service. |
 | `replay` | Play the existing `edit-name` recording in memory, from the launch view through the renamed, focused Sphere. |
-| `cpu-render` | Capture the initial paint list with the scalar CPU renderer at scale 1, using synthetic glyph rasterization and a fresh glyph cache. The timed capture includes glyph atlas preparation and target allocation. |
+| `cpu-render` | Capture the initial paint list with the scalar CPU renderer at scale 1, using synthetic glyph rasterization, or that of the real fonts, and a fresh glyph cache. The timed capture includes glyph atlas preparation and target allocation. |
+
+### Benchmark with real fonts
+
+A trailing `--fonts builtin` or `--fonts profile` runs the Inspector's workloads with the [pinned real fonts](ui-kit.md#real-fonts), and `text_service` names the font libraries with their versions:
+
+```powershell
+$inspector = '.\build\Release\kumihimo_inspector_hierarchy.exe'
+& $inspector --benchmark all --profile --out build\fonts.json --fonts builtin
+```
+
+With `--profile` the cost of text then has figures of its own. The `text` stage is measuring and shaping, which the `layout` and `paint` times leave out, and `text_calls` counts them. `render_prepare` is rasterizing glyphs and preparing the atlas in the updates that accept a frame, and the [glyph counters](../architecture/inspection.md#implemented-frame-profiling) say how many glyphs the cache held or had to rasterize and how large the atlas is. `launch` starts with an empty glyph cache; the edits, `hover` and the resizes start with a filled one. `layout` and `replay` time no stages. The Vulkan benchmark below draws placeholder text, so uploading glyphs to a GPU is not measured.
+
+### Frame workloads
 
 The game UI's time a frame at 60 frames per second: the world's new values projected into the HUD, both runtimes advanced and their draw lists ready.
 
@@ -744,9 +759,9 @@ Compare the reports of two builds:
 & $benchmark --benchmark --compare build\before.json build\after.json
 ```
 
-It prints each count that differs, allocations included, then the change of median, p95 and p99, and of the GPU's when both reports have them. It exits with 0 when both did the same work, 1 when the work differs and 2 when it cannot read a report. Times never decide the status. They are compared only between runs that agree on build, machine label, GPU and profiling, and allocations only between equal builds.
+It prints each count that differs, allocations included, then the change of median, p95 and p99, and of the GPU's when both reports have them. It exits with 0 when both did the same work, 1 when the work differs and 2 when it cannot read a report. Times never decide the status. They are compared only between runs that agree on build, machine label, GPU, text service and profiling, and allocations only between equal builds.
 
-For before/after measurements, keep the compiler, build configuration, machine, warmup, sample count and workload inputs fixed. Use the counters to identify workload changes, such as an edited item against a larger document tree, and compare repeated runs when shifts are close to the observed timing spread. The suite measures in-process host and core work plus scalar CPU capture. Only the Vulkan benchmark executes on a GPU. The suite's reporting excludes native presentation, real-font shaping, file IO and process startup.
+For before/after measurements, keep the compiler, build configuration, machine, warmup, sample count and workload inputs fixed. Use the counters to identify workload changes, such as an edited item against a larger document tree, and compare repeated runs when shifts are close to the observed timing spread. The suite measures in-process host and core work plus scalar CPU capture. Only the Vulkan benchmark executes on a GPU. The suite's reporting excludes native presentation, file IO and process startup.
 
 ## Documentation checks
 

@@ -68,6 +68,15 @@ if(TARGET kumihimo_snapshot_cli)
     set_tests_properties(inspector_hierarchy_explain PROPERTIES FIXTURES_REQUIRED inspector_hierarchy_explained
         PASS_REGULAR_EXPRESSION "width 120: fit-content: the available 670 kept between 29 and 120")
 endif()
+# The same workloads with the pinned real fonts of each backend this build has.
+if(KUMIHIMO_BUILD_FONTS_BUILTIN AND KUMIHIMO_BUILD_DEFAULT_FONTS)
+    kumihimo_add_check(inspector_hierarchy_benchmark_fonts.builtin kumihimo_inspector_hierarchy smoke inspector
+        --benchmark all --warmup 0 --samples 2 --profile --fonts builtin)
+    if(KUMIHIMO_BUILD_FONTS)
+        kumihimo_add_check(inspector_hierarchy_benchmark_fonts.profile kumihimo_inspector_hierarchy smoke inspector
+            --benchmark all --warmup 0 --samples 2 --profile --fonts profile)
+    endif()
+endif()
 # An agent's palette command after a scenario writes the resulting screen as a bundle.
 kumihimo_add_check(inspector_hierarchy_invoke kumihimo_inspector_hierarchy smoke inspector
     --invoke edit-name edit.undo ${CMAKE_CURRENT_BINARY_DIR}/inspector-invoke/edit-name-undo)
