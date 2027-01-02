@@ -226,6 +226,43 @@ void wrapping() {
           "An oversized word keeps its own line");
 }
 
+// Text of every size in a line stands on one baseline, also where the line wraps and inside one unit.
+void baselines() {
+    const StyleDeclarations large{.text = {.size = 32.f}}, small{.text = {.size = 8.f}};
+    Fixture f({ui::RichSpan{"one "}, ui::RichSpan{"Two", large}, ui::RichSpan{"! "}, ui::RichSpan{"three ", small},
+               ui::RichLink{"guide", "guide", "open.guide"},
+               ui::Row({ui::Text("new")}, {.id = "badge", .style = {.padding = Edges{5, 6, 3, 6}}}),
+               ui::Box({}, {.id = "dot", .style = {.width = Dimension::points(6), .height = Dimension::points(6)}}),
+               ui::Box({}, {.id = "low",
+                            .style = {.align_self = AlignSelf::baseline,
+                                      .width = Dimension::points(6),
+                                      .height = Dimension::points(6)}})});
+    const auto& line = f.line();
+    check(units(line) == std::vector<std::string>{"one ", "Two|! ", "three ", "[guide]", "*", "*", "*"},
+          "Mixed sizes keep their units");
+    // The baseline of a Text with a line of 1.25 em whose 0.8 em ascent is centered.
+    const auto baseline = [&](const UiNode& text) {
+        const float size = f.style(text).text.size;
+        return f.box(f.handle(text)).border_box.origin.y + size * (.125f + .8f);
+    };
+    // The 32-unit word gives the line its height and its baseline.
+    const float shared = 8 + 32 * .925f;
+    check(near(f.border("p").size.height, 40), "The largest text gives the line its height");
+    for (const auto* text : {&line.children[0], &line.children[1].children[0], &line.children[1].children[1],
+                             &line.children[2], &f.node("p-link-guide").children[0], &f.node("badge").children[0]})
+        check(near(baseline(*text), shared), "Text leaves the line's baseline: " + text_of(*text));
+    check(near(f.center("dot").y, 28), "An element without text is centered on its line");
+    check(near(f.border("low").origin.y + 6, shared), "An element keeps the alignment it chooses");
+
+    // A wrapped line has a baseline of its own, and one size alone keeps its 20-unit line.
+    Fixture wrapped({ui::RichSpan{"small "}, ui::RichSpan{"Large ", large}, ui::RichSpan{"plain text "}},
+                    {.node = {.id = "p"}}, {160, 200});
+    const auto top = [&](std::size_t n) { return wrapped.box(wrapped.handle(wrapped.line().children[n])).border_box; };
+    check(near(top(0).origin.y, 8 + 32 * .925f - 16 * .925f) && near(top(2).origin.y, 48) &&
+              near(top(3).origin.y, 48) && near(wrapped.border("p").size.height, 60),
+          "Each wrapped line aligns its own text");
+}
+
 void diagnostics() {
     ui::Session session;
     const auto lowered = [&](std::vector<ui::RichContent> content, ui::RichTextProps props = {.node = {.id = "p"}}) {
@@ -401,6 +438,7 @@ int main() {
         composition();
         breaking();
         wrapping();
+        baselines();
         diagnostics();
         semantics();
         document_vocabulary();
