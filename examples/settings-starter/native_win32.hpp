@@ -23,6 +23,8 @@
 #include <string>
 
 namespace settings_native {
+// The user's double-click setting, for RuntimeOptions::double_click_time.
+inline std::chrono::microseconds double_click_time() { return std::chrono::milliseconds(GetDoubleClickTime()); }
 inline void check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }

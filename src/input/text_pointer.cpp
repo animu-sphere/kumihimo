@@ -2,6 +2,7 @@
 #include "../detail/targeting.hpp"
 #include <kumihimo/semantics/semantics.hpp>
 #include <cmath>
+#include <utility>
 
 namespace kumihimo {
 namespace {
@@ -53,6 +54,10 @@ bool interrupts(const InputEvent& event) {
            std::holds_alternative<Cancel>(event.data);
 }
 
+bool close_to(Point a, Point b) {
+    return std::hypot(a.x - b.x, a.y - b.y) <= TextPointerDispatcher::double_click_distance;
+}
+
 } // namespace
 
 Result<std::optional<NodeHandle>> text_pointer_target(const HitTestInput& input, Point position) {
@@ -96,17 +101,32 @@ Result<TextPointerDispatchResult> TextPointerDispatcher::dispatch(const HitTestI
         result.value = input.tree->find(*input.tree->get(field)->id + "-value");
         result.point = point;
         result.extend = extend;
+        result.words = drag_->words;
     };
     if (const auto* press = std::get_if<PointerDown>(&event.data)) {
+        const auto first = std::exchange(first_, std::nullopt);
         if (drag_ || press->button != PointerButton::primary) return {result, {}};
         const detail::Targeting targeting(input);
         const auto target = target_at(input, targeting, press->position);
         if (!target) return {result, {}};
         const auto* node = input.tree->get(*target);
-        drag_ = Drag{press->pointer, *node->id, node->events.at("activate")};
+        const bool shift = press->modifiers.shift;
+        const bool second = !shift && first && first->pointer == press->pointer && first->id == *node->id &&
+                            close_to(first->point, press->position) && event.timestamp >= first->time &&
+                            event.timestamp - first->time <= double_click_time_ && double_click_time_.count() > 0;
+        drag_ = Drag{press->pointer, *node->id, node->events.at("activate"), second};
+        if (!shift && !second) first_ = Press{press->pointer, *node->id, press->position, event.timestamp};
         report(*target, press->position, press->modifiers.shift);
         result.focus = target;
         return {result, {}};
+    }
+    // What comes between two presses can part them, also when no field is captured.
+    if (const auto* move = std::get_if<PointerMove>(&event.data)) {
+        if (first_ && move->pointer == first_->pointer && !close_to(first_->point, move->position)) first_.reset();
+    } else if (const auto* lost = std::get_if<PointerCancel>(&event.data)) {
+        if (first_ && lost->pointer == first_->pointer) first_.reset();
+    } else if (std::holds_alternative<Scroll>(event.data) || interrupts(event)) {
+        first_.reset();
     }
     if (!owner) return {result, {}};
     if (const auto* move = std::get_if<PointerMove>(&event.data)) {
@@ -117,7 +137,7 @@ Result<TextPointerDispatchResult> TextPointerDispatcher::dispatch(const HitTestI
         if (release->pointer != drag_->pointer || release->button != PointerButton::primary) return {result, {}};
         report(*owner, release->position, true);
         result.ended = true;
-        reset();
+        drag_.reset(); // Keeps the press for a second one.
         return {result, {}};
     }
     if (const auto* lost = std::get_if<PointerCancel>(&event.data)) {

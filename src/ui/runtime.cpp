@@ -953,7 +953,8 @@ struct Runtime::Host final : CommandHost {
 
 Runtime::Runtime(RuntimeOptions options)
     : options_(options), sheet_(options.sheet ? options.sheet : &no_sheet), theme_(options.theme), host_sheet_(sheet_),
-      shaders_(options.shaders), motion_(options.motion), viewport_(options.viewport) {
+      shaders_(options.shaders), motion_(options.motion), viewport_(options.viewport),
+      text_pointer_(options.double_click_time) {
     auto& reactive = session_.runtime_;
     const auto own = reactive.owner(reactive.root(), "runtime");
     session_.open_list_ = reactive.signal(own, "open_list", std::string());
@@ -3865,12 +3866,17 @@ std::optional<Result<RuntimeUpdate>> Runtime::place(const InputEvent& event, Com
                                      {content.size.width});
     if (!carets) return fail<RuntimeUpdate>(carets);
     const auto point = box->transform.unmap(*placed.point);
-    const auto offset = carets.value->offset_at({point.x - content.origin.x, point.y - content.origin.y});
-    const auto anchor = placed.extend ? state->second.anchor : offset;
-    if (anchor == state->second.anchor && offset == state->second.caret)
+    const Point local{point.x - content.origin.x, point.y - content.origin.y};
+    TextEditSelection selection;
+    if (placed.words) {
+        selection = text_word_selection(state->second, carets.value->character_at(local), placed.extend);
+    } else {
+        selection.caret = carets.value->offset_at(local);
+        selection.anchor = placed.extend ? state->second.anchor : selection.caret;
+    }
+    if (selection.anchor == state->second.anchor && selection.caret == state->second.caret)
         return Result<RuntimeUpdate>{std::move(update), {}};
-    auto requested =
-        edit(*placed.input, state->second, TextEditSelection{anchor, offset}, std::move(update), source, false);
+    auto requested = edit(*placed.input, state->second, selection, std::move(update), source, false);
     // A rejected selection ends the drag, so later moves request nothing more.
     if (requested && requested.value->executions.back().outcome.status != CommandOutcomeStatus::success)
         text_pointer_.reset();

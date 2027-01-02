@@ -279,6 +279,10 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     // One runtime lifetime; these weak state and derived handles expire with it.
     // The application's clipboard, kept in memory; a desktop host would read and write the platform's instead.
     std::string clipboard;
+    auto double_click_time = TextPointerDispatcher::default_double_click_time;
+#ifdef _WIN32
+    if (native) double_click_time = settings_native::double_click_time();
+#endif
     ui::Runtime app({.viewport = viewport,
                      .text = &text,
                      .sheet = &sheet,
@@ -286,7 +290,8 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                                    [&](std::string_view copied) {
                                        clipboard = copied;
                                        return std::vector<Diagnostic>{};
-                                   }}});
+                                   }},
+                     .double_click_time = double_click_time});
     // The draft and UI state the form is composed from. Commands stage changes to them, and the runtime
     // writes them back if the replacement presentation fails.
     const auto username = app.state("username", take(make_text_edit_state(1, "Ada")));

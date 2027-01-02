@@ -50,6 +50,9 @@ struct TextCaretLayout {
     std::size_t offset_at(std::size_t line, float x) const;
     // The stop nearest `point` on the line containing its y, clamped to the first and last line.
     std::size_t offset_at(Point point) const;
+    // The start of the grapheme cluster drawn at `point`, whichever half of it the point is on, or a hard line's
+    // end past its text; clamped as offset_at is. What a double click takes its word from.
+    std::size_t character_at(Point point) const;
     // The last caret offset that still presents on `line`: its end for a hard line, or its last
     // stop for a soft line, whose end presents at the start of the next line.
     std::size_t line_end(std::size_t line) const;

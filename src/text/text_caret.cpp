@@ -5,6 +5,16 @@
 
 namespace kumihimo {
 
+namespace {
+// The line that `y` is on, clamped to the first and last.
+std::size_t row_at(const TextCaretLayout& layout, float y) {
+    if (layout.lines.empty() || !(layout.line_height > 0) || !(y > 0)) return 0;
+    const float row = std::floor(y / layout.line_height);
+    const auto last = layout.lines.size() - 1;
+    return row >= static_cast<float>(last) ? last : static_cast<std::size_t>(row);
+}
+} // namespace
+
 std::size_t TextCaretLayout::line_of(std::size_t offset) const {
     for (std::size_t i = 0; i < lines.size(); ++i) {
         const auto& line = lines[i];
@@ -38,11 +48,17 @@ std::size_t TextCaretLayout::offset_at(std::size_t index, float x) const {
     return best;
 }
 
-std::size_t TextCaretLayout::offset_at(Point point) const {
-    if (lines.empty() || !(line_height > 0) || !(point.y > 0)) return offset_at(0, point.x);
-    const float row = std::floor(point.y / line_height);
-    const auto last = lines.size() - 1;
-    return offset_at(row >= static_cast<float>(last) ? last : static_cast<std::size_t>(row), point.x);
+std::size_t TextCaretLayout::offset_at(Point point) const { return offset_at(row_at(*this, point.y), point.x); }
+
+std::size_t TextCaretLayout::character_at(Point point) const {
+    if (lines.empty()) return 0;
+    const auto& line = lines[row_at(*this, point.y)];
+    std::size_t at = line.begin;
+    for (const auto& stop : line.stops) {
+        if (stop.x > point.x) break;
+        at = stop.offset;
+    }
+    return at;
 }
 
 std::size_t TextCaretLayout::line_end(std::size_t index) const {

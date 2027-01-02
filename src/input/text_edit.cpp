@@ -138,6 +138,32 @@ std::size_t text_word_right(std::string_view text, std::size_t offset) {
     }
     return end;
 }
+TextWord text_word_at(std::string_view text, std::size_t offset) {
+    offset = std::min(offset, text.size());
+    const auto lf = offset ? text.rfind('\n', offset - 1) : std::string_view::npos;
+    const auto begin = lf == std::string_view::npos ? 0 : lf + 1;
+    const auto end = std::min(text.find('\n', offset), text.size());
+    TextWord word{begin, begin};
+    for (const auto& part : word_parts(text.substr(begin, end - begin), begin)) {
+        word = {part.begin, part.end};
+        if (offset < part.end) break;
+    }
+    return word;
+}
+TextEditSelection text_word_selection(const TextEditState& state, std::size_t offset, bool extend) {
+    const auto word = text_word_at(state.text, offset);
+    if (!extend) return {word.begin, word.end};
+    // A selection to the right begins with its first word, and one to the left ends with it.
+    TextWord first{state.anchor, state.anchor};
+    if (state.caret > state.anchor) {
+        first = text_word_at(state.text, state.anchor);
+    } else if (state.caret < state.anchor && state.text[state.anchor - 1] != '\n') {
+        // The word that ends at the anchor holds the cluster before it; none does at a line's start.
+        first = text_word_at(state.text, text_grapheme_left(state.text, state.anchor));
+    }
+    if (offset < first.begin) return {first.end, word.begin};
+    return {first.begin, std::max(first.end, word.end)};
+}
 Result<TextEditState> make_text_edit_state(std::uint64_t owner, std::string text, TextLines lines) {
     if (!owner) return error("invalid_owner", "/edit/owner", "Host must supply a nonzero editing lifetime.");
     if (lines != TextLines::single && lines != TextLines::multiple)

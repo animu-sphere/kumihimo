@@ -28,6 +28,8 @@ Arrow keys, Backspace and Delete take one [grapheme cluster](../architecture/tex
 
 A move to the left skips the preceding spaces and then goes to the start of the word before them; an LF reached without skipping anything is one step of its own, so the caret stops at a line start before joining the previous line. A move to the right steps over one LF at the caret, or goes to the end of the word at the caret and past the spaces after it. From inside a word, either move goes to that word's own edge. No dictionary is used, so a word written in two scripts, such as `見る`, is two words.
 
+`text_word_at` returns the word that holds an offset, or the run of spaces or punctuation there; at a line's end it is the line's last one. `text_word_selection` gives the selection of a [double click](#place-the-caret-with-the-pointer) and its drag.
+
 ## Caret geometry
 
 `layout_text_carets(shaper, text, style, constraints)` in `<kumihimo/text/text_caret.hpp>` returns the `TextCaretLayout` of one Text box. Pass the same text, resolved `TextStyle` and content width that layout and paint use. Each `TextCaretLine` is one visual row: LF ends a hard line and wrapping ends a soft one, which is where the next row begins. Stops are grapheme cluster starts, also between the letters of a ligature, plus each hard line's end, with x taken from glyph pen positions or the line's measured advance.
@@ -35,6 +37,7 @@ A move to the left skips the preceding spaces and then goes to the start of the 
 - `line_of(offset)` returns the presenting row; a wrap boundary belongs to the following row.
 - `caret(offset)` is a 1-unit-wide, line-height-tall rectangle relative to the Text box, for candidate-window placement or a host-drawn caret.
 - `offset_at(row, x)` and `offset_at(point)` return the nearest stop, clamped to the existing rows.
+- `character_at(point)` is the start of the cluster drawn there, whichever half of it the point is on, or the end of a hard row past its text.
 - `line_end(row)` is the last offset that presents on that row: a soft row ends at its last stop.
 - `range(begin, end)` returns one rectangle per row presenting part of the byte range, in either order. A row continued by the range reaches its `right` edge, the measured end of its text; a selected LF adds half a line height, so selected breaks and empty rows stay visible.
 
@@ -53,6 +56,7 @@ Editing presentation is host state: it is not part of the document, semantics or
 - A primary press on the editor or one of its parts, other than `<id>-label`, captures the pointer, returns the owner as `focus` and reports the press position as `point`, with `extend` when Shift is held. `text_pointer_target` answers whether a position would start one, for example to show an I-beam cursor. Disabled editors are not targets.
 - Each move of the captured pointer and its primary release report the position with `extend`, so the press stays the anchor. Positions outside the editor still report; caret lookup clamps them to its rows.
 - `value` names the `<id>-value` Text. Map `point` into its content box, take `offset_at` from its caret layout and request `TextEditSelection{extend ? anchor : offset, offset}` through the editor's command. Skip a selection equal to the observed one and do not request one while a composition is open.
+- `words` marks a double click: a second press of the same pointer on the same field, at most 4 units from the first and within the time the constructor takes, 500 ms by default, by the timestamps of the events. Pass the platform's setting, such as `GetDoubleClickTime`; zero turns double clicks off. Request `text_word_selection(state, offset, extend)` with the `character_at` of `point`. The press selects the word without the spaces after it, and its drag whole words in either direction, always with the first. Shift, a move away, a key, a wheel or `PointerCancel` begins a new count, and so does the press after a double click.
 - `PointerCancel` ends capture and keeps the last selection. Keyboard, text and logical input end capture unconsumed; KeyUp, Scroll and other pointers pass through. Call `refresh` at each accepted replacement: capture survives edits and ends when the editor disappears, changes command or becomes ineligible.
 
 ## Semantics and document vocabulary
@@ -79,6 +83,6 @@ cmake --build build --config Debug --target kumihimo_text_edit_tests kumihimo_te
 ctest --test-dir build -C Debug -R '^(text_edit|text_caret|text_editor|text_pointer|paint|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
-The [logical editing](../../tests/input/text_edit_tests.cpp), [caret geometry](../../tests/text/text_caret_tests.cpp), [text pointer](../../tests/input/text_pointer_tests.cpp), [paint](../../tests/render/paint_tests.cpp) and [TextEditor](../../tests/input/text_editor_tests.cpp) owner tests cover LF editing and CR rejection, line modes, word moves and erasure, hard/soft rows, stops, ranges and clamped lookups, cluster stops, pointer targets, capture and replacement, editing paint order and validation, generated parts, wrapped presentation, preedit, semantics, Tab order, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2 and lowering rejection.
+The [logical editing](../../tests/input/text_edit_tests.cpp), [caret geometry](../../tests/text/text_caret_tests.cpp), [text pointer](../../tests/input/text_pointer_tests.cpp), [paint](../../tests/render/paint_tests.cpp) and [TextEditor](../../tests/input/text_editor_tests.cpp) owner tests cover LF editing and CR rejection, line modes, word moves and erasure, hard/soft rows, stops, ranges and clamped lookups, cluster stops, pointer targets, capture, double clicks and replacement, editing paint order and validation, generated parts, wrapped presentation, preedit, semantics, Tab order, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2 and lowering rejection.
 
-Double-click word selection, scrolling inside the editor or while drag-selecting, caret blinking, editing presentation in Replay, undo/redo inside the widget, bidirectional caret movement, native editable accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.
+Triple-click line selection, scrolling inside the editor or while drag-selecting, caret blinking, editing presentation in Replay, undo/redo inside the widget, bidirectional caret movement, native editable accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.

@@ -38,6 +38,12 @@ void hard_lines() {
               layout.offset_at({99, 30}) == 3 && layout.offset_at({-5, 60}) == 4 && layout.offset_at({99, -10}) == 2 &&
               layout.offset_at({99, 1000}) == 10,
           "Point lookup clamps lines and takes the nearest, earlier stop");
+    check(layout.character_at({1, 1}) == 0 && layout.character_at({9, 1}) == 0 && layout.character_at({10, 1}) == 1 &&
+              layout.character_at({99, 1}) == 2 && layout.character_at({-5, 60}) == 4 &&
+              layout.character_at({19, 60}) == 7 && layout.character_at({5, 30}) == 3 &&
+              layout.character_at({5, -10}) == 0 && layout.character_at({99, 1000}) == 10 &&
+              TextCaretLayout{}.character_at({5, 5}) == 0,
+          "Character lookup takes the character on either half of it, or the line's end past its text");
     check(layout.line_end(0) == 2 && layout.line_end(1) == 3, "Hard lines end at their LF");
     using Rects = std::vector<Rect>;
     check(layout.range(1, 2) == Rects{{{10, 0}, {10, 25}}} && layout.range(2, 1) == layout.range(1, 2) &&
