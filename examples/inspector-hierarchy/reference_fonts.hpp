@@ -26,6 +26,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace reference_fonts {
@@ -39,6 +40,7 @@ struct Fonts {
     std::optional<std::string> service;
     std::string glyphs; // The bundle's glyph coverage source.
     kumihimo::FontBackend backend;
+    std::vector<std::pair<kumihimo::FontId, std::string>> faces; // What each registered face is called.
 };
 
 inline void check(const std::vector<kumihimo::Diagnostic>& diagnostics) {
@@ -76,6 +78,21 @@ inline kumihimo::FontRoles register_all(kumihimo::FontRegistrar& registrar) {
     const auto regular = read(JapaneseFont::noto_sans_jp_regular), bold = read(JapaneseFont::noto_sans_jp_bold);
     check(register_japanese_fonts(registrar, {regular, bold}));
     return *roles.value;
+}
+
+// The family and weight of every face register_all registers.
+inline std::vector<std::pair<kumihimo::FontId, std::string>> face_names() {
+    using namespace kumihimo::default_fonts;
+    std::vector<std::pair<kumihimo::FontId, std::string>> names;
+    const auto add = [&](auto records, kumihimo::FontId first) {
+        for (const auto& record : records) {
+            names.emplace_back(first, std::string(record.family) + " " + std::to_string(record.weight));
+            ++first.value;
+        }
+    };
+    add(fonts(), DefaultFontIds{}.first_face);
+    add(japanese_fonts(), JapaneseFontIds{}.first_face);
+    return names;
 }
 
 #ifdef REFERENCE_FONTS_PROFILE
@@ -131,7 +148,8 @@ inline Fonts load(std::string_view backend) {
                 {},
                 "reference-fonts-builtin",
                 "stb-truetype-grayscale",
-                kumihimo::BuiltinFontShaper::backend()};
+                kumihimo::BuiltinFontShaper::backend(),
+                face_names()};
     }
     if (backend == "profile") {
 #ifdef REFERENCE_FONTS_PROFILE
@@ -148,7 +166,8 @@ inline Fonts load(std::string_view backend) {
                 {kumihimo::ReplayText::Kind::font_profile, "reference-fonts", std::move(*digest.value)},
                 std::nullopt,
                 "freetype-grayscale",
-                kumihimo::FontShaper::backend()};
+                kumihimo::FontShaper::backend(),
+                face_names()};
 #else
         throw std::runtime_error("--fonts profile requires a build with KUMIHIMO_BUILD_FONTS=ON");
 #endif

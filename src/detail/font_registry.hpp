@@ -209,6 +209,13 @@ public:
         return {selected.front(), {std::next(selected.begin()), selected.end()}};
     }
 
+    // TextShaper::face_stack of the service.
+    std::vector<FontId> face_stack(const TextStyle& style) const {
+        auto selected = select(style);
+        selected.fallbacks.insert(selected.fallbacks.begin(), selected.primary);
+        return std::move(selected.fallbacks);
+    }
+
 private:
     static std::uint64_t next_revision() {
         static std::atomic<std::uint64_t> last{0};

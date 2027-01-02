@@ -148,6 +148,7 @@ Result<ProfileFontShaper> ProfileFontShaper::create(FontProfile profile) {
 std::optional<FontId> ProfileFontShaper::find_alias(std::string_view name) const { return shaper_.find_alias(name); }
 std::uint64_t ProfileFontShaper::face_revision(FontId font) const { return shaper_.face_revision(font); }
 std::optional<std::uint64_t> ProfileFontShaper::shaping_revision() const { return shaper_.shaping_revision(); }
+std::vector<FontId> ProfileFontShaper::face_stack(const TextStyle& style) const { return shaper_.face_stack(style); }
 Result<GlyphBitmap> ProfileFontShaper::rasterize(const GlyphRasterRequest& request) {
     return shaper_.rasterize(request);
 }

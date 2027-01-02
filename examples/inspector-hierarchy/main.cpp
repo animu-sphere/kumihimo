@@ -20,6 +20,7 @@
 #include <kumihimo/inspection/capabilities.hpp>
 #include <kumihimo/inspection/semantic_diff.hpp>
 #include <kumihimo/inspection/inspection.hpp>
+#include <kumihimo/inspection/text_fonts.hpp>
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/replay/replay_serialization.hpp>
@@ -32,6 +33,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iomanip>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -39,6 +41,7 @@
 #include <numeric>
 #include <set>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include "../../tools/benchmark/benchmark.hpp"
 #include "cell_text.hpp"
@@ -129,8 +132,71 @@ bool panel_shown(const DockLayout& dock, std::string_view panel) {
 constexpr std::string_view performance_command = "performance";
 constexpr std::size_t performance_frames = 120;
 constexpr double performance_refresh = .1;
+// The faces that supply the shown text, by name in the order of their first use, and the characters none of them has.
+struct FontsShown {
+    struct Face {
+        std::string name;
+        std::size_t glyphs = 0;
+        std::size_t fallback = 0; // Of the glyphs, those of texts whose first face lacks the character.
+        bool operator==(const Face&) const = default;
+    };
+    std::size_t texts = 0;
+    std::vector<Face> faces;
+    std::size_t missing = 0;
+    std::string first_missing; // Its code point and where it is; the character itself cannot be shown.
+    bool operator==(const FontsShown&) const = default;
+};
+using FaceNames = std::vector<std::pair<FontId, std::string>>;
+FontsShown fonts_shown(const UiTree& tree, const std::vector<TextFontObservation>& observed, const FaceNames& names) {
+    FontsShown shown{.texts = observed.size()};
+    for (const auto& text : observed) {
+        for (const auto& use : text.faces) {
+            const auto named =
+                std::find_if(names.begin(), names.end(), [&](const auto& entry) { return entry.first == use.face; });
+            const auto name = named != names.end() ? named->second
+                              : names.empty()      ? "Fixed cells"
+                                                   : "Font " + std::to_string(use.face.value);
+            auto face = std::find_if(shown.faces.begin(), shown.faces.end(),
+                                     [&](const FontsShown::Face& entry) { return entry.name == name; });
+            if (face == shown.faces.end()) face = shown.faces.insert(face, {name});
+            face->glyphs += use.glyphs;
+            if (use.fallback) face->fallback += use.glyphs;
+        }
+        if (!shown.missing && !text.missing.empty()) {
+            const auto& value = std::get<std::string>(tree.get(text.node)->properties.find("text")->second);
+            std::size_t at = text.missing.front();
+            const auto scalar = inspector_text::decode(value, at);
+            std::ostringstream code;
+            code << "U+" << std::uppercase << std::hex << std::setw(4) << std::setfill('0') << scalar;
+            // The nearest element at or above the Text that has an author ID.
+            std::string place;
+            const std::function<bool(NodeHandle)> locate = [&](NodeHandle node) {
+                if (node == text.node) return true;
+                for (const auto child : tree.children(node))
+                    if (locate(child)) {
+                        if (const auto& id = tree.get(child)->id; place.empty() && id) place = *id;
+                        return true;
+                    }
+                return false;
+            };
+            (void)locate(tree.root());
+            shown.first_missing = code.str() + (place.empty() ? "" : " in " + place);
+        }
+        shown.missing += text.missing.size();
+    }
+    return shown;
+}
+std::string fonts_status(const FontsShown& shown) {
+    const auto count = [](std::size_t value, const char* noun) {
+        return std::to_string(value) + " " + noun + (value == 1 ? "" : "s");
+    };
+    auto status = count(shown.texts, "text") + " shown with " + count(shown.faces.size(), "face") + ". ";
+    if (!shown.missing) return status + "No missing characters.";
+    return status + count(shown.missing, "missing character") + ", first " + shown.first_missing + ".";
+}
 struct PerformanceShown {
     ProfilingSnapshot snapshot;
+    FontsShown fonts;
     bool capturing = false;
     bool paused = false;
     std::optional<std::uint64_t> selected;
@@ -1928,7 +1994,22 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
     panels.push_back({"inspector", "Inspector", "dock.show.inspector", {std::move(inspector)}});
     // The Performance panel joins the layout on request and composes only while its tab is shown.
     std::vector<ui::Element> observation;
-    if (panel_shown(state.dock, "performance"))
+    if (panel_shown(state.dock, "performance")) {
+        std::vector<ui::Element> fonts{
+            ui::Text("Fonts", {.id = "performance-fonts-heading", .style = {.text = {.weight = 700}}})};
+        if (performance.fonts.texts) { // Once observed.
+            fonts.push_back(ui::Text(fonts_status(performance.fonts), {.id = "performance-fonts-status"}));
+            std::vector<ui::TableRow> faces;
+            for (const auto& face : performance.fonts.faces)
+                faces.push_back({std::to_string(faces.size()),
+                                 {face.name, std::to_string(face.glyphs), std::to_string(face.fallback)}});
+            fonts.push_back(ui::Table("Faces of the shown text",
+                                      {{"face", "Face", GridTrack::fraction()},
+                                       {"glyphs", "Glyphs", GridTrack::points(80)},
+                                       {"fallback", "As fallback", GridTrack::points(100)}},
+                                      std::move(faces), {.node = {.id = "performance-fonts"}}));
+        } else
+            fonts.push_back(ui::Text("No text observed yet.", {.id = "performance-fonts-status"}));
         observation.push_back(ui::ScrollView(
             {take(ui::PerformancePanel(performance.snapshot, {.node = {.id = "performance"},
                                                               .command = std::string(performance_command),
@@ -1938,9 +2019,11 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
                                                               .paused = performance.paused,
                                                               .inclusive = true,
                                                               .selected = performance.selected,
-                                                              .button = {.classes = {"control"}}}))},
+                                                              .button = {.classes = {"control"}}})),
+             ui::Column(std::move(fonts), {.id = "performance-fonts-view", .style = {.gap = 8.f}})},
             {.id = "performance-view",
-             .style = {.min_height = 0.f, .padding = Edges{0, 6, 0, 6}, .grow = 1.f, .shrink = 1.f}}));
+             .style = {.min_height = 0.f, .padding = Edges{0, 6, 0, 6}, .gap = 12.f, .grow = 1.f, .shrink = 1.f}}));
+    }
     if (dock_panel_stack(state.dock, "performance"))
         panels.push_back({"performance", "Performance", "dock.show.performance", std::move(observation)});
     const auto tab = tab_drag.read();
@@ -2091,6 +2174,7 @@ struct TextService final : TextShaper {
     std::optional<std::uint64_t> shaping_revision() const override {
         return reject ? std::nullopt : delegate.shaping_revision();
     }
+    std::vector<FontId> face_stack(const TextStyle& style) const override { return delegate.face_stack(style); }
 };
 // One host-normalized IME step for the focused text editor; UTF-8 bytes only.
 using ImeStep = ui::ImeStep;
@@ -2239,6 +2323,7 @@ public:
     // The menu bar and the status bar add their heights to a 960x360 workspace.
     Size viewport = default_viewport;
     TextService text;
+    FaceNames face_names; // Of the fonts `text` uses; empty for the cells.
     std::uint64_t executions = 0;
     // Synchronous host services, called after dispatch and outside core traversal.
     std::function<Result<std::string>()> clipboard_read;
@@ -2327,9 +2412,10 @@ public:
     View view{take(CommandSnapshot::publish(registry, 1, CommandMode::production, eligibility))};
 
     explicit App(std::size_t extra_items = default_extra_items, FrameProfiler* profiler = nullptr,
-                 TextShaper* fonts = nullptr,
+                 const reference_fonts::Fonts* fonts = nullptr,
                  std::chrono::microseconds double_click_time = TextPointerDispatcher::default_double_click_time)
-        : text(fonts), state(initial_state(extra_items)), profiler(profiler ? profiler : &owned_profiler),
+        : text(fonts ? fonts->shaper.get() : nullptr), face_names(fonts ? fonts->faces : FaceNames{}),
+          state(initial_state(extra_items)), profiler(profiler ? profiler : &owned_profiler),
           double_click_time(double_click_time) {
         present_material(state);
         sheet = appearance(state, {});
@@ -2440,7 +2526,10 @@ private:
         } else if (name == "pause") {
             // Resuming shows the newest frames at once.
             next.paused = !next.paused;
-            if (!next.paused) next.snapshot = profiler->snapshot(performance_frames);
+            if (!next.paused) {
+                next.snapshot = profiler->snapshot(performance_frames);
+                next.fonts = observe_fonts();
+            }
         } else if (name == "clear") {
             next.snapshot = {};
             next.selected.reset();
@@ -3002,6 +3091,12 @@ public:
         return panel_shown(state.dock, "performance") &&
                performance.read([](const std::shared_ptr<const PerformanceShown>& shown) { return !shown->paused; });
     }
+    // The fonts of the accepted view, the panel's own text included. Runs outside the recorded frames, so its shaping is
+    // in none of their figures.
+    FontsShown observe_fonts() {
+        return fonts_shown(*view.tree, take(observe_text_fonts({view.tree, view.styles, view.layout, &text})),
+                           face_names);
+    }
     // Shows the profiler's newest frames once the live panel's snapshot is performance_refresh seconds old at host
     // time `now`, in nondecreasing seconds; the first call refreshes at once. Returns whether the view changed.
     bool refresh_performance(double now) {
@@ -3009,8 +3104,11 @@ public:
         performance_at = now;
         auto next = *performance.read();
         next.snapshot = profiler->snapshot(performance_frames);
+        next.fonts = observe_fonts();
         next.capturing = profiler->enabled();
-        if (next.snapshot == performance.read()->snapshot && next.capturing == performance.read()->capturing)
+        if (const auto& now_shown = *performance.read(); next.snapshot == now_shown.snapshot &&
+                                                         next.fonts == now_shown.fonts &&
+                                                         next.capturing == now_shown.capturing)
             return false;
         (void)take(call([&] {
             return runtime.update([&](ui::Change& change) {
@@ -8705,6 +8803,25 @@ void performance_smoke() {
                 name("performance-summary").find("median ") != std::string::npos &&
                 app.observed("performance-capture").selected == true,
             "A refresh shows the frames the Inspector's runtime recorded, labelled inclusive");
+    // The fonts of the text on screen: fixed cells here, or a --fonts run's faces.
+    require(name("performance-fonts-status").ends_with(" shown with 1 face. No missing characters.") &&
+                app.observed(ui::table_cell_id("performance-fonts", "0", "face")).value == "Fixed cells" &&
+                app.observed(ui::table_cell_id("performance-fonts", "0", "fallback")).value == "0",
+            "The panel names the face that supplies the shown text");
+    {
+        const auto& tree = *app.view.tree;
+        const auto first_text = [&](NodeHandle node) {
+            while (tree.get(node)->kind != NodeKind::text) node = tree.children(node).front();
+            return node;
+        };
+        const auto title = first_text(*tree.find("performance-fonts-heading"));
+        const auto shown = fonts_shown(tree, {{title, {}, {{1}, {6}}, {{{1}, 3, false}, {{6}, 2, true}}, {0, 4}}},
+                                       {{{1}, "Inter 400"}, {{6}, "Noto Sans JP 400"}});
+        require(shown.faces == std::vector<FontsShown::Face>{{"Inter 400", 3, 0}, {"Noto Sans JP 400", 2, 2}} &&
+                    fonts_status(shown) == "1 text shown with 2 faces. 2 missing characters, first U+0046 in "
+                                           "performance-fonts-heading.",
+                "Faces count their fallback glyphs, and a missing character is named with its element");
+    }
     const auto first = recorded();
     require(!app.refresh_performance(.05), "The display refreshes at most every 100 ms");
     require(app.refresh_performance(.1) && recorded() > first, "A later refresh shows newer frames, its own included");
@@ -8901,6 +9018,17 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          (void)app.refresh_performance(0);
          app.action("performance-latest");
          app.action("performance-older");
+     }},
+    {"fonts",
+     "Performance panel without recorded frames, listing the faces of the shown text with Camera renamed to Japanese",
+     [](App& app, SnapshotRecorder& recorder) {
+         recorder.resize({960, 830 + status_bar_height + menu_bar_height});
+         app.action("hierarchy-item-camera");
+         app.action("tool-rename");
+         app.input({0us, KeyDown{Key::a, {.control = true}}});
+         app.input({0us, kumihimo::TextInput{"\xe5\xb1\x8b\xe4\xb8\x8a\xe3\x82\xab\xe3\x83\xa1\xe3\x83\xa9"}});
+         (void)app.invoke("dock.show.performance");
+         (void)app.refresh_performance(0);
      }},
     {"shadows-motion", "Cast shadows Switch halfway through turning off",
      [](App& app, SnapshotRecorder& recorder) {
@@ -9320,7 +9448,7 @@ int snapshot(std::string_view name, const std::string& directory, const referenc
              bool explain_layout = false) {
     const auto* scenario = find_scenario(name);
     if (!scenario) return 2;
-    App app(default_extra_items, nullptr, fonts ? fonts->shaper.get() : nullptr);
+    App app(default_extra_items, nullptr, fonts);
     SnapshotRecorder recorder(app, scenario->animation, fonts);
     scenario->run(app, recorder);
     write_bundle(app, *scenario, recorder, directory, fonts, explain_layout);
@@ -9334,7 +9462,7 @@ int invoke(std::string_view name, std::string_view command, const std::string& d
            const reference_fonts::Fonts* fonts) {
     const auto* scenario = find_scenario(name);
     if (!scenario) return 2;
-    App app(default_extra_items, nullptr, fonts ? fonts->shaper.get() : nullptr);
+    App app(default_extra_items, nullptr, fonts);
     SnapshotRecorder recorder(app, scenario->animation, fonts);
     scenario->run(app, recorder);
     const auto outcome = app.invoke(command);
@@ -9442,7 +9570,7 @@ int semantic_diff(std::string_view name, const std::string& file) {
 int export_scenario(std::string_view name, const std::string& directory, const reference_fonts::Fonts* fonts) {
     const auto* scenario = find_scenario(name);
     if (!scenario) return 2;
-    App app(default_extra_items, nullptr, fonts ? fonts->shaper.get() : nullptr);
+    App app(default_extra_items, nullptr, fonts);
     SnapshotRecorder recorder(app, scenario->animation, fonts);
     const auto before = accepted_semantics(app);
     scenario->run(app, recorder);
@@ -9475,7 +9603,7 @@ int snapshot_scenarios_registered(std::span<char* const> names) {
 int native(std::string_view mode, const reference_fonts::Fonts* fonts) {
     const bool smoke = mode != "--native", exchange = mode == "--clipboard-smoke";
     if (exchange) settings_native::require_private_clipboard();
-    App app(default_extra_items, nullptr, fonts ? fonts->shaper.get() : nullptr, settings_native::double_click_time());
+    App app(default_extra_items, nullptr, fonts, settings_native::double_click_time());
     settings_native::Glyphs glyphs;
     GlyphCache cache(fonts ? *fonts->rasterizer : static_cast<GlyphRasterizer&>(glyphs));
     CpuFrameCapture frames(&cache);

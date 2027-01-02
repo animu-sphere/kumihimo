@@ -33,7 +33,7 @@ kumihimo_mark_extended_checks(${KUMIHIMO_INSPECTOR_EXTENDED_SMOKE_CASES})
 # when this list and the Inspector's scenario table disagree.
 set(KUMIHIMO_INSPECTOR_SCENARIOS initial edit-name ime multi-select search palette menu-bar submenu display items-grid
     material texture row-drag color-drag dock-drag docked tabbed check-collecting check check-done notices long-names narrow
-    shadows-motion notice-motion performance)
+    shadows-motion notice-motion performance fonts)
 kumihimo_add_check(inspector_hierarchy_snapshot_scenarios kumihimo_inspector_hierarchy smoke inspector
     --snapshot-scenarios ${KUMIHIMO_INSPECTOR_SCENARIOS})
 foreach(scenario IN LISTS KUMIHIMO_INSPECTOR_SCENARIOS)
@@ -72,4 +72,4 @@ endif()
 kumihimo_add_check(inspector_hierarchy_invoke kumihimo_inspector_hierarchy smoke inspector
     --invoke edit-name edit.undo ${CMAKE_CURRENT_BINARY_DIR}/inspector-invoke/edit-name-undo)
 # Real text at launch, in a Japanese composition, in a table with an inline edit and in the smallest window.
-kumihimo_add_reference_font_checks(inspector_hierarchy kumihimo_inspector_hierarchy inspector initial ime items-grid narrow)
+kumihimo_add_reference_font_checks(inspector_hierarchy kumihimo_inspector_hierarchy inspector initial ime items-grid narrow fonts)

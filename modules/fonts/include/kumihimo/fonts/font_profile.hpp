@@ -65,6 +65,7 @@ public:
     Result<TextMetrics> measure(std::string_view, const TextStyle&, const TextConstraints& = {}) override;
     Result<GlyphRun> shape(std::string_view, const TextStyle&, const TextConstraints& = {}) override;
     std::optional<std::uint64_t> shaping_revision() const override;
+    std::vector<FontId> face_stack(const TextStyle&) const override;
 
 private:
     ProfileFontShaper(FontProfile, FontShaper);

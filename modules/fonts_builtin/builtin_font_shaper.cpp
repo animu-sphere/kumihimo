@@ -364,6 +364,11 @@ std::optional<std::uint64_t> BuiltinFontShaper::shaping_revision() const {
     return impl_->registry.revision();
 }
 
+std::vector<FontId> BuiltinFontShaper::face_stack(const TextStyle& style) const {
+    if (!impl_) return {};
+    return impl_->registry.face_stack(style);
+}
+
 Result<GlyphRun> BuiltinFontShaper::shape(std::string_view utf8, const TextStyle& style,
                                           const TextConstraints& constraints) {
     auto errors = validate_text_input(utf8, style, constraints);

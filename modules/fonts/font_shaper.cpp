@@ -378,6 +378,11 @@ std::optional<std::uint64_t> FontShaper::shaping_revision() const {
     return impl_->registry.revision();
 }
 
+std::vector<FontId> FontShaper::face_stack(const TextStyle& style) const {
+    if (!impl_) return {};
+    return impl_->registry.face_stack(style);
+}
+
 Result<GlyphRun> FontShaper::shape(std::string_view utf8, const TextStyle& style, const TextConstraints& constraints) {
     auto errors = validate_text_input(utf8, style, constraints);
     const auto selection = impl_->registry.select(style);

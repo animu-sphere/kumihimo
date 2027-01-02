@@ -90,6 +90,7 @@ add_library(kumihimo_core
     src/inspection/invariants.cpp
     src/inspection/offscreen_runner.cpp
     src/inspection/profiling.cpp
+    src/inspection/text_fonts.cpp
 )
 add_library(kumihimo::core ALIAS kumihimo_core)
 target_include_directories(kumihimo_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
