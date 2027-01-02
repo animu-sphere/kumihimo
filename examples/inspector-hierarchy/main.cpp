@@ -2997,8 +2997,13 @@ public:
         const bool geometry = transitions.geometry_running(now) || moving;
         const bool styling = transitions.running(now) || moving;
         const bool hidden = caret_hidden(now);
-        if (!styling && !hidden && presence_initialized && !notices_presented && state.notices.empty())
-            return view.paint;
+        if (!styling && presence_initialized && !notices_presented && state.notices.empty()) {
+            if (!hidden) return view.paint;
+            auto editing = view.editing;
+            for (auto& field : editing) field.caret.reset();
+            presented = take(runtime.frame_with(editing));
+            return presented;
+        }
         auto shown_styles =
             styling ? transitions.present(now) : std::vector<ResolvedStyle>(view.styles.begin(), view.styles.end());
         if (moving) shown_styles = moves.present(shown_styles, now);
@@ -3751,7 +3756,7 @@ private:
         if (view.editing.empty())
             view.paint = runtime.frame();
         else
-            view.paint = take(build_paint_list({view.tree, view.styles, view.layout, &text, 0, view.editing}));
+            view.paint = take(runtime.frame_with(view.editing));
     }
     // The host dispatchers follow each accepted presentation: a Modal or menu that opened takes focus, one that
     // closed returns it, a popup whose trigger left closes, and drags present their targets again, until nothing

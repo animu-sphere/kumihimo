@@ -9,7 +9,7 @@ The [Hierarchy / Inspector](../guides/inspector-hierarchy.md) is the reference a
 | Outcome | Remaining scope | Done when |
 | --- | --- | --- |
 | Japanese IME | Sessions with a physical Windows IME, clause decoration and the candidate window's place, on the implemented [composition](../architecture/input.md#implemented-ime-composition-state) | Conversion, selection replacement, commit and cancel are validated with a physical IME, with the candidate window beside the caret after scrolling and a DPI change |
-| Text reuse and glyph atlas | Reuse of shaping and layout when only color or the caret changes, and a persistent [glyph atlas](../proposals/fonts.md#dynamic-font-atlas) with bounded pages, uploads of what is new and safe eviction | Recorded workloads show fewer shapings, rasterizations and uploads in a warm frame, and no region is overwritten while a frame in flight reads it, also through eviction and a font replacement |
+| Glyph atlas | A persistent [glyph atlas](../proposals/fonts.md#dynamic-font-atlas) with bounded pages, uploads of what is new and safe eviction | Recorded workloads show less atlas preparation and fewer uploads in a warm frame, and no region is overwritten while a frame in flight reads it, also through eviction and a font replacement |
 
 The last row starts from the [recorded cost of real fonts](../architecture/rendering.md#recorded-cost-of-real-fonts). A cache that does not lower a measured cost is left out, and its candidate returns to the backlog with this page's criteria changed to match.
 

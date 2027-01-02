@@ -4903,6 +4903,18 @@ Result<UiDrawList> Runtime::frame_without(std::span<const NodeHandle> nodes) con
     kumihimo::detail::PaintPass painted;
     return paint(*accepted_->tree, styles, layout, &settled, time_, &prior, painted);
 }
+Result<UiDrawList> Runtime::frame_with(std::span<const TextEditingPaint> editing) const {
+    if (!accepted_) return fail<UiDrawList>(error("runtime_unmounted", "Mount the runtime first."));
+    auto scope = profile_stage(options_.profiler, CpuStage::paint);
+    const PaintInput input{
+        accepted_->tree.get(), accepted_->shown_styles(), &accepted_->shown_layout(), options_.text, time_, editing,
+        external_textures_};
+    // The accepted paint already moved the fades to this time; these copies change nothing of it.
+    auto children = accepted_->moving.children;
+    const auto prior = accepted_->prior_paint(*accepted_);
+    kumihimo::detail::PaintPass painted;
+    return kumihimo::detail::build_paint_list(input, options_.transitions ? &children : nullptr, &prior, painted);
+}
 const InspectionSnapshot& Runtime::inspection() const { return accepted_->inspection(); }
 RuntimePresentation Runtime::presentation() const {
     return {*accepted_->tree, accepted_->shown_styles(), accepted_->shown_layout(), accepted_->commands,
@@ -5099,16 +5111,7 @@ Result<RuntimeUpdate> Runtime::paint_text_editing(Result<RuntimeUpdate> result) 
     // A call that failed may have moved part of the presentation, such as focus, before it did.
     if (result && !result.value->replaced && edited_frame_ && edited_frame_->editing == editing) return result;
 
-    auto scope = profile_stage(options_.profiler, CpuStage::paint);
-    const std::array presented{editing};
-    const PaintInput input{
-        accepted_->tree.get(), accepted_->shown_styles(), &accepted_->shown_layout(), options_.text, time_, presented,
-        external_textures_};
-    // The accepted paint already moved the fades to this time; these copies change nothing of it.
-    auto children = accepted_->moving.children;
-    const auto prior = accepted_->prior_paint(*accepted_);
-    kumihimo::detail::PaintPass painted;
-    auto paint = kumihimo::detail::build_paint_list(input, options_.transitions ? &children : nullptr, &prior, painted);
+    auto paint = frame_with(std::array{editing});
     if (!paint) {
         // The presentation stands; only its caret and selection cannot be shown.
         const bool shown = std::exchange(edited_frame_, std::nullopt).has_value();

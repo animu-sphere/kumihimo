@@ -774,6 +774,11 @@ public:
     // Children that left the presentation and still fade are left out, and entering ones paint without their fade.
     // Fails before mount with runtime_unmounted and for a node of another tree with stale_target.
     Result<UiDrawList> frame_without(std::span<const NodeHandle>) const;
+    // The accepted frame painted again with this editing state of its Text nodes, for a host that places the caret and
+    // the selection itself instead of setting RuntimeOptions::text_editing, whose own it leaves out. The other commands
+    // and every glyph run come from the accepted frame, so a shaper with a shaping revision is not asked again. Fails
+    // before mount with runtime_unmounted and as PaintInput::text_editing does.
+    Result<UiDrawList> frame_with(std::span<const TextEditingPaint>) const;
     // Captured by the first call after the presentation changes, so a host that does not inspect does not pay for it;
     // semantic() and focused() do not capture it for an author ID the presentation has.
     const InspectionSnapshot& inspection() const;
