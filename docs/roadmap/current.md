@@ -10,7 +10,6 @@ The [Hierarchy / Inspector](../guides/inspector-hierarchy.md) is the reference a
 
 | Outcome | Remaining scope | Done when |
 | --- | --- | --- |
-| Saved layouts and closed panels | Closing a [docked panel](../guides/docking.md) from its tab, opening it again where it was, and a versioned form of the layout that a host stores | The Inspector restarts with the arrangement it was left in; a stored layout that names an unknown panel or is damaged is rejected or repaired by a stated rule |
 | Floating panels | Raising a [floating panel](../guides/floating-panel.md) by a press, resizing it, and moving and resizing it by key | Two overlapping panels are raised, moved and resized by pointer and by keyboard, and keep their place and size |
 | Floating and docked | Docking a floating panel, floating a docked one, and docking by keyboard, through one typed command | A panel moves between both forms with its identity, state and focus, and a rejected move changes nothing |
 | Menus | Submenus in [Menu and ContextMenu](../guides/menu-context.md), a hover delay and a pointer path toward an open submenu, and [MenuBar](../guides/menu-bar.md) access keys | A nested ContextMenu is operated by pointer and by keyboard, and focus returns after dismissal |

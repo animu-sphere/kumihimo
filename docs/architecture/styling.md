@@ -189,7 +189,7 @@ Every widget is listed below: the view kinds `kumihimo_view schema` lists and th
 | [LinePlot](../guides/line-plot.md#parts) | `label`, `body`, and in it `axis`, holding `maximum` and `minimum`, and `area`; `legend`, and in it each `entry`, holding `mark` and `entry_label`; `summary` | `canvas`, `text_muted`, `gap_small`, `control_gap` |
 | [HorizontalSplitPane and VerticalSplitPane](../guides/split-pane.md) | `first`, `handle` and `second`; the panes' content takes none | `border`, `border_strong`, `focus`, `accent` |
 | [VerticalScrollbar and HorizontalScrollbar](../guides/scrollbar.md) | the track carries its [look](#implemented-widget-looks); `thumb` | `control`, `border_strong`, `text_muted`, `text_secondary`, `focus`, `border` |
-| [DockSpace](../guides/docking.md) | none | none of its own; its tabs read the Tabs' and its dividers the SplitPane's |
+| [DockSpace](../guides/docking.md) | none | none of its own; its tabs read the Tabs', its dividers the SplitPane's and its close buttons a toast's Dismiss |
 | [DragPreview](../guides/drag-preview.md), [Portal](../guides/portal.md) | none | none |
 
 A few colors are fixed widget defaults rather than tokens, because they mean the same in any theme: a Modal's scrim, a ColorPicker's gradients and thumb edges, a toast mark's severity color and a DockSpace's drop indicator.

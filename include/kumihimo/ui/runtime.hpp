@@ -930,7 +930,8 @@ private:
     void bar(const InputEvent&, CommandSource, Popped&);
     // Each open CommandPalette's Modal and rows, which may move the active row, run it or close the palette.
     void palette(const InputEvent&, CommandSource, Popped&);
-    // Escape and Cancel in the open Modal or Dialog that names a close command, which request it.
+    // Escape and Cancel in the open Modal or Dialog that names a close command, and Delete on a DockSpace's tab, which
+    // request it.
     std::optional<Result<RuntimeUpdate>> dismiss(const InputEvent&, CommandSource);
     // Ends ordinary presses, so a later release activates nothing; whether that restyled the presentation.
     Result<bool> release_presses();

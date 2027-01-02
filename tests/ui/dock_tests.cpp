@@ -120,16 +120,154 @@ void moves() {
           "Resizing a stack or to a nonfinite size must reject");
 }
 
+void closing() {
+    const auto layout = two();
+    auto closed = take(close_panel(layout, "c"));
+    const auto& right = closed.root.panes[1];
+    check(right.panels == std::vector<std::string>{"b", "c"} && right.closed == std::vector<std::string>{"c"} &&
+              right.active == "b" && right.open_panels() == std::vector<std::string>{"b"} &&
+              dock_panels(closed) == std::vector<std::string>{"a", "b"} && !dock_panel_open(closed, "c") &&
+              dock_panel_open(closed, "b") && !dock_panel_open(closed, "z") && dock_panel_stack(closed, "c") == "right",
+          "A closed panel must keep its place and show its neighbor");
+    check(take(activate_panel(closed, "c")) == layout, "Showing a closed panel must open it where it was");
+
+    // The next open panel shows, else the previous one; closed ones are passed over.
+    DockLayout row{dock_stack("s", {"1", "2", "3", "4"}, "2")};
+    row = take(close_panel(row, "3"));
+    check(row.root.active == "2", "Closing a hidden panel must keep the shown one");
+    row = take(close_panel(row, "2"));
+    check(row.root.active == "4", "The next open panel must show");
+    row = take(close_panel(row, "4"));
+    check(row.root.active == "1" && row.root.closed == std::vector<std::string>{"2", "3", "4"},
+          "The previous open panel must show after the last");
+    row = take(close_panel(row, "1"));
+    check(row.root.active.empty() && !row.root.displayed() && validate(row).empty() && dock_panels(row).empty(),
+          "Every panel can close");
+    check(take(activate_panel(row, "3")).root.open_panels() == std::vector<std::string>{"3"},
+          "A panel must open alone in a closed stack");
+
+    // A stack whose panels are all closed keeps its split for them, whatever the order.
+    auto hidden = take(close_panel(take(close_panel(layout, "b")), "c"));
+    check(!hidden.root.panes[1].displayed() && hidden.root.split() && hidden.root.size == 120,
+          "A closed stack must keep its place");
+    check(take(activate_panel(take(activate_panel(hidden, "b")), "c")) == layout,
+          "Panels must return to their stack in order");
+
+    // Moves pass closed panels by: only open panels move, onto stacks that show something.
+    check(rejects(move_panel(hidden, {"b", "left"}), "dock_move") &&
+              rejects(move_panel(hidden, {"a", "right"}), "dock_move") &&
+              rejects(move_panel(closed, {"b", "right", DockPlacement::left, 10}), "dock_move"),
+          "A closed panel, a closed target and the edge of a last open panel's stack must reject");
+    const auto moved = take(move_panel(closed, {"b", "left", DockPlacement::center}));
+    check(moved.root.panes[1].panels == std::vector<std::string>{"c"} && moved.root.panes[1].active.empty() &&
+              validate(moved).empty() && take(activate_panel(moved, "c")).root.panes[1].active == "c",
+          "A stack left with closed panels must keep their place");
+    check(rejects(close_panel(closed, "c"), "dock_panel") && rejects(close_panel(layout, "z"), "dock_panel"),
+          "Closing a closed or missing panel must reject");
+
+    const auto added = take(add_panel(closed, "d", "right"));
+    check(added.root.panes[1].panels == std::vector<std::string>{"b", "c", "d"} && added.root.panes[1].active == "d" &&
+              validate(added).empty(),
+          "An added panel must be the last tab and show");
+    check(
+        rejects(add_panel(closed, "c", "left"), "dock_panel") && rejects(add_panel(layout, "", "left"), "dock_panel") &&
+            rejects(add_panel(layout, "d", "main"), "dock_panel") && rejects(add_panel(layout, "d", "z"), "dock_panel"),
+        "A listed or empty panel and a missing stack must reject");
+
+    auto invalid = closed;
+    invalid.root.panes[1].active = "c";
+    check(has(validate(invalid), "dock_layout", "/root/panes/1/active"), "A closed shown panel must reject");
+    invalid = closed;
+    invalid.root.panes[1].closed.push_back("c");
+    check(has(validate(invalid), "dock_layout", "/root/panes/1/closed/1"), "A panel closed twice must reject");
+    invalid = closed;
+    invalid.root.panes[1].closed = {"a"};
+    check(has(validate(invalid), "dock_layout", "/root/panes/1/closed/0"), "A closed unlisted panel must reject");
+    invalid = hidden;
+    invalid.root.panes[1].active = "b";
+    check(has(validate(invalid), "dock_layout", "/root/panes/1/active"), "A closed stack must show nothing");
+}
+
+void storage() {
+    const std::vector<std::string> known{"a", "b", "c"};
+    auto layout = take(close_panel(two(), "b"));
+    layout.root.size = 120.3f;
+    layout.root.panes[0].key = "left \"1\"\n";
+    const auto json = take(write_dock_layout(layout));
+    const auto read = read_dock_layout(json, known);
+    check(read && *read.value == layout && read.diagnostics.empty() && take(write_dock_layout(*read.value)) == json,
+          "A stored layout must read back equal and write equal bytes");
+    const auto all = take(close_panel(take(close_panel(layout, "a")), "c"));
+    check(take(read_dock_layout(take(write_dock_layout(all)), known)) == all, "A wholly closed layout must read back");
+    check(take(write_dock_layout({dock_stack("s", {"a"})})) ==
+              R"({"root":{"active":"a","closed":[],"key":"s","panels":["a"]},"version":1})"
+              "\n",
+          "The stored form differs");
+
+    // Panels the application no longer has leave, with the stacks and splits they empty.
+    const auto without = [&](const DockLayout& stored, std::vector<std::string> panels) {
+        return read_dock_layout(take(write_dock_layout(stored)), panels);
+    };
+    auto repaired = without(two(), {"a", "b"});
+    check(repaired && repaired.value->root.panes[1].panels == std::vector<std::string>{"b"} &&
+              repaired.value->root.panes[1].active == "b" && repaired.diagnostics.size() == 1 &&
+              repaired.diagnostics[0].code == "dock_layout_panel" &&
+              repaired.diagnostics[0].severity == Severity::warning &&
+              repaired.diagnostics[0].path == "/root/panes/1/panels/1" && repaired.diagnostics[0].byte_offset,
+          "An unknown shown panel must leave with a located warning and show its neighbor");
+    repaired = without(two(), {"b", "c"});
+    check(repaired && *repaired.value == DockLayout{dock_stack("right", {"b", "c"}, "c")},
+          "An emptied stack must leave with its split");
+    repaired = without(all, {"b"});
+    check(repaired && repaired.value->root.key == "right" &&
+              repaired.value->root.closed == std::vector<std::string>{"b"} && validate(*repaired.value).empty() &&
+              repaired.diagnostics.size() == 2 && repaired.diagnostics[0].path == "/root/panes/0/panels/0",
+          "Unknown closed panels must leave too, reported in order");
+    const auto rejected = [&](std::string_view text, std::string_view code, std::string_view path) {
+        const auto result = read_dock_layout(text, known);
+        check(!result && has(result.diagnostics, code, path),
+              std::string(code) + " at " + std::string(path) + " differs");
+    };
+    check(!without(two(), {"z"}) && has(without(two(), {}).diagnostics, "dock_layout_panels", "/root"),
+          "A layout without a known panel must reject");
+
+    rejected("", "json_syntax", "");
+    const auto cut = read_dock_layout(std::string_view(json).substr(0, json.size() / 2), known);
+    check(!cut && cut.diagnostics[0].code == "json_syntax" && cut.diagnostics[0].byte_offset,
+          "A cut off file must reject where it ends");
+    rejected("[]", "dock_layout_type", "");
+    rejected(R"({"root":{}})", "missing_field", "/version");
+    rejected(R"({"version":2,"shape":{}})", "unsupported_version", "/version");
+    rejected(R"({"version":"1","root":{}})", "unsupported_version", "/version");
+    const auto stack = [](std::string fields) { return R"({"version":1,"root":{)" + fields + "}}"; };
+    rejected(stack(R"("key":"s","panels":["a"],"active":"a")"), "missing_field", "/root/closed");
+    rejected(stack(R"("key":"s","panels":["a"],"active":"a","closed":[],"x":1)"), "unknown_field", "/root/x");
+    rejected(stack(R"("key":"s","panels":[1],"active":"a","closed":[])"), "dock_layout_type", "/root/panels/0");
+    rejected(stack(R"("key":"s","panels":["a","a"],"active":"a","closed":[])"), "dock_layout", "/root/panels/1");
+    rejected(stack(R"("key":"s","axis":"diagonal","size":1,"panes":[])"), "dock_layout_axis", "/root/axis");
+    rejected(stack(R"("key":"s","axis":"vertical","size":1,"panes":[])"), "dock_layout", "/root/panes");
+    rejected(stack(R"("key":"s","axis":"vertical","size":1e300,"panes":[])"), "dock_layout", "/root/size");
+    rejected(std::string(max_dock_layout_bytes + 1, ' '), "size_limit", "");
+    std::string deep = R"({"version":1,"root":)";
+    for (int i = 0; i < 100; ++i) deep += R"({"key":"k","axis":"vertical","size":1,"panes":[)";
+    check(!read_dock_layout(deep, known), "Unfinished nesting must reject");
+    DockLayout invalid{dock_stack("", {"a"})};
+    check(!write_dock_layout(invalid), "An invalid layout must not be stored");
+}
+
 struct Fixture {
     ui::Session session;
     DockLayout layout = two();
     std::optional<Rect> indicator;
     bool shown = true;
+    bool closable = false;
     std::unique_ptr<UiTree> tree;
     std::vector<ResolvedStyle> styles;
     PlaceholderTextShaper text;
     LayoutResult layout_result;
-    ValidationContext actions() const { return {{"dock.resize", "show.a", "show.b", "show.c", "content"}}; }
+    ValidationContext actions() const {
+        return {{"dock.resize", "show.a", "show.b", "show.c", "content", "close.a", "close.b", "close.c"}};
+    }
     std::vector<ui::DockPanel> panels() const {
         std::vector<ui::DockPanel> result;
         for (const auto* key : {"a", "b", "c"})
@@ -137,7 +275,8 @@ struct Fixture {
                               std::string("Panel ") + key,
                               std::string("show.") + key,
                               {ui::Button(std::string("Content ") + key, "content",
-                                          {.node = {.id = std::string("content-") + key}})}});
+                                          {.node = {.id = std::string("content-") + key}})},
+                              closable ? std::string("close.") + key : std::string()});
         return result;
     }
     ui::Element form() const {
@@ -213,6 +352,39 @@ void composition() {
     f.build();
     check(f.box("dock-stack-only").size.height == 300 && f.shows("content-b"),
           "A single stack must fill the DockSpace");
+
+    // A closed panel has no tab; a closed stack leaves its space to the pane beside it.
+    f.layout = take(close_panel(two(), "c"));
+    f.build();
+    check(f.shows("dock-stack-right-tab-b") && !f.shows("dock-stack-right-tab-c") && f.shows("content-b") &&
+              !f.shows("dock-stack-right-close"),
+          "A closed panel must compose neither tab nor content");
+    f.layout = take(close_panel(f.layout, "b"));
+    f.build();
+    check(!f.shows("dock-stack-right") && !f.shows("dock-split-main") &&
+              f.box("dock-stack-left").size == f.box("dock").size,
+          "A closed stack must leave its space");
+    f.layout = take(close_panel(f.layout, "a"));
+    f.build();
+    check(f.shows("dock") && !f.shows("dock-stack-left") && f.box("dock").size.height == 300,
+          "A DockSpace with every panel closed must stay, empty");
+
+    // With close commands, each stack has a button for its shown panel, beside the tabs.
+    f.layout = two();
+    f.closable = true;
+    f.build();
+    const auto described = take(build_semantic_tree({f.tree.get(), f.styles, &f.layout_result}));
+    const auto button = std::find_if(described.nodes.begin(), described.nodes.end(), [&](const auto& node) {
+        return node.node == *f.tree->find("dock-stack-right-close");
+    });
+    const auto bar = f.box("dock-stack-right-bar"), close = f.box("dock-stack-right-close");
+    check(button != described.nodes.end() && button->role == SemanticRole::button && button->name == "Close Panel c" &&
+              f.tree->get(button->node)->events.at("activate") == "close.c" &&
+              close.origin.x + close.size.width == bar.origin.x + bar.size.width &&
+              f.box("dock-stack-right-list").size.width < bar.size.width,
+          "The close button must name and close the shown panel at the end of the tabs");
+    check(f.target("a", f.at("dock-stack-right-close"))->placement == DockPlacement::center,
+          "The close button must be part of the tab bar for a drop");
 
     ui::Session session;
     auto missing = ui::DockSpace("Workspace", two(), {}, {.node = {.id = "dock"}});
@@ -388,6 +560,8 @@ int main() {
     try {
         model();
         moves();
+        closing();
+        storage();
         composition();
         targeting();
         dragging();

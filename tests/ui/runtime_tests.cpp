@@ -6499,6 +6499,96 @@ void tab_rearrange() {
     rejected(own, "", "dock_space_rearrange");
 }
 
+// The close button beside a DockSpace's tabs, and Delete on a tab, request the panel's close command.
+void tab_close() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {420, 320}, .text = &text});
+    std::int64_t tick = 0;
+    const auto layout =
+        app.state("layout", DockLayout{dock_split("main", DockAxis::horizontal, 120, dock_stack("left", {"a"}),
+                                                  dock_stack("right", {"b", "c"}, "c"))});
+    const auto closable = app.state("closable", true);
+    (void)app.command(Command("dock.resize", "Resize").action("resize"));
+    for (const auto* panel : {"a", "b", "c"}) {
+        (void)app.command(Command(std::string("show.") + panel, "Show")
+                              .action(std::string("show.") + panel)
+                              .run([&, panel = std::string(panel)](Change& change) {
+                                  change.set(layout, take(activate_panel(layout.read(), panel)));
+                              }));
+        (void)app.command(Command(std::string("close.") + panel, "Close")
+                              .action(std::string("close.") + panel)
+                              .enabled(closable)
+                              .run([&, panel = std::string(panel)](Change& change) {
+                                  change.set(layout, take(close_panel(layout.read(), panel)));
+                              }));
+    }
+    // Panel a cannot be closed.
+    take(app.mount([&] {
+        std::vector<DockPanel> panels;
+        for (const auto* panel : {"a", "b", "c"})
+            panels.push_back({panel,
+                              std::string("Panel ") + panel,
+                              std::string("show.") + panel,
+                              {Text(std::string("Content ") + panel)},
+                              std::string(panel) == "a" ? std::string() : std::string("close.") + panel});
+        return DockSpace(
+            "Panels", layout.read(), std::move(panels),
+            {.node = {.id = "dock", .style = {.height = Dimension::points(300)}}, .resize_action = "resize"});
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        return take(app.dispatch({std::chrono::microseconds{++tick}, data}, source));
+    };
+    const auto shows = [&](std::string_view id) {
+        return resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}).value.has_value();
+    };
+    const auto focus = [&](std::string id) {
+        (void)take(app.update([&](Change& change) { change.focus(id); }));
+        check(app.focused() == id, "The tab must take focus");
+    };
+    const auto before = layout.read();
+
+    // A panel without a close command, a held key, a modifier and a disabled command close nothing.
+    focus("dock-stack-left-tab-a");
+    check(!shows("dock-stack-left-close") && send(KeyDown{Key::delete_key}).executions.empty(),
+          "A panel without a close command must stay");
+    focus("dock-stack-right-tab-c");
+    check(send(KeyDown{Key::delete_key, {}, true}).executions.empty() &&
+              send(KeyDown{Key::delete_key, {.control = true}}).executions.empty(),
+          "A repeat and a modifier must close nothing");
+    (void)take(app.update([&](Change& change) { change.set(closable, false); }));
+    const auto refused = send(KeyDown{Key::delete_key});
+    check(refused.consumed && refused.executions.empty() && layout.read() == before,
+          "A disabled close command must close nothing");
+    (void)take(app.update([&](Change& change) { change.set(closable, true); }));
+
+    const auto closed = send(KeyDown{Key::delete_key});
+    check(closed.consumed && closed.executions.size() == 1 && !dock_panel_open(layout.read(), "c") &&
+              shows("dock-stack-right-tab-b") && !shows("dock-stack-right-tab-c"),
+          "Delete must close the focused tab's panel once");
+    const auto button = center(app, "dock-stack-right-close");
+    (void)send(PointerDown{{1}, button}, CommandSource::pointer);
+    check(send(PointerUp{{1}, button}, CommandSource::pointer).executions.size() == 1 && !shows("dock-stack-right") &&
+              box(app, "dock-stack-left").size.width == box(app, "dock").size.width,
+          "The close button must close the shown panel, and its empty stack leave");
+    (void)take(app.update([&](Change& change) {
+        change.set(layout, take(activate_panel(take(activate_panel(layout.read(), "b")), "c")));
+    }));
+    check(layout.read() == before && shows("dock-stack-right-close"), "Closed panels must open where they were");
+
+    Runtime other({.viewport = viewport, .text = &text});
+    (void)other.command(Command("dock.show", "Show").action("show"));
+    (void)other.command(Command("dock.resize", "Resize").action("resize"));
+    (void)other.command(Command("dock.close", "Close").action("close"));
+    // Panel b, which is not shown, names a command that is not registered.
+    const auto result = other.mount(DockSpace("Panels", DockLayout{dock_stack("only", {"a", "b"})},
+                                              {{"a", "A", "show", {}, "close"}, {"b", "B", "show", {}, "missing"}},
+                                              {.node = {.id = "dock"}, .resize_action = "resize"}));
+    check(!result && std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                                 [](const Diagnostic& diagnostic) { return diagnostic.code == "runtime_dock_close"; }),
+          std::string("An unregistered panel close command must reject: ") +
+              (result.diagnostics.empty() ? "nothing" : result.diagnostics[0].code));
+}
+
 namespace {
 // A clock that moves one nanosecond per reading, so every measured stage takes time.
 class TickingClock final : public ProfileClock {
@@ -7198,6 +7288,7 @@ int main() {
         recorded_clicks();
         row_reorder();
         tab_rearrange();
+        tab_close();
         ime_routing();
         replay_recording();
         host_integration();

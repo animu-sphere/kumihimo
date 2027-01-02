@@ -562,6 +562,8 @@ struct Runtime::View {
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace that rearranges, by author ID.
     std::map<std::string, DockControl, std::less<>> docks;
+    // The close command of each DockSpace tab whose panel can be closed, by the tab's author ID.
+    std::map<std::string, std::string, std::less<>> dock_closes;
     // The typed drags of each DragDropRoute, by its command, with the scope this presentation read.
     std::map<std::string, authoring::detail::DropRouting, std::less<>> drops;
     // Captured by the first inspection() after the presentation or its focus changed; see observe.
@@ -1685,6 +1687,11 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                                           "' that a tab drop in '" + id + "' requests."));
     }
     view->docks = std::move(authored.value->docks);
+    for (const auto& [id, close] : authored.value->dock_closes)
+        if (!view->commands.lookup(close))
+            return fail<R>(error("runtime_dock_close",
+                                 "Register the command '" + close + "' that closes the panel of '" + id + "'."));
+    view->dock_closes = std::move(authored.value->dock_closes);
     for (const auto& route : drop_routes_) {
         if (auto errors = own(route->drag); !errors.empty()) return {std::nullopt, std::move(errors)};
         if (!view->commands.lookup(route->command))
@@ -3155,6 +3162,20 @@ void Runtime::palette(const InputEvent& event, CommandSource source, Popped& pop
 // Lists, menus and drags see the input before this, so Escape ends one inside the Modal and leaves the Modal open. The
 // Modal's own command closes it: the runtime owns no open state.
 std::optional<Result<RuntimeUpdate>> Runtime::dismiss(const InputEvent& event, CommandSource source) {
+    // Delete on a DockSpace's tab closes its panel.
+    if (const auto* key = std::get_if<KeyDown>(&event.data);
+        key && key->key == Key::delete_key && key->modifiers == Modifiers{} && accepted_->focused) {
+        const auto& focused = accepted_->tree->get(*accepted_->focused)->id;
+        const auto tab = focused ? accepted_->dock_closes.find(*focused) : accepted_->dock_closes.end();
+        if (tab == accepted_->dock_closes.end()) return std::nullopt;
+        RuntimeUpdate update;
+        update.consumed = true;
+        // A held key closes one panel, not every one that focus reaches next.
+        if (key->repeat || !accepted_->available(tab->second)) return Result<RuntimeUpdate>{std::move(update), {}};
+        // The commands may replace the presentation that holds these names.
+        const std::string id(tab->first), close(tab->second);
+        return request_palette(id, close, std::nullopt, std::move(update), source);
+    }
     if (!escape(event)) return std::nullopt;
     // Focus in a floating panel closes the innermost one that can close, unless it is in a Modal inside the panel.
     if (accepted_->focused && !accepted_->panels.empty()) {
