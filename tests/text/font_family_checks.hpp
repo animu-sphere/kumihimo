@@ -94,6 +94,17 @@ template<class Shaper> void family_alias_selection(std::vector<std::byte> (*read
               missing_weighted.diagnostics.front().severity == Severity::warning,
           "Fallback families must select the requested weight and retain one missing-glyph warning");
     style.weight = 400;
+    // The stack names the faces those runs tried: an alias by weight, a concrete face with its own fallback.
+    const auto stack = [&](FontId font, std::uint16_t weight) {
+        auto asked = style;
+        asked.font = font;
+        asked.weight = weight;
+        return shaper.face_stack(asked);
+    };
+    using Faces = std::vector<FontId>;
+    check(stack(ui, 400) == Faces{latin, japanese} && stack(ui, 700) == Faces{japanese, extra} &&
+              stack(latin, 700) == Faces{latin, japanese} && stack(extra, 400) == Faces{extra},
+          "The face stack must name the faces that shaping tries");
     const auto revision = shaper.face_revision(latin);
     // Every registration that is accepted may shape text differently, and no value comes back or is shared.
     auto shaping = shaper.shaping_revision();

@@ -87,6 +87,10 @@ public:
     // change the value to one that never stood for other results. None promises nothing, and every text is measured and
     // shaped each time.
     virtual std::optional<std::uint64_t> shaping_revision() const { return std::nullopt; }
+    // The concrete faces tried for text of this style, in order: the first supplies line metrics and every glyph it has,
+    // and the others, its fallback, what it lacks. A face that is not registered can be listed. Empty says nothing
+    // about the faces, as for a service without any.
+    virtual std::vector<FontId> face_stack(const TextStyle&) const { return {}; }
 
 protected:
     TextShaper() = default;

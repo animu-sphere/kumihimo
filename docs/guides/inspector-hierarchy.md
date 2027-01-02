@@ -244,9 +244,10 @@ Show Performance panel (`dock.show.performance`, View > Panels and the palette) 
 
 - Capture (`performance.capture`, Toggle profiling capture) starts or stops recording. Pause display (`performance.pause`) holds the shown frames while recording continues; resuming shows the newest frames at once. Clear (`performance.clear`, Clear frame history) drops the history and the selection.
 - Older, Newer and Latest (`performance.older`, `performance.newer`, `performance.latest`) select a frame, which the plot marks and the detail tables show with its stages and work counters.
+- Fonts, below the frames, names the faces that supply the text on screen, with the glyphs of each and how many of them are fallback for a character that the text's first face lacks. Its summary counts the characters no face has and names the first by code point and element, such as `U+2603 in hierarchy-item-cube`. It refreshes and pauses with the frames, also while capture is stopped, and [observes](../architecture/inspection.md#implemented-font-observation) outside the recorded updates, so its shaping is in none of the figures. Without `--fonts` the only face is `Fixed cells`.
 - The panel's state stays out of the items' state: its commands make no [history](#undo-and-redo) entries, and Reset panel layout closes it.
 
-The window-free `performance` smoke records with a clock that advances 0.25 ms at every reading, so every duration is repeatable. It checks that the panel starts closed and opens beside the Inspector, that a refresh shows the recorded frames labelled inclusive and a second one within 100 ms changes nothing, that a paused display holds its frames while an item edit is recorded and resuming shows them, Latest and Older selection with the plot's summary and the stage table, stopped capture recording nothing, Clear, no history entries and Reset panel layout closing the panel. The [`performance` snapshot](#snapshot-bundles) shows the panel with a selected frame.
+The window-free `performance` smoke records with a clock that advances 0.25 ms at every reading, so every duration is repeatable. It checks that the panel starts closed and opens beside the Inspector, that a refresh shows the recorded frames labelled inclusive and the face of the shown text and a second one within 100 ms changes nothing, that fallback glyphs and a missing character are counted and named, that a paused display holds its frames while an item edit is recorded and resuming shows them, Latest and Older selection with the plot's summary and the stage table, stopped capture recording nothing, Clear, no history entries and Reset panel layout closing the panel. The [`performance` snapshot](#snapshot-bundles) shows the panel with a selected frame, and `fonts` its faces.
 
 ## Undo and Redo
 
@@ -662,6 +663,7 @@ An unknown name prints the scenario list. The scenarios are:
 | `notices` | Cube turned off and reset from the palette, then `2,5` applied in Scale: the `Reset Cube's properties.` notice with Undo above the Scale error notice |
 | `narrow` | The 492×384 minimum window: header tools without the heading and the narrow Inspector pane |
 | `performance` | In a 960×864 window, capture started with a clock that advances 0.25 ms at every reading, Sphere and Cube clicked, the Performance panel opened from the palette and refreshed, then Latest and Older: the frame before the newest selected and detailed |
+| `fonts` | Camera renamed to `屋上カメラ`, then the Performance panel without recorded frames: the faces of the shown text, which with `--fonts` are Inter and, as fallback, Noto Sans JP |
 
 Start with `g<n>/tree.txt` for roles, IDs, names, geometry and state, then open `g<n>/frame.png` for the pixels; `manifest.json` says which generation `<n>` is.
 

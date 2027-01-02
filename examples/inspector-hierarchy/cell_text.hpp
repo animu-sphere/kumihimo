@@ -26,6 +26,16 @@ inline unsigned cells(std::uint32_t scalar) {
     return 1;
 }
 
+// The Unicode scalar at byte i of valid UTF-8, which moves past it.
+inline std::uint32_t decode(std::string_view text, std::size_t& i) {
+    const auto first = static_cast<unsigned char>(text[i++]);
+    if (first < 0x80) return first;
+    const unsigned count = first >= 0xf0 ? 3 : first >= 0xe0 ? 2 : 1;
+    std::uint32_t scalar = first & (0x3fu >> count);
+    for (unsigned n = 0; n < count; ++n) scalar = (scalar << 6) | (static_cast<unsigned char>(text[i++]) & 0x3fu);
+    return scalar;
+}
+
 class CellTextShaper final : public kumihimo::TextShaper {
 public:
     std::optional<std::uint64_t> shaping_revision() const override { return 0; }
@@ -89,17 +99,6 @@ public:
         run.metrics.size = {widest, static_cast<float>(lines) * line};
         run.metrics.lines = lines;
         return {std::move(run), {}};
-    }
-
-private:
-    // Input is valid UTF-8 after validate_text_input.
-    static std::uint32_t decode(std::string_view text, std::size_t& i) {
-        const auto first = static_cast<unsigned char>(text[i++]);
-        if (first < 0x80) return first;
-        const unsigned count = first >= 0xf0 ? 3 : first >= 0xe0 ? 2 : 1;
-        std::uint32_t scalar = first & (0x3fu >> count);
-        for (unsigned n = 0; n < count; ++n) scalar = (scalar << 6) | (static_cast<unsigned char>(text[i++]) & 0x3fu);
-        return scalar;
     }
 };
 } // namespace inspector_text
