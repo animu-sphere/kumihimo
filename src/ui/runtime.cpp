@@ -4143,10 +4143,11 @@ Result<RuntimeUpdate> Runtime::route_ime(ImeStep step, CommandSource source) {
     const auto& state = composing_->state;
     const auto id = state.composition->id;
     const bool commit = step.kind == ImeStep::Kind::commit;
-    auto result = commit
-                      ? edit(field, state, TextCompositionCommit{id, std::move(step.text)}, std::move(update), source)
-                      : edit(field, state, TextCompositionUpdate{id, std::move(step.text), step.caret},
-                             std::move(update), source);
+    auto result =
+        commit
+            ? edit(field, state, TextCompositionCommit{id, std::move(step.text)}, std::move(update), source)
+            : edit(field, state, TextCompositionUpdate{id, std::move(step.text), step.caret, std::move(step.clauses)},
+                   std::move(update), source);
     // A rejected commit still ends the platform session: drop the preedit and keep the committed text.
     if (commit && result && composing_ &&
         result.value->executions.back().outcome.status != CommandOutcomeStatus::success)
@@ -5022,6 +5023,20 @@ std::optional<Rect> Runtime::caret() const {
     return edited->box.transform.bounds(caret);
 }
 
+std::optional<Rect> Runtime::candidate_anchor() const {
+    const auto edited = edited_text();
+    if (!edited) return std::nullopt;
+    const auto& clauses = edited->shown.clauses;
+    const auto target = std::ranges::find(clauses, true, &PreeditClause::target);
+    if (target == clauses.end()) return caret();
+    const auto rows = edited->carets.range(target->begin, target->end);
+    if (rows.empty()) return caret();
+    auto row = rows.front();
+    const auto content = edited->box.content_box();
+    row.origin = {content.origin.x + row.origin.x, content.origin.y + row.origin.y};
+    return edited->box.transform.bounds(row);
+}
+
 void Runtime::caret_blink(CaretBlinkOptions options) {
     caret_blink_ = CaretBlink(options);
     blink_options_ = options;
@@ -5052,6 +5067,8 @@ std::optional<ReplayTextEditing> Runtime::replay_editing() {
     result.composing = shown.composing;
     result.begin = offset(shown.composing ? shown.preedit_begin : shown.anchor);
     result.end = offset(shown.composing ? shown.preedit_end : shown.caret);
+    for (const auto& clause : shown.clauses)
+        result.clauses.push_back({offset(clause.begin), offset(clause.end), clause.target});
     if (!shown.composing) result.range_color = look.selection;
     // Times longer than any session blink as CaretBlink takes them: as endless.
     constexpr double longest = 9e9;
@@ -5101,8 +5118,8 @@ Result<RuntimeUpdate> Runtime::paint_text_editing(Result<RuntimeUpdate> result) 
     editing.caret_color = look.caret.value_or(accepted_->shown_styles()[edited->value.index].color);
     if (edited->shown.composing) {
         editing.selection_color = editing.caret_color;
-        editing.selection =
-            text_underlines(edited->carets.range(edited->shown.preedit_begin, edited->shown.preedit_end));
+        editing.selection = preedit_underlines(edited->carets, edited->shown.preedit_begin, edited->shown.preedit_end,
+                                               edited->shown.clauses);
     } else {
         editing.selection_color = look.selection;
         editing.selection = edited->carets.range(edited->shown.anchor, edited->shown.caret);

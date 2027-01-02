@@ -80,6 +80,12 @@ Result<TextEditState> validate_text(const std::string& text, TextLines lines, co
 bool fits(const TextEditState& state, std::size_t begin, std::size_t end, std::size_t replacement) {
     return replacement <= max_text_edit_bytes - (state.text.size() - (end - begin));
 }
+bool clauses_fit(const std::vector<PreeditClause>& clauses, std::string_view preedit) {
+    return divides_preedit(clauses, 0, preedit.size()) &&
+           std::ranges::all_of(clauses, [&](const PreeditClause& clause) { return boundary(preedit, clause.end); });
+}
+constexpr auto clause_rule =
+    "Clauses must divide the whole preedit at UTF-8 scalar boundaries, with at most one target.";
 Result<TextEditState> check_state(const TextEditState& state) {
     if (!state.owner || !state.revision)
         return error("invalid_state", "/edit/state", "Observation requires a live owner and revision.");
@@ -99,6 +105,8 @@ Result<TextEditState> check_state(const TextEditState& state) {
         if (!boundary(composition->preedit, composition->caret))
             return error("invalid_composition", "/edit/state/composition/caret",
                          "Preedit caret must lie on a UTF-8 scalar boundary.");
+        if (!clauses_fit(composition->clauses, composition->preedit))
+            return error("invalid_composition", "/edit/state/composition/clauses", clause_rule);
         if (!fits(state, begin, end, composition->preedit.size()))
             return error("text_too_long", "/edit/state/composition/preedit",
                          "Composed text exceeds the 4096-byte buffer limit.");
@@ -182,6 +190,8 @@ Result<TextEditDisplay> display_text_edit(const TextEditState& state) {
     display.preedit_begin = composition.begin;
     display.preedit_end = composition.begin + composition.preedit.size();
     display.anchor = display.caret = composition.begin + composition.caret;
+    for (const auto& clause : composition.clauses)
+        display.clauses.push_back({composition.begin + clause.begin, composition.begin + clause.end, clause.target});
     display.composing = true;
     return {std::move(display), {}};
 }
@@ -279,15 +289,18 @@ Result<TextEditState> edit_text(const TextEditState& state, const TextEditReques
         }
         if (!move->extend) result.anchor = result.caret;
     } else if (std::holds_alternative<TextCompositionStart>(operation)) {
-        result.composition = TextComposition{state.revision + 1, begin, end, {}, 0};
+        result.composition = TextComposition{state.revision + 1, begin, end, {}, 0, {}};
     } else if (const auto* update = std::get_if<TextCompositionUpdate>(&operation)) {
         if (auto valid = validate_text(update->preedit, state.lines, "/edit/preedit"); !valid) return valid;
         if (!boundary(update->preedit, update->caret))
             return error("invalid_composition", "/edit/caret", "Preedit caret must lie on a UTF-8 scalar boundary.");
+        if (!clauses_fit(update->clauses, update->preedit))
+            return error("invalid_composition", "/edit/clauses", clause_rule);
         if (!fits(state, begin, end, update->preedit.size()))
             return error("text_too_long", "/edit/preedit", "Composed text exceeds the 4096-byte buffer limit.");
         result.composition->preedit = update->preedit;
         result.composition->caret = update->caret;
+        result.composition->clauses = update->clauses;
     } else if (const auto* commit = std::get_if<TextCompositionCommit>(&operation)) {
         if (auto valid = validate_text(commit->text, state.lines); !valid) return valid;
         if (!fits(state, begin, end, commit->text.size()))

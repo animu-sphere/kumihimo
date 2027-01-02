@@ -608,14 +608,31 @@ The window-free smoke checks actual interior darkening at scales 1, 1.25, 1.5 an
 Display name and Notes accept Windows IME composition. While either is focused and eligible, the host attaches the IME and hides the default composition window; elsewhere the IME is detached, so keys keep their navigation meaning. Each platform session becomes ordinary revision-addressed [composition steps](../architecture/input.md#implemented-ime-composition-state) through the focused editor's `item.name` or `item.notes` command:
 
 1. Start captures the current selection; typing with a selection replaces it on commit.
-2. Updates change only the presented preedit and its caret. The Hierarchy and committed name keep the accepted bytes, and the field's third line reads `Composition <begin>:<end> caret <caret>`.
+2. Updates change only the presented preedit, its caret and its clauses. While the IME converts, each clause is underlined by itself and the one being converted more strongly. The Hierarchy and committed name keep the accepted bytes, and the field's third line reads `Composition <begin>:<end> caret <caret>`.
 3. The IME result commits once; Escape, or ending without a result, cancels and keeps the selection.
 
 Keys and characters during a session stay with the IME, so Tab, Enter and arrows do not navigate. Pressing elsewhere first asks the IME to complete, then moves focus; Tab, selection changes and window deactivation cancel instead. A late step for a closed or replaced composition, or for another item, is rejected without editing. A commit beyond the 4096-byte limit closes the composition, keeps the committed text and shows caption feedback.
 
-The application text service gives common wide East Asian scalars two 0.5 em placeholder cells, and the native GDI adapter draws them with MS Gothic (Segoe UI Emoji for emoji) so Japanese names and preedit stay legible. This is an [application-local cell policy](../../examples/inspector-hierarchy/cell_text.hpp), not Unicode width conformance or real shaping. The candidate window follows a logical caret rectangle from [`layout_text_carets`](text-editor.md#caret-geometry) over that layout, on the caret's row for Notes.
+The application text service gives common wide East Asian scalars two 0.5 em placeholder cells, and the native GDI adapter draws them with MS Gothic (Segoe UI Emoji for emoji) so Japanese names and preedit stay legible. This is an [application-local cell policy](../../examples/inspector-hierarchy/cell_text.hpp), not Unicode width conformance or real shaping. The candidate window opens below the clause being converted, or below the caret before a conversion, and follows it when the Inspector scrolls or the window changes its size or DPI.
 
-The window-free smoke covers inline preedit, interior carets across two-cell glyphs, commit/selection replacement/cancel, late steps, Tab and pointer cancellation without redirecting to the new item, sessions outside the editor, an over-limit commit and presentation rejection/retry. The injected native smoke substitutes composition strings for an IME and checks UTF-16 conversion, a cursor inside a surrogate pair, malformed results, key suppression during a session, candidate placement, end/focus-loss cancellation, press completion and IME attachment following focus.
+The window-free smoke covers inline preedit, interior carets across two-cell glyphs, commit/selection replacement/cancel, late steps, Tab and pointer cancellation without redirecting to the new item, sessions outside the editor, an over-limit commit and presentation rejection/retry. The injected native smoke substitutes composition strings for an IME and checks UTF-16 conversion, a cursor inside a surrogate pair, malformed results, key suppression during a session, clauses and ones that do not fit, candidate placement beside the target and after scrolling, end/focus-loss cancellation, press completion and IME attachment following focus.
+
+### Check a physical IME
+
+Injected strings say nothing about what an IME really sends or where it puts its window. To check one, run `kumihimo_inspector_hierarchy --native` in Release, press Tab to Display name and turn the Japanese IME on:
+
+| Step | Do | Expect |
+| --- | --- | --- |
+| Conversion | Type `kyouhaiitenkidesu`, then press Space | The reading shows inline with one underline, then the clauses each with their own, the converted one stronger |
+| Clauses | Press Right and Left, then Shift+Right | The strong underline moves to the next clause and back, then the clause grows |
+| Candidates | Press Space until the list opens | It opens below the strongly underlined clause and covers no part of it |
+| Commit | Press Enter | The text appears once, without underlines, and the Hierarchy shows the name |
+| Selection | Press Control+A, type `neko`, Space, Enter | The result replaces the whole name |
+| Cancel | Type `inu`, then press Escape until the underline is gone | The name is as it was |
+| Scrolling | In Notes, type and convert, then turn the wheel over the Inspector with the list open | The list follows the clause, at the latest when Space is pressed again |
+| DPI | Convert in Display name, then move the window to a monitor with another scale, or change the scale in Windows | The next list opens below the clause at the new scale |
+
+Record the Windows version, the IME and its version, the scales and every difference. The [support matrix](../reference/support-matrix.md) names what was validated.
 
 ## Edit items in a table
 

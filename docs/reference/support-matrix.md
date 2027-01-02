@@ -204,7 +204,7 @@ A row claims the `win` host, `vk` or `menu` only where it names them. Native acc
 | Glyph raster / cache / atlas | Implemented in the fonts module | `fonts`: FreeType grayscale references, bounded cache and frame-local atlas; `glyph_atlas`: persistent atlas on injected rasters; native Vulkan menu and game UI smokes: its text at three scales, with captures equal to those of frame-local pages on the local GPU | Unvalidated in a window: preparing again after `glyph_atlas_busy` | [text](../architecture/text.md) | [#152][] |
 | Font profiles | Implemented | Sealed profiles, JSON v1 and digest identification, real-font runner frames | No dynamic font loading | [text](../architecture/text.md) | [#152][] |
 | Pointer / focus / keyboard / gamepad | Implemented | Synthetic dispatch, recovery and scroll; Win32 normalization; `phys`. Newer modal and menu scope is in their rows | — | [input](../architecture/input.md) | [#152][] |
-| Editing / IME / clipboard | Implemented | `core`: bounded single-line and LF multiple-line UTF-8 editing by grapheme cluster, IME composition state and revision checks, left-to-right caret rows and stops from shaped runs | No BiDi caret, composition decoration or reconversion, core clipboard or serialized edit events | [input](../architecture/input.md) | [#152][], [#174][] |
+| Editing / IME / clipboard | Implemented | `core`: bounded single-line and LF multiple-line UTF-8 editing by grapheme cluster, IME composition state, clauses and revision checks, left-to-right caret rows and stops from shaped runs | No BiDi caret, reconversion, core clipboard or serialized edit events | [input](../architecture/input.md) | [#152][], [#174][] |
 
 ## Build and CI
 

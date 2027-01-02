@@ -8,7 +8,7 @@ The [Hierarchy / Inspector](../guides/inspector-hierarchy.md) is the reference a
 
 | Outcome | Remaining scope | Done when |
 | --- | --- | --- |
-| Japanese IME | Sessions with a physical Windows IME, clause decoration and the candidate window's place, on the implemented [composition](../architecture/input.md#implemented-ime-composition-state) | Conversion, selection replacement, commit and cancel are validated with a physical IME, with the candidate window beside the caret after scrolling and a DPI change |
+| Japanese IME | [Sessions with a physical Windows IME](../guides/inspector-hierarchy.md#check-a-physical-ime) and what they show to be wrong | Conversion, selection replacement, commit and cancel are validated with a physical IME, with the candidate window beside the caret after scrolling and a DPI change |
 
 ### Exit criteria
 

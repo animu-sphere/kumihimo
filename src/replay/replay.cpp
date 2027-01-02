@@ -460,7 +460,9 @@ private:
         paint.caret_color = editing.caret_color.value_or(style.color);
         paint.selection_color = editing.range_color.value_or(paint.caret_color);
         paint.selection = carets.value->range(editing.begin, editing.end);
-        if (editing.composing) paint.selection = text_underlines(std::move(paint.selection));
+        if (editing.composing)
+            paint.selection = preedit_underlines(*carets.value, std::min(editing.begin, editing.end),
+                                                 std::max(editing.begin, editing.end), editing.clauses);
         bool visible = true;
         if (clock && editing.blink) {
             const auto seconds = [](std::chrono::microseconds time) {
@@ -1010,6 +1012,11 @@ std::vector<Diagnostic> check_text_editing(const ReplayTextEditing& editing, con
     else if (editing.node.empty() ||
              std::ranges::any_of(editing.node, [](unsigned char c) { return c < 0x20 || c == 0x7f; }))
         check.error("invalid_identifier", path + "/node", "Use a nonempty author ID without ASCII controls.");
+    if (!editing.clauses.empty() &&
+        (!editing.composing ||
+         !divides_preedit(editing.clauses, std::min(editing.begin, editing.end), std::max(editing.begin, editing.end))))
+        check.error("invalid_clauses", path + "/clauses",
+                    "Divide the whole range of a preedit, in order and without gaps, with at most one target.");
     if (editing.caret_color) check.color(*editing.caret_color, path + "/caret_color");
     if (editing.range_color) check.color(*editing.range_color, path + "/range_color");
     if (editing.blink) {

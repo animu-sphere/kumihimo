@@ -134,6 +134,30 @@ void grapheme_clusters() {
           "Lookup skips the scalars inside a cluster");
 }
 
+void preedit_clauses() {
+    using Rects = std::vector<Rect>;
+    using Clauses = std::vector<PreeditClause>;
+    PlaceholderTextShaper shaper;
+    TextStyle style;
+    style.size = 20;
+    const auto layout = take(layout_text_carets(shaper, "abcdef", style)); // 10 by 25 units each.
+    check(preedit_underlines(layout, 1, 5) == text_underlines(layout.range(1, 5)), "No clauses are one underline");
+    check(preedit_underlines(layout, 1, 5, Clauses{{1, 3}, {3, 5}}) == Rects{{{10, 23}, {18, 2}}, {{30, 23}, {20, 2}}},
+          "Clauses without a target are equally strong, with a gap between them");
+    check(preedit_underlines(layout, 0, 6, Clauses{{0, 2}, {2, 4, true}, {4, 6}}) ==
+              Rects{{{0, 24}, {18, 1}}, {{20, 23}, {18, 2}}, {{40, 24}, {20, 1}}},
+          "The target is stronger than the clauses beside it");
+    const auto wrapped = take(layout_text_carets(shaper, "abcd", style, {20.f}));
+    check(preedit_underlines(wrapped, 0, 4, Clauses{{0, 3, true}, {3, 4}}) ==
+              Rects{{{0, 23}, {20, 2}}, {{0, 48}, {8, 2}}, {{10, 49}, {10, 1}}},
+          "A wrapped clause keeps its strength on each row and its gap at its end");
+
+    check(divides_preedit({}, 1, 5) && divides_preedit(Clauses{{1, 2, true}, {2, 5}}, 1, 5), "Valid divisions");
+    for (const auto& wrong : {Clauses{{0, 5}}, Clauses{{1, 4}}, Clauses{{1, 6}}, Clauses{{1, 2}, {3, 5}},
+                              Clauses{{1, 3}, {2, 5}}, Clauses{{1, 1}, {1, 5}}, Clauses{{1, 2, true}, {2, 5, true}}})
+        check(!divides_preedit(wrong, 1, 5), "Gaps, overlaps, empty clauses and a second target do not divide it");
+}
+
 void clusters_and_failures() {
     LigatureShaper ligature;
     const auto layout = take(layout_text_carets(ligature, "fix", {}));
@@ -155,6 +179,7 @@ int main() {
         hard_lines();
         wrapped_lines();
         grapheme_clusters();
+        preedit_clauses();
         clusters_and_failures();
         offset_marks();
         std::cout << "Text caret line, stop, wrap and lookup checks passed.\n";

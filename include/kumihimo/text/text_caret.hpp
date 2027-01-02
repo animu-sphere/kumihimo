@@ -3,6 +3,7 @@
 #include <kumihimo/text/text.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace kumihimo {
@@ -67,6 +68,20 @@ struct TextCaretLayout {
 
 // A two-unit underline at the bottom of each row of TextCaretLayout::range, to mark a preedit instead of a selection.
 std::vector<Rect> text_underlines(std::vector<Rect> rows);
+
+// A part of a preedit that an IME converts as a unit, in UTF-8 bytes. `target` marks the one being converted now.
+struct PreeditClause {
+    std::size_t begin = 0, end = 0;
+    bool target = false;
+    bool operator==(const PreeditClause&) const = default;
+};
+// Whether the clauses divide [begin, end): each nonempty, from `begin` on without gaps up to `end`, with at most one
+// target. No clauses are valid too.
+bool divides_preedit(std::span<const PreeditClause>, std::size_t begin, std::size_t end);
+// Underlines the preedit [begin, end) as text_underlines does, or each clause by itself, two units short of the next
+// one. While a clause is the target, the others have one unit instead of two. Offsets are those of the laid out text.
+std::vector<Rect> preedit_underlines(const TextCaretLayout&, std::size_t begin, std::size_t end,
+                                     std::span<const PreeditClause> clauses = {});
 
 // Shapes `utf8` once with the supplied constraints, then measures each hard line's text
 // without constraints. Shaping and measurement diagnostics pass through unchanged.

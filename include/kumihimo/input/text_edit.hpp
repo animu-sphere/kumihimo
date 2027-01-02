@@ -1,4 +1,5 @@
 #pragma once
+#include <kumihimo/text/text_caret.hpp>
 #include <kumihimo/ui/document.hpp>
 
 namespace kumihimo {
@@ -9,12 +10,13 @@ enum class TextLines : std::uint8_t { single, multiple };
 // Uncommitted IME preedit over the committed selection captured at start. The
 // ID is the revision that started it, so it is unique per owner and never
 // reused. Offsets are UTF-8 bytes at scalar boundaries: begin/end address the
-// committed buffer, caret addresses preedit.
+// committed buffer, caret and clauses address preedit.
 struct TextComposition {
     std::uint64_t id = 0;
     std::size_t begin = 0, end = 0;
     std::string preedit;
     std::size_t caret = 0;
+    std::vector<PreeditClause> clauses; // Divide the whole preedit, or none.
     bool operator==(const TextComposition&) const = default;
 };
 // Host owns observations and issues nonzero owner IDs that are never reused,
@@ -57,11 +59,12 @@ struct TextEditMove {
 };
 // Capture the selection as the replacement range with an empty preedit.
 struct TextCompositionStart {};
-// Replace the whole preedit; never changes committed bytes.
+// Replace the whole preedit and its clauses; never changes committed bytes.
 struct TextCompositionUpdate {
     std::uint64_t id = 0;
     std::string preedit;
     std::size_t caret = 0;
+    std::vector<PreeditClause> clauses;
 };
 // Replace the captured range once with the platform's result text.
 struct TextCompositionCommit {
@@ -84,12 +87,13 @@ struct TextEditPolicy {
     bool read_only = false;
 };
 // Presented string: committed text with any preedit spliced over its captured
-// range. preedit_begin/end bound the preedit bytes; anchor/caret address this
-// string and collapse to the preedit caret during composition.
+// range. preedit_begin/end bound the preedit bytes; anchor/caret and clauses address this
+// string, and anchor/caret collapse to the preedit caret during composition.
 struct TextEditDisplay {
     std::string text;
     std::size_t anchor = 0, caret = 0;
     std::size_t preedit_begin = 0, preedit_end = 0;
+    std::vector<PreeditClause> clauses;
     bool composing = false;
 };
 // Pure bounded transforms; failures return no candidate. No UI

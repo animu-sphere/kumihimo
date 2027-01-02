@@ -22,6 +22,7 @@
 #include <exception>
 #include <functional>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -255,17 +256,23 @@ public:
     enum class ImeKind : std::uint8_t { start, update, commit, cancel };
     struct ImeEvent {
         ImeKind kind = ImeKind::start;
-        std::string text;      // Update preedit or commit result.
-        std::size_t caret = 0; // UTF-8 byte offset within an update's preedit.
+        std::string text;                             // Update preedit or commit result.
+        std::size_t caret = 0;                        // UTF-8 byte offset within an update's preedit.
+        std::vector<kumihimo::PreeditClause> clauses; // Of an update's preedit, in UTF-8 bytes; empty when unknown.
     };
     std::function<void(ImeEvent)> composition;
-    // Logical preedit caret rectangle for composition/candidate placement.
+    // Logical preedit caret rectangle for the composition window.
     std::function<std::optional<kumihimo::Rect>()> caret;
+    // Optional: the logical rectangle the candidate window opens beside, such as the clause being converted;
+    // defaults to caret().
+    std::function<std::optional<kumihimo::Rect>()> candidate_anchor;
     // Platform IME access; smoke substitutes injected strings without an IME.
     std::function<std::optional<std::wstring>(DWORD)> ime_string; // GCS_COMPSTR or GCS_RESULTSTR.
     std::function<LONG()> ime_cursor;                             // GCS_CURSORPOS in UTF-16 units.
+    std::function<std::vector<BYTE>(DWORD)> ime_bytes;            // GCS_COMPCLAUSE or GCS_COMPATTR.
     std::function<void(DWORD)> ime_notify;                        // CPS_COMPLETE or CPS_CANCEL.
-    std::optional<RECT> ime_area;                                 // Last physical client placement.
+    // Last physical client placement of the composition window's caret and of what the candidate window avoids.
+    std::optional<RECT> ime_caret, ime_area;
     HWND handle = nullptr;
     unsigned presentations = 0;
     const wchar_t* title = L"Kumihimo Settings - drag boundary: resize, Tab: focus, wheel: scroll";
@@ -352,6 +359,30 @@ public:
             return std::nullopt;
         return result;
     }
+    // The clauses of a preedit from GCS_COMPCLAUSE, ascending UTF-16 offsets from 0 to its end, and GCS_COMPATTR, an
+    // attribute for each UTF-16 unit. None when the IME gave something else or divides a character.
+    static std::vector<kumihimo::PreeditClause>
+    preedit_clauses(std::wstring_view preedit, std::span<const BYTE> offsets, std::span<const BYTE> attributes) {
+        std::vector<DWORD> at(offsets.size() / sizeof(DWORD));
+        if (!at.empty()) std::memcpy(at.data(), offsets.data(), at.size() * sizeof(DWORD));
+        if (at.size() < 2 || at.front() != 0 || at.back() != preedit.size() || attributes.size() != preedit.size())
+            return {};
+        std::vector<kumihimo::PreeditClause> clauses;
+        std::size_t begin = 0;
+        bool targeted = false;
+        for (std::size_t i = 0; i + 1 < at.size(); ++i) {
+            if (at[i + 1] <= at[i] || at[i + 1] > preedit.size()) return {};
+            const auto text = utf8(preedit.substr(at[i], at[i + 1] - at[i]));
+            if (!text) return {};
+            const auto attribute = attributes[at[i]];
+            const bool target =
+                !targeted && (attribute == ATTR_TARGET_CONVERTED || attribute == ATTR_TARGET_NOTCONVERTED);
+            targeted = targeted || target;
+            clauses.push_back({begin, begin + text->size(), target});
+            begin += text->size();
+        }
+        return clauses;
+    }
     POINT physical(kumihimo::Point point) const {
         const auto view = mapping();
         return {static_cast<LONG>(std::lround(view.x + point.x * view.scale)),
@@ -411,6 +442,18 @@ private:
         ImmReleaseContext(handle, context);
         return std::max<LONG>(0, cursor & 0xffff);
     }
+    std::vector<BYTE> read_bytes(DWORD kind) {
+        if (ime_bytes) return ime_bytes(kind);
+        if (ime_string) return {}; // Injected strings come without clauses.
+        const HIMC context = ImmGetContext(handle);
+        if (!context) return {};
+        const LONG size = ImmGetCompositionStringW(context, kind, nullptr, 0);
+        std::vector<BYTE> result(static_cast<std::size_t>(std::max<LONG>(0, size)));
+        if (size > 0 && ImmGetCompositionStringW(context, kind, result.data(), static_cast<DWORD>(size)) != size)
+            result.clear();
+        ImmReleaseContext(handle, context);
+        return result;
+    }
     void notify_ime(DWORD action) {
         if (ime_notify) return ime_notify(action);
         if (const HIMC context = ImmGetContext(handle)) {
@@ -441,18 +484,27 @@ private:
             ime_associated = wanted;
         }
     }
-    void place_ime() {
+    RECT physical_area(kumihimo::Rect rect) const {
+        const auto a = physical(rect.origin);
+        const auto b = physical({rect.origin.x + rect.size.width, rect.origin.y + rect.size.height});
+        return {a.x, a.y, b.x, b.y};
+    }
+    // Puts the IME's windows where the preedit is now. Every paint asks, since scrolling, a new size or another DPI
+    // moves it; the platform is told when it moved, or when `again`, as an opening candidate window needs it.
+    void place_ime(bool again) {
         if (!caret) return;
-        const auto rect = caret();
-        if (!rect) return;
-        const auto a = physical(rect->origin);
-        const auto b = physical({rect->origin.x + rect->size.width, rect->origin.y + rect->size.height});
-        ime_area = RECT{a.x, a.y, b.x, b.y};
+        const auto at = caret();
+        if (!at) return;
+        const auto beside = candidate_anchor ? candidate_anchor() : at;
+        const RECT shown = physical_area(*at), area = physical_area(beside ? *beside : *at);
+        if (!again && ime_caret && ime_area && EqualRect(&*ime_caret, &shown) && EqualRect(&*ime_area, &area)) return;
+        ime_caret = shown;
+        ime_area = area;
         const HIMC context = ImmGetContext(handle);
         if (!context) return;
-        COMPOSITIONFORM form{CFS_POINT, {a.x, a.y}, {}};
+        COMPOSITIONFORM form{CFS_POINT, {shown.left, shown.top}, {}};
         ImmSetCompositionWindow(context, &form);
-        CANDIDATEFORM candidate{0, CFS_EXCLUDE, {a.x, b.y}, *ime_area};
+        CANDIDATEFORM candidate{0, CFS_EXCLUDE, {area.left, area.bottom}, area};
         ImmSetCandidateWindow(context, &candidate);
         ImmReleaseContext(handle, context);
     }
@@ -474,7 +526,8 @@ private:
                     --cursor; // Never split a supplementary character.
                 const auto offset = utf8(std::wstring_view(*preedit).substr(0, cursor));
                 if (!ime_open) deliver({ImeKind::start});
-                deliver({ImeKind::update, *text, offset ? offset->size() : text->size()});
+                deliver({ImeKind::update, *text, offset ? offset->size() : text->size(),
+                         preedit_clauses(*preedit, read_bytes(GCS_COMPCLAUSE), read_bytes(GCS_COMPATTR))});
             } else if (!text && ime_open) {
                 deliver({ImeKind::cancel});
             }
@@ -482,7 +535,7 @@ private:
             deliver({ImeKind::update}); // The IME cleared its composition string.
         }
         sync_ime();
-        if (ime_session) place_ime();
+        if (ime_session) place_ime(true);
     }
     void cancel_pointer() {
         high_surrogate = 0;
@@ -698,6 +751,7 @@ private:
             }
             ++presentations;
             schedule_frame();
+            if (ime_session) place_ime(false);
         } catch (...) {
             EndPaint(handle, &state);
             throw;
@@ -779,7 +833,7 @@ private:
                 if (!composition || !(ime_editing ? ime_editing() : editing())) break;
                 ime_session = true;
                 ime_open = false;
-                place_ime();
+                place_ime(true);
                 return 0;
             case WM_IME_COMPOSITION:
                 if (!ime_session) break;
@@ -790,6 +844,9 @@ private:
                 ime_session = false;
                 if (ime_open) deliver({ImeKind::cancel});
                 return 0;
+            case WM_IME_NOTIFY:
+                if (ime_session && w == IMN_OPENCANDIDATE) place_ime(true);
+                break;
             case WM_IME_CHAR:
                 if (ime_session) return 0;
                 break;

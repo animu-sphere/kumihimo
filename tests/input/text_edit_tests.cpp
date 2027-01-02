@@ -153,6 +153,12 @@ void japanese_composition() {
           "Display splices preedit over the captured range");
     apply(state, TextCompositionUpdate{id, "日本語", 3});
     check(display_text_edit(state).value->caret == 6, "Display caret follows the preedit caret");
+    auto clauses = state;
+    apply(clauses, TextCompositionUpdate{id, "日本語", 0, {{0, 6, true}, {6, 9}}});
+    check(display_text_edit(clauses).value->clauses == std::vector<PreeditClause>{{3, 9, true}, {9, 12}},
+          "Display clauses address the presented text");
+    apply(clauses, TextCompositionUpdate{id, "にほんご", 12});
+    check(clauses.composition->clauses.empty(), "An update replaces the clauses too");
     apply(state, TextCompositionCommit{id, "日本語"});
     check(!state.composition && state.text == "名日本語😀" && state.anchor == 12 && state.caret == 12,
           "Commit replaces the original range once");
@@ -193,6 +199,9 @@ void composition_rejections() {
     reject(TextCompositionUpdate{id, "a\nb", 0}, "multiline_text", "/edit/preedit");
     reject(TextCompositionUpdate{id, "あ", 1}, "invalid_composition", "/edit/caret");
     reject(TextCompositionUpdate{id, "あ", 4}, "invalid_composition", "/edit/caret");
+    reject(TextCompositionUpdate{id, "あい", 6, {{0, 3}}}, "invalid_composition", "/edit/clauses");
+    reject(TextCompositionUpdate{id, "あい", 6, {{0, 1}, {1, 6}}}, "invalid_composition", "/edit/clauses");
+    reject(TextCompositionUpdate{id, "あい", 6, {{0, 3, true}, {3, 6, true}}}, "invalid_composition", "/edit/clauses");
     reject(TextCompositionUpdate{id, std::string(max_text_edit_bytes - 1, 'x')}, "text_too_long", "/edit/preedit");
     reject(TextCompositionCommit{id, std::string(max_text_edit_bytes - 1, 'x')}, "text_too_long", "/edit/text");
     reject(TextCompositionUpdate{id, "x"}, "read_only_editor", "/edit", {true, true});

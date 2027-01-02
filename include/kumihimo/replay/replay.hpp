@@ -6,6 +6,7 @@
 #include <kumihimo/render/draw_list.hpp>
 #include <kumihimo/semantics/semantics.hpp>
 #include <kumihimo/semantics/semantic_snapshot.hpp>
+#include <kumihimo/text/text_caret.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -74,8 +75,10 @@ struct ReplayTextEditing {
     std::uint32_t caret = 0;
     std::uint32_t begin = 0, end = 0; // The selection, or the preedit, in either order; equal offsets mark nothing.
     bool composing = false;           // Underlines the range, as a preedit, instead of filling it.
-    std::optional<Color> caret_color; // The color of the node's text when absent.
-    std::optional<Color> range_color; // The caret's color when absent.
+    // Divide the range of a preedit, or none; each is underlined by itself (preedit_underlines).
+    std::vector<PreeditClause> clauses;
+    std::optional<Color> caret_color;      // The color of the node's text when absent.
+    std::optional<Color> range_color;      // The caret's color when absent.
     std::optional<ReplayCaretBlink> blink; // Absent keeps the caret shown.
     bool operator==(const ReplayTextEditing&) const = default;
 };

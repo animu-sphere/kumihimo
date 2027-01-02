@@ -2142,7 +2142,7 @@ std::vector<TextEditingPaint> editing_paint(const View& view, const LayoutResult
         if (!carets) return {};
         TextEditingPaint paint{*value};
         if (shown.composing) {
-            paint.selection = text_underlines(carets.value->range(shown.preedit_begin, shown.preedit_end));
+            paint.selection = preedit_underlines(*carets.value, shown.preedit_begin, shown.preedit_end, shown.clauses);
             paint.selection_color = {.2f, .4f, .85f, .9f};
         } else {
             paint.selection = carets.value->range(shown.anchor, shown.caret);
@@ -3403,6 +3403,7 @@ public:
             std::holds_alternative<Scroll>(event.data))
             return (void)point(event, source);
         const auto focused = view.focused;
+        const auto origin = focused_id();
         const auto* key = std::get_if<KeyDown>(&event.data);
         bool forwarded = false; // Whether the runtime already saw the key and took nothing.
         if (key && search_key(*key, focused, source)) return;
@@ -3435,7 +3436,8 @@ public:
                 report(std::string(info(*field).subject) + " edit", selected, edit_diagnostics);
                 return;
             }
-            if (result.value->consumed) return;
+            // Logical focus input moves focus without being consumed; routing it again would skip a control.
+            if (result.value->consumed || focused_id() != origin) return;
             forwarded = true;
         }
         if (const auto field = focused_number(focused)) {
@@ -3446,7 +3448,7 @@ public:
                 report(number_fields[*field].name, selected, edit_diagnostics, number_fields[*field].range);
                 return;
             }
-            if (result.value->consumed) return;
+            if (result.value->consumed || focused_id() != origin) return;
             forwarded = true;
         }
         if (focused && focused == view.tree->find("amount")) {
@@ -3544,7 +3546,7 @@ public:
     ReplayReload recorded_view() const {
         ReplayReload recorded{view.tree->document(), {view.styles.begin(), view.styles.end()}};
         if (const auto field = focused_text(view.focused); field && !view.editing.empty()) {
-            const auto shown = take(display_text_edit(text_field(state, *field)));
+            auto shown = take(display_text_edit(text_field(state, *field)));
             const auto offset = [](std::size_t value) { return static_cast<std::uint32_t>(value); };
             const auto& paint = view.editing.front();
             recorded.text_editing =
@@ -3553,6 +3555,7 @@ public:
                                   .begin = offset(shown.composing ? shown.preedit_begin : shown.anchor),
                                   .end = offset(shown.composing ? shown.preedit_end : shown.caret),
                                   .composing = shown.composing,
+                                  .clauses = std::move(shown.clauses),
                                   .caret_color = paint.caret_color,
                                   .range_color = paint.selection_color};
         }
@@ -3709,8 +3712,9 @@ public:
         report("Composition", selected, edit_diagnostics);
     }
     // Logical caret rectangle in the composing, else the focused, text editor's presented text,
-    // for platform candidate placement. Multiple-line notes place it on the caret's visual row.
+    // for the platform's composition window; its candidate window goes beside the converted clause. Multiple-line notes place it on the caret's visual row.
     std::optional<Rect> caret_rect() const { return runtime.caret(); }
+    std::optional<Rect> candidate_anchor() const { return runtime.candidate_anchor(); }
 
 private:
     // The last eased paint present() built, while it differs from the accepted paint.
@@ -7089,6 +7093,18 @@ void sections_smoke() {
     require(focused("name"), "Tab must continue into the shown panel");
     input(KeyDown{Key::tab, {.shift = true}});
     require(focused("sections-tab-general"), "Shift+Tab must return to the selected tab");
+    // A window sends Tab as logical input; from a text or numeric field it moves one control, as the key does.
+    for (const auto* field : {"name", "scale", "position-x", "position-z"}) {
+        const auto after = [&](decltype(InputEvent::data) event) {
+            app.focus_id(field);
+            input(std::move(event));
+            return app.focused_id();
+        };
+        require(after(FocusNext{}) == after(KeyDown{Key::tab}) &&
+                    after(FocusPrevious{}) == after(KeyDown{Key::tab, {.shift = true}}),
+                "Logical Tab from a field must move focus once");
+    }
+    app.focus_id("sections-tab-general");
     const auto indicator = [&](std::string_view id) {
         return app.view.styles[app.view.tree->find(id)->index].border_color;
     };
@@ -9709,10 +9725,11 @@ int native(std::string_view mode, const reference_fonts::Fonts* fonts) {
                  : event.kind == Kind::update ? ImeStep::Kind::update
                  : event.kind == Kind::commit ? ImeStep::Kind::commit
                                               : ImeStep::Kind::cancel,
-                 std::move(event.text), event.caret});
+                 std::move(event.text), event.caret, std::move(event.clauses)});
         feedback(previous);
     };
     window.caret = [&] { return app.caret_rect(); };
+    window.candidate_anchor = [&] { return app.candidate_anchor(); };
     // Host time for transitions, in seconds since the window opened. With Windows animations switched off
     // ("Animation effects"), styles resolve without motion; the smoke always exercises it.
     const auto origin = std::chrono::steady_clock::now();
@@ -9927,7 +9944,7 @@ int native(std::string_view mode, const reference_fonts::Fonts* fonts) {
                     host.message(WM_KEYDOWN, VK_TAB, 1);
                 }
             }
-            throw std::runtime_error("Native Tab cannot reach Inspector control");
+            throw std::runtime_error("Native Tab cannot reach " + std::string(id));
         };
         const auto caption = [&] {
             wchar_t title[256]{};
@@ -9993,21 +10010,18 @@ int native(std::string_view mode, const reference_fonts::Fonts* fonts) {
                     shows_feedback("Use a single line") && app.feedback_shown(),
                 "Rejected native paste must leave the application usable and show an error notice");
         control_key('A');
-        const auto before_atlas_rejection = app.state.item().name;
-        const auto atlas_executions = app.executions;
         clipboard = std::string(4096, 'n');
         control_key('V');
-        require(app.state.item().name == before_atlas_rejection && app.executions == atlas_executions &&
-                    app.clipboard_diagnostics.front().code == "glyph_limit" &&
-                    shows_feedback("Paste could not finish."),
-                "Native atlas rejection must retain the accepted presentation before publication");
+        require(app.state.item().name.text == clipboard && app.clipboard_diagnostics.empty() && !app.feedback_shown(),
+                "A name far wider than its field must be presented: glyphs clipped away need no atlas");
+        control_key('A');
+        const auto wide_name = app.state.item().name;
         // A full UTF-8 buffer whose scalar count fits the native frame's atlas budget.
         std::string full_unicode;
         for (int i = 0; i < 1024; ++i) full_unicode += "\xf0\x9f\x98\x80";
-        require(
-            app.try_edit({before_atlas_rejection.owner, before_atlas_rejection.revision, TextEditInsert{full_unicode}})
-                    .status == CommandOutcomeStatus::success,
-            "Native rejection fixture must fill the name buffer");
+        require(app.try_edit({wide_name.owner, wide_name.revision, TextEditInsert{full_unicode}}).status ==
+                    CommandOutcomeStatus::success,
+                "Native rejection fixture must fill the name buffer");
         const auto full_name = app.state.item().name;
         const auto full_executions = app.executions;
         host.message(WM_CHAR, '!');
@@ -10044,6 +10058,42 @@ int native(std::string_view mode, const reference_fonts::Fonts* fonts) {
         const auto placed = host.physical(preedit_caret.origin);
         require(host.ime_area && host.ime_area->left == placed.x && host.ime_area->top == placed.y,
                 "Native candidate placement must use the logical preedit caret");
+        // Converted into two clauses with the second as the target, as GCS_COMPCLAUSE and GCS_COMPATTR report them.
+        std::vector<DWORD> clause_offsets{0, 2, 4};
+        std::vector<BYTE> attributes{ATTR_CONVERTED, ATTR_CONVERTED, ATTR_TARGET_CONVERTED, ATTR_TARGET_CONVERTED};
+        host.ime_bytes = [&](DWORD kind) {
+            if (kind == GCS_COMPATTR) return attributes;
+            const auto* bytes = reinterpret_cast<const BYTE*>(clause_offsets.data());
+            return std::vector<BYTE>(bytes, bytes + clause_offsets.size() * sizeof(DWORD));
+        };
+        host.message(WM_IME_COMPOSITION, 0, GCS_COMPSTR | GCS_CURSORPOS | GCS_COMPCLAUSE | GCS_COMPATTR);
+        const auto& underlines = app.view.editing.front().selection;
+        require(app.state.item().name.composition->clauses ==
+                        std::vector<PreeditClause>{{0, 6, false}, {6, 12, true}} &&
+                    underlines.size() == 2 && underlines[0].size.height == 1 && underlines[1].size.height == 2,
+                "Native clauses must reach the editor and underline the target more strongly");
+        const auto beside_target = [&] {
+            const auto at = host.physical(app.candidate_anchor()->origin);
+            return host.ime_area->left == at.x && host.ime_area->top == at.y;
+        };
+        require(beside_target() && host.ime_area->left < host.ime_caret->left,
+                "The candidate window must open beside the clause being converted");
+        // Scrolling moves the editor; the next paint moves the candidate window with it.
+        const auto unscrolled = *host.ime_area;
+        const auto over = host.physical(app.view.center("inspector"));
+        POINT screen{over.x, over.y};
+        require(ClientToScreen(host.handle, &screen) != FALSE, "Cannot map native wheel position");
+        const int notch = app.view.box("inspector").scroll->offset.y > 0 ? WHEEL_DELTA : -WHEEL_DELTA;
+        for (const int turn : {notch, -notch}) {
+            host.message(WM_MOUSEWHEEL, MAKEWPARAM(0, turn), MAKELPARAM(screen.x, screen.y));
+            RedrawWindow(host.handle, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+            require(host.composing() && beside_target() && (host.ime_area->top != unscrolled.top) == (turn == notch),
+                    "The candidate window must follow the scrolled editor");
+        }
+        clause_offsets = {0, 3}; // Not the whole preedit.
+        host.message(WM_IME_COMPOSITION, 0, GCS_COMPSTR | GCS_CURSORPOS | GCS_COMPCLAUSE | GCS_COMPATTR);
+        require(app.state.item().name.composition->clauses.empty(), "Clauses that do not fit must be left out");
+        host.ime_bytes = {};
         const auto during = app.state.item().name;
         host.message(WM_KEYDOWN, VK_TAB, 1);
         host.message(WM_CHAR, 'z');
@@ -10098,6 +10148,9 @@ int native(std::string_view mode, const reference_fonts::Fonts* fonts) {
                 "A press must commit the completed result before moving focus and detaching the IME");
         seek("name");
         require(host.ime_attached(), "Returning to the name editor must reattach the IME");
+        require(window.text_cursor(app.view.reachable("name-value")) &&
+                    !window.resize_cursor(app.view.reachable("name")),
+                "Native text fields must request the I-beam cursor");
         host.ime_string = {};
         host.ime_cursor = {};
         host.ime_notify = {};
@@ -10145,10 +10198,8 @@ int native(std::string_view mode, const reference_fonts::Fonts* fonts) {
         const auto x_label = app.view.reachable("position-x-label");
         const auto grab = host.physical(x_label);
         const auto scrubbed = host.physical({x_label.x + 12, x_label.y});
-        require(window.resize_cursor(x_label) && !window.resize_cursor(app.view.reachable("name")),
+        require(window.resize_cursor(x_label) && !window.text_cursor(x_label),
                 "Native scrubbable fields must request the horizontal cursor");
-        require(window.text_cursor(app.view.reachable("name-value")) && !window.text_cursor(x_label),
-                "Native text fields must request the I-beam cursor");
         host.message(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(grab.x, grab.y));
         require(GetCapture() == host.handle && app.focused_on("position-x"), "A native scrub press must capture");
         host.message(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(scrubbed.x, scrubbed.y));
