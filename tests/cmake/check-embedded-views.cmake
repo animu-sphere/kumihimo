@@ -1,0 +1,121 @@
+cmake_minimum_required(VERSION 3.21)
+# Installs a configured build, then builds tests/cmake/embedded-views, a host
+# that embeds its checked view and the style the view imports, against it.
+# Checks that the executable mounts the view with no source or checked document
+# left, that an unchanged build links nothing again, that editing only the
+# style changes what it shows, that a mistake in the style fails the build at
+# its original path and location, and that a dropped import is no longer held.
+#   cmake -DBUILD=<build> -DSOURCE=<repo> -DBINARY=<empty directory> -DCONFIG=<config>
+#         -DGENERATOR=<generator> -DCOMPILER=<C++ compiler> [-DPLATFORM=<platform>] [-DINSTANCE=<instance>]
+#         [-DMAKE_PROGRAM=<program>] -P tests/cmake/check-embedded-views.cmake
+foreach(input IN ITEMS BUILD SOURCE BINARY CONFIG GENERATOR COMPILER)
+    if(NOT ${input})
+        message(FATAL_ERROR "Supply ${input}.")
+    endif()
+endforeach()
+file(REMOVE_RECURSE "${BINARY}")
+set(project "${BINARY}/source")
+set(build "${BINARY}/build")
+set(style "${project}/views/panel.style.kumihimo")
+file(COPY "${SOURCE}/tests/cmake/embedded-views/" DESTINATION "${project}")
+
+function(run step)
+    execute_process(COMMAND ${ARGN} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "${step} failed (${result}).\n${output}")
+    endif()
+endfunction()
+run("Installing Kumihimo" "${CMAKE_COMMAND}" --install "${BUILD}" --config "${CONFIG}" --prefix "${BINARY}/prefix")
+
+set(configure_args -S "${project}" -B "${build}" -G "${GENERATOR}" "-DCMAKE_PREFIX_PATH=${BINARY}/prefix"
+    -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF)
+if(PLATFORM)
+    list(APPEND configure_args -A "${PLATFORM}")
+endif()
+if(INSTANCE)
+    list(APPEND configure_args "-DCMAKE_GENERATOR_INSTANCE=${INSTANCE}")
+endif()
+if(GENERATOR MATCHES "Ninja|Makefiles")
+    list(APPEND configure_args "-DCMAKE_BUILD_TYPE=${CONFIG}" "-DCMAKE_CXX_COMPILER=${COMPILER}")
+    if(MAKE_PROGRAM)
+        list(APPEND configure_args "-DCMAKE_MAKE_PROGRAM=${MAKE_PROGRAM}")
+    endif()
+endif()
+run("Configuring the host" "${CMAKE_COMMAND}" ${configure_args})
+
+function(build_host step expect)
+    set(native "")
+    if(GENERATOR MATCHES "^Visual Studio")
+        set(native -- /nodeReuse:false)
+    endif()
+    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${build}" --config "${CONFIG}" ${native}
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
+    if(expect STREQUAL "pass" AND NOT result EQUAL 0)
+        message(FATAL_ERROR "${step}: the build failed (${result}).\n${output}")
+    elseif(expect STREQUAL "fail" AND result EQUAL 0)
+        message(FATAL_ERROR "${step}: the build passed.\n${output}")
+    endif()
+    set(build_output "${output}" PARENT_SCOPE)
+endfunction()
+if(CMAKE_HOST_WIN32)
+    set(suffix .exe)
+endif()
+set(host "${build}/${CONFIG}/embedded_host${suffix}")
+# Runs a copy of the host in a directory of its own, naming both documents.
+function(expect_shown step executable expected)
+    file(REMOVE_RECURSE "${BINARY}/away")
+    file(COPY "${executable}" DESTINATION "${BINARY}/away")
+    execute_process(COMMAND "${BINARY}/away/embedded_host${suffix}" views/main.kumihimo views/panel.style.kumihimo
+        WORKING_DIRECTORY "${BINARY}/away" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    string(STRIP "${output}" output)
+    string(REGEX REPLACE "\r?\n" "|" output "${output}")
+    if(NOT result EQUAL 0 OR NOT output STREQUAL expected)
+        message(FATAL_ERROR "${step}: the host (${result}) printed '${output}', not '${expected}'.\n${errors}")
+    endif()
+endfunction()
+# File systems that keep whole seconds tell an edit from the last build only after one.
+function(edit file from to)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
+    file(READ "${file}" text)
+    string(REPLACE "${from}" "${to}" edited "${text}")
+    if(edited STREQUAL text)
+        message(FATAL_ERROR "${file} holds no '${from}'.")
+    endif()
+    file(WRITE "${file}" "${edited}")
+endfunction()
+set(both "holds views/main.kumihimo|holds views/panel.style.kumihimo")
+
+build_host("First build" pass)
+# Nothing the host could read is left where it was built.
+file(RENAME "${project}/views" "${project}/moved")
+file(RENAME "${build}/kumihimo" "${build}/moved")
+expect_shown("First build" "${host}" "width 200|${both}")
+file(RENAME "${project}/moved" "${project}/views")
+file(RENAME "${build}/moved" "${build}/kumihimo")
+
+file(TIMESTAMP "${host}" linked "%s")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
+build_host("Unchanged build" pass)
+file(TIMESTAMP "${host}" relinked "%s")
+if(NOT linked STREQUAL relinked)
+    message(FATAL_ERROR "A build with nothing changed linked the host again.\n${build_output}")
+endif()
+
+edit("${style}" "width: 200" "width: 240")
+build_host("Edited style" pass)
+expect_shown("Edited style" "${host}" "width 240|${both}")
+
+edit("${style}" "width: 240" "widht: 260")
+build_host("Mistaken style" fail)
+if(NOT build_output MATCHES "views/panel[.]style[.]kumihimo:3:5: view_property: ")
+    message(FATAL_ERROR "The failed build did not locate the mistake in the style.\n${build_output}")
+endif()
+edit("${style}" "widht: 260" "width: 260")
+build_host("Corrected style" pass)
+expect_shown("Corrected style" "${host}" "width 260|${both}")
+
+edit("${project}/views/main.kumihimo" "import \"panel.style.kumihimo\"" "")
+edit("${project}/views/main.kumihimo" "style: Panel" "width: 100")
+build_host("Dropped import" pass)
+expect_shown("Dropped import" "${host}" "width 100|holds views/main.kumihimo")
+message(STATUS "The host showed its embedded view away from every source, and each edit of the checked files.")

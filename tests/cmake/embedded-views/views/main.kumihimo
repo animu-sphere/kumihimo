@@ -1,0 +1,12 @@
+// The view check-embedded-views.cmake embeds in its host, with the style it imports.
+import "panel.style.kumihimo"
+
+view Main {
+    input summary: string
+
+    Column {
+        id: "panel"
+        style: Panel
+        Text { id: "summary"  text: summary }
+    }
+}
