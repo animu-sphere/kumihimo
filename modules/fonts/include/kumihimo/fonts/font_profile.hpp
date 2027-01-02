@@ -4,9 +4,9 @@
 
 namespace kumihimo {
 
-// Owned in-process inputs, not a serialized replay or snapshot format. Version 1 uses
-// FontShaper's fixed shaping, menu wrapping, default variation and grayscale policies.
-inline constexpr std::uint32_t font_profile_version = 1;
+// Owned in-process inputs, not a serialized replay or snapshot format. Version 2 uses
+// FontShaper's fixed shaping, Unicode line breaking, default variation and grayscale policies.
+inline constexpr std::uint32_t font_profile_version = 2;
 inline constexpr std::size_t max_font_profile_entries = 64;
 inline constexpr std::size_t max_font_profile_bytes = 256 * 1024 * 1024;
 

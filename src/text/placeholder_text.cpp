@@ -1,4 +1,6 @@
 #include <kumihimo/text/text.hpp>
+#include <kumihimo/text/text_boundary.hpp>
+#include "../detail/decode_scalar.hpp"
 #include "../detail/style_checks.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
@@ -7,14 +9,10 @@
 
 namespace kumihimo {
 namespace {
-// Requires valid UTF-8.
-std::uint32_t decode(std::string_view text, std::size_t& i) {
-    const auto first = static_cast<unsigned char>(text[i++]);
-    if (first < 0x80) return first;
-    const unsigned count = first >= 0xf0 ? 3 : first >= 0xe0 ? 2 : 1;
-    std::uint32_t scalar = first & (0x3fu >> count);
-    for (unsigned n = 0; n < count; ++n) scalar = (scalar << 6) | (static_cast<unsigned char>(text[i++]) & 0x3fu);
-    return scalar;
+// The scalars of a grapheme cluster, whose text is valid UTF-8.
+std::size_t scalars(std::string_view cluster) {
+    return static_cast<std::size_t>(std::count_if(
+        cluster.begin(), cluster.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xc0) != 0x80; }));
 }
 }
 
@@ -57,20 +55,24 @@ Result<GlyphRun> PlaceholderTextShaper::shape(std::string_view utf8, const TextS
     std::uint32_t lines = 1;
     std::size_t column = 0;
     std::size_t widest = 0;
+    std::size_t cluster_end = 0; // Of the grapheme cluster being placed, which stays on one line.
     for (std::size_t i = 0; i < utf8.size();) {
         const auto start = static_cast<std::uint32_t>(i);
-        const auto scalar = decode(utf8, i);
+        const auto scalar = static_cast<std::uint32_t>(detail::decode_scalar(utf8, i));
         if (scalar == '\n') {
             widest = std::max(widest, column);
             column = 0;
             ++lines;
             continue;
         }
-        if (constraints.max_width && column > 0 &&
-            exceeds(static_cast<float>(column + 1) * advance, *constraints.max_width)) {
-            widest = std::max(widest, column);
-            column = 0;
-            ++lines;
+        if (constraints.max_width && start >= cluster_end) {
+            cluster_end = text_grapheme_right(utf8, start);
+            const auto width = scalars(utf8.substr(start, cluster_end - start));
+            if (column > 0 && exceeds(static_cast<float>(column + width) * advance, *constraints.max_width)) {
+                widest = std::max(widest, column);
+                column = 0;
+                ++lines;
+            }
         }
         run.glyphs.push_back(
             {scalar,

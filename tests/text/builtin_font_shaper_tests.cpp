@@ -107,6 +107,23 @@ void shaping() {
     check(shaper.shape(label, style, {std::nextafter(width, 0.0f)}).value == natural.value,
           "A width short by rounding alone wrapped");
     check(shaper.shape(label, style, {width - .1f}).value->metrics.lines == 2, "A narrower width did not wrap");
+    // Lines break by the Unicode rules: after a slash, inside no number, and in an emergency inside no cluster.
+    const auto rows = [&](std::string_view text, float width) {
+        const auto shaped = shaper.shape(text, style, {width});
+        check(bool(shaped), "Wrapped text rejected");
+        std::vector<std::uint32_t> starts;
+        float y = -1;
+        for (const auto& glyph : shaped.value->glyphs)
+            if (glyph.position.y > y) {
+                starts.push_back(glyph.cluster);
+                y = glyph.position.y;
+            }
+        return starts;
+    };
+    using Starts = std::vector<std::uint32_t>;
+    check(rows("ab/cd", 35) == Starts{0, 3} && rows("a 1.5", 35) == Starts{0, 2}, "Unicode line breaks");
+    check(rows("e\xcc\x81\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7z", 0) == Starts{0, 3, 14},
+          "A line divided a grapheme cluster");
     const auto& glyphs = mixed.value->glyphs;
     check(glyphs.size() == 10 && glyphs[6].font == FontId{1} && glyphs[6].id == 1322 &&
               near(glyphs[6].position.x, 50.1f) && glyphs[7].cluster == 9 && near(glyphs[7].position.x, 0) &&

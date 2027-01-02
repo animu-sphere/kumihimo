@@ -111,7 +111,7 @@ struct ReplayText {
     enum class Kind : std::uint8_t { placeholder, font_profile };
     Kind kind = Kind::placeholder; // placeholder: PlaceholderTextShaper; id and sha256 stay empty.
     std::string id;                // font_profile: host fixture identity of the profile, not a path or provider lookup.
-    std::string sha256; // font_profile: lowercase hex SHA-256 of the profile's canonical font profile JSON v1.
+    std::string sha256;            // font_profile: lowercase hex SHA-256 of the profile's canonical font profile JSON.
     bool operator==(const ReplayText&) const = default;
 };
 // How playback paints time-dependent output against the explicit animation clock.

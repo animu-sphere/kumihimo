@@ -43,6 +43,7 @@ add_library(kumihimo_core
     src/layout/scroll_transitions.cpp
     src/text/placeholder_text.cpp
     src/text/text_boundary.cpp
+    src/text/line_breaks.cpp
     src/text/text_caret.cpp
     src/text/glyph_cache.cpp
     src/input/event.cpp

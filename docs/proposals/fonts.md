@@ -29,7 +29,7 @@ Most of the stack this direction describes already exists. Each slice reuses it 
 | Registry and resolver | Faces, fallback stacks, [families and logical aliases](../architecture/text.md#implemented-family-and-logical-alias-selection) in one registry both shapers share through `FontRegistrar`; [font roles](../architecture/text.md#implemented-font-roles) as theme variables; sealed [profiles](../architecture/text.md#implemented-in-process-font-profile) | — |
 | Glyph cache | [`GlyphCache`](../architecture/text.md#implemented-grayscale-raster-and-cache-contract) in core | Variation, hinting and render-mode keys when those policies become configurable |
 | Atlas | [Frame-local glyph atlas](../architecture/rendering.md#implemented-frame-local-glyph-atlas) | Persistent pages, the [dynamic font atlas](#dynamic-font-atlas) |
-| Determinism | [Font profile JSON v1](../architecture/text.md#implemented-font-profile-json-v1), identified by digest in [Replay](../architecture/replay.md#implemented-replay-json-v1) | Backend identity, now that two backends exist |
+| Determinism | [Font profile JSON](../architecture/text.md#implemented-font-profile-json), identified by digest in [Replay](../architecture/replay.md#implemented-replay-json-v1) | Backend identity, now that two backends exist |
 | Installed package | The `fonts` and `fonts_builtin` [package components](installed-sdk.md#package-components); the core archive carries `fonts_builtin`, and a second archive [bundles HarfBuzz and FreeType](../guides/development.md#bundled-font-dependencies) with `fonts` | The remaining [binary SDK](#binary-sdk) items |
 | Bundled fonts | Inter and JetBrains Mono compiled into the [`default_fonts`](../architecture/text.md#implemented-default-fonts) library with a manifest and license texts, registered with their roles by `register_default_fonts`; the optional [Japanese pack](../architecture/text.md#implemented-japanese-font-pack) of Noto Sans JP files registered on top; Noto Sans and Noto Sans JP are also [test fixtures](../reference/dependencies.md#adopted-text-choices) | — |
 
@@ -212,10 +212,10 @@ Multiple pages, a capacity limit, eviction and optional prewarming follow. Regio
 | Feature | Direction |
 | --- | --- |
 | UTF-8 validation | Document how invalid sequences are handled |
-| Grapheme segmentation | [Implemented](../architecture/text.md#implemented-grapheme-clusters) for the caret, deletion and selection; wrapping follows with line breaking |
+| Grapheme segmentation | [Implemented](../architecture/text.md#implemented-grapheme-clusters) for the caret, deletion, selection and wrapping |
 | Word boundaries | [Implemented](../architecture/text.md#implemented-word-boundaries) from UAX #29 with a Japanese tailoring; a dictionary is not planned |
 | Bidirectional text | UAX #9 as a separate work item |
-| Line breaking | UAX #14 and Japanese line-break rules in stages, beyond the [menu wrapping profile](../architecture/text.md#implemented-menu-wrapping-profile) |
+| Line breaking | [Implemented](../architecture/text.md#implemented-line-breaking) from UAX #14; looser Japanese rules, hanging punctuation and hyphenation stay open |
 | Font fallback | Respects clusters and scripts; never splits combining sequences |
 | IME | Composition range, candidate position, commit and cancel integrated with host input |
 | Emoji and color glyphs | A limited set of formats; unsupported formats are stated |

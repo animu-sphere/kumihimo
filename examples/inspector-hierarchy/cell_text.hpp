@@ -4,8 +4,9 @@
 // shaper's 0.5 em cell, line height and wrapping, but gives wide East Asian
 // scalars two cells so Japanese names and IME preedit stay legible. This is a
 // presentation policy for the reference application, not Unicode East Asian
-// Width conformance, shaping, fallback or grapheme segmentation.
+// Width conformance, shaping or fallback. Like the placeholder it wraps at any grapheme cluster.
 #include <kumihimo/text/text.hpp>
+#include <kumihimo/text/text_boundary.hpp>
 #include <algorithm>
 #include <cstdint>
 #include <string_view>
@@ -46,6 +47,7 @@ public:
         run.metrics.baseline = (line - style.size) / 2 + style.size * PlaceholderTextShaper::ascent_em;
         std::uint32_t lines = 1;
         std::size_t column = 0, widest = 0;
+        std::size_t cluster_end = 0; // Of the grapheme cluster being placed, which stays on one line.
         for (std::size_t i = 0; i < utf8.size();) {
             const auto start = static_cast<std::uint32_t>(i);
             const auto scalar = decode(utf8, i);
@@ -56,11 +58,16 @@ public:
                 continue;
             }
             const auto width = cells(scalar);
-            if (constraints.max_width && column > 0 &&
-                kumihimo::exceeds(static_cast<float>(column + width) * advance, *constraints.max_width)) {
-                widest = std::max(widest, column);
-                column = 0;
-                ++lines;
+            if (constraints.max_width && start >= cluster_end) {
+                cluster_end = kumihimo::text_grapheme_right(utf8, start);
+                std::size_t whole = 0;
+                for (std::size_t at = start; at < cluster_end;) whole += cells(decode(utf8, at));
+                if (column > 0 &&
+                    kumihimo::exceeds(static_cast<float>(column + whole) * advance, *constraints.max_width)) {
+                    widest = std::max(widest, column);
+                    column = 0;
+                    ++lines;
+                }
             }
             run.glyphs.push_back(
                 {scalar,

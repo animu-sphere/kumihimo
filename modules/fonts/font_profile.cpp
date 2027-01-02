@@ -28,7 +28,7 @@ std::vector<Diagnostic> located(std::vector<Diagnostic> errors, const std::strin
 
 std::vector<Diagnostic> validate_profile(const FontProfile& profile) {
     if (profile.version != font_profile_version)
-        return failure("unsupported_version", "/version", "Expected font profile version 1.");
+        return failure("unsupported_version", "/version", "Expected font profile version 2.");
     const std::pair<std::size_t, const char*> counts[] = {{profile.assets.size(), "/assets"},
                                                           {profile.faces.size(), "/faces"},
                                                           {profile.fallbacks.size(), "/fallbacks"},

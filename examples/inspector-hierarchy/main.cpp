@@ -7999,10 +7999,14 @@ void help_smoke() {
                     link.actions.size() == 1 && link.actions[0].action == "section.items",
                 "Help lines must be paragraphs whose link runs Show Items");
         const auto& tree = *app.view.tree;
-        const auto key = tree.children(tree.children(*tree.find("help-items-2-line-1")).at(3)).at(0);
-        require(std::get<std::string>(tree.get(key)->properties.at("text")) == "Alt+Up/Down" &&
-                    app.view.styles[key.index].text.weight == 700,
-                "Help must show key names in bold");
+        // A line may break after the slash, so the key name is two units; the second holds the space after it too.
+        const auto units = tree.children(*tree.find("help-items-2-line-1"));
+        const auto first = units.at(3), rest = tree.children(units.at(4)).at(0);
+        const auto bold = [&](NodeHandle node, std::string_view text) {
+            return std::get<std::string>(tree.get(node)->properties.at("text")) == text &&
+                   app.view.styles[node.index].text.weight == 700;
+        };
+        require(bold(first, "Alt+Up/") && bold(rest, "Down"), "Help must show key names in bold");
     }
     // The link is a Tab stop between the help headers. A press on it shows the Items table through one command.
     {

@@ -11,13 +11,17 @@ from pathlib import Path
 
 VERSION = "18.0.0"
 SOURCES = {
+    "DerivedGeneralCategory.txt": "d6b151d2d40ee9b1876d26f417980f45ffae47b6055ccf7203cb31f07a030f94",
+    "EastAsianWidth.txt": "a0cf29eacd00cfcaec4381c6b7c281685f18dbb4e7ff82b4076ccb342ca839aa",
+    "LineBreak.txt": "ae8cf1970c73f3f1a12d77852df96c4b2b1723ca8b388e36bb5739250c6849de",
     "DerivedCoreProperties.txt": "09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9",
     "GraphemeBreakProperty.txt": "0839dcb79e4ac639ecd538b1abf7c9d22e3f9dd265b7e182d33627aa4d75b45a",
     "Scripts.txt": "0071fd81b6aeae25f6e8bce8efec3066a6476a91b49bdb2f52dc76e817862a6a",
     "WordBreakProperty.txt": "8dbfa17063e11084201f33c3e76d485d3b9166930c71db8e39ed1c9234171aec",
     "emoji-data.txt": "80d00f8e616a0ef27fd6b8de3b758c06383b5d917e2977709578e68baf733bf1",
 }
-# The bit layouts and the values are those of src/detail/grapheme_breaks.hpp and word_breaks.hpp.
+# The bit layouts and the values are those of src/detail/grapheme_breaks.hpp, word_breaks.hpp and
+# line_breaks.hpp.
 CLUSTER_BREAK = {
     "CR": 1, "LF": 2, "Control": 3, "Extend": 4, "ZWJ": 5, "Regional_Indicator": 6, "Prepend": 7,
     "SpacingMark": 8, "L": 9, "V": 10, "T": 11, "LV": 12, "LVT": 13,
@@ -31,6 +35,14 @@ WORD_BREAK = {
 }
 WORD_SCRIPT = {"Han": 1 << 5, "Hiragana": 2 << 5, "Katakana": 3 << 5}
 WORD_PICTOGRAPHIC = 1 << 7
+# AL is 0, also for scalars that the files leave out. QI and QF are QU of General_Category Pi and Pf.
+LINE_BREAK = {name: value for value, name in enumerate((
+    "AL BK CR LF NL SP ZW WJ GL CM ZWJ OP CL CP EX SY IS QU QI QF NS B2 CB BA HH HY BB HL IN NU PR PO ID EB EM "
+    "JL JV JT H2 H3 AP AK AS VF VI RI").split())}
+# LB1 without a dictionary or a locale: what AI, CJ, SA, SG and XX stand for.
+LINE_BREAK |= {"AI": LINE_BREAK["AL"], "SG": LINE_BREAK["AL"], "XX": LINE_BREAK["AL"], "CJ": LINE_BREAK["NS"]}
+EAST_ASIAN = 1 << 6
+UNASSIGNED_PICTOGRAPHIC = 1 << 7
 SCALARS = 0x110000
 BLOCK = 128
 
@@ -108,6 +120,27 @@ def main():
     add(word, directory, "Scripts.txt", WORD_SCRIPT, every=False)
     add(word, directory, "emoji-data.txt", {"Extended_Pictographic": WORD_PICTOGRAPHIC}, every=False)
     write("word_properties.hpp", "word", word)
+
+    category = ["Cn"] * SCALARS
+    for scalars, fields in read(directory, "DerivedGeneralCategory.txt"):
+        for scalar in scalars:
+            category[scalar] = fields[0]
+    line = bytearray(SCALARS)
+    for scalars, fields in read(directory, "LineBreak.txt"):
+        for scalar in scalars:
+            name = fields[0]
+            if name == "SA":
+                name = "CM" if category[scalar] in ("Mn", "Mc") else "AL"
+            elif name == "QU":
+                name = {"Pi": "QI", "Pf": "QF"}.get(category[scalar], "QU")
+            line[scalar] = LINE_BREAK[name]
+    add(line, directory, "EastAsianWidth.txt", {"F": EAST_ASIAN, "W": EAST_ASIAN, "H": EAST_ASIAN}, every=False)
+    for scalars, fields in read(directory, "emoji-data.txt"):
+        if fields[0] == "Extended_Pictographic":
+            for scalar in scalars:
+                if category[scalar] == "Cn":
+                    line[scalar] |= UNASSIGNED_PICTOGRAPHIC
+    write("line_properties.hpp", "line", line)
 
 
 main()

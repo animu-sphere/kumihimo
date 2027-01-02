@@ -242,7 +242,7 @@ void serialized_profiles() {
 
     // A small independently written malformed profile avoids tying schema checks to the encoder.
     const std::string base =
-        R"({"version":1,"assets":[{"id":"a","version":"v","bytes":"00"}],"faces":[{"font":0,"asset":"a","face_index":0}],"fallbacks":[],"families":[],"aliases":[]})";
+        R"({"version":2,"assets":[{"id":"a","version":"v","bytes":"00"}],"faces":[{"font":0,"asset":"a","face_index":0}],"fallbacks":[],"families":[],"aliases":[]})";
     const auto rejection = [](const std::string& source, std::string_view code, std::string_view path) {
         const auto result = load_font_profile(source);
         check(!result && has(result.diagnostics, code, path),
@@ -260,12 +260,12 @@ void serialized_profiles() {
         return source;
     };
     rejection(base, "invalid_font", "/faces/0");
-    rejection(changed("\"version\":1", "\"version\":2"), "unsupported_version", "/version");
-    rejection(changed("\"version\":1", "\"version\":1.5"), "schema_type", "/version");
-    rejection(changed("\"version\":1", "\"version\":\"1\""), "schema_type", "/version");
-    rejection(changed("\"version\":1,", ""), "missing_field", "/version");
-    rejection(changed("\"version\":1", "\"version\":1,\"x/~\":0"), "unknown_field", "/x~1~0");
-    rejection(changed("\"version\":1", "\"version\":1,\"version\":1"), "duplicate_member", "/version");
+    rejection(changed("\"version\":2", "\"version\":1"), "unsupported_version", "/version");
+    rejection(changed("\"version\":2", "\"version\":2.5"), "schema_type", "/version");
+    rejection(changed("\"version\":2", "\"version\":\"2\""), "schema_type", "/version");
+    rejection(changed("\"version\":2,", ""), "missing_field", "/version");
+    rejection(changed("\"version\":2", "\"version\":2,\"x/~\":0"), "unknown_field", "/x~1~0");
+    rejection(changed("\"version\":2", "\"version\":2,\"version\":2"), "duplicate_member", "/version");
     rejection(changed("\"bytes\":\"00\"", "\"bytes\":\"0\""), "invalid_font_bytes", "/assets/0/bytes");
     const auto bad_hex = changed("\"bytes\":\"00\"", "\"bytes\":\"gz\"");
     check(rejection(bad_hex, "invalid_font_bytes", "/assets/0/bytes").byte_offset == bad_hex.find("\"gz\""),
