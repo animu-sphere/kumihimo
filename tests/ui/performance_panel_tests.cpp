@@ -239,6 +239,17 @@ void gpu_work() {
           "Work that no shown frame counted has no row");
     SteppingClock cpu(1'000'000);
     check(!Fixture(recorded(cpu), live()).has_node("perf-gpu-work"), "A history without GPU work has no table");
+    check(!f.has_node("perf-glyph-work"), "A history without glyph work has no table");
+    profiler.begin();
+    profiler.count(WorkCounter::glyph_misses, 7);
+    profiler.count(WorkCounter::atlas_bytes, 65536);
+    profiler.end(FrameOutcome::accepted);
+    Fixture glyphs(profiler.snapshot(), live());
+    check(glyphs.cell("perf-glyph-work", "glyph_misses", "work") == "Rasterized" &&
+              glyphs.cell("perf-glyph-work", "glyph_misses", "latest") == "7" &&
+              glyphs.cell("perf-glyph-work", "atlas_bytes", "highest") == "64 KiB" &&
+              !glyphs.has_node(ui::table_cell_id("perf-gpu-work", "glyph_misses", "latest")),
+          "Glyph cache and atlas work has a table of its own");
 }
 
 void missing_and_empty() {

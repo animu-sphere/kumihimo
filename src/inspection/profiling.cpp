@@ -155,6 +155,24 @@ std::string_view to_string(WorkCounter counter) {
             return "surfaces";
         case WorkCounter::surface_bytes:
             return "surface_bytes";
+        case WorkCounter::glyph_hits:
+            return "glyph_hits";
+        case WorkCounter::glyph_misses:
+            return "glyph_misses";
+        case WorkCounter::glyph_evictions:
+            return "glyph_evictions";
+        case WorkCounter::cached_glyphs:
+            return "cached_glyphs";
+        case WorkCounter::cached_glyph_bytes:
+            return "cached_glyph_bytes";
+        case WorkCounter::atlas_glyphs:
+            return "atlas_glyphs";
+        case WorkCounter::atlas_pages:
+            return "atlas_pages";
+        case WorkCounter::atlas_bytes:
+            return "atlas_bytes";
+        case WorkCounter::atlas_used_bytes:
+            return "atlas_used_bytes";
         case WorkCounter::count:
             break;
     }

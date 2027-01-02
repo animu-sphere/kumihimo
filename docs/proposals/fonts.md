@@ -226,7 +226,7 @@ Segmentation and line breaking use tables generated for only what is needed and 
 
 Declarative UI names logical families or tokens, never a font file path or a backend: a `.kumihimo` element already selects a [host-registered font name](../architecture/ui-model.md#implemented-kumihimo-views) with `font: <name>` and a theme [font role](../architecture/text.md#implemented-font-roles) with `font_role: <role>`, which resolve with the same faces and metrics as the C++ API. Hot reload advancing the registry revision remains proposed.
 
-The Inspector already [names the faces](../architecture/inspection.md#implemented-font-observation) of the shown text, their fallback glyphs and missing characters. It is to show glyph cache hits and misses, atlas usage, and shape, rasterize and upload times, reusing the [Performance Inspector](performance-inspector.md) measurements.
+The Inspector already [names the faces](../architecture/inspection.md#implemented-font-observation) of the shown text, their fallback glyphs and missing characters, and [counts](../guides/performance-panel.md#parts) glyph cache hits and misses and atlas usage. It is to show shape, rasterize and upload times, reusing the [Performance Inspector](performance-inspector.md) measurements.
 
 ## Deterministic fonts
 

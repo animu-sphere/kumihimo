@@ -1213,9 +1213,9 @@ struct App {
         if (menu.glyph_cache) {
             const auto stage =
                 kumihimo::profile_stage(profiler ? &*profiler : nullptr, kumihimo::CpuStage::render_prepare);
-            atlas = take(kumihimo::prepare_glyph_atlas(menu.paint(), *menu.glyph_cache, scale,
-                                                       {1 + slot_index * atlas_pages_per_slot},
-                                                       {256, atlas_pages_per_slot, 4096}),
+            atlas = take(kumihimo::prepare_glyph_atlas(
+                             menu.paint(), *menu.glyph_cache, scale, {1 + slot_index * atlas_pages_per_slot},
+                             {256, atlas_pages_per_slot, 4096}, profiler ? &*profiler : nullptr),
                          "Menu glyph preparation rejected");
             upload_atlas(slot, *atlas);
             atlas->pages.clear(); // GPU copies own coverage now; CPU page lifetime cannot affect presentation.

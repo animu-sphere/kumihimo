@@ -1,6 +1,7 @@
 #include <kumihimo/ui/performance_panel.hpp>
 #include <algorithm>
 #include <array>
+#include <span>
 #include <cctype>
 #include <iterator>
 
@@ -69,17 +70,29 @@ std::string bytes_text(std::uint64_t bytes) {
     return format_plot_value(double(bytes) / (mebibytes ? 1024 * 1024 : 1024)) + (mebibytes ? " MiB" : " KiB");
 }
 
-// The GPU work of the shown frames that counted it, one row per counter any of them has.
-std::vector<TableRow> gpu_work_rows(const std::vector<FrameProfile>& frames) {
-    struct Kind {
-        WorkCounter counter;
-        const char* label;
-        bool bytes = false;
-    };
-    constexpr std::array kinds{
-        Kind{WorkCounter::render_passes, "Render passes"}, Kind{WorkCounter::draw_calls, "Draw calls"},
-        Kind{WorkCounter::primitives, "Primitives"},       Kind{WorkCounter::upload_bytes, "Uploaded", true},
-        Kind{WorkCounter::surfaces, "Surfaces held"},      Kind{WorkCounter::surface_bytes, "Surface memory", true}};
+struct WorkKind {
+    WorkCounter counter;
+    const char* label;
+    bool bytes = false;
+};
+constexpr std::array gpu_work{WorkKind{WorkCounter::render_passes, "Render passes"},
+                              WorkKind{WorkCounter::draw_calls, "Draw calls"},
+                              WorkKind{WorkCounter::primitives, "Primitives"},
+                              WorkKind{WorkCounter::upload_bytes, "Uploaded", true},
+                              WorkKind{WorkCounter::surfaces, "Surfaces held"},
+                              WorkKind{WorkCounter::surface_bytes, "Surface memory", true}};
+constexpr std::array glyph_work{WorkKind{WorkCounter::glyph_hits, "Found in the cache"},
+                                WorkKind{WorkCounter::glyph_misses, "Rasterized"},
+                                WorkKind{WorkCounter::glyph_evictions, "Evicted"},
+                                WorkKind{WorkCounter::cached_glyphs, "Cached"},
+                                WorkKind{WorkCounter::cached_glyph_bytes, "Cache memory", true},
+                                WorkKind{WorkCounter::atlas_glyphs, "Placed in the atlas"},
+                                WorkKind{WorkCounter::atlas_pages, "Atlas pages"},
+                                WorkKind{WorkCounter::atlas_bytes, "Atlas memory", true},
+                                WorkKind{WorkCounter::atlas_used_bytes, "Atlas memory in use", true}};
+
+// The work of these kinds in the shown frames that counted it, one row per counter any of them has.
+std::vector<TableRow> work_rows(const std::vector<FrameProfile>& frames, std::span<const WorkKind> kinds) {
     std::vector<TableRow> rows;
     for (const auto& kind : kinds) {
         std::vector<std::uint64_t> values;
@@ -223,13 +236,17 @@ Result<Element> PerformancePanel(const ProfilingSnapshot& snapshot, PerformanceP
         }
     }
 
-    if (auto work = gpu_work_rows(frames); !work.empty())
-        content.push_back(Table("GPU work",
-                                {{"work", "GPU work", GridTrack::fraction()},
-                                 {"latest", "Latest", GridTrack::points(80)},
-                                 {"median", "Median", GridTrack::points(80)},
-                                 {"highest", "Highest", GridTrack::points(80)}},
-                                std::move(work), {.node = part("-gpu-work")}));
+    const auto work_table = [&](const char* label, std::span<const WorkKind> kinds, const char* suffix) {
+        if (auto work = work_rows(frames, kinds); !work.empty())
+            content.push_back(Table(label,
+                                    {{"work", label, GridTrack::fraction()},
+                                     {"latest", "Latest", GridTrack::points(80)},
+                                     {"median", "Median", GridTrack::points(80)},
+                                     {"highest", "Highest", GridTrack::points(80)}},
+                                    std::move(work), {.node = part(suffix)}));
+    };
+    work_table("GPU work", gpu_work, "-gpu-work");
+    work_table("Glyphs", glyph_work, "-glyph-work");
 
     {
         const bool oldest = selected && selected == &frames.front();

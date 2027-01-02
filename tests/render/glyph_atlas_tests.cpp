@@ -28,6 +28,31 @@ UiDrawList source() {
              DrawGlyphRun{{3, 4}, run, {0.5f, 1, 1, 0.25f}}, PopTransform{}, PopClip{},
              DrawImage{{{0, 0}, {1, 1}}, {7}}}};
 }
+void preparation_is_counted() {
+    Rasterizer rasterizer;
+    GlyphCache cache(rasterizer);
+    auto profiler = std::move(*FrameProfiler::create({.enabled = true}).value);
+    const auto prepare = [&](const UiDrawList& list) {
+        profiler.begin();
+        const bool prepared = bool(prepare_glyph_atlas(list, cache, 1.25f, {10}, {8, 2, 16}, &profiler));
+        (void)profiler.end(FrameOutcome::accepted);
+        return prepared;
+    };
+    const auto counted = [&](std::initializer_list<std::optional<std::uint64_t>> expected) {
+        const auto frame = profiler.snapshot(1).frames.back();
+        auto counter = std::size_t(WorkCounter::glyph_hits);
+        for (const auto& value : expected)
+            if (frame.counters[counter++] != value) return false;
+        return counter == work_counter_count;
+    };
+    // Three distinct glyphs, one of them empty: two take 4x4 texels with their gutter on one 8x8 page.
+    check(prepare(source()) && counted({0, 3, 0, 3, 8, 2, 1, 64, 32}), "A cold preparation rasterizes its glyphs");
+    check(prepare(source()) && counted({3, 0, 0, 3, 8, 2, 1, 64, 32}), "A warm one finds them in the cache");
+    auto failing = source();
+    std::get<DrawGlyphRun>(failing.commands[2]).run.glyphs[2].id = 99;
+    check(!prepare(failing) && counted({2, 1, 0, 3, 8, {}, {}, {}, {}}),
+          "A failed preparation counts its cache work but no atlas");
+}
 void packing_and_lifetime() {
     Rasterizer rasterizer;
     GlyphCache cache(rasterizer, {0, 0}); // Even without cache storage, placements deduplicate.
@@ -235,6 +260,7 @@ void failures() {
 }
 int main() {
     try {
+        preparation_is_counted();
         packing_and_lifetime();
         pass_through();
         scrolled_text();

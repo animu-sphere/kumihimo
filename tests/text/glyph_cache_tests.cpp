@@ -46,7 +46,9 @@ void cache_and_lifetime() {
           "Budget/LRU insertion failed");
     check(bool(cache.get(a)) && raster.calls == 3, "Most recently used glyph was evicted");
     check(bool(cache.get(b)) && raster.calls == 4, "Least recently used glyph was retained");
+    check(cache.activity() == GlyphCacheActivity{3, 4, 2}, "Hits, rasterizations and evictions must be counted");
     cache.clear();
+    check(cache.activity() == GlyphCacheActivity{3, 4, 2}, "Clearing keeps the counts and evicts nothing");
     check(cache.usage() == GlyphCacheUsage{} && pinned->coverage[0] == 1, "Clear invalidated pinned coverage");
     std::shared_ptr<const GlyphBitmap> detached;
     {
