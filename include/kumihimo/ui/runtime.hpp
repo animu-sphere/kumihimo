@@ -714,9 +714,13 @@ public:
     // host owns the clock, its origin and pausing; the time starts at 0, and while the runtime eases transitions it
     // does not go back (runtime_time). If a stage fails, the time stays.
     Result<RuntimeUpdate> advance(double time);
-    // Whether RuntimeOptions::transitions has a transition that the paint at time() has not finished, or a Tooltip
-    // waits for its delay, so the host should keep advancing; the host time at which the last of them ends, if any.
+    // Whether RuntimeOptions::transitions has a transition that the paint at time() has not finished, a Tooltip
+    // waits for its delay or scrolls_selection(), so the host should keep advancing; the host time at which the last
+    // transition or delay ends, if any.
     bool transitioning() const;
+    // Whether a pointer that drags a selection in a multiple-line field is held above or below a scroll box around its
+    // text that can still scroll there. advance() then scrolls it, faster the farther the pointer is, and selects on.
+    bool scrolls_selection() const;
     // The host time after time() at which the caret of RuntimeOptions::text_editing appears or disappears by itself, if
     // it will. The host advances to it once; the time between needs no frames. It is no transition.
     std::optional<double> caret_changes_at() const;
@@ -938,6 +942,9 @@ private:
     // Requests a text field's command with this operation applied to its presented state.
     Result<RuntimeUpdate> edit(NodeHandle, const TextEditState&, decltype(TextEditRequest::operation), RuntimeUpdate,
                                CommandSource, bool reveal = true);
+    // The same with more that the command's replacement changes.
+    Result<RuntimeUpdate> edit(NodeHandle, const TextEditState&, decltype(TextEditRequest::operation), RuntimeUpdate,
+                               CommandSource, bool reveal, Change);
     // Control+C, X or V in the focused text field.
     Result<RuntimeUpdate> clip(NodeHandle, TextEditState, Key, RuntimeUpdate, CommandSource);
     // Home, End, Up and Down in a focused multiple-line field, which address its presented rows.
@@ -949,6 +956,14 @@ private:
     Result<RuntimeUpdate> clear(NodeHandle field, const TextEditState&, RuntimeUpdate, CommandSource, bool reveal);
     // A text field's caret placement and drag selection by pointer.
     std::optional<Result<RuntimeUpdate>> place(const InputEvent&, CommandSource);
+    // Selects to this point, with what else the change holds, which is staged even when the selection stays.
+    Result<RuntimeUpdate> select_to(NodeHandle input, NodeHandle value, Point, bool words, bool extend, RuntimeUpdate,
+                                    CommandSource, Change = {}, float scrolled = 0);
+    // The scroll box that a drag selection held above or below it scrolls, and how far beyond it the pointer is.
+    struct SelectionScroll;
+    std::optional<SelectionScroll> selection_scroll() const;
+    // Scrolls it by the time since the last call and selects on, if a drag is held there.
+    std::optional<Result<RuntimeUpdate>> scroll_selection(double time);
     Result<RuntimeUpdate> route(const InputEvent&, CommandSource);
     // Home or End without modifiers while focus is outside a text field, which moves focus to the first or last
     // item of a collection or control of a toolbar as FocusDispatcher does.
@@ -1111,6 +1126,14 @@ private:
     std::optional<VerticalGoal> vertical_;
     // The text field a pointer drags a selection in, by author ID and pointer identity.
     TextPointerDispatcher text_pointer_;
+    // Where that pointer was last, and the host time its field last scrolled for it.
+    struct SelectionDrag {
+        Point point;
+        bool words = false;
+        CommandSource source = CommandSource::pointer;
+        std::optional<double> since;
+    };
+    std::optional<SelectionDrag> selection_drag_;
     // What frame() shows while RuntimeOptions::text_editing has something to show: the accepted paint with it.
     struct EditedFrame {
         TextEditingPaint editing;

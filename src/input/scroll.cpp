@@ -211,6 +211,47 @@ void reveal(float& offset, Span& span, float limit, float scale, const StickyBox
     }
 }
 
+Result<std::vector<ScrollUpdate>> reveal_target(const HitTestInput& input, NodeHandle target, const Rect* area) {
+    auto errors = validate(input);
+    if (!errors.empty()) return {std::nullopt, std::move(errors)};
+    detail::Checker check(errors);
+    const detail::Targeting targeting(input);
+    if (!input.tree->get(target))
+        check.error("stale_target", "/target", "Use a handle from the supplied tree snapshot.");
+    else if (targeting.box(target) == no_layout_parent)
+        check.error("hidden_target", "/target", "A display-none node has no geometry to reveal.");
+    if (area) check.rect(*area, "/area");
+    if (!errors.empty()) return {std::nullopt, std::move(errors)};
+
+    const auto& boxes = input.layout->boxes;
+    const auto& own = boxes[targeting.box(target)];
+    auto rect = own.visual_bounds(); // Moves with each offset change so outer boxes reveal the adjusted position.
+    if (area) {
+        const auto content = own.content_box().origin;
+        rect = own.transform.bounds({{content.x + area->origin.x, content.y + area->origin.y}, area->size});
+    }
+    std::vector<ScrollUpdate> updates;
+    for (auto index = own.parent; index != no_layout_parent; index = boxes[index].parent) {
+        const auto& box = boxes[index];
+        if (!box.scroll) continue;
+        const auto viewport = box.visual_padding_box();
+        const auto limit = box.scroll_limit();
+        auto offset = box.scroll->offset;
+        const StickyBoxes sticky(input, targeting, index, targeting.box(target));
+        // Vertically first: a header row that covers the target there is no longer beside it.
+        for (const bool horizontal : {false, true}) {
+            Span span{along(rect.origin, horizontal), along(rect.size, horizontal), along(viewport.origin, horizontal),
+                      along(viewport.size, horizontal)};
+            reveal(horizontal ? offset.x : offset.y, span, along(limit, horizontal),
+                   horizontal ? box.transform.a : box.transform.d, sticky, horizontal, along(rect.origin, !horizontal),
+                   along(rect.size, !horizontal));
+            (horizontal ? rect.origin.x : rect.origin.y) = span.start;
+        }
+        if (offset != box.scroll->offset) updates.push_back({box.node, offset});
+    }
+    return {std::move(updates), {}};
+}
+
 } // namespace
 
 Result<ScrollRouteResult> route_scroll(const HitTestInput& input, const Scroll& scroll) {
@@ -241,39 +282,11 @@ Result<ScrollRouteResult> route_scroll(const HitTestInput& input, const Scroll& 
 }
 
 Result<std::vector<ScrollUpdate>> scroll_into_view(const HitTestInput& input, NodeHandle target) {
-    auto errors = validate(input);
-    if (!errors.empty()) return {std::nullopt, std::move(errors)};
-    detail::Checker check(errors);
-    const detail::Targeting targeting(input);
-    if (!input.tree->get(target))
-        check.error("stale_target", "/target", "Use a handle from the supplied tree snapshot.");
-    else if (targeting.box(target) == no_layout_parent)
-        check.error("hidden_target", "/target", "A display-none node has no geometry to reveal.");
-    if (!errors.empty()) return {std::nullopt, std::move(errors)};
+    return reveal_target(input, target, nullptr);
+}
 
-    const auto& boxes = input.layout->boxes;
-    const auto& own = boxes[targeting.box(target)];
-    auto rect = own.visual_bounds(); // Moves with each offset change so outer boxes reveal the adjusted position.
-    std::vector<ScrollUpdate> updates;
-    for (auto index = own.parent; index != no_layout_parent; index = boxes[index].parent) {
-        const auto& box = boxes[index];
-        if (!box.scroll) continue;
-        const auto viewport = box.visual_padding_box();
-        const auto limit = box.scroll_limit();
-        auto offset = box.scroll->offset;
-        const StickyBoxes sticky(input, targeting, index, targeting.box(target));
-        // Vertically first: a header row that covers the target there is no longer beside it.
-        for (const bool horizontal : {false, true}) {
-            Span span{along(rect.origin, horizontal), along(rect.size, horizontal), along(viewport.origin, horizontal),
-                      along(viewport.size, horizontal)};
-            reveal(horizontal ? offset.x : offset.y, span, along(limit, horizontal),
-                   horizontal ? box.transform.a : box.transform.d, sticky, horizontal, along(rect.origin, !horizontal),
-                   along(rect.size, !horizontal));
-            (horizontal ? rect.origin.x : rect.origin.y) = span.start;
-        }
-        if (offset != box.scroll->offset) updates.push_back({box.node, offset});
-    }
-    return {std::move(updates), {}};
+Result<std::vector<ScrollUpdate>> scroll_into_view(const HitTestInput& input, NodeHandle target, const Rect& area) {
+    return reveal_target(input, target, &area);
 }
 
 } // namespace kumihimo

@@ -324,7 +324,8 @@ struct Lowerer {
     static void add_number_input_parts(ElementData& owner, Value<std::string> label, const Value<TextEditState>& draft,
                                        std::optional<Overflow> overflow = {});
     static void add_edit_column_parts(ElementData& owner, Value<std::string> label, const Value<TextEditState>& value,
-                                      TextLines lines, bool show_selection_details);
+                                      TextLines lines, bool show_selection_details,
+                                      std::optional<float> max_field_height = {});
     static Element presence_part(std::shared_ptr<ElementData> part, const Value<TextEditState>& query, bool when_empty);
     static Element split_pane(Element, Element, float, std::string, SplitPaneProps, FlexDirection);
     static Element tabs(std::string, std::string, std::vector<TabOption>, std::vector<Element>, CollectionProps,
@@ -2624,7 +2625,7 @@ std::shared_ptr<detail::ElementData> edit_part_text(const Value<TextEditState>& 
 // A labelled column of <id>-label, <id>-value and the unnamed selection Text.
 void detail::Lowerer::add_edit_column_parts(ElementData& owner, Value<std::string> label,
                                             const Value<TextEditState>& value, TextLines lines,
-                                            bool show_selection_details) {
+                                            bool show_selection_details, std::optional<float> max_field_height) {
     owner.props.style.direction = FlexDirection::column;
     owner.owns_parts = true;
     owner.look = edit_column_look();
@@ -2635,10 +2636,17 @@ void detail::Lowerer::add_edit_column_parts(ElementData& owner, Value<std::strin
     text->props.style.grow = 1.f;
     text->props.style.shrink = 1.f;
     text->part = "value";
+    Props field{.id = prefix + "-field", .source = source};
+    if (max_field_height) {
+        if (!std::isfinite(*max_field_height) || *max_field_height <= 0)
+            owner.diagnostics.push_back(
+                {"text_editor_height", Severity::error, {}, "Give max_field_height a positive number of units."});
+        field.style.overflow = Overflow::scroll;
+        field.style.max_height = max_field_height;
+    }
     // The value sits in a bordered <id>-field part that shows the owner's hover and focus.
-    owner.children.push_back(
-        looked(part(Row({Element(std::move(text))}, {.id = prefix + "-field", .source = source}), "field"),
-               lines == TextLines::multiple ? editor_field_look() : field_part_look()));
+    owner.children.push_back(looked(part(Row({Element(std::move(text))}, std::move(field)), "field"),
+                                    lines == TextLines::multiple ? editor_field_look() : field_part_look()));
     if (show_selection_details)
         owner.children.push_back(
             Element(edit_part_text(value, ElementData::EditPart::selection, std::nullopt, source, lines)));
@@ -2684,7 +2692,7 @@ Element TextEditor(Value<std::string> label, Value<TextEditState> value, std::st
     auto data = edit_owner("text_editor", "TextEditor", value, std::move(action), std::move(props.node),
                            std::move(props.disabled));
     detail::Lowerer::add_edit_column_parts(*data, std::move(label), value, TextLines::multiple,
-                                           props.show_selection_details);
+                                           props.show_selection_details, props.max_field_height);
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 

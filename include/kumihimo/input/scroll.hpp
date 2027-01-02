@@ -30,5 +30,8 @@ Result<ScrollRouteResult> route_scroll(const HitTestInput&, const Scroll&);
 // the target stops at that box. A target larger than the room there aligns its leading edge. Visibility,
 // disabled state, and focusability do not matter; display-none targets have no geometry and are rejected.
 Result<std::vector<ScrollUpdate>> scroll_into_view(const HitTestInput&, NodeHandle target);
+// The same for a part of the target, such as a caret from layout_text_carets: `area` is relative to the target's
+// content box, before its transform.
+Result<std::vector<ScrollUpdate>> scroll_into_view(const HitTestInput&, NodeHandle target, const Rect& area);
 
 } // namespace kumihimo

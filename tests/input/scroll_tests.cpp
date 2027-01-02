@@ -2,6 +2,7 @@
 #include <kumihimo/render/paint.hpp>
 #include "../check.hpp"
 #include <iostream>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -326,6 +327,17 @@ void invalid_input() {
     check(!stale && has(stale.diagnostics, "stale_target", "/target"), "Foreign handles must be rejected");
     f.styles[8].display = kumihimo::Display::none;
     f.compute();
+    // A part of a target, relative to its content box: the list's last row is revealed through the list.
+    const Fixture fresh;
+    const auto part = kumihimo::scroll_into_view(fresh.input(), fresh.node(8), {{0, 15}, {1, 5}});
+    const auto whole = kumihimo::scroll_into_view(fresh.input(), fresh.node(8));
+    const auto top = kumihimo::scroll_into_view(fresh.input(), fresh.node(8), {{0, 0}, {1, 5}});
+    check(part && whole && top && *part.value == *whole.value && !top.value->empty() &&
+              top.value->front().offset.y == whole.value->front().offset.y - 15,
+          "A part must be revealed by itself");
+    check(has(kumihimo::scroll_into_view(fresh.input(), fresh.node(8), {{0, NAN}, {1, 5}}).diagnostics,
+              "invalid_number", "/area/origin/y"),
+          "A malformed area must be rejected");
     const auto hidden = kumihimo::scroll_into_view(f.input(), f.node(9));
     check(!hidden && has(hidden.diagnostics, "hidden_target", "/target"), "Display-none targets must be rejected");
 

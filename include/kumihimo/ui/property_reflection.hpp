@@ -151,6 +151,8 @@ struct PropertyFieldsProps {
     std::map<std::string, Element, std::less<>> captions;
     // The instance style of a property's editor node, such as a choice group laid out in a row.
     std::map<std::string, StyleDeclarations, std::less<>> styles;
+    // TextEditorProps::max_field_height of every multiple-line text property.
+    std::optional<float> max_field_height;
     // The host's observation of a file path property's path, such as "File not found", by property ID;
     // composed as its <id>-status Text while nonempty. Kumihimo reads no file system.
     std::map<std::string, std::string, std::less<>> statuses;
