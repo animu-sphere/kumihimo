@@ -20,8 +20,8 @@ struct TextCaretLine {
     std::size_t begin = 0, end = 0;
     bool hard = true;
     float top = 0; // Relative to the text box top.
-    // Increasing offsets: the line start, each later shaped cluster start that also begins a
-    // grapheme cluster and, for a hard line, its end. A soft line's end is the next line's first stop.
+    // Increasing offsets: the line start, each later grapheme cluster start and, for a hard line,
+    // its end. A soft line's end is the next line's first stop.
     std::vector<TextCaretStop> stops;
     // The x of the line's trailing edge: a hard line's end stop, or the first stop plus the
     // measured advance of a soft line's text, which includes its last cluster.
@@ -32,10 +32,10 @@ struct TextCaretLine {
 // Logical caret geometry for one text box, derived from the shaped run that layout and
 // paint use for the same text, style and constraints. Visual lines follow LF and the
 // run's wrapped glyph rows; stop x values come from glyph pen positions, and a hard line's
-// end from measuring the line. Caret stops sit where a shaped cluster and a grapheme
-// cluster (text_boundary.hpp) both begin, so offsets inside a ligature, a letter with marks or
-// an emoji sequence present at its start. Geometry assumes
-// left-to-right lines; it does not reorder bidirectional text.
+// end from measuring the line. Caret stops sit where a grapheme cluster (text_boundary.hpp)
+// begins, so offsets inside a letter with marks or an emoji sequence present at its start.
+// Where one shaped cluster draws several grapheme clusters, as a ligature does, they share its
+// advance equally. Geometry assumes left-to-right lines; it does not reorder bidirectional text.
 struct TextCaretLayout {
     std::vector<TextCaretLine> lines; // At least one line, including for empty text.
     float line_height = 0;

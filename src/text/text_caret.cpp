@@ -90,15 +90,26 @@ Result<TextCaretLayout> layout_text_carets(TextShaper& shaper, std::string_view 
                      [](const Glyph& a, const Glyph& b) { return a.cluster < b.cluster; });
     TextCaretLayout layout;
     layout.line_height = shaped.value->metrics.line_height;
-    // Reads the text once along the glyphs, to tell which of their clusters begin a grapheme cluster.
+    std::vector<std::size_t> graphemes; // Where each grapheme cluster begins.
     detail::GraphemeBreaks breaks;
-    std::size_t read = 0, begun = 0; // The text read so far, and the start of its last grapheme cluster.
+    for (std::size_t read = 0; read < utf8.size();) {
+        const auto at = read;
+        if (breaks.begins(detail::grapheme_properties_of(detail::decode_scalar(utf8, read)))) graphemes.push_back(at);
+    }
     const auto begins = [&](std::size_t offset) {
-        while (read <= offset && read < utf8.size()) {
-            const auto at = read;
-            if (breaks.begins(detail::grapheme_properties_of(detail::decode_scalar(utf8, read)))) begun = at;
-        }
-        return begun == offset;
+        return std::binary_search(graphemes.begin(), graphemes.end(), offset);
+    };
+    // Shares the advance from the last stop to `x`, where `end` is, among the grapheme clusters that one
+    // shaped cluster between them draws, such as the letters of a ligature.
+    const auto divide = [&](TextCaretLine& line, std::size_t end, float x) {
+        if (line.stops.empty()) return;
+        const auto from = line.stops.back();
+        const auto first = std::upper_bound(graphemes.begin(), graphemes.end(), from.offset);
+        const auto inside = std::lower_bound(first, graphemes.end(), end) - first;
+        const float advance = std::max(x - from.x, 0.0f);
+        for (std::ptrdiff_t i = 0; i < inside; ++i)
+            line.stops.push_back(
+                {first[i], from.x + advance * static_cast<float>(i + 1) / static_cast<float>(inside + 1)});
     };
     std::size_t next = 0; // Next glyph in cluster order.
     float top = 0;
@@ -113,6 +124,7 @@ Result<TextCaretLayout> layout_text_carets(TextShaper& shaper, std::string_view 
             auto measured = shaper.measure(utf8.substr(line.begin, end - line.begin), style);
             if (!measured) return std::move(measured.diagnostics);
             line.right += measured.value->size.width;
+            divide(line, end, line.right);
             if (hard) line.stops.push_back({end, line.right});
         }
         layout.lines.push_back(std::move(line));
@@ -127,16 +139,20 @@ Result<TextCaretLayout> layout_text_carets(TextShaper& shaper, std::string_view 
         std::optional<float> row;
         for (; next < glyphs.size() && glyphs[next].cluster < end; ++next) {
             const auto& glyph = glyphs[next];
-            if (row && glyph.position.y != *row && glyph.cluster > line.begin) {
+            // The first glyph of a cluster places its row and stop; a mark after it has offsets of its own.
+            if (next && glyphs[next - 1].cluster == glyph.cluster) continue;
+            if (row && glyph.position.y - *row > layout.line_height / 2) {
                 if (auto errors = close(line, glyph.cluster, false); !errors.empty())
                     return {std::nullopt, std::move(errors)};
                 line = {glyph.cluster, glyph.cluster, true, top, {}};
             }
             row = glyph.position.y;
-            if (!line.stops.empty() && line.stops.back().offset == glyph.cluster)
-                line.stops.back().x = std::min(line.stops.back().x, glyph.position.x);
-            else if (line.stops.empty() || begins(glyph.cluster))
+            if (line.stops.empty())
                 line.stops.push_back({glyph.cluster, glyph.position.x});
+            else if (begins(glyph.cluster)) {
+                divide(line, glyph.cluster, glyph.position.x);
+                line.stops.push_back({glyph.cluster, glyph.position.x});
+            }
         }
         if (auto errors = close(line, end, true); !errors.empty()) return {std::nullopt, std::move(errors)};
         if (found == std::string_view::npos) break;

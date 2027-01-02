@@ -1,6 +1,7 @@
 #include <kumihimo/fonts_builtin/builtin_font_shaper.hpp>
 #include "../../src/detail/decode_scalar.hpp"
 #include "../../src/detail/font_registry.hpp"
+#include "../../src/detail/grapheme_breaks.hpp"
 #include <kumihimo/text/text_boundary.hpp>
 #include <algorithm>
 #include <cmath>
@@ -49,7 +50,7 @@ struct Face {
 };
 
 // One glyph in the font units of its face. `kern` adjusts the pen before the next glyph
-// of the same line; a line break drops it.
+// of the same line; a line break drops it. `offset` moves the glyph alone, from its pen.
 struct Shaped {
     const Face* face;
     std::uint32_t font;
@@ -57,6 +58,7 @@ struct Shaped {
     std::uint32_t cluster;
     std::int32_t advance;
     std::int32_t kern;
+    std::int32_t offset;
 };
 
 std::vector<Diagnostic> invalid_font(std::string message) {
@@ -97,19 +99,20 @@ constexpr std::uint32_t tag(const char (&name)[5]) {
 
 std::int32_t signed16(std::uint32_t value) { return std::int16_t(std::uint16_t(value)); }
 
-// Nonspacing and enclosing marks of the common combining blocks, and variation selectors.
-bool attaches(char32_t c) {
-    return (c >= 0x0300 && c <= 0x036f) || (c >= 0x0483 && c <= 0x0489) || (c >= 0x1ab0 && c <= 0x1aff) ||
-           (c >= 0x1dc0 && c <= 0x1dff) || (c >= 0x20d0 && c <= 0x20ff) || (c >= 0x3099 && c <= 0x309a) ||
-           (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0xfe20 && c <= 0xfe2f) || (c >= 0xe0100 && c <= 0xe01ef);
+// Nonspacing marks of the common combining blocks: drawn over the letter before them, without advance.
+bool nonspacing(char32_t c) {
+    return (c >= 0x0300 && c <= 0x036f) || (c >= 0x0483 && c <= 0x0487) || (c >= 0x1ab0 && c <= 0x1abd) ||
+           (c >= 0x1abf && c <= 0x1aff) || (c >= 0x1dc0 && c <= 0x1dff) || (c >= 0x20d0 && c <= 0x20dc) ||
+           c == 0x20e1 || (c >= 0x20e5 && c <= 0x20f0) || (c >= 0x3099 && c <= 0x309a) || (c >= 0xfe20 && c <= 0xfe2f);
 }
 
-// Default-ignorable code points outside the attaching ranges above (Unicode DerivedCoreProperties).
+// Default-ignorable code points (Unicode DerivedCoreProperties).
 bool ignorable(char32_t c) {
-    return c == 0x00ad || c == 0x061c || c == 0x115f || c == 0x1160 || c == 0x17b4 || c == 0x17b5 ||
-           (c >= 0x180b && c <= 0x180f) || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) ||
-           (c >= 0x2060 && c <= 0x206f) || c == 0x3164 || c == 0xfeff || c == 0xffa0 || (c >= 0xfff0 && c <= 0xfff8) ||
-           (c >= 0x1bca0 && c <= 0x1bca3) || (c >= 0x1d173 && c <= 0x1d17a) || (c >= 0xe0000 && c <= 0xe0fff);
+    return c == 0x00ad || c == 0x034f || (c >= 0xfe00 && c <= 0xfe0f) || c == 0x061c || c == 0x115f || c == 0x1160 ||
+           c == 0x17b4 || c == 0x17b5 || (c >= 0x180b && c <= 0x180f) || (c >= 0x200b && c <= 0x200f) ||
+           (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) || c == 0x3164 || c == 0xfeff || c == 0xffa0 ||
+           (c >= 0xfff0 && c <= 0xfff8) || (c >= 0x1bca0 && c <= 0x1bca3) || (c >= 0x1d173 && c <= 0x1d17a) ||
+           (c >= 0xe0000 && c <= 0xe0fff);
 }
 
 // Pen positions accumulate per face in font units and convert once per query, so
@@ -152,37 +155,65 @@ struct BuiltinFontShaper::Impl {
     std::vector<Shaped> shape_line(const Face& primary, FontId font, const std::vector<FontId>& stack,
                                    std::string_view text) const {
         std::vector<Shaped> glyphs;
-        const auto lookup = [&](const Face& face, std::uint32_t id, char32_t c) -> std::optional<Shaped> {
-            const auto glyph = stbtt_FindGlyphIndex(&face.info, static_cast<int>(c));
-            if (glyph <= 0) return std::nullopt;
-            return Shaped{&face, id, static_cast<std::uint32_t>(glyph), 0, 0, 0};
+        const auto glyph_of = [](const Face& face, char32_t c) {
+            return std::max(stbtt_FindGlyphIndex(&face.info, static_cast<int>(c)), 0);
         };
+        // One face draws a whole grapheme cluster: the first that maps all of it, or else the first that
+        // maps its first scalar, or else the last, as in the font shaper.
+        std::vector<char32_t> scalars;
+        const auto append = [&](std::uint32_t cluster) {
+            const Face* chosen = nullptr;
+            FontId id = font;
+            const Face* partial = nullptr;
+            FontId partial_id = font;
+            for (std::size_t i = 0; !chosen && i <= stack.size(); ++i) {
+                id = i ? stack[i - 1] : font;
+                const Face& face = i ? faces.at(id.value) : primary;
+                if (std::ranges::all_of(scalars, [&](char32_t c) { return ignorable(c) || glyph_of(face, c); }))
+                    chosen = &face;
+                else if (!partial && (i == stack.size() || glyph_of(face, scalars.front()))) {
+                    partial = &face;
+                    partial_id = id;
+                }
+            }
+            if (!chosen) {
+                chosen = partial;
+                id = partial_id;
+            }
+            std::int32_t base = 0; // The advance of the glyph that marks attach to.
+            for (const auto c : scalars) {
+                if (ignorable(c)) {
+                    // Drawn as the face's invisible space glyph, as HarfBuzz hides them.
+                    if (chosen->space)
+                        glyphs.push_back({chosen, id.value, std::uint32_t(chosen->space), cluster, 0, 0, 0});
+                    continue;
+                }
+                const auto glyph = glyph_of(*chosen, c);
+                int advance = 0, bearing = 0, offset = 0;
+                stbtt_GetGlyphHMetrics(&chosen->info, glyph, &advance, &bearing);
+                if (glyph && advance > 0 && base > 0 && nonspacing(c)) {
+                    // A mark drawn on an advance of its own is centered over its letter; one without is
+                    // drawn to the left of its pen already.
+                    offset = -(base + advance) / 2;
+                    advance = 0;
+                } else if (advance > 0)
+                    base = advance;
+                glyphs.push_back({chosen, id.value, static_cast<std::uint32_t>(glyph), cluster, advance, 0, offset});
+            }
+            scalars.clear();
+        };
+        detail::GraphemeBreaks breaks;
+        std::uint32_t cluster = 0;
         for (std::size_t at = 0; at < text.size();) {
-            auto cluster = static_cast<std::uint32_t>(at);
+            const auto begin = static_cast<std::uint32_t>(at);
             const auto c = detail::decode_scalar(text, at);
-            std::optional<Shaped> glyph;
-            if (ignorable(c)) {
-                // Drawn as the face's invisible space glyph, as HarfBuzz hides them.
-                if (primary.space)
-                    glyphs.push_back({&primary, font.value, std::uint32_t(primary.space), cluster, 0, 0});
-                continue;
+            if (breaks.begins(detail::grapheme_properties_of(c)) && !scalars.empty()) {
+                append(cluster);
+                cluster = begin;
             }
-            if (attaches(c) && !glyphs.empty()) {
-                cluster = glyphs.back().cluster;
-                glyph = lookup(*glyphs.back().face, glyphs.back().font, c);
-            }
-            if (!glyph) glyph = lookup(primary, font.value, c);
-            for (std::size_t i = 0; !glyph && i < stack.size(); ++i)
-                glyph = lookup(faces.at(stack[i].value), stack[i].value, c);
-            // As in the font shaper, a scalar no face maps is .notdef of the last face tried.
-            if (!glyph && stack.empty()) glyph = Shaped{&primary, font.value, 0, 0, 0, 0};
-            if (!glyph) glyph = Shaped{&faces.at(stack.back().value), stack.back().value, 0, 0, 0, 0};
-            glyph->cluster = cluster;
-            int advance = 0, bearing = 0;
-            stbtt_GetGlyphHMetrics(&glyph->face->info, static_cast<int>(glyph->id), &advance, &bearing);
-            glyph->advance = advance;
-            glyphs.push_back(*glyph);
+            scalars.push_back(c);
         }
+        if (!scalars.empty()) append(cluster);
         for (std::size_t i = 0; i + 1 < glyphs.size(); ++i)
             if (glyphs[i].face == glyphs[i + 1].face && glyphs[i].id && glyphs[i + 1].id)
                 glyphs[i].kern = stbtt_GetGlyphKernAdvance(&glyphs[i].face->info, static_cast<int>(glyphs[i].id),
@@ -395,7 +426,10 @@ Result<GlyphRun> BuiltinFontShaper::shape(std::string_view utf8, const TextStyle
                 const auto& glyph = glyphs[i];
                 const auto cluster = static_cast<std::uint32_t>(start + glyph.cluster);
                 if (glyph.id == 0 && missing++ == 0) first_missing = cluster;
-                run.glyphs.push_back({glyph.id, cluster, {static_cast<float>(pens.x()), pen_y}, FontId{glyph.font}});
+                run.glyphs.push_back({glyph.id,
+                                      cluster,
+                                      {static_cast<float>(pens.x() + glyph.offset * (size / glyph.face->upem)), pen_y},
+                                      FontId{glyph.font}});
                 pens.add(glyph.face, glyph.advance + (i + 1 < last ? glyph.kern : 0));
             }
             widest = std::max(widest, pens.x());
