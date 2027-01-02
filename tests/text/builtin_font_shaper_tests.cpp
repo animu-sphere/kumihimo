@@ -209,6 +209,8 @@ void drawing() {
 
 int main() {
     try {
+        check(BuiltinFontShaper::backend() == kumihimo::FontBackend{"stb_truetype", "1.28"},
+              "The backend names the vendored library and its version");
         admission();
         shaping();
         kumihimo::test::family_alias_selection<BuiltinFontShaper>(font_bytes);

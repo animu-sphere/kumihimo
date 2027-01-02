@@ -575,12 +575,17 @@ struct Loader {
         c.name(at(m, "producer"), mp + "/producer");
         c.optional_name(at(m, "scenario"), mp + "/scenario");
         const auto declared_replay = c.version(at(m, "replay_version"), mp + "/replay_version", {1, 2});
-        const auto* environment =
-            c.object(at(m, "environment"), mp + "/environment", {"scale", "locale", "text", "text_service"});
+        const auto* environment = c.object(at(m, "environment"), mp + "/environment",
+                                           {"scale", "locale", "text", "text_service"}, {"font_backend"});
         const auto scale = c.positive(at(environment, "scale"), mp + "/environment/scale");
         const auto locale = c.text(at(environment, "locale"), mp + "/environment/locale");
         const auto text = c.text(at(environment, "text"), mp + "/environment/text");
         c.name(at(environment, "text_service"), mp + "/environment/text_service");
+        if (const auto* backend =
+                c.object(at(environment, "font_backend"), mp + "/environment/font_backend", {"name", "version"})) {
+            c.name(at(backend, "name"), mp + "/environment/font_backend/name");
+            c.name(at(backend, "version"), mp + "/environment/font_backend/version");
+        }
         const auto* capture = at(m, "capture");
         const bool captured = capture && !null(capture);
         if (const auto* co =

@@ -29,6 +29,9 @@ struct SnapshotOptions {
     // Text service the run actually used. Absent: the recording environment's declaration ("placeholder" or
     // "font-profile:<id>"). A host-local service names itself so consumers can refuse to reproduce it.
     std::optional<std::string> text_service;
+    // Libraries that shaped and rasterized the run's text, e.g. BuiltinFontShaper::backend(). Absent for text
+    // without font files, and when the host does not know them.
+    std::optional<FontBackend> font_backend;
     // Glyph coverage source behind captured frames, e.g. "synthetic-fixture"; required when frames exist.
     std::optional<std::string> glyphs;
     // Replay generations to emit, strictly increasing. Empty: only the last generation.

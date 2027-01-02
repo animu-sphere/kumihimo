@@ -357,6 +357,8 @@ std::optional<FontId> BuiltinFontShaper::find_alias(std::string_view name) const
     return impl_->registry.find_alias(name);
 }
 
+FontBackend BuiltinFontShaper::backend() { return {"stb_truetype", KUMIHIMO_STB_TRUETYPE_VERSION}; }
+
 std::optional<std::uint64_t> BuiltinFontShaper::shaping_revision() const {
     if (!impl_) return std::nullopt;
     return impl_->registry.revision();

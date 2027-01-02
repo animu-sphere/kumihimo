@@ -362,6 +362,17 @@ std::vector<Diagnostic> FontShaper::set_alias(FontId font, std::string name, std
 
 std::optional<FontId> FontShaper::find_alias(std::string_view name) const { return impl_->registry.find_alias(name); }
 
+FontBackend FontShaper::backend() {
+    FT_Library library = nullptr;
+    if (const auto error = FT_Init_FreeType(&library))
+        throw std::runtime_error("FT_Init_FreeType failed: " + std::to_string(error));
+    FT_Int major = 0, minor = 0, patch = 0;
+    FT_Library_Version(library, &major, &minor, &patch);
+    FT_Done_FreeType(library);
+    return {"harfbuzz+freetype", std::string(hb_version_string()) + "+" + std::to_string(major) + "." +
+                                     std::to_string(minor) + "." + std::to_string(patch)};
+}
+
 std::optional<std::uint64_t> FontShaper::shaping_revision() const {
     if (!impl_) return std::nullopt;
     return impl_->registry.revision();

@@ -230,7 +230,7 @@ The Inspector shows the resolved face, fallback, missing glyphs, glyph cache hit
 
 ## Deterministic fonts
 
-A snapshot manifest records font file hashes, backend and version, size and DPI, hinting, shaping features and fallback order, extending the [deterministic font profile](../architecture/text.md#proposed-deterministic-font-profile). OS and backend differences are never accepted implicitly.
+A snapshot manifest records its [font backend, version and device scale](../architecture/inspection.md#implemented-snapshot-bundle-tooling). It would also record font file hashes, hinting, shaping features and fallback order, extending the [deterministic font profile](../architecture/text.md#proposed-deterministic-font-profile). OS and backend differences are never accepted implicitly.
 
 - Layout and semantic snapshots stay separate from pixel snapshots.
 - Reproducibility is checked under the same fixed conditions. Pixel identity across GPUs, operating systems and backends is not promised.

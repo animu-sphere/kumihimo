@@ -9291,6 +9291,7 @@ void write_bundle(App& app, const SnapshotScenario& scenario, SnapshotRecorder& 
     SnapshotOptions options{.producer = "kumihimo_inspector_hierarchy",
                             .scenario = std::string(scenario.name),
                             .text_service = fonts ? fonts->service : "inspector-cell-text",
+                            .font_backend = fonts ? std::optional(fonts->backend) : std::nullopt,
                             .glyphs = fonts ? fonts->glyphs : glyph_identity};
     if (scenario.capture_all_generations) {
         options.generations.resize(run.output.generations.size());

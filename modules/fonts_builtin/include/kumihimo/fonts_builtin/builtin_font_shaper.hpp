@@ -63,6 +63,8 @@ public:
     Result<GlyphRun> shape(std::string_view utf8, const TextStyle&, const TextConstraints& = {}) override;
     // Changes with every successful registration, and differs between services.
     std::optional<std::uint64_t> shaping_revision() const override;
+    // "stb_truetype" and the version of the vendored copy this library was built from.
+    static FontBackend backend();
 
 private:
     struct Impl;

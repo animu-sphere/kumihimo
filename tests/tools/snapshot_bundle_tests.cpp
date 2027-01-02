@@ -440,6 +440,19 @@ void bundle_members() {
     const auto host_text = kumihimo::build_snapshot_bundle(input, core, {.producer = "p", .text_service = "app-cells"});
     check(contains(host_text.value->find("manifest.json")->bytes, "\"text_service\": \"app-cells\""),
           "A host-local text service must be declared");
+    check(!contains(manifest, "font_backend") &&
+              !contains(host_text.value->find("manifest.json")->bytes, "font_backend"),
+          "A run without a declared font backend keeps its bytes");
+    const auto real_fonts =
+        kumihimo::build_snapshot_bundle(input, core, {.producer = "p", .font_backend = {{"font-library", "1.2.3"}}});
+    check(contains(real_fonts.value->find("manifest.json")->bytes,
+                   "\"font_backend\": {\"name\": \"font-library\", \"version\": \"1.2.3\"}}"),
+          "A declared font backend must be recorded");
+    const auto unnamed =
+        kumihimo::build_snapshot_bundle(input, core, {.producer = "p", .font_backend = {{"", "1\n"}}}).diagnostics;
+    check(has(unnamed, "invalid_bundle_option", "/options/font_backend/name") &&
+              has(unnamed, "invalid_bundle_option", "/options/font_backend/version"),
+          "A font backend needs a name and a version");
 
     // Option rejection.
     check(has(kumihimo::build_snapshot_bundle(input, captured, {.producer = ""}).diagnostics, "invalid_bundle_option",
@@ -870,6 +883,32 @@ void bundle_diffs() {
               core.value->conditions[1].condition == "glyphs",
           "Different capture conditions are incompatible");
     check(contains(kumihimo::save_snapshot_diff(*core.value), "\"semantic\": null"), "Unjudged levels are null");
+    const auto with_fonts = [&](const char* version) {
+        auto bundle = kumihimo::build_snapshot_bundle(
+            input, run(input, true),
+            {.producer = "snapshot-tests", .font_backend = {{"font-library", version}}, .glyphs = "synthetic-fixture"});
+        return loaded(*bundle.value);
+    };
+    const auto fonts = with_fonts("1.0");
+    for (const auto& other : {base, with_fonts("1.1")}) {
+        const auto compared = kumihimo::diff_snapshot_bundles(fonts, other);
+        check(compared.value->status == kumihimo::SnapshotDiffStatus::incompatible &&
+                  compared.value->conditions.size() == 1 && compared.value->conditions[0].condition == "font_backend",
+              "Another or an unknown font backend is incompatible");
+    }
+    check(kumihimo::diff_snapshot_bundles(fonts, with_fonts("1.0")).value->status ==
+              kumihimo::SnapshotDiffStatus::equal,
+          "Bundles of one font backend are compared");
+    auto damaged = built(input, true);
+    for (auto& file : damaged.files)
+        if (file.path == "manifest.json") {
+            const std::string_view service = "\"text_service\": \"placeholder\"";
+            file.bytes.insert(file.bytes.find(service) + service.size(), ", \"font_backend\": {\"name\": \"\"}");
+        }
+    const auto refused = kumihimo::load_snapshot_bundle(damaged).diagnostics;
+    check(has(refused, "invalid_member", "/manifest.json/environment/font_backend/name") &&
+              has(refused, "invalid_member", "/manifest.json/environment/font_backend/version"),
+          "A malformed font backend rejects");
     auto resized_input = input;
     std::get<kumihimo::ReplayResize>(resized_input.steps[2]).viewport = {160, 90};
     const auto resized = kumihimo::diff_snapshot_bundles(base, loaded(built(resized_input, true)));

@@ -1154,6 +1154,7 @@ int snapshot(std::string_view name, const std::string& directory, const referenc
     SnapshotOptions options{.producer = "kumihimo_ui_kit",
                             .scenario = std::string(name),
                             .text_service = fonts ? fonts->service : std::nullopt,
+                            .font_backend = fonts ? std::optional(fonts->backend) : std::nullopt,
                             .glyphs = fonts ? fonts->glyphs : glyph_identity};
     if (board) { // One generation per scale: the last ones.
         const auto count = std::size(EdgeBoard::scales);

@@ -287,6 +287,7 @@ Result<SnapshotDiff> diff_snapshot_bundles(const LoadedSnapshotBundle& before, c
     condition("bundle_version", std::nullopt, field(before.manifest, "version"), field(after.manifest, "version"));
     condition("environment", std::nullopt, environment(before), environment(after));
     condition("text_service", std::nullopt, field(benv, "text_service"), field(aenv, "text_service"));
+    condition("font_backend", std::nullopt, field(benv, "font_backend"), field(aenv, "font_backend"));
     condition("capture_backend", std::nullopt, capture_backend(before), capture_backend(after));
     condition("glyphs", std::nullopt, field(field(before.manifest, "capture"), "glyphs"),
               field(field(after.manifest, "capture"), "glyphs"));
