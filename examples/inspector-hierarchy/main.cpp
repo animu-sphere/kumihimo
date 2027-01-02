@@ -2347,6 +2347,7 @@ public:
     std::string feedback;
     // Optional host resource preparation, before the runtime accepts a presentation's paint.
     std::function<std::vector<Diagnostic>(const UiDrawList&)> prepare_paint;
+    std::optional<GlyphCache> glyph_cache; // Of a --fonts run, unless the host prepares with its own.
     // Host-clock presentation of the fields named by each accepted style.
     StyleTransitions transitions;
     LayoutTransitions moves; // Rows and tabs glide to their new places.
@@ -2409,12 +2410,19 @@ private:
 public:
     View view{take(CommandSnapshot::publish(registry, 1, CommandMode::production, eligibility))};
 
+    // Prepares the glyphs of every accepted frame with this borrowed cache inside its update, whose record counts them.
+    void prepare_glyphs(GlyphCache& cache) {
+        prepare_paint = [this, &cache](const UiDrawList& paint) {
+            return prepare_glyph_atlas(paint, cache, 1, {1}, {}, profiler).diagnostics;
+        };
+    }
     explicit App(std::size_t extra_items = default_extra_items, FrameProfiler* profiler = nullptr,
                  const reference_fonts::Fonts* fonts = nullptr,
                  std::chrono::microseconds double_click_time = TextPointerDispatcher::default_double_click_time)
         : text(fonts ? fonts->shaper.get() : nullptr), face_names(fonts ? fonts->faces : FaceNames{}),
           state(initial_state(extra_items)), profiler(profiler ? profiler : &owned_profiler),
           double_click_time(double_click_time) {
+        if (fonts) prepare_glyphs(glyph_cache.emplace(*fonts->rasterizer));
         present_material(state);
         sheet = appearance(state, {});
         (void)shown.write(std::make_shared<const State>(state));
@@ -8774,11 +8782,25 @@ void workflow_smoke() {
 
 // Window-free smoke cases. Each builds its own App, so CTest runs them as separate processes; the table order is
 // the order a bare `kumihimo_inspector_hierarchy` run uses.
+// Fixed-cell placeholder marks where no host glyph rasterizer is available.
+struct SnapshotMarks final : GlyphRasterizer {
+    std::uint64_t face_revision(FontId font) const override { return font.value == 0 ? 1 : 0; }
+    Result<GlyphBitmap> rasterize(const GlyphRasterRequest& request) override {
+        GlyphBitmap bitmap{5, 7, 0, 7, std::vector<std::uint8_t>(35)};
+        for (std::size_t i = 0; i < bitmap.coverage.size(); ++i)
+            bitmap.coverage[i] = (request.glyph >> (i % 21)) & 1 ? 255 : 0;
+        return {std::move(bitmap), {}};
+    }
+};
+
 // The Performance panel opens beside the Inspector and observes the Inspector's own runtime: a live display that
 // refreshes at most every 100 ms, a held display while capture continues, frame selection, stopped capture and a
 // cleared history. A stepping clock makes every duration repeatable; no command changes the items or their history.
 void performance_smoke() {
     App app;
+    SnapshotMarks marks;
+    GlyphCache glyphs(marks);
+    app.prepare_glyphs(glyphs);
     const auto success = CommandOutcomeStatus::success;
     const auto name = [&](std::string id) { return app.observed(std::move(id)).name; };
     // The number of frames the status reports as recorded.
@@ -8796,6 +8818,7 @@ void performance_smoke() {
                 app.view.tree->find("performance-plot"),
             "Show Performance panel opens it beside the Inspector");
     const auto history = app.state.history.entries.size();
+    const auto cached = glyphs.usage().entries; // Before the refresh prepares what it shows.
     require(app.refresh_performance(0) && recorded() > 0 && name("performance-status").starts_with("Capturing. ") &&
                 name("performance-status").ends_with("Figures include this panel's own updates.") &&
                 name("performance-summary").find("median ") != std::string::npos &&
@@ -8820,6 +8843,13 @@ void performance_smoke() {
                                            "performance-fonts-heading.",
                 "Faces count their fallback glyphs, and a missing character is named with its element");
     }
+    const auto glyph_work = [&](const char* kind, const char* column) {
+        return *app.observed(ui::table_cell_id("performance-glyph-work", kind, column)).value;
+    };
+    require(glyph_work("glyph_misses", "highest") != "0" && glyph_work("atlas_pages", "latest") == "1" &&
+                glyph_work("atlas_bytes", "latest") == "64 KiB" &&
+                glyph_work("cached_glyphs", "latest") == std::to_string(cached),
+            "The panel shows what preparing the shown text took from the glyph cache and placed in the atlas");
     const auto first = recorded();
     require(!app.refresh_performance(.05), "The display refreshes at most every 100 ms");
     require(app.refresh_performance(.1) && recorded() > first, "A later refresh shows newer frames, its own included");
@@ -9239,17 +9269,6 @@ std::string snapshot_usage() {
     return usage;
 }
 
-// Fixed-cell placeholder marks where no host glyph rasterizer is available.
-struct SnapshotMarks final : GlyphRasterizer {
-    std::uint64_t face_revision(FontId font) const override { return font.value == 0 ? 1 : 0; }
-    Result<GlyphBitmap> rasterize(const GlyphRasterRequest& request) override {
-        GlyphBitmap bitmap{5, 7, 0, 7, std::vector<std::uint8_t>(35)};
-        for (std::size_t i = 0; i < bitmap.coverage.size(); ++i)
-            bitmap.coverage[i] = (request.glyph >> (i % 21)) & 1 ? 255 : 0;
-        return {std::move(bitmap), {}};
-    }
-};
-
 const SnapshotScenario* find_scenario(std::string_view name) {
     const auto scenario = std::find_if(std::begin(snapshot_scenarios), std::end(snapshot_scenarios),
                                        [&](const SnapshotScenario& entry) { return entry.name == name; });
@@ -9605,7 +9624,7 @@ int native(std::string_view mode, const reference_fonts::Fonts* fonts) {
     settings_native::Glyphs glyphs;
     GlyphCache cache(fonts ? *fonts->rasterizer : static_cast<GlyphRasterizer&>(glyphs));
     CpuFrameCapture frames(&cache);
-    app.prepare_paint = [&](const UiDrawList& paint) { return prepare_glyph_atlas(paint, cache, 1, {1}).diagnostics; };
+    app.prepare_glyphs(cache);
     settings_native::Window window;
     app.clipboard_read = [&] { return settings_native::clipboard::read(window.handle); };
     app.clipboard_write = [&](std::string_view text) { return settings_native::clipboard::write(window.handle, text); };

@@ -72,4 +72,4 @@ endif()
 kumihimo_add_check(inspector_hierarchy_invoke kumihimo_inspector_hierarchy smoke inspector
     --invoke edit-name edit.undo ${CMAKE_CURRENT_BINARY_DIR}/inspector-invoke/edit-name-undo)
 # Real text at launch, in a Japanese composition, in a table with an inline edit and in the smallest window.
-kumihimo_add_reference_font_checks(inspector_hierarchy kumihimo_inspector_hierarchy inspector initial ime items-grid narrow fonts)
+kumihimo_add_reference_font_checks(inspector_hierarchy kumihimo_inspector_hierarchy inspector initial ime items-grid narrow fonts performance)

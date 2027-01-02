@@ -1161,7 +1161,7 @@ Result<CapturedImage> CpuFrameCapture::capture(const CaptureRequest& request) {
                 return {{}, {{"image_limit", Severity::error, "/images", "No atlas handle range is available.", {}}}};
             if (!collision) break;
         }
-        auto prepared = prepare_glyph_atlas(*list, *glyphs_, request.device_scale, {first});
+        auto prepared = prepare_glyph_atlas(*list, *glyphs_, request.device_scale, {first}, {}, profiler_);
         if (!prepared) return {{}, std::move(prepared.diagnostics)};
         diagnostics = std::move(prepared.diagnostics);
         atlas = std::move(*prepared.value);

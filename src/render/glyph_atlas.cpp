@@ -17,6 +17,28 @@ struct Placement {
     std::size_t page = 0;
     std::uint32_t x = 0, y = 0;
 };
+// Counts the cache work of one preparation, whichever way it ends.
+class CacheWork {
+public:
+    CacheWork(const GlyphCache& cache, FrameProfiler* profiler)
+        : cache_(cache), profiler_(profiler), before_(cache.activity()) {}
+    CacheWork(const CacheWork&) = delete;
+    CacheWork& operator=(const CacheWork&) = delete;
+    ~CacheWork() {
+        if (!profiler_) return;
+        const auto after = cache_.activity();
+        profiler_->count(WorkCounter::glyph_hits, after.hits - before_.hits);
+        profiler_->count(WorkCounter::glyph_misses, after.misses - before_.misses);
+        profiler_->count(WorkCounter::glyph_evictions, after.evictions - before_.evictions);
+        profiler_->set(WorkCounter::cached_glyphs, cache_.usage().entries);
+        profiler_->set(WorkCounter::cached_glyph_bytes, cache_.usage().bytes);
+    }
+
+private:
+    const GlyphCache& cache_;
+    FrameProfiler* profiler_;
+    GlyphCacheActivity before_;
+};
 bool representable(double value) {
     return std::isfinite(value) && std::abs(value) <= std::numeric_limits<float>::max();
 }
@@ -101,7 +123,7 @@ private:
 }
 
 Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& cache, float scale, ImageHandle first,
-                                            GlyphAtlasLimits limits) {
+                                            GlyphAtlasLimits limits, FrameProfiler* profiler) {
     Result<GlyphAtlasFrame> result;
     result.diagnostics = validate(list);
     auto fail = [&](std::string code, std::string path, std::string message) {
@@ -159,7 +181,9 @@ Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& 
     }
     if (!result.diagnostics.empty()) return result;
 
+    const CacheWork work(cache, profiler);
     GlyphAtlasFrame output;
+    std::uint64_t placed = 0, used = 0;
     using Key = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t>;
     std::map<Key, Placement> placements;
     std::uint32_t x = 0, y = 0, row_height = 0;
@@ -219,6 +243,8 @@ Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& 
                     for (std::uint32_t row = 0; row < bitmap.height; ++row)
                         std::copy_n(bitmap.coverage.begin() + std::size_t(row) * bitmap.width, bitmap.width,
                                     page.coverage.begin() + std::size_t(placement.y + row) * page.size + placement.x);
+                    ++placed;
+                    used += std::uint64_t(width) * height;
                     x += width;
                     row_height = std::max(row_height, height);
                 }
@@ -248,6 +274,13 @@ Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& 
     auto diagnostics = validate(output.draw_list);
     result.diagnostics.insert(result.diagnostics.end(), diagnostics.begin(), diagnostics.end());
     if (!diagnostics.empty()) return result;
+    if (profiler) {
+        profiler->count(WorkCounter::atlas_glyphs, placed);
+        profiler->count(WorkCounter::atlas_pages, output.pages.size());
+        profiler->count(WorkCounter::atlas_bytes,
+                        std::uint64_t(limits.page_size) * limits.page_size * output.pages.size());
+        profiler->count(WorkCounter::atlas_used_bytes, used);
+    }
     result.value = std::move(output);
     return result;
 }

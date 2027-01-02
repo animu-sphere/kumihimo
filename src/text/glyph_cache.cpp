@@ -38,6 +38,7 @@ struct GlyphCache::Impl {
     GlyphRasterizer& rasterizer;
     GlyphCacheLimits limits;
     GlyphCacheUsage usage;
+    GlyphCacheActivity activity;
     // Most recently used at front. Bounded entry count keeps linear lookup bounded;
     // this reference cache has no throughput claim.
     std::list<Entry> entries;
@@ -74,9 +75,11 @@ Result<std::shared_ptr<const GlyphBitmap>> GlyphCache::get(const GlyphRasterRequ
         return entry.request == request && entry.revision == revision;
     });
     if (hit != impl_->entries.end()) {
+        ++impl_->activity.hits;
         impl_->entries.splice(impl_->entries.begin(), impl_->entries, hit);
         return {hit->bitmap, hit->diagnostics};
     }
+    ++impl_->activity.misses;
     auto raster = impl_->rasterizer.rasterize(request);
     const auto has_error = [](const auto& diagnostics) {
         return std::any_of(diagnostics.begin(), diagnostics.end(),
@@ -96,8 +99,10 @@ Result<std::shared_ptr<const GlyphBitmap>> GlyphCache::get(const GlyphRasterRequ
     auto bitmap = std::make_shared<const GlyphBitmap>(std::move(*raster.value));
     const auto bytes = bitmap->coverage.size();
     if (impl_->limits.entries != 0 && impl_->limits.bytes != 0 && bytes <= impl_->limits.bytes) {
-        while (impl_->usage.entries >= impl_->limits.entries || bytes > impl_->limits.bytes - impl_->usage.bytes)
+        while (impl_->usage.entries >= impl_->limits.entries || bytes > impl_->limits.bytes - impl_->usage.bytes) {
             impl_->erase(std::prev(impl_->entries.end()));
+            ++impl_->activity.evictions;
+        }
         impl_->entries.push_front({request, revision, bitmap, raster.diagnostics});
         impl_->usage.bytes += bytes;
         ++impl_->usage.entries;
@@ -110,5 +115,6 @@ void GlyphCache::clear() {
     impl_->usage = {};
 }
 GlyphCacheUsage GlyphCache::usage() const { return impl_->usage; }
+GlyphCacheActivity GlyphCache::activity() const { return impl_->activity; }
 
 } // namespace kumihimo

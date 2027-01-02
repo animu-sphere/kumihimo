@@ -76,6 +76,19 @@ enum class WorkCounter : std::uint8_t {
     // Intermediate surfaces the renderer holds for layers and backdrop blurs, reusable ones included, set likewise.
     surfaces,
     surface_bytes, // The device memory allocated for them.
+    // Distinct glyphs that preparing text asked the host's GlyphCache for: those it held, those it had to rasterize, and
+    // the ones it dropped for room.
+    glyph_hits,
+    glyph_misses,
+    glyph_evictions,
+    cached_glyphs, // What the cache holds after the preparation, and the bytes of its coverage.
+    cached_glyph_bytes,
+    // The glyph atlases prepared: distinct glyphs placed, pages, the bytes of their coverage, and the part of these
+    // that glyphs and the texels around them take.
+    atlas_glyphs,
+    atlas_pages,
+    atlas_bytes,
+    atlas_used_bytes,
     count,
 };
 inline constexpr std::size_t work_counter_count = std::size_t(WorkCounter::count);

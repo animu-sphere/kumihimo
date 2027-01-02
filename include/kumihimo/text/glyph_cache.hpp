@@ -50,6 +50,14 @@ struct GlyphCacheUsage {
     bool operator==(const GlyphCacheUsage&) const = default;
 };
 
+// What a cache did since it was made; clear() keeps the counts.
+struct GlyphCacheActivity {
+    std::uint64_t hits = 0;      // Requests answered with a resident glyph.
+    std::uint64_t misses = 0;    // Requests that called the rasterizer, failed ones included.
+    std::uint64_t evictions = 0; // Glyphs dropped to keep the limits, not those of a replaced face.
+    bool operator==(const GlyphCacheActivity&) const = default;
+};
+
 // Backend-independent LRU cache; the borrowed rasterizer must outlive it. Keys include
 // font, face revision, glyph, and pixel size. A request drops old revisions of its font.
 // Zero limits disable storage. A bitmap larger than the budget is returned uncached.
@@ -67,6 +75,7 @@ public:
     Result<std::shared_ptr<const GlyphBitmap>> get(const GlyphRasterRequest&);
     void clear();
     GlyphCacheUsage usage() const;
+    GlyphCacheActivity activity() const;
 
 private:
     struct Impl;

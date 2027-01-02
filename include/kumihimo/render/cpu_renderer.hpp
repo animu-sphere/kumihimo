@@ -73,11 +73,16 @@ public:
     std::vector<Diagnostic> bind_image(ImageHandle, CpuImage);
     std::vector<Diagnostic> unbind_image(ImageHandle);
     Result<CapturedImage> capture(const CaptureRequest&) override;
-    void set_profiler(FrameProfiler* profiler) { renderer_.set_profiler(profiler); } // As CpuRenderer's.
+    // As CpuRenderer's, and counts the glyph cache and atlas work of each capture.
+    void set_profiler(FrameProfiler* profiler) {
+        profiler_ = profiler;
+        renderer_.set_profiler(profiler);
+    }
 
 private:
     CpuRenderer renderer_;
     GlyphCache* glyphs_;
+    FrameProfiler* profiler_ = nullptr;
     bool capturing_ = false;
 };
 } // namespace kumihimo

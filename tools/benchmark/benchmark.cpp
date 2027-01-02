@@ -63,7 +63,8 @@ JsonValue::Object summary(std::vector<double> values) {
 
 bool held(WorkCounter counter) {
     return counter == WorkCounter::pending_uploads || counter == WorkCounter::retiring_shaders ||
-           counter == WorkCounter::surfaces || counter == WorkCounter::surface_bytes;
+           counter == WorkCounter::surfaces || counter == WorkCounter::surface_bytes ||
+           counter == WorkCounter::cached_glyphs || counter == WorkCounter::cached_glyph_bytes;
 }
 
 // The GPU time of the frames one operation recorded, or why it is incomplete.
@@ -100,7 +101,7 @@ Stages profiled(const ProfilingSnapshot& snapshot, Counters& work) {
         for (std::size_t c = 0; c < work_counter_count; ++c)
             if (const auto value = frame.counters[c]; value && WorkCounter(c) != WorkCounter::nodes) {
                 const auto name = std::string(to_string(WorkCounter(c)));
-                // What a renderer holds after a frame is a level, so a sample reports its highest.
+                // What a renderer or a glyph cache holds after a frame is a level, so a sample reports its highest.
                 if (held(WorkCounter(c))) {
                     if (*value > 0) work[name] = std::max(work[name], static_cast<std::size_t>(*value));
                 } else

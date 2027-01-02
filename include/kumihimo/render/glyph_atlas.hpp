@@ -1,5 +1,6 @@
 #pragma once
 
+#include <kumihimo/inspection/profiling.hpp>
 #include <kumihimo/render/draw_list.hpp>
 #include <kumihimo/text/glyph_cache.hpp>
 
@@ -37,7 +38,8 @@ struct GlyphAtlasFrame {
 // during preparation; reshape old runs after face replacement. No baseline snapping.
 // Output owns all bytes and can outlive cache/font services; GPU copies and bindings
 // must remain alive through their last referencing frame's completion and retirement.
+// A profiler with an open frame counts the glyphs the cache held or rasterized, what it holds, and the atlas.
 Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList&, GlyphCache&, float device_scale, ImageHandle first_image,
-                                            GlyphAtlasLimits = {});
+                                            GlyphAtlasLimits = {}, FrameProfiler* = nullptr);
 
 } // namespace kumihimo
