@@ -695,7 +695,7 @@ The same benchmark with [`--fonts builtin`](../guides/development.md#glyph-uploa
 
 - Every frame uploads one page of 256 KB, also when no glyph changed. Its glyphs fill a quarter to less than a half of it.
 - After the first frame the cache holds every glyph, so a warm frame rasterizes none. The atlas is still packed and its coverage copied again each time. Rasterizing is most of what the cold frame adds.
-- `inspector-mixed-hover` asks for 167 measurements or shapings a frame although no text changes: while a text field has the focus, the Inspector builds its whole paint list again to add the caret, which shapes every text on the screen.
+- `inspector-mixed-hover` asked for 167 measurements or shapings a frame although no text changed: while a text field had the focus, the Inspector built its whole paint list again to add the caret, which shaped every text on the screen. With `Runtime::frame_with()` it asks for 2, those of the caret's own field. Two runs of each build in turn gave CPU medians of 3440 / 3503 µs before and 2994 / 2979 µs after.
 - GPU times across workloads depend on the GPU's clock, as above.
 
 ### Proposed retained render updates

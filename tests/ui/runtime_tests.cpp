@@ -426,6 +426,50 @@ void text_editing() {
     (void)send(KeyDown{Key::up});
     check(caret(0, 0) && notes.read().text == "abcd\nx\nabcd", "Up on the first row must stay on it");
 }
+// frame_with() adds editing state that the host places to the accepted frame, without asking the shaper again.
+void host_editing_paint() {
+    struct Shaper final : TextShaper {
+        PlaceholderTextShaper cells;
+        int calls = 0;
+        Result<TextMetrics> measure(std::string_view text, const TextStyle& style,
+                                    const TextConstraints& constraints) override {
+            ++calls;
+            return cells.measure(text, style, constraints);
+        }
+        Result<GlyphRun> shape(std::string_view text, const TextStyle& style,
+                               const TextConstraints& constraints) override {
+            ++calls;
+            return cells.shape(text, style, constraints);
+        }
+        std::optional<std::uint64_t> shaping_revision() const override { return 1; }
+    } text;
+    Runtime app({.viewport = viewport, .text = &text, .text_editing = TextEditingLook{}});
+    check(has(app.frame_with({}).diagnostics, "runtime_unmounted", ""), "An unmounted runtime has no frame");
+    const auto name = app.state("name", take(make_text_edit_state(1, "one two")));
+    take(app.mount(Column({authoring::TextInput("Name", bind(name)).id("field"), Text("Below").id("below")})));
+    const auto shown = app.presentation();
+    TextEditingPaint editing{*shown.tree.find("field-value")};
+    editing.selection = {{{0, 0}, {20, 10}}};
+    editing.caret = Rect{{20, 0}, {1, 10}};
+    text.calls = 0;
+    const auto frame = take(app.frame_with(std::array{editing}));
+    check(text.calls == 0, "Editing state must not shape the frame's text again");
+    check(frame == take(build_paint_list({&shown.tree, shown.styles, &shown.layout, &text, 0, std::array{editing}})),
+          "The frame must be the one painted from the start");
+    check(frame.commands.size() == app.frame().commands.size() + 2, "Only the selection and the caret are added");
+
+    // The runtime's own caret is not part of it, and the accepted frame stays as it is.
+    take(app.update([](Change& change) { change.focus("field"); }));
+    const auto focused = app.presentation();
+    editing.node = *focused.tree.find("field-value");
+    check(
+        app.frame() != take(app.frame_with({})) &&
+            take(app.frame_with(std::array{editing})) ==
+                take(build_paint_list({&focused.tree, focused.styles, &focused.layout, &text, 0, std::array{editing}})),
+        "The host's editing state must replace the runtime's");
+    editing.node = *focused.tree.find("field");
+    check(!app.frame_with(std::array{editing}), "Editing state belongs to a Text node");
+}
 // RuntimeOptions::text_editing paints the focused field's caret and selection in frame() and nowhere else.
 void editing_paint() {
     PlaceholderTextShaper text;
@@ -7077,6 +7121,7 @@ int main() {
         resize();
         scrolling();
         text_editing();
+        host_editing_paint();
         editor_scrolling();
         text_undo();
         editing_paint();
