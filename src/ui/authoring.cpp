@@ -224,6 +224,19 @@ struct Lowerer {
         data->part = std::move(name);
         return Element(std::move(data));
     }
+    // An element in a line of text: one without any text to line up, such as an icon, is centered, unless it chooses
+    // its own alignment.
+    static Element in_text(Element element) {
+        const auto shows_text = [](const auto& self, const Element& part) -> bool {
+            if (!part.data_) return false;
+            const auto& data = *part.data_;
+            if (data.props.style.display == Display::none) return false;
+            return data.kind == NodeKind::text || data.deferred ||
+                   std::ranges::any_of(data.children, [&](const Element& child) { return self(self, child); });
+        };
+        if (!element.data_ || element.data_->props.style.align_self || shows_text(shows_text, element)) return element;
+        return element.align_self(AlignSelf::center);
+    }
     static Element reusable(Element element) {
         auto data = element.data_.use_count() == 1 ? std::const_pointer_cast<ElementData>(element.data_)
                                                    : std::make_shared<ElementData>(*element.data_);
@@ -6679,11 +6692,11 @@ Element RichText(std::vector<RichContent> content, RichTextProps props) {
             if (auto* link = std::get_if<RichLink>(&piece))
                 parts.push_back(link_element(*link));
             else
-                parts.push_back(std::move(std::get<Element>(piece)));
+                parts.push_back(detail::Lowerer::in_text(std::move(std::get<Element>(piece))));
             ++i;
         }
         if (parts.size() == 1) return std::move(parts.front());
-        return Row(std::move(parts), {.style = {.align = Align::center, .shrink = 0.f}, .source = source});
+        return Row(std::move(parts), {.style = {.align = Align::baseline, .shrink = 0.f}, .source = source});
     };
     for (std::size_t n = 0; n < lines.size(); ++n) {
         const auto& line = lines[n].atoms;
@@ -6697,9 +6710,10 @@ Element RichText(std::vector<RichContent> content, RichTextProps props) {
         }
         // An empty line keeps one line of height.
         if (units.empty()) units.push_back(Text(std::string(), {.source = source}));
-        data->children.push_back(Row(std::move(units), {.id = prefix + "-line-" + std::to_string(n + 1),
-                                                        .style = {.flex_wrap = FlexWrap::wrap, .align = Align::center},
-                                                        .source = source}));
+        data->children.push_back(
+            Row(std::move(units), {.id = prefix + "-line-" + std::to_string(n + 1),
+                                   .style = {.flex_wrap = FlexWrap::wrap, .align = Align::baseline},
+                                   .source = source}));
     }
     data->props = std::move(props.node);
     data->props.style.direction = FlexDirection::column;

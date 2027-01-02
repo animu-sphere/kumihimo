@@ -66,7 +66,7 @@ view AppScreen {
 
                 Row {
                     id: toolbar
-                    align: center
+                    align: baseline
                     flex_wrap: wrap
                     gap: 8
                     Button { id: filter  label: "Filter"  on activate: ui_kit.activate }
