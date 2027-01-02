@@ -11,11 +11,17 @@
 namespace kumihimo {
 class FrameProfiler;
 }
+namespace reference_fonts {
+struct Fonts;
+}
 namespace kumihimo::examples {
 
 class InspectorScreen {
 public:
-    explicit InspectorScreen(FrameProfiler* profiler = nullptr); // Borrowed by the runtime when given.
+    // Borrows both when given. Without fonts its text is fixed cells. `mixed` gives every item a Japanese and Latin
+    // name, and the shown one notes of both that wrap.
+    explicit InspectorScreen(FrameProfiler* profiler = nullptr, const reference_fonts::Fonts* fonts = nullptr,
+                             bool mixed = false);
     ~InspectorScreen();
     InspectorScreen(const InspectorScreen&) = delete;
     InspectorScreen& operator=(const InspectorScreen&) = delete;

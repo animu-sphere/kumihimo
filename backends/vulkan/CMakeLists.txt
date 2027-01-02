@@ -188,6 +188,13 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
         KUMIHIMO_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
         KUMIHIMO_MENU_SHADER_SET="kumihimo_vulkan_menu_shaders.json"
         KUMIHIMO_MENU_SOURCE_DIR="${menu_source_dir}")
+    # The pinned fonts of --fonts, whose definitions come with the UI Kit's above.
+    if(KUMIHIMO_BUILD_FONTS_BUILTIN AND KUMIHIMO_BUILD_DEFAULT_FONTS)
+        target_link_libraries(kumihimo_vulkan_benchmark PRIVATE kumihimo::fonts_builtin kumihimo::default_fonts)
+        if(KUMIHIMO_BUILD_FONTS)
+            target_link_libraries(kumihimo_vulkan_benchmark PRIVATE kumihimo::fonts)
+        endif()
+    endif()
     add_dependencies(kumihimo_vulkan_benchmark kumihimo_vulkan_menu_shaders kumihimo_vulkan_game_ui_shaders)
     target_include_directories(kumihimo_vulkan_benchmark PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
     if(MSVC)
@@ -197,6 +204,14 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
     if(BUILD_TESTING AND KUMIHIMO_BUILD_TESTING)
         kumihimo_add_check(vulkan_benchmark kumihimo_vulkan_benchmark fixture vulkan
             --validate --benchmark all --warmup 0 --samples 2 --profile)
+        if(KUMIHIMO_BUILD_FONTS_BUILTIN AND KUMIHIMO_BUILD_DEFAULT_FONTS)
+            kumihimo_add_check(vulkan_benchmark_fonts.builtin kumihimo_vulkan_benchmark fixture vulkan
+                --validate --benchmark all --warmup 0 --samples 2 --profile --fonts builtin)
+            if(KUMIHIMO_BUILD_FONTS)
+                kumihimo_add_check(vulkan_benchmark_fonts.profile kumihimo_vulkan_benchmark fixture vulkan
+                    --validate --benchmark all --warmup 0 --samples 2 --profile --fonts profile)
+            endif()
+        endif()
         if(KUMIHIMO_BUILD_FONTS_BUILTIN AND KUMIHIMO_BUILD_DEFAULT_FONTS)
             kumihimo_add_check(vulkan_menu_performance kumihimo_vulkan_menu native vulkan --performance-smoke)
             set_tests_properties(vulkan_menu_performance PROPERTIES RESOURCE_LOCK native_menu)

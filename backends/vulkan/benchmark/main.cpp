@@ -1,12 +1,15 @@
 // The Vulkan benchmark: frames of the UI Kit's launch screen, the Inspector, the game UI's HUD with its own shaders and
 // the Vulkan menu, whose Slang shaders, layers and backdrop blur the renderer executes, drawn offscreen. It shares the report of the reference applications' benchmark
-// mode; with --profile a report also holds each frame's GPU interval and the renderer's work.
+// mode; with --profile a report also holds each frame's GPU interval and the renderer's work. With --fonts the UI Kit
+// and the Inspector draw the pinned real fonts, whose glyph atlas each frame prepares and uploads.
 #include "../../../examples/game-ui/game/game.hpp"
+#include "../../../examples/inspector-hierarchy/benchmark_fonts.hpp"
 #include "../../../examples/inspector-hierarchy/screen.hpp"
 #include "../../../examples/ui-kit/screen.hpp"
 #include "../../../examples/vulkan-menu/host/menu.hpp"
 #include "../../../tools/benchmark/benchmark.hpp"
 #include "offscreen_host.hpp"
+#include <kumihimo/render/glyph_atlas.hpp>
 #include <kumihimo/style/widget_tokens.hpp>
 #include <kumihimo/style/shader_set.hpp>
 #include <chrono>
@@ -25,7 +28,10 @@ using benchmark::Sample;
 
 namespace {
 constexpr int frames = 60;
+constexpr ImageHandle first_glyph_page{1}; // The screens drawn with real fonts show no other images.
 bool validating = false;
+std::optional<reference_fonts::Fonts> pinned; // Of a --fonts run.
+const reference_fonts::Fonts* real_fonts() { return pinned ? &*pinned : nullptr; }
 
 void accepted(const std::vector<Diagnostic>& diagnostics) {
     if (!diagnostics.empty())
@@ -58,7 +64,10 @@ OffscreenHost& host() {
 // A renderer of its own for each sample, so the resources one workload leaves behind do not count in another.
 class Screen {
 public:
-    Screen(FrameProfiler* profiler, Size logical, float scale) : profiler_(profiler), logical_(logical), scale_(scale) {
+    // With `fonts`, whose rasterizer it borrows, each frame prepares and uploads its glyph atlas.
+    Screen(FrameProfiler* profiler, Size logical, float scale, const reference_fonts::Fonts* fonts = nullptr)
+        : profiler_(profiler), logical_(logical), scale_(scale) {
+        if (fonts) glyphs_.emplace(*fonts->rasterizer);
         host().resize(
             {std::uint32_t(std::ceil(logical.width * scale)), std::uint32_t(std::ceil(logical.height * scale))});
         const auto vertex = spirv("primitive.vertex.spv"), fragment = spirv("primitive.fragment.spv"),
@@ -68,7 +77,7 @@ public:
         context.vertex_spirv = vertex;
         context.fragment_spirv = fragment;
         context.image_spirv = image;
-        context.placeholder_text = true;
+        context.placeholder_text = !fonts;
         context.batch_vertex_spirv = batch;
         context.backdrop_spirv = backdrop;
         renderer.emplace(context);
@@ -77,7 +86,7 @@ public:
     // Draws one frame that nothing times, so the first timed one creates no surface or query.
     void prepare(const UiDrawList& paint) {
         host().begin(*renderer);
-        accepted(renderer->submit({++frame_, logical_, scale_}, paint));
+        submit(paint);
         settle();
     }
     // Times `update` and the recording of what `paint` gives after it as one frame, then executes that frame untimed;
@@ -88,20 +97,33 @@ public:
             [&] {
                 if (profiler_) profiler_->begin(frame_ + 1);
                 const bool changed = update();
-                accepted(renderer->submit({++frame_, logical_, scale_}, paint()));
+                submit(paint());
                 if (profiler_) profiler_->end(changed ? FrameOutcome::accepted : FrameOutcome::unchanged);
                 changed_ += changed;
             },
             [&] { settle(); });
+        ++timed_;
+        if (!glyphs_) return;
+        sample.host_time("glyph_upload", std::chrono::duration<double, std::nano>(uploading_).count());
+        if (copied_) sample.host_time("glyph_copy_gpu", *copied_);
+        uploaded_pages_ += frame_pages_;
+        uploaded_bytes_ += frame_bytes_;
     }
     Counters counters(std::size_t nodes, const UiDrawList& paint) const {
         const auto stats = renderer->submission_stats();
-        return {{"frames", frames},
-                {"changed_frames", changed_},
-                {"nodes", nodes},
-                {"draw_commands", paint.commands.size()},
-                {"draw_calls", std::size_t(stats.draw_calls)},
-                {"primitives", std::size_t(stats.primitives)}};
+        Counters counters{{"frames", timed_},
+                          {"changed_frames", changed_},
+                          {"nodes", nodes},
+                          {"draw_commands", paint.commands.size()},
+                          {"draw_calls", std::size_t(stats.draw_calls)},
+                          {"primitives", std::size_t(stats.primitives)}};
+        if (glyphs_) {
+            reference_fonts::require_glyphs(paint);
+            if (uploaded_pages_ == 0) throw std::runtime_error("No frame uploaded a glyph");
+            counters.emplace("glyph_upload_pages", uploaded_pages_);
+            counters.emplace("glyph_upload_bytes", uploaded_bytes_);
+        }
+        return counters;
     }
     Counters counters(const authoring::Runtime& app) const {
         return counters(app.inspection().elements.size(), app.frame());
@@ -110,21 +132,53 @@ public:
     std::optional<VulkanRenderer> renderer;
 
 private:
+    void submit(const UiDrawList& paint) {
+        const FrameInfo frame{++frame_, logical_, scale_};
+        if (!glyphs_) return accepted(renderer->submit(frame, paint));
+        auto atlas = [&] {
+            const auto scope = profile_stage(profiler_, CpuStage::render_prepare);
+            return prepare_glyph_atlas(paint, *glyphs_, scale_, first_glyph_page, {}, profiler_);
+        }();
+        if (!atlas) accepted(atlas.diagnostics);
+        const auto& pages = atlas.value->pages;
+        const auto start = std::chrono::steady_clock::now();
+        host().upload_glyphs(pages);
+        frame_bytes_ = 0;
+        for (std::size_t i = 0; i < pages.size(); ++i) {
+            accepted(renderer->bind_image(pages[i].image, host().glyph_view(i), host().glyph_sampler()));
+            frame_bytes_ += pages[i].coverage.size() * 4; // White texels with the coverage as their alpha.
+        }
+        frame_pages_ = pages.size();
+        uploading_ = std::chrono::steady_clock::now() - start;
+        accepted(renderer->submit(frame, atlas.value->draw_list));
+    }
     void settle() {
         host().finish();
         renderer->retire(frame_);
+        if (!glyphs_) return;
+        copied_ = host().glyph_copy_time();
+        for (std::size_t i = 0; i < frame_pages_; ++i)
+            accepted(renderer->unbind_image({first_glyph_page.value + std::uint32_t(i)}));
+        host().release_glyphs();
     }
     FrameProfiler* profiler_;
     Size logical_;
     float scale_;
     std::uint64_t frame_ = 0;
-    std::size_t changed_ = 0;
+    std::size_t timed_ = 0, changed_ = 0;
+    std::optional<GlyphCache> glyphs_;
+    // The last frame's upload: its pages and bytes, the CPU time of recording it and the GPU time of the copies.
+    std::size_t frame_pages_ = 0, frame_bytes_ = 0;
+    std::chrono::steady_clock::duration uploading_{};
+    std::optional<double> copied_;
+    std::size_t uploaded_pages_ = 0, uploaded_bytes_ = 0; // Of the timed frames together.
 };
 
 // The UI Kit's launch screen, whose `update` changes it each frame, or does not.
 template<class Update> Counters ui_kit(Sample& sample, bool changes, Update&& update) {
-    examples::UiKitScreen kit(sample.profiler);
-    Screen screen(sample.profiler, kit.app().viewport(), 1);
+    const reference_fonts::BenchmarkFonts fonts(real_fonts(), sample.profiler);
+    examples::UiKitScreen kit(sample.profiler, fonts);
+    Screen screen(sample.profiler, kit.app().viewport(), 1, fonts);
     screen.prepare(kit.app().frame());
     const auto paint = [&]() -> const UiDrawList& { return kit.app().frame(); };
     for (int i = 0; i < frames; ++i) screen.frame(sample, paint, [&] { return update(kit, i); });
@@ -143,15 +197,16 @@ Counters ui_kit_hover(Sample& sample) {
 }
 Counters ui_kit_theme(Sample& sample) {
     return ui_kit(sample, true, [](examples::UiKitScreen& kit, int i) {
-        return replaced(
-            kit.app().update([&](authoring::Change& change) { change.theme(i % 2 ? default_theme() : dark_theme()); }));
+        return replaced(kit.app().update(
+            [&](authoring::Change& change) { change.theme(kit.themed(i % 2 ? default_theme() : dark_theme())); }));
     });
 }
 
 // The Inspector at 1.5 times its size, whose pointer goes back and forth between two rows of its Hierarchy.
-Counters inspector_hover(Sample& sample) {
-    examples::InspectorScreen inspector(sample.profiler);
-    Screen screen(sample.profiler, inspector.viewport(), 1.5f);
+Counters inspector_hover(Sample& sample, bool mixed = false) {
+    const reference_fonts::BenchmarkFonts fonts(real_fonts(), sample.profiler);
+    examples::InspectorScreen inspector(sample.profiler, fonts, mixed);
+    Screen screen(sample.profiler, inspector.viewport(), 1.5f, fonts);
     const auto paint = [&]() -> const UiDrawList& { return inspector.paint(); };
     inspector.hover("hierarchy-item-cube", std::chrono::microseconds(1));
     screen.prepare(paint());
@@ -165,6 +220,16 @@ Counters inspector_hover(Sample& sample) {
         if (paint() == before) throw std::runtime_error("The Inspector did not show the pointer's row");
     }
     return screen.counters(inspector.elements(), paint());
+}
+
+// One frame of the Inspector that is ready to draw, with an empty glyph cache, so every glyph is rasterized.
+Counters inspector_cold(Sample& sample) {
+    const reference_fonts::BenchmarkFonts fonts(real_fonts(), sample.profiler);
+    examples::InspectorScreen inspector(sample.profiler, fonts, true);
+    Screen screen(sample.profiler, inspector.viewport(), 1.5f, fonts);
+    screen.prepare({});
+    screen.frame(sample, [&]() -> const UiDrawList& { return inspector.paint(); }, [] { return true; });
+    return screen.counters(inspector.elements(), inspector.paint());
 }
 
 // The game's HUD at 1920x1080 pixels, below its menus, which show nothing: its shaders draw two cooldowns and shake the
@@ -249,13 +314,27 @@ const benchmark::Workload workloads[]{
     {"ui-kit-theme", "60 frames that switch it between the dark and the default theme", ui_kit_theme, "vulkan",
      "placeholder"},
     {"inspector-hover", "60 frames in which the pointer moves between two rows of the Inspector's Hierarchy",
-     inspector_hover, "vulkan", "placeholder"},
+     [](Sample& sample) { return inspector_hover(sample); }, "vulkan", "placeholder"},
     {"game-hud",
      "60 frames of the game's HUD at 1920x1080, with two cooldowns and a failing readout drawn by its shaders",
      hud_active, "vulkan", "placeholder"},
     {"slang-menu", "60 frames of the Vulkan menu's moving Slang shaders, layers and backdrop blur at 1920x1080",
      slang_menu, "vulkan", "placeholder"},
 };
+// The workloads of a --fonts run: those of the UI Kit and the Inspector, and two with Japanese and Latin text. The game
+// and the menu choose their own text service.
+std::vector<benchmark::Workload> font_workloads(std::string_view glyphs) {
+    std::vector<benchmark::Workload> chosen;
+    for (const auto& workload : workloads)
+        if (workload.name.starts_with("ui-kit-") || workload.name.starts_with("inspector-")) chosen.push_back(workload);
+    chosen.push_back({"inspector-mixed-cold",
+                      "The first frame of the Inspector with Japanese and Latin names and notes, with no glyph cached",
+                      inspector_cold, "vulkan"});
+    chosen.push_back({"inspector-mixed-hover", "The frames of inspector-hover with those names and notes",
+                      [](Sample& sample) { return inspector_hover(sample, true); }, "vulkan"});
+    for (auto& workload : chosen) workload.glyphs = glyphs;
+    return chosen;
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -266,11 +345,22 @@ int main(int argc, char** argv) try {
         args = args.subspan(1);
     }
     if (args.empty() || std::string_view(args.front()) != "--benchmark") {
-        std::cerr << "Usage: kumihimo_vulkan_benchmark [--validate] " << benchmark::usage;
+        std::cerr << "Usage: kumihimo_vulkan_benchmark [--validate] " << benchmark::usage
+                  << "A trailing --fonts <builtin | profile> draws the UI Kit and the Inspector with the pinned real "
+                     "fonts.\n";
         return 2;
     }
-    const auto status = benchmark::run(
-        args.subspan(1), {"kumihimo_vulkan_benchmark", "placeholder", workloads, [] { return host().device_name(); }});
+    args = args.subspan(1);
+    std::vector<benchmark::Workload> chosen(std::begin(workloads), std::end(workloads));
+    std::string service = "placeholder";
+    if (args.size() >= 2 && std::string_view(args[args.size() - 2]) == "--fonts") {
+        pinned = reference_fonts::load(args.back());
+        args = args.first(args.size() - 2);
+        chosen = font_workloads(pinned->glyphs);
+        service = pinned->backend.name + " " + pinned->backend.version;
+    }
+    const auto status =
+        benchmark::run(args, {"kumihimo_vulkan_benchmark", service, chosen, [] { return host().device_name(); }});
     if (validating && host().validation_errors() > 0) return 1;
     return status;
 } catch (const std::exception& error) {

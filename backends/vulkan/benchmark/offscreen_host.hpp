@@ -2,6 +2,7 @@
 
 // The smallest Vulkan host that times the renderer: one device and queue, an offscreen target without a window or
 // presentation, and one frame at a time, which it waits for and retires.
+#include <kumihimo/render/glyph_atlas.hpp>
 #include <kumihimo/vulkan/renderer.hpp>
 #include <array>
 #include <atomic>
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -30,8 +32,11 @@ public:
     OffscreenHost& operator=(const OffscreenHost&) = delete;
     ~OffscreenHost() {
         if (device_) vkDeviceWaitIdle(device_);
+        release_glyphs();
         destroy(texture_);
         destroy(target_);
+        if (queries_) vkDestroyQueryPool(device_, queries_, nullptr);
+        if (glyph_sampler_) vkDestroySampler(device_, glyph_sampler_, nullptr);
         if (framebuffer_) vkDestroyFramebuffer(device_, framebuffer_, nullptr);
         if (sampler_) vkDestroySampler(device_, sampler_, nullptr);
         for (auto pass : {pass_, resume_})
@@ -80,48 +85,60 @@ public:
     void upload_texture(VkExtent2D extent, std::span<const std::uint8_t> rgba) {
         if (texture_.view) return;
         texture_ = make_image(extent, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-        VkBufferCreateInfo buffer_info{};
-        buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        buffer_info.size = rgba.size();
-        buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-        VkBuffer staging;
-        require(vkCreateBuffer(device_, &buffer_info, nullptr, &staging), "create staging");
-        VkMemoryRequirements requirements;
-        vkGetBufferMemoryRequirements(device_, staging, &requirements);
-        const auto memory =
-            allocate(requirements, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        require(vkBindBufferMemory(device_, staging, memory, 0), "bind staging");
-        void* mapped;
-        require(vkMapMemory(device_, memory, 0, VK_WHOLE_SIZE, 0, &mapped), "map staging");
-        std::memcpy(mapped, rgba.data(), rgba.size());
-        vkUnmapMemory(device_, memory);
+        auto staging = make_staging(rgba.size());
+        std::memcpy(staging.mapped, rgba.data(), rgba.size());
         record();
-        VkImageMemoryBarrier barrier{};
-        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        barrier.image = texture_.image;
-        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        vkCmdPipelineBarrier(layers_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
-                             0, nullptr, 1, &barrier);
-        VkBufferImageCopy copy{};
-        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageExtent = {extent.width, extent.height, 1};
-        vkCmdCopyBufferToImage(layers_, staging, texture_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-        barrier.oldLayout = barrier.newLayout;
-        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        vkCmdPipelineBarrier(layers_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
-                             nullptr, 0, nullptr, 1, &barrier);
+        copy(staging, texture_, extent);
         execute();
-        vkDestroyBuffer(device_, staging, nullptr);
-        vkFreeMemory(device_, memory, nullptr);
+        destroy(staging);
         VkSamplerCreateInfo sampler{};
         sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
         sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         require(vkCreateSampler(device_, &sampler, nullptr, &sampler_), "create sampler");
+    }
+    // Records the upload of a frame's glyph pages before its layers and passes, each into an image of its own with the
+    // staging buffer it is copied from, as the Vulkan menu does. Call it after begin(). Both live until
+    // release_glyphs(), once the renderer retired the frame.
+    void upload_glyphs(std::span<const kumihimo::GlyphAtlasPage> pages) {
+        if (pages.empty()) return;
+        if (queries_) {
+            vkCmdResetQueryPool(layers_, queries_, 0, 2);
+            vkCmdWriteTimestamp(layers_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queries_, 0);
+        }
+        for (const auto& page : pages) {
+            auto& glyphs = glyphs_.emplace_back();
+            glyphs.staging = make_staging(page.coverage.size() * 4);
+            auto* texel = static_cast<std::uint8_t*>(glyphs.staging.mapped);
+            for (const auto coverage : page.coverage) {
+                texel[0] = texel[1] = texel[2] = 255;
+                texel[3] = coverage;
+                texel += 4;
+            }
+            glyphs.image =
+                make_image({page.size, page.size}, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                           VK_FORMAT_R8G8B8A8_UNORM);
+            copy(glyphs.staging, glyphs.image, {page.size, page.size});
+        }
+        if (queries_) vkCmdWriteTimestamp(layers_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries_, 1);
+    }
+    VkImageView glyph_view(std::size_t page) const { return glyphs_.at(page).image.view; }
+    VkSampler glyph_sampler() const { return glyph_sampler_; }
+    // The nanoseconds the GPU took for the finished frame's glyph uploads, or nothing without one or without timestamps.
+    std::optional<double> glyph_copy_time() const {
+        if (!queries_ || glyphs_.empty()) return std::nullopt;
+        std::array<std::uint64_t, 2> ticks{};
+        require(vkGetQueryPoolResults(device_, queries_, 0, 2, sizeof ticks, ticks.data(), sizeof ticks[0],
+                                      VK_QUERY_RESULT_64_BIT),
+                "read glyph upload timestamps");
+        const auto mask = timestamp_bits_ >= 64 ? ~std::uint64_t(0) : (std::uint64_t(1) << timestamp_bits_) - 1;
+        return static_cast<double>((ticks[1] - ticks[0]) & mask) * timestamp_period_;
+    }
+    void release_glyphs() {
+        for (auto& page : glyphs_) {
+            destroy(page.image);
+            destroy(page.staging);
+        }
+        glyphs_.clear();
     }
     VkImageView texture() const { return texture_.view; }
     VkSampler sampler() const { return sampler_; }
@@ -154,6 +171,15 @@ private:
         VkImage image = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
+    };
+    struct Staging {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        void* mapped = nullptr; // Coherent, until it is destroyed.
+    };
+    struct GlyphPage {
+        Image image;
+        Staging staging;
     };
     static void require(VkResult result, const char* operation) {
         if (result != VK_SUCCESS)
@@ -214,6 +240,8 @@ private:
                 if (families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) {
                     physical_ = candidate;
                     family_ = i;
+                    timestamp_bits_ = families[i].timestampValidBits;
+                    timestamp_period_ = properties.limits.timestampPeriod;
                     name_ = std::string(properties.deviceName) + ", driver " + std::to_string(properties.driverVersion);
                     return;
                 }
@@ -248,6 +276,17 @@ private:
         VkFenceCreateInfo fence{};
         fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
         require(vkCreateFence(device_, &fence, nullptr, &fence_), "create fence");
+        VkSamplerCreateInfo sampler{};
+        sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
+        sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        require(vkCreateSampler(device_, &sampler, nullptr, &glyph_sampler_), "create glyph sampler");
+        if (timestamp_bits_ == 0) return;
+        VkQueryPoolCreateInfo queries{};
+        queries.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        queries.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        queries.queryCount = 2;
+        require(vkCreateQueryPool(device_, &queries, nullptr, &queries_), "create glyph upload queries");
     }
     // `resume` loads the target, which the renderer needs after copying a backdrop.
     VkRenderPass make_pass(bool resume) const {
@@ -298,11 +337,53 @@ private:
         }
         throw std::runtime_error("Vulkan benchmark: no memory type for its images");
     }
-    Image make_image(VkExtent2D extent, VkImageUsageFlags usage) const {
+    Staging make_staging(VkDeviceSize size) const {
+        VkBufferCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        info.size = size;
+        info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        Staging staging;
+        require(vkCreateBuffer(device_, &info, nullptr, &staging.buffer), "create staging");
+        VkMemoryRequirements requirements;
+        vkGetBufferMemoryRequirements(device_, staging.buffer, &requirements);
+        staging.memory =
+            allocate(requirements, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        require(vkBindBufferMemory(device_, staging.buffer, staging.memory, 0), "bind staging");
+        require(vkMapMemory(device_, staging.memory, 0, VK_WHOLE_SIZE, 0, &staging.mapped), "map staging");
+        return staging;
+    }
+    void destroy(Staging& staging) const {
+        if (staging.buffer) vkDestroyBuffer(device_, staging.buffer, nullptr);
+        if (staging.memory) vkFreeMemory(device_, staging.memory, nullptr); // Unmaps it.
+        staging = {};
+    }
+    // Records the copy of a whole new image, which shaders can sample after it.
+    void copy(const Staging& staging, const Image& image, VkExtent2D extent) const {
+        VkImageMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.image = image.image;
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(layers_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
+                             0, nullptr, 1, &barrier);
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {extent.width, extent.height, 1};
+        vkCmdCopyBufferToImage(layers_, staging.buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        barrier.oldLayout = barrier.newLayout;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(layers_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
+                             nullptr, 0, nullptr, 1, &barrier);
+    }
+    Image make_image(VkExtent2D extent, VkImageUsageFlags usage, VkFormat texels = format) const {
         VkImageCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         info.imageType = VK_IMAGE_TYPE_2D;
-        info.format = format;
+        info.format = texels;
         info.extent = {extent.width, extent.height, 1};
         info.mipLevels = info.arrayLayers = 1;
         info.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -318,7 +399,7 @@ private:
         view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
         view.image = image.image;
         view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        view.format = format;
+        view.format = texels;
         view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         require(vkCreateImageView(device_, &view, nullptr, &image.view), "create image view");
         return image;
@@ -367,4 +448,9 @@ private:
     VkExtent2D extent_{};
     Image target_, texture_;
     VkSampler sampler_ = VK_NULL_HANDLE;
+    std::vector<GlyphPage> glyphs_; // Of the frame being recorded or drawn.
+    VkSampler glyph_sampler_ = VK_NULL_HANDLE;
+    VkQueryPool queries_ = VK_NULL_HANDLE; // Two timestamps around the glyph uploads, when the queue has them.
+    std::uint32_t timestamp_bits_ = 0;
+    double timestamp_period_ = 0; // Nanoseconds a tick.
 };

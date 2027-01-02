@@ -86,6 +86,7 @@ benchmark::Workload gpu_frames() {
                                                                          : DurationSample::measured(frame * 1000));
                     };
                     sample.time(work, settle);
+                    if (frame > 1) sample.host_time("copy", static_cast<double>(frame * 10));
                 }
                 return Counters{};
             }};
@@ -163,6 +164,10 @@ int main(int argc, char** argv) try {
     CHECK(on_gpu("gpu", "GPU A") == 0 && on_gpu("other-gpu", "GPU B") == 0);
     const auto drew = report(path("gpu"));
     CHECK(std::get<std::string>(at(drew, "device").value) == "GPU A");
+    // A part the host timed covers the operations that had one: 20, 30 and 40 ns.
+    const auto& copied =
+        at(at(at(std::get<JsonValue::Array>(at(drew, "workloads").value).front(), "profile"), "host_ns"), "copy");
+    CHECK(number(copied, "operations") == 3 && number(copied, "median") == 30 && number(copied, "p99") == 40);
     const auto& draws = std::get<JsonValue::Array>(at(drew, "workloads").value).front();
     const auto& gpu = at(at(draws, "profile"), "gpu_ns");
     CHECK(number(gpu, "median") == 2000 && number(gpu, "p99") == 3000);

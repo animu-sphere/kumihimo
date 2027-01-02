@@ -26,12 +26,10 @@
 #include <string_view>
 #ifdef KUMIHIMO_EXAMPLE_LIBRARY
 #include "screen.hpp"
-#else
-#include "../inspector-hierarchy/reference_fonts.hpp"
-#ifdef _WIN32
+#elif defined(_WIN32)
 #include "../settings-starter/native_win32.hpp"
 #endif
-#endif
+#include "../inspector-hierarchy/reference_fonts.hpp"
 
 using namespace kumihimo;
 namespace ui = kumihimo::authoring;
@@ -112,6 +110,12 @@ struct ScreenText {
     PlaceholderTextShaper placeholder;
     TextShaper* fonts = nullptr;
     FontRoles roles;
+    ScreenText() = default;
+    explicit ScreenText(const reference_fonts::Fonts* real) {
+        if (!real) return;
+        fonts = real->shaper.get();
+        roles = real->roles;
+    }
     TextShaper* shaper() { return fonts ? fonts : &placeholder; }
     Theme themed(Theme theme) const {
         set_font_roles(theme, roles);
@@ -430,11 +434,14 @@ Point center(ui::Runtime& app, std::string_view id) {
 
 namespace kumihimo::examples {
 struct UiKitScreen::Impl {
+    ScreenText text;
     Kit kit;
 };
-UiKitScreen::UiKitScreen(FrameProfiler* profiler) : impl_(new Impl{Kit(profiler)}) {}
+UiKitScreen::UiKitScreen(FrameProfiler* profiler, const reference_fonts::Fonts* fonts)
+    : impl_(new Impl{ScreenText(fonts), Kit(profiler, ScreenText(fonts))}) {}
 UiKitScreen::~UiKitScreen() = default;
 authoring::Runtime& UiKitScreen::app() { return impl_->kit.app(); }
+Theme UiKitScreen::themed(Theme theme) const { return impl_->text.themed(std::move(theme)); }
 Point UiKitScreen::center(std::string_view id) { return ::center(app(), id); }
 } // namespace kumihimo::examples
 #else
@@ -1108,11 +1115,7 @@ int snapshot(std::string_view name, const std::string& directory, const referenc
         list_scenarios();
         return 2;
     }
-    ScreenText real;
-    if (fonts) {
-        real.fonts = fonts->shaper.get();
-        real.roles = fonts->roles;
-    }
+    const ScreenText real(fonts);
     std::optional<Kit> kit;
     std::optional<AppScreen> screen;
     std::optional<EdgeBoard> board;

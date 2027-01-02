@@ -28,7 +28,8 @@ Allocations allocations() noexcept;
 struct Operation {
     std::chrono::steady_clock::duration elapsed{};
     Allocations allocated;
-    ProfilingSnapshot profile; // The runtime frames it recorded, with --profile.
+    ProfilingSnapshot profile;                          // The runtime frames it recorded, with --profile.
+    std::map<std::string, double, std::less<>> host_ns; // What Sample::host_time() added.
 };
 
 // One run of a workload from a state of its own. Measures only the bracketed operations; setup and observations
@@ -59,6 +60,12 @@ public:
         if (profiler) profiler->enable(false);
         std::forward<Settle>(settle)();
         take_profile();
+    }
+
+    // With --profile, reports a part of the last operation that the host timed itself, such as an upload or its time on
+    // a GPU. Call it outside the bracketed work, since it allocates.
+    void host_time(std::string_view part, double nanoseconds) {
+        if (profiler) operations.back().host_ns[std::string(part)] += nanoseconds;
     }
 
 private:

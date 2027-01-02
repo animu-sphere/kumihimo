@@ -51,6 +51,7 @@
 #include "../settings-starter/native_win32.hpp"
 #include "file_dialog_win32.hpp"
 #endif
+#include "benchmark_fonts.hpp"
 #include "reference_fonts.hpp"
 
 using namespace kumihimo;
@@ -3932,6 +3933,27 @@ private:
     }
 };
 
+// Japanese names with Latin words for every item, and notes of both that wrap.
+void mix_text(App& app) {
+    const auto replace = [&](std::string text) {
+        app.input({0us, KeyDown{Key::a, {.control = true}}});
+        app.input({0us, kumihimo::TextInput{std::move(text)}});
+    };
+    std::size_t number = 0;
+    for (const auto& item : std::vector(app.state.items)) {
+        app.action("hierarchy-item-" + item.id);
+        app.action("tool-rename");
+        replace("\xe5\xb1\x8b\xe4\xb8\x8a\xe3\x82\xab\xe3\x83\xa1\xe3\x83\xa9 Camera " + // Rooftop camera.
+                std::to_string(number++));
+    }
+    app.action("hierarchy-item-cube");
+    app.focus_id("notes");
+    replace(
+        "\xe5\xb1\x8b\xe4\xb8\x8a\xe3\x81\xae Camera \xe3\x81\xa7 office \xe3\x82\x92\xe6\x92\xae\xe5\xbd\xb1\xe3\x81\x99"
+        "\xe3\x82\x8b\xe3\x80\x82Wide angle \xe3\x81\xae\xe8\xa8\xad\xe5\xae\x9a\xe3\x82\x92\xe5\xa4\x89\xe6\x9b\xb4"
+        "\xe3\x81\x97\xe3\x81\xaa\xe3\x81\x84\xe3\x80\x82");
+}
+
 #ifdef KUMIHIMO_EXAMPLE_LIBRARY
 } // namespace
 
@@ -3939,7 +3961,11 @@ namespace kumihimo::examples {
 struct InspectorScreen::Impl {
     App app;
 };
-InspectorScreen::InspectorScreen(FrameProfiler* profiler) : impl_(new Impl{App(default_extra_items, profiler)}) {}
+InspectorScreen::InspectorScreen(FrameProfiler* profiler, const reference_fonts::Fonts* fonts, bool mixed)
+    : impl_(new Impl{App(default_extra_items, profiler, fonts)}) {
+    impl_->app.prepare_paint = {}; // The host prepares the glyphs, at its own scale.
+    if (mixed) mix_text(impl_->app);
+}
 InspectorScreen::~InspectorScreen() = default;
 Size InspectorScreen::viewport() const { return impl_->app.viewport; }
 const UiDrawList& InspectorScreen::paint() const { return impl_->app.view.paint; }
@@ -9287,45 +9313,9 @@ kumihimo::benchmark::Counters benchmark_counts(const App& app) {
             {"viewport_height", static_cast<std::size_t>(app.viewport.height)}};
 }
 
-// The pinned fonts of one sample, whose shaping counts as the text stage when it profiles; null for the cells.
-class BenchmarkFonts {
-public:
-    BenchmarkFonts(const reference_fonts::Fonts* fonts, FrameProfiler* profiler) : fonts_(fonts) {
-        if (!fonts || !profiler) return;
-        timed_ = *fonts;
-        timed_->shaper = std::make_shared<kumihimo::benchmark::TimedText>(*fonts->shaper, *profiler);
-    }
-    operator const reference_fonts::Fonts*() const { return timed_ ? &*timed_ : fonts_; }
-
-private:
-    const reference_fonts::Fonts* fonts_;
-    std::optional<reference_fonts::Fonts> timed_;
-};
-
-// Japanese names with Latin words for every item, and notes of both that wrap.
-void mix_text(App& app) {
-    const auto replace = [&](std::string text) {
-        app.input({0us, KeyDown{Key::a, {.control = true}}});
-        app.input({0us, kumihimo::TextInput{std::move(text)}});
-    };
-    std::size_t number = 0;
-    for (const auto& item : std::vector(app.state.items)) {
-        app.action("hierarchy-item-" + item.id);
-        app.action("tool-rename");
-        replace("\xe5\xb1\x8b\xe4\xb8\x8a\xe3\x82\xab\xe3\x83\xa1\xe3\x83\xa9 Camera " + // Rooftop camera.
-                std::to_string(number++));
-    }
-    app.action("hierarchy-item-cube");
-    app.focus_id("notes");
-    replace(
-        "\xe5\xb1\x8b\xe4\xb8\x8a\xe3\x81\xae Camera \xe3\x81\xa7 office \xe3\x82\x92\xe6\x92\xae\xe5\xbd\xb1\xe3\x81\x99"
-        "\xe3\x82\x8b\xe3\x80\x82Wide angle \xe3\x81\xae\xe8\xa8\xad\xe5\xae\x9a\xe3\x82\x92\xe5\xa4\x89\xe6\x9b\xb4"
-        "\xe3\x81\x97\xe3\x81\xaa\xe3\x81\x84\xe3\x80\x82");
-}
-
 kumihimo::benchmark::Counters benchmark_name_edit(kumihimo::benchmark::Sample& sample, std::size_t extra_items,
                                                   const reference_fonts::Fonts* fonts, bool mixed = false) {
-    const BenchmarkFonts timed(fonts, sample.profiler);
+    const reference_fonts::BenchmarkFonts timed(fonts, sample.profiler);
     App app(extra_items, sample.profiler, timed);
     if (mixed) mix_text(app);
     const auto edits = app.state.history.cursor;
@@ -9344,7 +9334,7 @@ kumihimo::benchmark::Counters benchmark_name_edit(kumihimo::benchmark::Sample& s
 
 kumihimo::benchmark::Counters benchmark_narrow_resize(kumihimo::benchmark::Sample& sample,
                                                       const reference_fonts::Fonts* fonts, bool mixed = false) {
-    const BenchmarkFonts timed(fonts, sample.profiler);
+    const reference_fonts::BenchmarkFonts timed(fonts, sample.profiler);
     App app(default_extra_items, sample.profiler, timed);
     if (mixed) mix_text(app);
     const auto name = app.observed("name").value;
@@ -9363,7 +9353,7 @@ int run_benchmark(std::span<char*> args, const reference_fonts::Fonts* fonts) {
     const std::array workloads{
         Workload{"launch", "Construct the Inspector and publish its initial view",
                  [=](Sample& sample) {
-                     const BenchmarkFonts timed(fonts, sample.profiler);
+                     const reference_fonts::BenchmarkFonts timed(fonts, sample.profiler);
                      auto app = sample.time([&] { return App(default_extra_items, sample.profiler, timed); });
                      require(app.state.selected == "cube" && app.observed("name").value == "Cube" &&
                                  !app.view.paint.commands.empty(),
@@ -9383,7 +9373,7 @@ int run_benchmark(std::span<char*> args, const reference_fonts::Fonts* fonts) {
                  }},
         Workload{"hover", "Move the pointer from the Cube row to the Sphere row of the 17-item Inspector",
                  [=](Sample& sample) {
-                     const BenchmarkFonts timed(fonts, sample.profiler);
+                     const reference_fonts::BenchmarkFonts timed(fonts, sample.profiler);
                      App app(default_extra_items, sample.profiler, timed);
                      const auto style = [&](std::string_view id) -> const ResolvedStyle& {
                          return app.view.styles[app.view.tree->find(id)->index];

@@ -6,16 +6,21 @@
 #include <memory>
 #include <string_view>
 
+namespace reference_fonts {
+struct Fonts;
+}
 namespace kumihimo::examples {
 
 class UiKitScreen {
 public:
-    explicit UiKitScreen(FrameProfiler* profiler = nullptr); // Borrowed by the runtime when given.
+    // Borrows both when given. Without fonts its text is the placeholder.
+    explicit UiKitScreen(FrameProfiler* profiler = nullptr, const reference_fonts::Fonts* fonts = nullptr);
     ~UiKitScreen();
     UiKitScreen(const UiKitScreen&) = delete;
     UiKitScreen& operator=(const UiKitScreen&) = delete;
 
     authoring::Runtime& app();
+    Theme themed(Theme theme) const;   // With the font roles of its fonts, as it shows every theme.
     Point center(std::string_view id); // Of an element's border box, by author ID.
 
 private:

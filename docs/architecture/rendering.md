@@ -680,6 +680,24 @@ The work of a frame is the same in every run. Passes are the renderer's own, sur
 - An unchanged screen drawn again uploads all its primitives again. A host that draws only when an update replaced something avoids that frame.
 - Full-window layers, effects and blur hold most of the surface memory measured here, for few primitives: the menu's four surfaces and the five that the HUD's one layer effect and its rounded clips need.
 
+#### Recorded cost of real fonts
+
+The same benchmark with [`--fonts builtin`](../guides/development.md#glyph-uploads) records what text costs before shaping, layout or atlas pages are reused. The baseline is from Release builds of v0.12.3 with the unreleased text work up to this benchmark, on the machine above, with stb_truetype 1.28 and 10 samples. CPU time is from two runs without profiling and the other columns from two with it, taken in turn; no GPU sample was missing. Each cell gives both runs' medians in microseconds, and the GPU time leaves the copies out:
+
+| Frames of | CPU | Text | Atlas preparation | Glyph upload | GPU copies | GPU |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ui-kit-idle` | 1797 / 1530 | none | 773 / 681 | 148 / 152 | 11 / 11 | 163 / 163 |
+| `ui-kit-hover` | 5106 / 4531 | none | 937 / 931 | 165 / 163 | 43 / 82 | 541 / 632 |
+| `ui-kit-theme` | 7605 / 6927 | 2 / 2 | 899 / 849 | 179 / 172 | 85 / 82 | 1136 / 1147 |
+| `inspector-hover` | 3149 / 2878 | none | 206 / 202 | 162 / 159 | 80 / 80 | 685 / 684 |
+| `inspector-mixed-cold` | 2282 / 2271 | none | 975 / 963 | 177 / 180 | 81 / 80 | 695 / 688 |
+| `inspector-mixed-hover` | 3487 / 3371 | 327 / 321 | 272 / 266 | 155 / 152 | 80 / 80 | 687 / 687 |
+
+- Every frame uploads one page of 256 KB, also when no glyph changed. Its glyphs fill a quarter to less than a half of it.
+- After the first frame the cache holds every glyph, so a warm frame rasterizes none. The atlas is still packed and its coverage copied again each time. Rasterizing is most of what the cold frame adds.
+- `inspector-mixed-hover` asks for 167 measurements or shapings a frame although no text changes: the Inspector lays out the caret of its focused Notes again in each frame.
+- GPU times across workloads depend on the GPU's clock, as above.
+
 ### Proposed retained render updates
 
 Retained rendering consumes resolved backend-neutral data and preserves paint ordering and completion-safe retirement. Backends cannot read component state or reactive owners.

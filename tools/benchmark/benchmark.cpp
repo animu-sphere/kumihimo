@@ -141,6 +141,7 @@ JsonValue measure(const Workload& workload, std::size_t warmup, std::size_t samp
     std::array<std::vector<double>, cpu_stage_count> stages;
     std::vector<double> gpu_times;
     std::size_t gpu_missing = 0;
+    std::map<std::string, std::vector<double>> host_times;
     for (std::size_t i = 0; i < warmup + samples; ++i) {
         Sample sample;
         sample.profiler = profiler ? &*profiler : nullptr;
@@ -169,6 +170,8 @@ JsonValue measure(const Workload& workload, std::size_t warmup, std::size_t samp
             total += counts.back();
         }
         totals.push_back(total);
+        for (const auto& operation : sample.operations)
+            for (const auto& [part, time] : operation.host_ns) host_times[part].push_back(time);
         for (const auto& operation : sample.operations)
             if (const auto gpu = gpu_of(operation.profile); gpu.missing)
                 ++gpu_missing;
@@ -232,6 +235,17 @@ JsonValue measure(const Workload& workload, std::size_t warmup, std::size_t samp
             gpu.emplace("measured", json(measured));
             gpu.emplace("missing", json(gpu_missing));
             profile_result.emplace("gpu_ns", JsonValue{std::move(gpu)});
+        }
+        // Absent unless the host timed parts of its own; each covers the operations that had it.
+        if (!host_times.empty()) {
+            JsonValue::Object parts;
+            for (auto& [part, values] : host_times) {
+                const auto had = values.size() / samples;
+                auto part_times = summary(std::move(values));
+                part_times.emplace("operations", json(had));
+                parts.emplace(part, JsonValue{std::move(part_times)});
+            }
+            profile_result.emplace("host_ns", JsonValue{std::move(parts)});
         }
         result.emplace("profile", JsonValue{std::move(profile_result)});
     }
