@@ -426,6 +426,117 @@ void text_editing() {
     (void)send(KeyDown{Key::up});
     check(caret(0, 0) && notes.read().text == "abcd\nx\nabcd", "Up on the first row must stay on it");
 }
+// RuntimeOptions::text_editing paints the focused field's caret and selection in frame() and nowhere else.
+void editing_paint() {
+    PlaceholderTextShaper text;
+    const auto compose = [](const auto& name) {
+        return Column({authoring::TextInput("Name", bind(name)).id("field"), Button("Other", "other").id("other")})
+            .id("form");
+    };
+    const TextEditingLook look{.selection = {0, 1, 0, .5f}, .blink = {.interval = .5, .timeout = 2}};
+    Runtime app({.viewport = viewport, .text = &text, .transitions = true, .text_editing = look});
+    Runtime plain({.viewport = viewport, .text = &text, .transitions = true});
+    const auto name = app.state("name", take(make_text_edit_state(1, "one two")));
+    const auto same = plain.state("name", take(make_text_edit_state(1, "one two")));
+    for (auto* runtime : {&app, &plain}) (void)runtime->command(Command("app.other", "Other").action("other"));
+    take(app.mount(compose(name)));
+    take(plain.mount(compose(same)));
+    std::int64_t tick = 0;
+    // The same input to both; what the option adds are the rectangles that only its frame has.
+    const auto send = [&](auto data) {
+        const InputEvent event{std::chrono::microseconds{++tick}, data};
+        (void)take(plain.dispatch(event, CommandSource::keyboard));
+        return take(app.dispatch(event, CommandSource::keyboard));
+    };
+    const auto advance = [&](double time) {
+        (void)take(plain.advance(time));
+        return take(app.advance(time));
+    };
+    const auto added = [&] {
+        std::vector<DrawRect> rects;
+        const auto& mine = app.frame().commands;
+        const auto& theirs = plain.frame().commands;
+        auto at = theirs.begin();
+        for (const auto& command : mine) {
+            if (at != theirs.end() && *at == command)
+                ++at;
+            else if (const auto* rect = std::get_if<DrawRect>(&command))
+                rects.push_back(*rect);
+            else
+                check(false, "Only rectangles may be added to the frame");
+        }
+        check(at == theirs.end(), "The frame must keep the presentation's own commands");
+        return rects;
+    };
+    const auto caret_only = [&] {
+        const auto rects = added();
+        return rects.size() == 1 && rects[0].rect == *app.caret();
+    };
+    check(added().empty() && !app.caret_changes_at(), "Without focus no caret is painted");
+    (void)advance(10);
+    check(send(FocusNext{}).replaced && app.focused() == "field" && caret_only() && app.caret_changes_at() == 10.5,
+          "Focus must show the caret in a new frame");
+    (void)advance(10.3); // The focus ring has eased in.
+    const auto node = *app.presentation().tree.find("field-value");
+    check(added()[0].color == app.presentation().styles[node.index].color, "The caret must take the text's color");
+
+    // The selection is painted with the caret, in its own color, and only changes make new frames.
+    check(send(KeyDown{Key::left, {.shift = true, .control = true}}).replaced, "A selection must make a new frame");
+    auto rects = added();
+    check(rects.size() == 2 && rects[0].color == look.selection && rects[1].rect == *app.caret() &&
+              rects[0].rect.origin == app.caret()->origin && rects[0].rect.size.width == 3 * 8,
+          "The selection must cover the selected text");
+    check(!send(KeyUp{Key::left}).replaced, "An input that changes nothing must make no frame");
+
+    // The caret blinks on advance()'s clock alone, and an edit shows it again.
+    check(!advance(10.7).replaced && advance(10.8).replaced && added().size() == 1 && app.caret_changes_at() == 11.3 &&
+              !app.transitioning(),
+          "The caret must hide after its interval and keep the selection");
+    (void)send(KeyDown{Key::right});
+    check(caret_only() && app.caret_changes_at() == 11.3, "A moved caret must show for a whole interval");
+    check(advance(11.3).replaced && added().empty() && advance(11.8).replaced && caret_only() &&
+              advance(20).replaced == false && !app.caret_changes_at(),
+          "The caret must rest, shown, after the timeout");
+
+    // A preedit is underlined instead.
+    (void)take(app.ime({ImeStep::Kind::start}));
+    (void)take(app.ime({ImeStep::Kind::update, "ab", 1}));
+    (void)take(plain.ime({ImeStep::Kind::start}));
+    (void)take(plain.ime({ImeStep::Kind::update, "ab", 1}));
+    rects = added();
+    check(rects.size() == 2 && rects[0].rect.size == Size{16, 2} && rects[0].color == rects[1].color &&
+              rects[1].rect == *app.caret(),
+          "A preedit must be underlined");
+    (void)take(app.ime({ImeStep::Kind::cancel}));
+    (void)take(plain.ime({ImeStep::Kind::cancel}));
+
+    // A recording keeps the presentation, which has no caret, and an agent's focus shows it like a key's.
+    check(app.record({.animation = ReplayAnimation::clock}).empty(), "Recording must start with a shown caret");
+    (void)send(kumihimo::TextInput{"!"});
+    (void)advance(20.5);
+    check(send(FocusNext{}).replaced && added().empty() && !app.caret_changes_at(),
+          "A field that loses focus must lose its caret in a new frame");
+    (void)take(plain.focus(*plain.presentation().tree.find("field")));
+    check(take(app.focus(*app.presentation().tree.find("field"))).replaced && added().size() == 1,
+          "Focus from the host must show the caret");
+    const auto recording = take(app.stop_recording());
+    const auto played = take(play_replay(recording, text));
+    check(!played.generations.empty() && played.generations.back().paint == plain.frame(),
+          "A recording must play back the presentation without its caret");
+
+    // Every text field shows its caret.
+    Runtime number({.viewport = viewport, .text = &text, .text_editing = look});
+    const auto scale = number.state("scale", take(make_text_edit_state(1, "1.5")));
+    (void)number.command(Command("app.scale", "Scale").action("scale"));
+    take(number.mount(Column({NumberInput("Scale", scale, "scale").id("scale")})));
+    (void)take(number.focus(*number.presentation().tree.find("scale")));
+    check(std::ranges::any_of(number.frame().commands,
+                              [&](const DrawCommand& command) {
+                                  const auto* rect = std::get_if<DrawRect>(&command);
+                                  return rect && rect->rect == *number.caret();
+                              }),
+          "A NumberInput must show its caret too");
+}
 // Control+C, X and V in a focused text field go through the host's clipboard and the field's command.
 void clipboard() {
     PlaceholderTextShaper text;
@@ -6698,6 +6809,7 @@ int main() {
         resize();
         scrolling();
         text_editing();
+        editing_paint();
         clipboard();
         slider_capture();
         split_capture();
