@@ -1,7 +1,7 @@
 // The Vulkan benchmark: frames of the UI Kit's launch screen, the Inspector, the game UI's HUD with its own shaders and
 // the Vulkan menu, whose Slang shaders, layers and backdrop blur the renderer executes, drawn offscreen. It shares the report of the reference applications' benchmark
 // mode; with --profile a report also holds each frame's GPU interval and the renderer's work. With --fonts the UI Kit
-// and the Inspector draw the pinned real fonts, whose glyph atlas each frame prepares and uploads.
+// and the Inspector draw the pinned real fonts, from a glyph atlas that lasts from frame to frame.
 #include "../../../examples/game-ui/game/game.hpp"
 #include "../../../examples/inspector-hierarchy/benchmark_fonts.hpp"
 #include "../../../examples/inspector-hierarchy/screen.hpp"
@@ -29,6 +29,7 @@ using benchmark::Sample;
 namespace {
 constexpr int frames = 60;
 constexpr ImageHandle first_glyph_page{1}; // The screens drawn with real fonts show no other images.
+const GlyphAtlasLimits atlas_limits;
 bool validating = false;
 std::optional<reference_fonts::Fonts> pinned; // Of a --fonts run.
 const reference_fonts::Fonts* real_fonts() { return pinned ? &*pinned : nullptr; }
@@ -64,10 +65,10 @@ OffscreenHost& host() {
 // A renderer of its own for each sample, so the resources one workload leaves behind do not count in another.
 class Screen {
 public:
-    // With `fonts`, whose rasterizer it borrows, each frame prepares and uploads its glyph atlas.
+    // With `fonts`, whose rasterizer it borrows, each frame uploads the glyphs that its atlas does not hold yet.
     Screen(FrameProfiler* profiler, Size logical, float scale, const reference_fonts::Fonts* fonts = nullptr)
         : profiler_(profiler), logical_(logical), scale_(scale) {
-        if (fonts) glyphs_.emplace(*fonts->rasterizer);
+        if (fonts) atlas_.emplace(glyphs_.emplace(*fonts->rasterizer), first_glyph_page, atlas_limits);
         host().resize(
             {std::uint32_t(std::ceil(logical.width * scale)), std::uint32_t(std::ceil(logical.height * scale))});
         const auto vertex = spirv("primitive.vertex.spv"), fragment = spirv("primitive.fragment.spv"),
@@ -83,6 +84,12 @@ public:
         renderer.emplace(context);
         renderer->set_profiler(profiler);
     }
+    ~Screen() {
+        renderer.reset(); // Every frame is retired, and the pages it has bound go next.
+        if (glyphs_) host().release_glyphs();
+    }
+    Screen(const Screen&) = delete;
+    Screen& operator=(const Screen&) = delete;
     // Draws one frame that nothing times, so the first timed one creates no surface or query.
     void prepare(const UiDrawList& paint) {
         host().begin(*renderer);
@@ -106,7 +113,7 @@ public:
         if (!glyphs_) return;
         sample.host_time("glyph_upload", std::chrono::duration<double, std::nano>(uploading_).count());
         if (copied_) sample.host_time("glyph_copy_gpu", *copied_);
-        uploaded_pages_ += frame_pages_;
+        uploads_ += frame_uploads_;
         uploaded_bytes_ += frame_bytes_;
     }
     Counters counters(std::size_t nodes, const UiDrawList& paint) const {
@@ -119,8 +126,7 @@ public:
                           {"primitives", std::size_t(stats.primitives)}};
         if (glyphs_) {
             reference_fonts::require_glyphs(paint);
-            if (uploaded_pages_ == 0) throw std::runtime_error("No frame uploaded a glyph");
-            counters.emplace("glyph_upload_pages", uploaded_pages_);
+            counters.emplace("glyph_uploads", uploads_);
             counters.emplace("glyph_upload_bytes", uploaded_bytes_);
         }
         return counters;
@@ -135,31 +141,30 @@ private:
     void submit(const UiDrawList& paint) {
         const FrameInfo frame{++frame_, logical_, scale_};
         if (!glyphs_) return accepted(renderer->submit(frame, paint));
-        auto atlas = [&] {
+        auto prepared = [&] {
             const auto scope = profile_stage(profiler_, CpuStage::render_prepare);
-            return prepare_glyph_atlas(paint, *glyphs_, scale_, first_glyph_page, {}, profiler_);
+            return atlas_->prepare(paint, scale_, profiler_);
         }();
-        if (!atlas) accepted(atlas.diagnostics);
-        const auto& pages = atlas.value->pages;
+        if (!prepared) accepted(prepared.diagnostics);
+        const auto& uploads = prepared.value->uploads;
         const auto start = std::chrono::steady_clock::now();
-        host().upload_glyphs(pages);
-        frame_bytes_ = 0;
-        for (std::size_t i = 0; i < pages.size(); ++i) {
-            accepted(renderer->bind_image(pages[i].image, host().glyph_view(i), host().glyph_sampler()));
-            frame_bytes_ += pages[i].coverage.size() * 4; // White texels with the coverage as their alpha.
-        }
-        frame_pages_ = pages.size();
+        for (const auto page : host().upload_glyphs(uploads, atlas_limits.page_size))
+            accepted(renderer->bind_image(page, host().glyph_view(page), host().glyph_sampler()));
         uploading_ = std::chrono::steady_clock::now() - start;
-        accepted(renderer->submit(frame, atlas.value->draw_list));
+        frame_uploads_ = uploads.size();
+        frame_bytes_ = 0;
+        // White texels with the coverage as their alpha.
+        for (const auto& upload : uploads) frame_bytes_ += upload.coverage.size() * 4;
+        accepted(renderer->submit(frame, prepared.value->draw_list));
+        atlas_->submitted(frame_);
     }
     void settle() {
         host().finish();
         renderer->retire(frame_);
         if (!glyphs_) return;
+        atlas_->retire(frame_);
         copied_ = host().glyph_copy_time();
-        for (std::size_t i = 0; i < frame_pages_; ++i)
-            accepted(renderer->unbind_image({first_glyph_page.value + std::uint32_t(i)}));
-        host().release_glyphs();
+        host().release_glyph_staging();
     }
     FrameProfiler* profiler_;
     Size logical_;
@@ -167,11 +172,12 @@ private:
     std::uint64_t frame_ = 0;
     std::size_t timed_ = 0, changed_ = 0;
     std::optional<GlyphCache> glyphs_;
-    // The last frame's upload: its pages and bytes, the CPU time of recording it and the GPU time of the copies.
-    std::size_t frame_pages_ = 0, frame_bytes_ = 0;
+    std::optional<GlyphAtlas> atlas_;
+    // The last frame's uploads: how many and their bytes, the CPU time of recording it and the GPU time of the copies.
+    std::size_t frame_uploads_ = 0, frame_bytes_ = 0;
     std::chrono::steady_clock::duration uploading_{};
     std::optional<double> copied_;
-    std::size_t uploaded_pages_ = 0, uploaded_bytes_ = 0; // Of the timed frames together.
+    std::size_t uploads_ = 0, uploaded_bytes_ = 0; // Of the timed frames together.
 };
 
 // The UI Kit's launch screen, whose `update` changes it each frame, or does not.

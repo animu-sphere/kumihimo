@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <map>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -88,7 +89,7 @@ public:
         auto staging = make_staging(rgba.size());
         std::memcpy(staging.mapped, rgba.data(), rgba.size());
         record();
-        copy(staging, texture_, extent);
+        copy(staging, texture_, {{0, 0}, extent}, true);
         execute();
         destroy(staging);
         VkSamplerCreateInfo sampler{};
@@ -96,36 +97,47 @@ public:
         sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         require(vkCreateSampler(device_, &sampler, nullptr, &sampler_), "create sampler");
     }
-    // Records the upload of a frame's glyph pages before its layers and passes, each into an image of its own with the
-    // staging buffer it is copied from, as the Vulkan menu does. Call it after begin(). Both live until
-    // release_glyphs(), once the renderer retired the frame.
-    void upload_glyphs(std::span<const kumihimo::GlyphAtlasPage> pages) {
-        if (pages.empty()) return;
+    // Records a frame's glyph uploads before its layers and passes. A page's image is made, uninitialized, when an upload
+    // first names it, and lasts until release_glyphs(). Call it after begin(); the staging buffer lives until
+    // release_glyph_staging(), once the frame completed. Returns the pages that are new.
+    std::vector<kumihimo::ImageHandle> upload_glyphs(std::span<const kumihimo::GlyphAtlasUpload> uploads,
+                                                     std::uint32_t page_size) {
+        std::vector<kumihimo::ImageHandle> made;
+        if (uploads.empty()) return made;
         if (queries_) {
             vkCmdResetQueryPool(layers_, queries_, 0, 2);
             vkCmdWriteTimestamp(layers_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queries_, 0);
         }
-        for (const auto& page : pages) {
-            auto& glyphs = glyphs_.emplace_back();
-            glyphs.staging = make_staging(page.coverage.size() * 4);
-            auto* texel = static_cast<std::uint8_t*>(glyphs.staging.mapped);
-            for (const auto coverage : page.coverage) {
+        VkDeviceSize size = 0;
+        for (const auto& upload : uploads) size += upload.coverage.size() * 4;
+        glyph_staging_ = make_staging(size);
+        auto* texel = static_cast<std::uint8_t*>(glyph_staging_.mapped);
+        VkDeviceSize offset = 0;
+        for (const auto& upload : uploads) {
+            for (const auto coverage : upload.coverage) {
                 texel[0] = texel[1] = texel[2] = 255;
                 texel[3] = coverage;
                 texel += 4;
             }
-            glyphs.image =
-                make_image({page.size, page.size}, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                           VK_FORMAT_R8G8B8A8_UNORM);
-            copy(glyphs.staging, glyphs.image, {page.size, page.size});
+            auto& page = glyph_pages_[upload.image.value];
+            const bool fresh = !page.image;
+            if (fresh) {
+                page = make_image({page_size, page_size}, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                  VK_FORMAT_R8G8B8A8_UNORM);
+                made.push_back(upload.image);
+            }
+            copy(glyph_staging_, page,
+                 {{std::int32_t(upload.x), std::int32_t(upload.y)}, {upload.width, upload.height}}, fresh, offset);
+            offset += upload.coverage.size() * 4;
         }
         if (queries_) vkCmdWriteTimestamp(layers_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries_, 1);
+        return made;
     }
-    VkImageView glyph_view(std::size_t page) const { return glyphs_.at(page).image.view; }
+    VkImageView glyph_view(kumihimo::ImageHandle page) const { return glyph_pages_.at(page.value).view; }
     VkSampler glyph_sampler() const { return glyph_sampler_; }
     // The nanoseconds the GPU took for the finished frame's glyph uploads, or nothing without one or without timestamps.
     std::optional<double> glyph_copy_time() const {
-        if (!queries_ || glyphs_.empty()) return std::nullopt;
+        if (!queries_ || !glyph_staging_.buffer) return std::nullopt;
         std::array<std::uint64_t, 2> ticks{};
         require(vkGetQueryPoolResults(device_, queries_, 0, 2, sizeof ticks, ticks.data(), sizeof ticks[0],
                                       VK_QUERY_RESULT_64_BIT),
@@ -133,12 +145,15 @@ public:
         const auto mask = timestamp_bits_ >= 64 ? ~std::uint64_t(0) : (std::uint64_t(1) << timestamp_bits_) - 1;
         return static_cast<double>((ticks[1] - ticks[0]) & mask) * timestamp_period_;
     }
+    void release_glyph_staging() {
+        destroy(glyph_staging_);
+        glyph_staging_ = {};
+    }
+    // Destroys the pages too, which no renderer may have bound any more.
     void release_glyphs() {
-        for (auto& page : glyphs_) {
-            destroy(page.image);
-            destroy(page.staging);
-        }
-        glyphs_.clear();
+        release_glyph_staging();
+        for (auto& [handle, page] : glyph_pages_) destroy(page);
+        glyph_pages_.clear();
     }
     VkImageView texture() const { return texture_.view; }
     VkSampler sampler() const { return sampler_; }
@@ -176,10 +191,6 @@ private:
         VkBuffer buffer = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
         void* mapped = nullptr; // Coherent, until it is destroyed.
-    };
-    struct GlyphPage {
-        Image image;
-        Staging staging;
     };
     static void require(VkResult result, const char* operation) {
         if (result != VK_SUCCESS)
@@ -357,20 +368,25 @@ private:
         if (staging.memory) vkFreeMemory(device_, staging.memory, nullptr); // Unmaps it.
         staging = {};
     }
-    // Records the copy of a whole new image, which shaders can sample after it.
-    void copy(const Staging& staging, const Image& image, VkExtent2D extent) const {
+    // Records the copy of an area, which shaders can sample after it. The rest of a fresh image stays undefined, and that
+    // of another one as it was.
+    void copy(const Staging& staging, const Image& image, VkRect2D area, bool fresh, VkDeviceSize offset = 0) const {
         VkImageMemoryBarrier barrier{};
         barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         barrier.image = image.image;
         barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.oldLayout = fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        vkCmdPipelineBarrier(layers_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
-                             0, nullptr, 1, &barrier);
+        // The frames before it on this queue may still sample the image.
+        vkCmdPipelineBarrier(layers_, fresh ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
         VkBufferImageCopy region{};
+        region.bufferOffset = offset;
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.imageExtent = {extent.width, extent.height, 1};
+        region.imageOffset = {area.offset.x, area.offset.y, 0};
+        region.imageExtent = {area.extent.width, area.extent.height, 1};
         vkCmdCopyBufferToImage(layers_, staging.buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
         barrier.oldLayout = barrier.newLayout;
         barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -448,7 +464,8 @@ private:
     VkExtent2D extent_{};
     Image target_, texture_;
     VkSampler sampler_ = VK_NULL_HANDLE;
-    std::vector<GlyphPage> glyphs_; // Of the frame being recorded or drawn.
+    std::map<std::uint64_t, Image> glyph_pages_; // By handle.
+    Staging glyph_staging_;                      // Of the frame being recorded or drawn.
     VkSampler glyph_sampler_ = VK_NULL_HANDLE;
     VkQueryPool queries_ = VK_NULL_HANDLE; // Two timestamps around the glyph uploads, when the queue has them.
     std::uint32_t timestamp_bits_ = 0;
