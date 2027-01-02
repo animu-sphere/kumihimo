@@ -84,7 +84,7 @@ A host that paints its own frames presents editing state through `PaintInput::te
 - Paint again at `changes_at(now)`, for example with one timer; between changes no frame is needed.
 - It blinks every 0.53 seconds and stops, with the caret shown, 5 seconds after the last restart, so an idle window rests. `CaretBlinkOptions` takes the platform's settings, such as `GetCaretBlinkTime` and `SPI_GETCARETTIMEOUT` on Windows; an interval of zero or infinity does not blink.
 
-Editing presentation is host state: it is not part of the document, semantics or Replay, so [snapshot bundles](inspector-hierarchy.md#snapshot-bundles) replayed from a recording show no caret.
+Editing presentation is host state and no part of the document or semantics. A [Replay recording](../architecture/replay.md#implemented-prototype-playback) carries it as positions: `ReplayEditing`, or `ReplayReload::text_editing` with a replacement view, names the value node, the caret, the selection or preedit and how the caret blinks. Playback and [snapshot bundles](inspector-hierarchy.md#snapshot-bundles) then show it again. `Runtime::record()` records it for `RuntimeOptions::text_editing`; a host that paints its own frames adds it, as the Inspector does.
 
 ## Place the caret with the pointer
 
@@ -122,4 +122,4 @@ ctest --test-dir build -C Debug -R '^(runtime|scroll|text_edit|text_caret|text_e
 
 The [logical editing](../../tests/input/text_edit_tests.cpp), [caret geometry](../../tests/text/text_caret_tests.cpp), [text pointer](../../tests/input/text_pointer_tests.cpp), [caret blink](../../tests/input/caret_blink_tests.cpp), [text history](../../tests/input/text_history_tests.cpp), [paint](../../tests/render/paint_tests.cpp) and [TextEditor](../../tests/input/text_editor_tests.cpp) owner tests cover LF editing and CR rejection, line modes, word moves and erasure, hard/soft rows, stops, ranges and clamped lookups, cluster stops, pointer targets, capture, double clicks and replacement, the times a caret blinks, undo and redo steps, editing paint order and validation, generated parts, wrapped presentation, preedit, semantics, Tab order, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2 and lowering rejection.
 
-Triple-click line selection, a scrollbar for a limited field, editing presentation in Replay, bidirectional caret movement, native editable accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.
+Triple-click line selection, a scrollbar for a limited field, bidirectional caret movement, native editable accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.

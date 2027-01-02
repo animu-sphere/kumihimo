@@ -97,6 +97,15 @@ std::vector<Rect> TextCaretLayout::range(std::size_t begin, std::size_t end) con
     return rects;
 }
 
+std::vector<Rect> text_underlines(std::vector<Rect> rows) {
+    for (auto& rect : rows) {
+        const float height = std::min(rect.size.height, 2.f);
+        rect.origin.y += rect.size.height - height;
+        rect.size.height = height;
+    }
+    return rows;
+}
+
 Result<TextCaretLayout> layout_text_carets(TextShaper& shaper, std::string_view utf8, const TextStyle& style,
                                            const TextConstraints& constraints) {
     auto shaped = shaper.shape(utf8, style, constraints);

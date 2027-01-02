@@ -1,9 +1,12 @@
 #include <kumihimo/replay/replay.hpp>
+#include <kumihimo/input/caret_blink.hpp>
 #include <kumihimo/input/scroll.hpp>
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/layout/layout_transitions.hpp>
 #include <kumihimo/layout/scroll_transitions.hpp>
 #include <kumihimo/style/style_transitions.hpp>
+#include <kumihimo/text/text_caret.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include "replay_detail.hpp"
 #include "../detail/checks.hpp"
 #include "../ui/json_detail.hpp"
@@ -12,6 +15,8 @@
 #include <cmath>
 #include <memory>
 #include <iomanip>
+#include <limits>
+#include <span>
 #include <sstream>
 #include <string_view>
 #include <utility>
@@ -79,7 +84,8 @@ public:
                 return false;
             }
         }
-        if (!install_view(std::move(tree), recording_.styles, std::nullopt, recording_.arguments, {}, "")) return false;
+        if (!install_view(std::move(tree), recording_.styles, std::nullopt, recording_.arguments, {}, {}, ""))
+            return false;
         for (auto& step : steps) {
             if (!apply(std::move(step))) return false;
         }
@@ -117,9 +123,13 @@ public:
         } else if (const auto* reload = std::get_if<ReplayReload>(&step)) {
             cancel_pending();
             auto tree = create_tree(reload->document, at);
-            ok = tree && install_view(std::move(tree), reload->styles, reload->offsets, reload->arguments, i, at);
+            ok = tree && install_view(std::move(tree), reload->styles, reload->offsets, reload->arguments,
+                                      reload->text_editing, i, at);
         } else if (const auto* update = std::get_if<ReplayHostUpdate>(&step)) {
             ok = host_update(*update, i, at);
+        } else if (const auto* editing = std::get_if<ReplayEditing>(&step)) {
+            state_.editing = editing->text_editing;
+            ok = settle(i, at);
         } else if (const auto* focus = std::get_if<ReplayFocus>(&step)) {
             ok = focus_on(*focus, i, at);
         } else if (const auto* scale_step = std::get_if<ReplayScale>(&step)) {
@@ -183,6 +193,10 @@ public:
     bool closed() const noexcept { return closed_; }
     const ReplayRecording& recording() const noexcept { return recording_; }
     const ReplayOutput& output() const noexcept { return output_; }
+    const std::optional<ReplayTextEditing>& text_editing() const noexcept { return state_.editing; }
+    const UiDrawList& paint_without_editing() const noexcept {
+        return current_.unedited ? *current_.unedited : output_.generations.back().paint;
+    }
     ReplayOutput take_output() { return std::move(output_); }
     std::vector<Diagnostic> take_errors() { return std::move(errors_); }
     const std::vector<Diagnostic>& warnings() const noexcept { return warnings_; }
@@ -238,8 +252,8 @@ private:
         const auto index = static_cast<std::size_t>(found - slots.begin());
         cancel_pending();
         slots[index] = update.slot;
-        return install_view(std::move(tree), update.view.styles, update.view.offsets, update.view.arguments, step,
-                            view_at);
+        return install_view(std::move(tree), update.view.styles, update.view.offsets, update.view.arguments,
+                            update.view.text_editing, step, view_at);
     }
 
     // Tree, styles and layout travel together when a view is installed.
@@ -250,6 +264,7 @@ private:
         LayoutResult layout;
         ReplayArguments arguments;
         std::optional<LayoutResult> target; // The targets' layout, where a transition can show another.
+        std::optional<UiDrawList> unedited; // Its paint without the editing state, where one is shown.
         HitTestInput input() const { return {tree.get(), styles, &layout}; }
         // Focus is revealed where the targets put it, not where a transition shows it on the way.
         HitTestInput accepted() const { return target ? HitTestInput{tree.get(), targets, &*target} : input(); }
@@ -278,7 +293,8 @@ private:
     // requested offsets can then reveal recovered focus.
     bool install_view(std::unique_ptr<UiTree> tree, const std::vector<ResolvedStyle>& styles,
                       const std::optional<std::map<std::string, Point, std::less<>>>& requested,
-                      const ReplayArguments& arguments, std::optional<std::size_t> step, const std::string& at) {
+                      const ReplayArguments& arguments, const std::optional<ReplayTextEditing>& editing,
+                      std::optional<std::size_t> step, const std::string& at) {
         std::vector<Point> offsets(tree->size(), Point{});
         if (requested) {
             std::size_t index = 0;
@@ -296,7 +312,8 @@ private:
                 ++index;
             }
         }
-        Snapshot next{std::move(tree), styles, {}, {}, arguments, {}};
+        Snapshot next{std::move(tree), styles, {}, {}, arguments, {}, {}};
+        state_.editing = editing;
         auto paint = layout_and_paint(next, offsets, at);
         if (!paint) return false;
         state_.offsets = std::move(offsets);
@@ -387,10 +404,77 @@ private:
             relocate(errors_, std::move(paint.diagnostics), at);
             return std::nullopt;
         }
+        std::optional<UiDrawList> unedited;
+        if (state_.editing) {
+            auto editing = place_editing(*view.tree, styles, *layout.value, now, clock, at);
+            if (!editing) return std::nullopt;
+            if (!editing->empty()) {
+                input.text_editing = *editing;
+                auto presence = state_.presence; // The paint above moved the fades to this time already.
+                auto edited = clock ? build_paint_list(input, presence) : build_paint_list(input);
+                if (!edited) {
+                    relocate(errors_, std::move(edited.diagnostics), at);
+                    return std::nullopt;
+                }
+                unedited = std::exchange(*paint.value, std::move(*edited.value));
+            }
+        }
+        view.unedited = std::move(unedited);
         view.layout = std::move(*layout.value);
         view.target = std::move(accepted);
         view.styles = std::move(styles);
         return std::move(paint.value);
+    }
+
+    // The declared editing state where this layout puts it; empty where its node is not displayed or is hidden.
+    std::optional<std::vector<TextEditingPaint>> place_editing(const UiTree& tree, StyleView styles,
+                                                               const LayoutResult& layout, double now, bool clock,
+                                                               const std::string& at) {
+        const auto& editing = *state_.editing;
+        const auto path = at + "/text_editing";
+        relocate(errors_, check_text_editing(editing, path), "");
+        if (!errors_.empty()) return std::nullopt;
+        const auto reject = [&](const char* code, const char* field, const char* message) {
+            errors_.push_back({code, Severity::error, path + field, message, {}});
+            return std::nullopt;
+        };
+        const auto handle = tree.find(editing.node);
+        if (!handle) return reject("target_not_found", "/node", "Name a node of the current document.");
+        const auto& node = *tree.get(*handle);
+        if (node.kind != NodeKind::text) return reject("text_editing_node", "/node", "Name a Text node.");
+        const auto property = node.properties.find(property_names::text);
+        const auto* text = property == node.properties.end() ? nullptr : std::get_if<std::string>(&property->second);
+        const std::string_view shown = text ? std::string_view(*text) : std::string_view();
+        for (const auto& [field, offset] :
+             {std::pair("/caret", editing.caret), std::pair("/begin", editing.begin), std::pair("/end", editing.end)})
+            if (offset > shown.size()) return reject("out_of_range", field, "Use a byte offset in the node's text.");
+        const auto box = std::ranges::find(layout.boxes, *handle, &LayoutBox::node);
+        if (box == layout.boxes.end() || !box->visible) return std::vector<TextEditingPaint>{};
+        const auto& style = styles[handle->index];
+        auto carets = layout_text_carets(text_, shown, style.text, {box->content_box().size.width});
+        if (!carets) {
+            relocate(errors_, std::move(carets.diagnostics), path);
+            return std::nullopt;
+        }
+        TextEditingPaint paint{*handle};
+        paint.caret_color = editing.caret_color.value_or(style.color);
+        paint.selection_color = editing.range_color.value_or(paint.caret_color);
+        paint.selection = carets.value->range(editing.begin, editing.end);
+        if (editing.composing) paint.selection = text_underlines(std::move(paint.selection));
+        bool visible = true;
+        if (clock && editing.blink) {
+            const auto seconds = [](std::chrono::microseconds time) {
+                return std::chrono::duration<double>(time).count();
+            };
+            const auto& blink = *editing.blink;
+            CaretBlink caret(
+                {.interval = seconds(blink.interval),
+                 .timeout = blink.timeout ? seconds(*blink.timeout) : std::numeric_limits<double>::infinity()});
+            caret.restart(seconds(blink.from));
+            visible = caret.visible(now);
+        }
+        if (visible) paint.caret = carets.value->caret(editing.caret);
+        return std::vector{std::move(paint)};
     }
 
     // The installed layout commits the update. Recover focus and retarget stationary pointers before recording it.
@@ -622,6 +706,7 @@ private:
         float scale;
         std::chrono::microseconds animation_time{};
         std::vector<ReplayHostSlot> host;
+        std::optional<ReplayTextEditing> editing;
         std::vector<Point> offsets; // By node index; reset by reload.
         std::optional<std::chrono::microseconds> input_time;
         StyleTransitions transitions; // Used only under ReplayAnimation::clock.
@@ -917,6 +1002,29 @@ std::vector<Diagnostic> check_host_slot(const ReplayHostSlot& slot, const std::s
     return errors;
 }
 
+std::vector<Diagnostic> check_text_editing(const ReplayTextEditing& editing, const std::string& path) {
+    std::vector<Diagnostic> errors;
+    Checker check(errors);
+    if (!valid_utf8(editing.node))
+        check.error("invalid_utf8", path + "/node", "Use valid UTF-8.");
+    else if (editing.node.empty() ||
+             std::ranges::any_of(editing.node, [](unsigned char c) { return c < 0x20 || c == 0x7f; }))
+        check.error("invalid_identifier", path + "/node", "Use a nonempty author ID without ASCII controls.");
+    if (editing.caret_color) check.color(*editing.caret_color, path + "/caret_color");
+    if (editing.range_color) check.color(*editing.range_color, path + "/range_color");
+    if (editing.blink) {
+        const auto time = [&](std::chrono::microseconds value, std::int64_t least, const char* field) {
+            if (value.count() < least || value.count() > 9007199254740991LL)
+                check.error("out_of_range", path + "/blink" + field,
+                            "Use microseconds up to 2^53 - 1: nonnegative `from`, positive `interval` and `timeout`.");
+        };
+        time(editing.blink->from, 0, "/from");
+        time(editing.blink->interval, 1, "/interval");
+        if (editing.blink->timeout) time(*editing.blink->timeout, 1, "/timeout");
+    }
+    return errors;
+}
+
 } // namespace detail
 
 using detail::check_recording;
@@ -970,6 +1078,8 @@ Result<InspectionSnapshot> ReplaySession::capture(const DocumentSourceMap* sourc
 bool ReplaySession::closed() const noexcept { return player_->closed(); }
 const ReplayRecording& ReplaySession::recording() const noexcept { return player_->recording(); }
 const ReplayOutput& ReplaySession::output() const noexcept { return player_->output(); }
+const std::optional<ReplayTextEditing>& ReplaySession::text_editing() const noexcept { return player_->text_editing(); }
+const UiDrawList& ReplaySession::paint_without_editing() const noexcept { return player_->paint_without_editing(); }
 
 std::vector<Diagnostic> compare_replay(const ReplayOutput& expected, const ReplayOutput& actual,
                                        float geometry_tolerance) {

@@ -510,19 +510,55 @@ void editing_paint() {
     (void)take(app.ime({ImeStep::Kind::cancel}));
     (void)take(plain.ime({ImeStep::Kind::cancel}));
 
-    // A recording keeps the presentation, which has no caret, and an agent's focus shows it like a key's.
+    // A recording keeps the caret and its blinks, and an agent's focus shows it like a key's.
     check(app.record({.animation = ReplayAnimation::clock}).empty(), "Recording must start with a shown caret");
+    // Playback so far shows the frame, and nothing was recorded that frame() did not show.
+    const auto played_frame = [&] {
+        const auto recorded = take(app.recording());
+        PlaceholderTextShaper own;
+        return take(play_replay(recorded, own)).generations.back().paint == app.frame();
+    };
+    check(played_frame(), "A recording must start with the caret that is shown");
     (void)send(kumihimo::TextInput{"!"});
+    check(played_frame() && added().size() == 1, "An edit must record its caret");
+    const auto steps = take(app.recording()).steps.size();
+    (void)advance(20.4);
+    check(take(app.recording()).steps.size() == steps, "A caret that did not change must record nothing");
     (void)advance(20.5);
+    check(added().empty() && played_frame(), "Playback must hide the caret when it blinks");
+    (void)advance(21);
+    check(added().size() == 1 && played_frame(), "Playback must show the caret again");
+    (void)send(KeyDown{Key::left, {.shift = true}});
+    check(added().size() == 2 && played_frame(), "Playback must show the selection");
+    (void)take(app.ime({ImeStep::Kind::start}));
+    (void)take(app.ime({ImeStep::Kind::update, "ab", 1}));
+    check(played_frame(), "Playback must underline a preedit");
+    (void)take(app.ime({ImeStep::Kind::cancel}));
+    (void)take(plain.ime({ImeStep::Kind::start}));
+    (void)take(plain.ime({ImeStep::Kind::cancel}));
+    (void)send(KeyDown{Key::end});
     check(send(FocusNext{}).replaced && added().empty() && !app.caret_changes_at(),
           "A field that loses focus must lose its caret in a new frame");
+    check(played_frame(), "Playback must lose the caret too");
     (void)take(plain.focus(*plain.presentation().tree.find("field")));
     check(take(app.focus(*app.presentation().tree.find("field"))).replaced && added().size() == 1,
           "Focus from the host must show the caret");
     const auto recording = take(app.stop_recording());
     const auto played = take(play_replay(recording, text));
-    check(!played.generations.empty() && played.generations.back().paint == plain.frame(),
-          "A recording must play back the presentation without its caret");
+    check(!played.generations.empty() && played.generations.back().paint == app.frame(),
+          "A recording must play back the frame with its caret");
+
+    // Without a clock the caret stays shown, so its blinks record nothing.
+    check(app.record().empty(), "Recording without a clock must start");
+    (void)send(KeyDown{Key::home});
+    const auto still = take(app.recording()).steps.size();
+    (void)advance(21.6);
+    check(added().empty() && take(app.recording()).steps.size() == still, "A blink must not record without a clock");
+    PlaceholderTextShaper own;
+    const auto fixed = take(play_replay(take(app.stop_recording()), own));
+    (void)send(KeyDown{Key::end});
+    (void)send(KeyDown{Key::home});
+    check(fixed.generations.back().paint == app.frame(), "Playback without a clock must show the caret");
 
     // Every text field shows its caret.
     Runtime number({.viewport = viewport, .text = &text, .text_editing = look});

@@ -454,6 +454,45 @@ void reload_offsets_round_trip() {
     check(load(save(source)) == source, "A host update's view must carry its offsets under replay v2");
 }
 
+// Editing state round-trips as a step and with a replacement view, writing only what is not the default.
+void text_editing_round_trips() {
+    using namespace std::chrono_literals;
+    auto source = recording();
+    kumihimo::ReplayTextEditing full{.node = "start-label", .caret = 3, .begin = 1, .end = 3, .composing = true};
+    full.caret_color = {1, 0, 0, 1};
+    full.range_color = {0, 1, 0, .5f};
+    full.blink = {5us, 530'000us, 5'000'000us};
+    auto reload = kumihimo::ReplayReload{source.document, source.styles};
+    reload.text_editing = full;
+    source.steps = {kumihimo::ReplayEditing{kumihimo::ReplayTextEditing{.node = "start-label"}},
+                    kumihimo::ReplayEditing{}, kumihimo::ReplayEditing{full}, reload};
+    const auto json = save(source);
+    check(load(json) == source && save(load(json)) == json, "Editing state must round-trip");
+    check(json.find("{\"text_editing\":{\"caret\":0,\"node\":\"start-label\"},\"type\":\"text_editing\"},"
+                    "{\"type\":\"text_editing\"}") != std::string::npos,
+          "Defaults must be omitted");
+    check(save(recording()).find("text_editing") == std::string::npos, "Other recordings must keep their bytes");
+
+    const auto unknown = kumihimo::load_replay(changed(json, "{\"caret\":0,", "{\"caret\":0,\"text\":\"a\","));
+    check(!unknown && has(unknown.diagnostics, "unknown_field", "/steps/0/text_editing/text"),
+          "An unknown editing field must be rejected");
+    auto invalid = source;
+    auto& wrong = *std::get<kumihimo::ReplayReload>(invalid.steps[3]).text_editing;
+    wrong.node.clear();
+    wrong.caret_color->a = 2;
+    wrong.blink->interval = 0us;
+    const auto refused = kumihimo::save_replay(invalid).diagnostics;
+    check(has(refused, "invalid_identifier", "/steps/3/text_editing/node") &&
+              has(refused, "out_of_range", "/steps/3/text_editing/caret_color/a") &&
+              has(refused, "out_of_range", "/steps/3/text_editing/blink/interval"),
+          "Saving must locate invalid editing state");
+
+    source.version = kumihimo::replay_host_version;
+    source.environment.host = {{"menu-state", "menu"}};
+    source.steps = {kumihimo::ReplayHostUpdate{{"menu-state", "menu", 1, kumihimo::ReplayReadiness::loading}, reload}};
+    check(load(save(source)) == source, "A host update's view must carry its editing state");
+}
+
 // A view's control arguments round-trip, initially and with each replacement, and playback reports the arguments
 // each activate request carried, as a runtime requested the command with them.
 void command_arguments_round_trip() {
@@ -1513,6 +1552,7 @@ int main() {
         span_and_absolute_styles_round_trip();
         wrap_styles_round_trip();
         reload_offsets_round_trip();
+        text_editing_round_trips();
         command_arguments_round_trip();
         z_index_styles_round_trip();
         composition_styles_round_trip();

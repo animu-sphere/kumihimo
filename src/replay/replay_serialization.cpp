@@ -712,6 +712,38 @@ std::optional<std::map<std::string, Point, std::less<>>> offsets(const Object& o
     return result;
 }
 
+std::chrono::microseconds clock_time(const JsonValue& value, const std::string& path, double least) {
+    return std::chrono::microseconds{
+        static_cast<std::int64_t>(integer(value, path, least, max_exact_integer,
+                                          least > 0 ? "a positive integer microsecond count within 2^53 - 1"
+                                                    : "a nonnegative integer microsecond count within 2^53 - 1"))};
+}
+
+// A text field's editing state, on a view or as a step of its own; absent shows none.
+std::optional<ReplayTextEditing> text_editing(const Object& o, const std::string& path) {
+    const auto found = o.find("text_editing");
+    if (found == o.end()) return std::nullopt;
+    const auto at = path + "/text_editing";
+    const auto& editing = object(found->second, at, {"node", "caret"},
+                                 {"begin", "end", "composing", "caret_color", "range_color", "blink"});
+    ReplayTextEditing result;
+    result.node = string(editing.at("node"), at + "/node");
+    result.caret = unsigned32(editing.at("caret"), at + "/caret");
+    if (editing.contains("begin")) result.begin = unsigned32(editing.at("begin"), at + "/begin");
+    if (editing.contains("end")) result.end = unsigned32(editing.at("end"), at + "/end");
+    if (editing.contains("composing")) result.composing = boolean(editing.at("composing"), at + "/composing");
+    if (editing.contains("caret_color")) result.caret_color = color(editing.at("caret_color"), at + "/caret_color");
+    if (editing.contains("range_color")) result.range_color = color(editing.at("range_color"), at + "/range_color");
+    if (editing.contains("blink")) {
+        const auto& blink = object(editing.at("blink"), at + "/blink", {"from", "interval"}, {"timeout"});
+        result.blink = {clock_time(blink.at("from"), at + "/blink/from", 0),
+                        clock_time(blink.at("interval"), at + "/blink/interval", 1), std::nullopt};
+        if (blink.contains("timeout"))
+            result.blink->timeout = clock_time(blink.at("timeout"), at + "/blink/timeout", 1);
+    }
+    return result;
+}
+
 // A view's recorded command arguments: `[{"id": <author ID>, "values": {<name>: <value>}}]`, where a value is a
 // bool, a number, a string, `{"object_id": <string>}`, a list as an array of values or `{"record": {<name>:
 // <value>}}`. Any order loads; saving writes them sorted by ID.
@@ -850,19 +882,22 @@ ReplayStep step(const JsonValue& value, const std::string& path, const Validatio
                                               "a nonnegative integer microsecond count within 2^53 - 1"))}};
     }
     if (type == "reload") {
-        const auto& o = object(value, path, {"type", "document", "styles"}, {"offsets", "arguments"});
+        const auto& o = object(value, path, {"type", "document", "styles"}, {"offsets", "arguments", "text_editing"});
         auto replacement = document(o.at("document"), path + "/document", context);
         return ReplayReload{std::move(replacement), styles(o.at("styles"), path + "/styles"), offsets(o, path),
-                            arguments(o, path)};
+                            arguments(o, path), text_editing(o, path)};
     }
     if (type == "host_update") {
         const auto& o = fields({"type", "slot", "view"});
-        const auto& view = object(o.at("view"), path + "/view", {"document", "styles"}, {"offsets", "arguments"});
+        const auto& view =
+            object(o.at("view"), path + "/view", {"document", "styles"}, {"offsets", "arguments", "text_editing"});
         return ReplayHostUpdate{host_slot(o.at("slot"), path + "/slot"),
                                 {document(view.at("document"), path + "/view/document", context),
                                  styles(view.at("styles"), path + "/view/styles"), offsets(view, path + "/view"),
-                                 arguments(view, path + "/view")}};
+                                 arguments(view, path + "/view"), text_editing(view, path + "/view")}};
     }
+    if (type == "text_editing")
+        return ReplayEditing{text_editing(object(value, path, {"type"}, {"text_editing"}), path)};
     if (type == "focus") return ReplayFocus{target(fields({"type", "target"}).at("target"), path + "/target")};
     if (type == "semantic_action") {
         const auto& o = fields({"type", "target", "binding"});
@@ -873,8 +908,9 @@ ReplayStep step(const JsonValue& value, const std::string& path, const Validatio
         fail("unsupported_event", path + "/type",
              "Replay accepts host-translated commands; record navigate, "
              "focus_next, focus_previous, activate, or cancel instead of keys or text.");
-    fail("unknown_value", path + "/type",
-         "Expected a pointer, scroll, command, resize, scale, tick, reload, focus, or semantic_action step type.");
+    fail(
+        "unknown_value", path + "/type",
+        "Expected a pointer, scroll, command, resize, scale, tick, reload, text_editing, focus, or semantic_action step type.");
 }
 
 bool identifier(std::string_view value) {
@@ -1055,6 +1091,9 @@ std::vector<Diagnostic> check_values(const ReplayRecording& recording, bool docu
                     check_texture(value, detail::pointer_token(name));
         }
     };
+    const auto editing = [&](const std::optional<ReplayTextEditing>& value, const std::string& at) {
+        if (value) relocate(errors, detail::check_text_editing(*value, at + "/text_editing"), "");
+    };
     styles(recording.styles, "/styles");
     check_arguments(recording.arguments, "", check);
     for (std::size_t i = 0; i < recording.steps.size(); ++i) {
@@ -1084,6 +1123,7 @@ std::vector<Diagnostic> check_values(const ReplayRecording& recording, bool docu
                     styles(step.styles, at + "/styles");
                     check_offsets(step.offsets, at, check);
                     check_arguments(step.arguments, at, check);
+                    editing(step.text_editing, at);
                 } else if constexpr (std::is_same_v<T, ReplayHostUpdate>) {
                     if (recording.version != replay_host_version)
                         check.error("unsupported_event", at, "Host updates require Replay version 2.");
@@ -1093,6 +1133,9 @@ std::vector<Diagnostic> check_values(const ReplayRecording& recording, bool docu
                     styles(step.view.styles, at + "/view/styles");
                     check_offsets(step.view.offsets, at + "/view", check);
                     check_arguments(step.view.arguments, at + "/view", check);
+                    editing(step.view.text_editing, at + "/view");
+                } else if constexpr (std::is_same_v<T, ReplayEditing>) {
+                    editing(step.text_editing, at);
                 } else if constexpr (std::is_same_v<T, ReplayFocus>) {
                     check_target(step.target, at + "/target", check);
                 } else {
@@ -1547,6 +1590,23 @@ void write_arguments(Object& out, const ReplayArguments& recorded) {
     }
     out["arguments"] = JsonValue{std::move(items)};
 }
+// Writes only what is not the default.
+void write_editing(Object& result, const std::optional<ReplayTextEditing>& editing) {
+    if (!editing) return;
+    Object value{{"node", text(editing->node)}, {"caret", number(editing->caret)}};
+    if (editing->begin) value["begin"] = number(editing->begin);
+    if (editing->end) value["end"] = number(editing->end);
+    if (editing->composing) value["composing"] = JsonValue{true};
+    if (editing->caret_color) value["caret_color"] = color_json(*editing->caret_color);
+    if (editing->range_color) value["range_color"] = color_json(*editing->range_color);
+    if (editing->blink) {
+        const auto time = [](std::chrono::microseconds t) { return number(static_cast<double>(t.count())); };
+        Object blink{{"from", time(editing->blink->from)}, {"interval", time(editing->blink->interval)}};
+        if (editing->blink->timeout) blink["timeout"] = time(*editing->blink->timeout);
+        value["blink"] = JsonValue{std::move(blink)};
+    }
+    result["text_editing"] = JsonValue{std::move(value)};
+}
 // A replacement view's document and styles, and its requested offsets sorted by author ID when it has them.
 Object view_json(const ReplayReload& view) {
     Object result{{"document", detail::write_document_json(view.document)}, {"styles", styles_json(view.styles)}};
@@ -1557,6 +1617,7 @@ Object view_json(const ReplayReload& view) {
         result["offsets"] = JsonValue{std::move(offsets)};
     }
     write_arguments(result, view.arguments);
+    write_editing(result, view.text_editing);
     return result;
 }
 JsonValue step_json(const ReplayStep& step) {
@@ -1579,7 +1640,11 @@ JsonValue step_json(const ReplayStep& step) {
                 return JsonValue{Object{{"type", text("host_update")},
                                         {"slot", host_json(s.slot)},
                                         {"view", JsonValue{view_json(s.view)}}}};
-            else if constexpr (std::is_same_v<T, ReplayFocus>)
+            else if constexpr (std::is_same_v<T, ReplayEditing>) {
+                Object step{{"type", text("text_editing")}};
+                write_editing(step, s.text_editing);
+                return JsonValue{std::move(step)};
+            } else if constexpr (std::is_same_v<T, ReplayFocus>)
                 return JsonValue{Object{{"type", text("focus")}, {"target", target_json(s.target)}}};
             else
                 return JsonValue{Object{{"type", text("semantic_action")},

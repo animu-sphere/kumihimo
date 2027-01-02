@@ -65,6 +65,9 @@ struct TextCaretLayout {
     std::vector<Rect> range(std::size_t begin, std::size_t end) const;
 };
 
+// A two-unit underline at the bottom of each row of TextCaretLayout::range, to mark a preedit instead of a selection.
+std::vector<Rect> text_underlines(std::vector<Rect> rows);
+
 // Shapes `utf8` once with the supplied constraints, then measures each hard line's text
 // without constraints. Shaping and measurement diagnostics pass through unchanged.
 Result<TextCaretLayout> layout_text_carets(TextShaper&, std::string_view utf8, const TextStyle&,

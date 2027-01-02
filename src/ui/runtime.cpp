@@ -1006,7 +1006,8 @@ Runtime::Runtime(RuntimeOptions options)
     : options_(options), sheet_(options.sheet ? options.sheet : &no_sheet), theme_(options.theme), host_sheet_(sheet_),
       shaders_(options.shaders), motion_(options.motion), viewport_(options.viewport),
       text_pointer_(options.double_click_time),
-      caret_blink_(options.text_editing ? options.text_editing->blink : CaretBlinkOptions{}) {
+      caret_blink_(options.text_editing ? options.text_editing->blink : CaretBlinkOptions{}),
+      blink_options_(options.text_editing ? options.text_editing->blink : CaretBlinkOptions{}) {
     auto& reactive = session_.runtime_;
     const auto own = reactive.owner(reactive.root(), "runtime");
     session_.open_list_ = reactive.signal(own, "open_list", std::string());
@@ -4702,6 +4703,7 @@ std::vector<Diagnostic> Runtime::record(ReplayEnvironment environment) {
     if (time_ != 0 && replay_->recording().environment.animation == ReplayAnimation::clock)
         mirror(ReplayTick{std::chrono::microseconds{std::llround(time_ * 1e6)}});
     (void)recorded({RuntimeUpdate{}, {}});
+    record_editing();
     if (replay_error_) return {*replay_error_};
     return {};
 }
@@ -4761,12 +4763,12 @@ bool Runtime::replayed() const {
         }
     }
     if (external_textures_.empty()) {
-        if (replay_->output().generations.back().paint != accepted_->paint) return false;
+        if (replay_->paint_without_editing() != accepted_->paint) return false;
     } else {
         // Recordings do not carry bindings, so playback paints the slots unbound: compare without what they paint.
         auto unbound = accepted_->paint;
         kumihimo::detail::erase_external_textures(unbound, external_textures_);
-        if (replay_->output().generations.back().paint != unbound) return false;
+        if (replay_->paint_without_editing() != unbound) return false;
     }
     auto captured = replay_->capture();
     if (!captured) return false;
@@ -4840,6 +4842,7 @@ bool Runtime::catch_up() {
         ReplayReload reload{accepted_->tree->document(), {targets.begin(), targets.end()}};
         reload.offsets.emplace(accepted_->requested.begin(), accepted_->requested.end());
         reload.arguments = accepted_->arguments;
+        reload.text_editing = replay_editing();
         // Playback recovers focus near a control that left, where the runtime may keep none, as for a floating panel that
         // took it from nothing. A view that shows the same and takes no input first clears it.
         if (!accepted_->focused && replayed_focus()) {
@@ -5009,6 +5012,7 @@ std::optional<Rect> Runtime::caret() const {
 
 void Runtime::caret_blink(CaretBlinkOptions options) {
     caret_blink_ = CaretBlink(options);
+    blink_options_ = options;
     caret_key_.reset(); // The next call starts it again.
 }
 
@@ -5016,7 +5020,62 @@ std::optional<double> Runtime::caret_changes_at() const {
     return edited_frame_ ? caret_blink_.changes_at(time_) : std::nullopt;
 }
 
+void Runtime::restart_caret(const EditedText& edited) {
+    CaretKey key{edited.id, edited.state.owner, edited.state.revision};
+    if (key == caret_key_) return;
+    caret_key_ = std::move(key);
+    caret_blink_.restart(time_);
+    caret_since_ = time_;
+}
+
+std::optional<ReplayTextEditing> Runtime::replay_editing() {
+    if (!options_.text_editing) return std::nullopt;
+    const auto edited = edited_text();
+    if (!edited) return std::nullopt;
+    restart_caret(*edited);
+    const auto& look = *options_.text_editing;
+    const auto& shown = edited->shown;
+    const auto offset = [](std::size_t value) { return static_cast<std::uint32_t>(value); };
+    ReplayTextEditing result{.node = edited->id + "-value", .caret = offset(shown.caret), .caret_color = look.caret};
+    result.composing = shown.composing;
+    result.begin = offset(shown.composing ? shown.preedit_begin : shown.anchor);
+    result.end = offset(shown.composing ? shown.preedit_end : shown.caret);
+    if (!shown.composing) result.range_color = look.selection;
+    // Times longer than any session blink as CaretBlink takes them: as endless.
+    constexpr double longest = 9e9;
+    if (replay_->recording().environment.animation == ReplayAnimation::clock &&
+        std::isfinite(blink_options_.interval) && blink_options_.interval > 0 && blink_options_.timeout > 0) {
+        const auto time = [](double seconds) { return std::chrono::microseconds{std::llround(seconds * 1e6)}; };
+        constexpr std::chrono::microseconds least{1};
+        result.blink =
+            ReplayCaretBlink{time(caret_since_), std::max(least, time(std::min(blink_options_.interval, longest))), {}};
+        if (blink_options_.timeout < longest) result.blink->timeout = std::max(least, time(blink_options_.timeout));
+    }
+    return result;
+}
+
+void Runtime::record_editing() {
+    if (!replay_ || !accepted_ || !options_.text_editing) return;
+    auto editing = replay_editing();
+    if (replay_->text_editing() != editing) {
+        mirror(ReplayEditing{editing});
+        if (replay_ && replay_->text_editing() != editing)
+            fail_recording(
+                error("runtime_replay", "Playback cannot show the caret and the selection, so recording stopped."));
+    } else if (editing && editing->blink) {
+        const auto& generations = replay_->output().generations;
+        const double played = std::chrono::duration<double>(generations.back().animation_time).count();
+        if (caret_blink_.visible(played) != caret_blink_.visible(time_)) mirror_clock();
+    }
+}
+
 Result<RuntimeUpdate> Runtime::with_text_editing(Result<RuntimeUpdate> result) {
+    result = paint_text_editing(std::move(result));
+    record_editing();
+    return result;
+}
+
+Result<RuntimeUpdate> Runtime::paint_text_editing(Result<RuntimeUpdate> result) {
     if (!options_.text_editing || !accepted_) return result;
     const auto edited = edited_text();
     if (!edited) {
@@ -5025,21 +5084,13 @@ Result<RuntimeUpdate> Runtime::with_text_editing(Result<RuntimeUpdate> result) {
         return result;
     }
     const auto& look = *options_.text_editing;
-    if (CaretKey key{edited->id, edited->state.owner, edited->state.revision}; key != caret_key_) {
-        caret_key_ = std::move(key);
-        caret_blink_.restart(time_);
-    }
+    restart_caret(*edited);
     TextEditingPaint editing{edited->value};
     editing.caret_color = look.caret.value_or(accepted_->shown_styles()[edited->value.index].color);
     if (edited->shown.composing) {
         editing.selection_color = editing.caret_color;
-        editing.selection = edited->carets.range(edited->shown.preedit_begin, edited->shown.preedit_end);
-        // A two-unit underline at the bottom of each preedit row.
-        for (auto& rect : editing.selection) {
-            const float height = std::min(rect.size.height, 2.f);
-            rect.origin.y += rect.size.height - height;
-            rect.size.height = height;
-        }
+        editing.selection =
+            text_underlines(edited->carets.range(edited->shown.preedit_begin, edited->shown.preedit_end));
     } else {
         editing.selection_color = look.selection;
         editing.selection = edited->carets.range(edited->shown.anchor, edited->shown.caret);
