@@ -58,6 +58,33 @@ struct ReplayTick {
     std::chrono::microseconds time{};
     bool operator==(const ReplayTick&) const = default;
 };
+// When a recorded caret blinks: shown from `from` on for `interval`, hidden for the next, as CaretBlink restarted at
+// `from` shows it, on the animation clock. Only ReplayAnimation::clock blinks; under fixed the caret stays shown.
+struct ReplayCaretBlink {
+    std::chrono::microseconds from{};                 // May lie before the clock's current time, not before zero.
+    std::chrono::microseconds interval{530'000};      // Positive.
+    std::optional<std::chrono::microseconds> timeout; // How long after `from` it blinks; positive. Absent never stops.
+    bool operator==(const ReplayCaretBlink&) const = default;
+};
+// What a text field shows of its editing: the Text node that presents its value, and UTF-8 byte offsets in that node's
+// text. Playback places the rectangles by layout_text_carets in each generation's own layout and paints them as
+// TextEditingPaint. It holds positions only, never text, clipboard contents or a candidate window.
+struct ReplayTextEditing {
+    std::string node; // Author ID, such as `<field>-value`.
+    std::uint32_t caret = 0;
+    std::uint32_t begin = 0, end = 0; // The selection, or the preedit, in either order; equal offsets mark nothing.
+    bool composing = false;           // Underlines the range, as a preedit, instead of filling it.
+    std::optional<Color> caret_color; // The color of the node's text when absent.
+    std::optional<Color> range_color; // The caret's color when absent.
+    std::optional<ReplayCaretBlink> blink; // Absent keeps the caret shown.
+    bool operator==(const ReplayTextEditing&) const = default;
+};
+// Shows this editing state from a new generation on, or none. It stays, whatever has focus, until the next such step or
+// a replacement view, which shows only what it carries itself.
+struct ReplayEditing {
+    std::optional<ReplayTextEditing> text_editing;
+    bool operator==(const ReplayEditing&) const = default;
+};
 // Replaces the document at an update point. styles[i] belongs to the new tree's preorder node i.
 // Pointer state follows the recording's compatible_pointer policy (off by default). Without offsets every scroll
 // box starts at zero and, under reveal_focus, recovered focus is revealed. With offsets, even none, the view lays
@@ -67,7 +94,8 @@ struct ReplayReload {
     UiDocument document;
     std::vector<ResolvedStyle> styles;
     std::optional<std::map<std::string, Point, std::less<>>> offsets;
-    ReplayArguments arguments; // The replacement's own; the earlier view's do not carry over.
+    ReplayArguments arguments;                     // The replacement's own; the earlier view's do not carry over.
+    std::optional<ReplayTextEditing> text_editing; // Likewise.
     bool operator==(const ReplayReload&) const = default;
 };
 // One update point publishes a readiness transition, declared value, and host-built replacement view.
@@ -96,7 +124,7 @@ struct ReplaySemanticAction {
 // applied at an update point; a command goes through FocusDispatcher. Keys are host-translated, not replayed.
 // Focus and semantic action steps are untimed.
 using ReplayStep = std::variant<InputEvent, ReplayResize, ReplayReload, ReplayFocus, ReplaySemanticAction, ReplayScale,
-                                ReplayTick, ReplayHostUpdate>;
+                                ReplayTick, ReplayHostUpdate, ReplayEditing>;
 
 // Host input policies that playback applies on the host's behalf; all are off by default.
 struct ReplayFocusPolicy {
@@ -164,7 +192,7 @@ struct ReplayBox {
     bool operator==(const ReplayBox&) const = default;
 };
 // Full-tree layout and paint plus the owned host conditions of one update generation: initial,
-// resize/reload/scroll/scale/tick steps, and focus reveals that change an offset.
+// resize/reload/scroll/scale/tick/editing steps, and focus reveals that change an offset.
 struct ReplayGeneration {
     std::optional<std::size_t> step; // Producing step; absent for the initial snapshot.
     std::vector<ReplayBox> boxes;
@@ -247,6 +275,9 @@ public:
     bool closed() const noexcept;
     const ReplayRecording& recording() const noexcept;
     const ReplayOutput& output() const noexcept;
+    // The editing state the newest generation shows, and that generation's paint without it.
+    const std::optional<ReplayTextEditing>& text_editing() const noexcept;
+    const UiDrawList& paint_without_editing() const noexcept;
 
 private:
     explicit ReplaySession(std::unique_ptr<detail::ReplayPlayer>);

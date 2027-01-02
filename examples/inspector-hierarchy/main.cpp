@@ -2060,12 +2060,7 @@ std::vector<TextEditingPaint> editing_paint(const View& view, const LayoutResult
         if (!carets) return {};
         TextEditingPaint paint{*value};
         if (shown.composing) {
-            // A two-unit underline at the bottom of each preedit row.
-            for (auto rect : carets.value->range(shown.preedit_begin, shown.preedit_end)) {
-                rect.origin.y += rect.size.height - 2;
-                rect.size.height = 2;
-                paint.selection.push_back(rect);
-            }
+            paint.selection = text_underlines(carets.value->range(shown.preedit_begin, shown.preedit_end));
             paint.selection_color = {.2f, .4f, .85f, .9f};
         } else {
             paint.selection = carets.value->range(shown.anchor, shown.caret);
@@ -3435,7 +3430,24 @@ public:
     }
     std::optional<bool> observed_checked(std::string id) const { return observed(std::move(id)).selected; }
     std::string observed_value(std::string id) const { return observed(std::move(id)).value.value_or(""); }
-    ReplayReload recorded_view() const { return {view.tree->document(), {view.styles.begin(), view.styles.end()}}; }
+    // The accepted view with the caret, shown, and the selection or preedit it paints.
+    ReplayReload recorded_view() const {
+        ReplayReload recorded{view.tree->document(), {view.styles.begin(), view.styles.end()}};
+        if (const auto field = focused_text(view.focused); field && !view.editing.empty()) {
+            const auto shown = take(display_text_edit(text_field(state, *field)));
+            const auto offset = [](std::size_t value) { return static_cast<std::uint32_t>(value); };
+            const auto& paint = view.editing.front();
+            recorded.text_editing =
+                ReplayTextEditing{.node = std::string(info(*field).id) + "-value",
+                                  .caret = offset(shown.caret),
+                                  .begin = offset(shown.composing ? shown.preedit_begin : shown.anchor),
+                                  .end = offset(shown.composing ? shown.preedit_end : shown.caret),
+                                  .composing = shown.composing,
+                                  .caret_color = paint.caret_color,
+                                  .range_color = paint.selection_color};
+        }
+        return recorded;
+    }
     CommandOutcome try_edit(TextEditRequest request, CommandSource source = CommandSource::keyboard) {
         return try_text(TextField::name, std::move(request), source);
     }

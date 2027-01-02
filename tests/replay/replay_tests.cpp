@@ -616,6 +616,75 @@ kumihimo::NodeHandle resolve(const kumihimo::ReplaySession& session, const kumih
     return *resolved.value;
 }
 
+// A recorded caret and selection are placed in each generation's own layout, blink on its clock alone and last until
+// the next such step or a replacement view.
+void text_editing_is_shown_again() {
+    using kumihimo::DrawRect;
+    using kumihimo::ReplayEditing;
+    using kumihimo::ReplayTextEditing;
+    auto source = recording();
+    const auto added = [](const kumihimo::ReplayGeneration& generation, const kumihimo::ReplayGeneration& plain) {
+        std::vector<DrawRect> rects;
+        auto at = plain.paint.commands.begin();
+        for (const auto& command : generation.paint.commands)
+            if (at != plain.paint.commands.end() && *at == command)
+                ++at;
+            else
+                rects.push_back(std::get<DrawRect>(command));
+        check(at == plain.paint.commands.end(), "Editing must keep the other commands");
+        return rects;
+    };
+    const auto plain = play(source).generations[0];
+    const auto origin = plain.boxes[2].border_box.origin;
+
+    ReplayTextEditing editing{.node = "start-label", .caret = 4, .begin = 1, .end = 4};
+    editing.caret_color = {1, 0, 0, 1};
+    editing.range_color = {0, 1, 0, .5f};
+    editing.blink = {0us, 500'000us, 1'000'000us};
+    source.steps = {ReplayEditing{editing}, kumihimo::ReplayTick{600'000us}, ReplayEditing{},
+                    kumihimo::ReplayReload{source.document, source.styles, {}, {}, editing},
+                    kumihimo::ReplayReload{source.document, source.styles}};
+    auto output = play(source);
+    check(output.generations.size() == 6, "Each editing step must settle a generation");
+    const auto shown = added(output.generations[1], plain);
+    check(shown.size() == 2 && shown[0].color == *editing.range_color && shown[0].rect.size.width == 3 * 8 &&
+              shown[0].rect.origin == kumihimo::Point{origin.x + 8, origin.y} &&
+              shown[1].color == *editing.caret_color && shown[1].rect.origin.x == origin.x + 4 * 8,
+          "The caret and the selection must be placed in the node's text");
+    check(added(output.generations[2], plain).size() == 2, "Without an animation clock the caret must not blink");
+    check(added(output.generations[3], plain).empty() && added(output.generations[4], plain).size() == 2 &&
+              added(output.generations[5], plain).empty(),
+          "An empty step and a replacement without editing must show none");
+    check(output.generations[1].boxes == plain.boxes, "Editing must not change layout");
+
+    source.environment.animation = kumihimo::ReplayAnimation::clock;
+    check(added(play(source).generations[2], plain).size() == 1, "Under the clock the caret must blink");
+
+    // Colors follow the text, and a preedit is underlined.
+    editing = {.node = "start-label", .caret = 2, .begin = 0, .end = 2, .composing = true};
+    source.steps = {ReplayEditing{editing}};
+    const auto preedit = added(play(source).generations[1], plain);
+    check(preedit.size() == 2 && preedit[0].rect.size == kumihimo::Size{16, 2} &&
+              preedit[0].color == source.styles[2].color && preedit[1].color == source.styles[2].color,
+          "A preedit must be underlined in the caret's color");
+
+    const auto rejected = [&](ReplayTextEditing wrong, std::string_view code, std::string_view path) {
+        source.steps = {ReplayEditing{std::move(wrong)}};
+        check(has(play_invalid(source).diagnostics, code, path), "Invalid editing must be located");
+    };
+    rejected({.node = "absent"}, "target_not_found", "/steps/0/text_editing/node");
+    rejected({.node = "start"}, "text_editing_node", "/steps/0/text_editing/node");
+    rejected({.node = "start-label", .caret = 6}, "out_of_range", "/steps/0/text_editing/caret");
+
+    // A rejected step keeps what the session shows.
+    source.steps = {ReplayEditing{editing}};
+    auto session = open(source);
+    check(!session.apply(ReplayEditing{ReplayTextEditing{.node = "absent"}}) && !session.closed() &&
+              session.text_editing() == editing && session.paint_without_editing() == plain.paint &&
+              session.output().generations.size() == 2,
+          "A rejected editing step must change nothing");
+}
+
 // Applying steps one at a time reproduces whole-recording playback, and the session's recording replays.
 void session_steps_match_playback() {
     const auto whole = interaction();
@@ -1127,6 +1196,7 @@ int main() {
         resize_keeps_visible_focus_in_view();
         semantic_action_steps_match_clicks();
         press_policy_focuses_without_reveal();
+        text_editing_is_shown_again();
         session_steps_match_playback();
         rejected_reload_preserves_requested_scroll();
         session_consumer_rejects_stale_targets();

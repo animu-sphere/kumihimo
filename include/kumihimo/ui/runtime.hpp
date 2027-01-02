@@ -754,7 +754,8 @@ public:
     // as the steps they are, for playback's action observations. Every presentation playback does not reach by
     // itself, such as a command's replacement, an edit, a hover restyle or a focus request, is recorded as a focus
     // step and a reload of the accepted document and resolved styles with its requested scroll offsets. Under
-    // ReplayAnimation::clock, advance() records a tick when the frame changes. Recording stops with runtime_replay
+    // ReplayAnimation::clock, advance() records a tick when the frame changes. With RuntimeOptions::text_editing the
+    // caret and the selection are recorded too, so playback shows frame(), and the caret blinks under clock. Recording stops with runtime_replay
     // when playback cannot reach an accepted presentation, such as a property transition that the runtime does not
     // ease, a focused control without an author ID, or the step limit.
     std::vector<Diagnostic> record(ReplayEnvironment = {});
@@ -845,6 +846,7 @@ private:
     std::optional<EditedText> edited_text() const;
     // Paints the caret and selection over the accepted paint when they or it changed, after each public call.
     Result<RuntimeUpdate> with_text_editing(Result<RuntimeUpdate>);
+    Result<RuntimeUpdate> paint_text_editing(Result<RuntimeUpdate>);
     // Runs one public call as a profiled frame when RuntimeOptions::profiler is set.
     template<class Work> Result<RuntimeUpdate> profiled(Work&&);
     Result<std::optional<Restyled>> restyle(const View&, const InteractionState&, View* candidate = nullptr) const;
@@ -1003,6 +1005,12 @@ private:
     // Applies a step that mirrors input the runtime took; playback that rejects it leaves the session as it was.
     void mirror(ReplayStep);
     void mirror_clock();
+    // Starts the caret's blink again when it shows another field or revision.
+    void restart_caret(const EditedText&);
+    // What playback is to show of text_editing now; nothing when the option is off or no field is edited.
+    std::optional<ReplayTextEditing> replay_editing();
+    // Brings playback's caret and selection, and its clock while the caret blinks, to frame().
+    void record_editing();
     std::vector<ResolvedStyle> settled_scrolls(std::vector<ResolvedStyle>) const;
     bool replayed() const;                             // Whether the session presents what the runtime accepted.
     std::optional<std::string> replayed_focus() const; // Author ID of the session's focus.
@@ -1160,6 +1168,8 @@ private:
         bool operator==(const CaretKey&) const = default;
     };
     std::optional<CaretKey> caret_key_;
+    double caret_since_ = 0;          // When caret_blink_ last started,
+    CaretBlinkOptions blink_options_; // and how it blinks.
     // Row dragging in each ListView and TreeView that reorders, and tab dragging in each DockSpace that rearranges,
     // by author ID: its dispatcher, what the accepted presentation routes, which names the state and command it
     // requests, and the drag it last staged, before the state's checks.
