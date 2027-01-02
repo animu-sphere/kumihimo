@@ -51,6 +51,8 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -60,8 +62,10 @@ namespace {
 using namespace vulkan_menu;
 
 // Handles past the menu's atlas pages and its tile image, for the performance view's text.
-constexpr std::uint32_t view_pages_per_slot = 16;
-constexpr std::uint32_t first_view_page = atlas_pages_per_slot * frames_in_flight + 2;
+constexpr std::uint32_t view_pages = 16;
+constexpr std::uint32_t first_view_page = atlas_pages + 2;
+const kumihimo::GlyphAtlasLimits menu_atlas_limits{.page_size = 256, .pages = atlas_pages, .glyphs = 4096};
+const kumihimo::GlyphAtlasLimits view_atlas_limits{.page_size = 512, .pages = view_pages, .glyphs = 8192};
 constexpr kumihimo::PointerId mouse{1};
 constexpr float base_dpi = 96;
 constexpr UINT_PTR restore_timer = 2; // Smoke-only: shows the window again after a hidden interval.
@@ -284,16 +288,11 @@ struct FrameSlot {
     VkSemaphore acquired = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
     std::uint64_t frame = 0; // Last successful renderer frame covered by this slot's fence.
-    struct AtlasImage {
-        kumihimo::ImageHandle handle;
-        VkImage image = VK_NULL_HANDLE;
+    struct Staging {
+        VkBuffer buffer = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
-        VkImageView view = VK_NULL_HANDLE;
-        VkBuffer staging = VK_NULL_HANDLE;
-        VkDeviceMemory staging_memory = VK_NULL_HANDLE;
-        bool bound = false;
     };
-    std::vector<AtlasImage> atlas; // Images and upload buffers live through this slot's fence.
+    std::vector<Staging> staging; // Of its glyph uploads, which live through this slot's fence.
 };
 
 struct App {
@@ -397,6 +396,17 @@ struct App {
     std::uint64_t overload_from = 0;    // Presentations when the overload began.
     bool overload_dirty = false;        // Recreate the swapchain after the overload's first rejection.
     VkSampler sampler = VK_NULL_HANDLE; // Linear and clamped, for every image the host binds.
+    // The pages of the glyph atlases by handle, made with their first upload and bound until shutdown.
+    struct GlyphPage {
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+        bool recorded = false; // The frame being recorded writes it.
+        bool written = false;  // A submitted frame wrote it, so it has contents to keep.
+    };
+    std::map<std::uint64_t, GlyphPage> glyph_pages;
+    std::optional<kumihimo::GlyphAtlas> menu_atlas, view_atlas; // The menu's real fonts; the performance view's text.
+    unsigned glyph_frames = 0, glyph_upload_frames = 0; // Lists prepared with an atlas, and those with new glyphs.
     // The emblem's tile image: uploaded once, recorded into the first frame's transfer buffer, and bound to the
     // renderer as Menu::mosaic_tiles for the renderer's lifetime.
     struct MosaicImage {
@@ -644,10 +654,10 @@ struct App {
                    image = shader("primitive.image.spv");
         const auto batch = shader("primitive.batch.spv"), backdrop = shader("primitive.backdrop.spv");
         // Real runs are explicitly lowered to images; direct glyph submission stays disabled.
-        renderer = std::make_unique<kumihimo::VulkanRenderer>(kumihimo::VulkanContext{
-            physical, device, present_pass, format.format, vertex, fragment, image,
-            first_view_page - 1 + (profiler ? view_pages_per_slot * frames_in_flight : 0), !menu.glyph_cache, batch,
-            backdrop, profiler ? std::optional(family) : std::nullopt});
+        renderer = std::make_unique<kumihimo::VulkanRenderer>(
+            kumihimo::VulkanContext{physical, device, present_pass, format.format, vertex, fragment, image,
+                                    first_view_page - 1 + (profiler ? view_pages : 0), !menu.glyph_cache, batch,
+                                    backdrop, profiler ? std::optional(family) : std::nullopt});
         renderer->set_profiler(profiler ? &*profiler : nullptr);
         // The menu's shader set: the aurora, the blob, the mosaic and the blob painted with each fill.
         shaders.emplace(*renderer, read_shader_set(), shader_dir,
@@ -692,6 +702,11 @@ struct App {
             if ((properties.optimalTilingFeatures & features) != features)
                 throw std::runtime_error("Menu glyph pages require linearly sampled RGBA8 UNORM transfer destinations");
         }
+        if (menu.glyph_cache) menu_atlas.emplace(*menu.glyph_cache, kumihimo::ImageHandle{1}, menu_atlas_limits);
+#ifdef KUMIHIMO_MENU_PERFORMANCE
+        if (performance)
+            view_atlas.emplace(performance->glyphs(), kumihimo::ImageHandle{first_view_page}, view_atlas_limits);
+#endif
     }
     // ---- Shader artifacts and hot reload --------------------------------------------------
     // The files of one shader: its artifact, then its manifests.
@@ -853,92 +868,86 @@ struct App {
                              nullptr, 0, nullptr, 1, &barrier);
         mosaic.recorded = true;
     }
-    void clear_atlas(FrameSlot& slot, bool unbind = true) {
-        for (auto& page : slot.atlas) {
-            if (unbind && page.bound) {
-                const auto diagnostics = renderer->unbind_image(page.handle);
-                if (!diagnostics.empty()) {
-                    print(diagnostics);
-                    throw std::runtime_error("Menu glyph image retirement rejected");
-                }
-            }
-            if (page.view) vkDestroyImageView(device, page.view, nullptr);
-            if (page.image) vkDestroyImage(device, page.image, nullptr);
-            if (page.memory) vkFreeMemory(device, page.memory, nullptr);
-            if (page.staging) vkDestroyBuffer(device, page.staging, nullptr);
-            if (page.staging_memory) vkFreeMemory(device, page.staging_memory, nullptr);
-            page = {}; // Partial cleanup remains safe if a later binding rejects retirement.
+    void release_staging(FrameSlot& slot) {
+        for (const auto& staging : slot.staging) {
+            vkDestroyBuffer(device, staging.buffer, nullptr);
+            vkFreeMemory(device, staging.memory, nullptr);
         }
-        slot.atlas.clear();
+        slot.staging.clear();
     }
-    // Record host transfers before the render pass on the same queue. No queue idle/upload
-    // helper submission: retain staging and sampled images with the frame that consumes them.
-    void upload_atlas(FrameSlot& slot, const kumihimo::GlyphAtlasFrame& atlas) {
-        const auto first = slot.atlas.size();
-        slot.atlas.resize(first + atlas.pages.size());
-        for (std::size_t i = 0; i < atlas.pages.size(); ++i) {
-            const auto& source = atlas.pages[i];
-            auto& page = slot.atlas[first + i];
-            page.handle = source.image;
-            VkBufferCreateInfo buffer{};
-            buffer.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-            buffer.size = VkDeviceSize(source.coverage.size()) * 4;
-            buffer.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-            require(vkCreateBuffer(device, &buffer, nullptr, &page.staging), "create glyph staging");
-            VkMemoryRequirements requirements;
-            vkGetBufferMemoryRequirements(device, page.staging, &requirements);
-            VkMemoryAllocateInfo allocation{};
-            allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-            allocation.allocationSize = requirements.size;
-            allocation.memoryTypeIndex =
-                memory_type(requirements.memoryTypeBits,
-                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-            require(vkAllocateMemory(device, &allocation, nullptr, &page.staging_memory), "allocate glyph staging");
-            require(vkBindBufferMemory(device, page.staging, page.staging_memory, 0), "bind glyph staging");
-            void* mapped;
-            require(vkMapMemory(device, page.staging_memory, 0, buffer.size, 0, &mapped), "map glyph staging");
-            auto* pixels = static_cast<std::uint8_t*>(mapped);
-            for (std::size_t j = 0; j < source.coverage.size(); ++j) {
-                pixels[j * 4] = pixels[j * 4 + 1] = pixels[j * 4 + 2] = 255;
-                pixels[j * 4 + 3] = source.coverage[j];
+    // The renderer's frames up to this one completed on the GPU, and with them what the atlases kept for them.
+    void retire(std::uint64_t completed) {
+        renderer->retire(completed);
+        if (menu_atlas) menu_atlas->retire(completed);
+        if (view_atlas) view_atlas->retire(completed);
+    }
+    kumihimo::GlyphAtlasUpdate prepare(kumihimo::GlyphAtlas& atlas, const kumihimo::UiDrawList& list,
+                                       const char* rejected, kumihimo::FrameProfiler* counted = nullptr) {
+        auto update = atlas.prepare(list, scale, counted);
+        if (!update && update.diagnostics.back().code == "glyph_atlas_busy") {
+            // The frame being recorded is not among those the queue has.
+            require(vkDeviceWaitIdle(device), "wait idle for glyph pages");
+            std::uint64_t queued = 0;
+            for (const auto& slot : slots) queued = std::max(queued, slot.frame);
+            retire(queued);
+            update = atlas.prepare(list, scale, counted);
+        }
+        return take(std::move(update), rejected);
+    }
+    // Records the new glyphs' transfers before the render pass on the same queue, and makes and binds the pages that
+    // are new. No queue idle or upload submission: the staging buffer stays with the frame that reads it.
+    void upload_glyphs(FrameSlot& slot, std::span<const kumihimo::GlyphAtlasUpload> uploads, std::uint32_t page_size) {
+        ++glyph_frames;
+        if (uploads.empty()) return;
+        ++glyph_upload_frames;
+        VkDeviceSize size = 0;
+        for (const auto& upload : uploads) size += upload.coverage.size() * 4;
+        auto& staging = slot.staging.emplace_back();
+        VkBufferCreateInfo buffer{};
+        buffer.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        buffer.size = size;
+        buffer.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        require(vkCreateBuffer(device, &buffer, nullptr, &staging.buffer), "create glyph staging");
+        VkMemoryRequirements requirements;
+        vkGetBufferMemoryRequirements(device, staging.buffer, &requirements);
+        VkMemoryAllocateInfo allocation{};
+        allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        allocation.allocationSize = requirements.size;
+        allocation.memoryTypeIndex = memory_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                                                  VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        require(vkAllocateMemory(device, &allocation, nullptr, &staging.memory), "allocate glyph staging");
+        require(vkBindBufferMemory(device, staging.buffer, staging.memory, 0), "bind glyph staging");
+        void* mapped;
+        require(vkMapMemory(device, staging.memory, 0, size, 0, &mapped), "map glyph staging");
+        auto* texel = static_cast<std::uint8_t*>(mapped);
+        VkDeviceSize offset = 0;
+        for (const auto& upload : uploads) {
+            for (const auto coverage : upload.coverage) {
+                texel[0] = texel[1] = texel[2] = 255;
+                texel[3] = coverage;
+                texel += 4;
             }
-            vkUnmapMemory(device, page.staging_memory);
-            VkImageCreateInfo image{};
-            image.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-            image.imageType = VK_IMAGE_TYPE_2D;
-            image.format = VK_FORMAT_R8G8B8A8_UNORM;
-            image.extent = {source.size, source.size, 1};
-            image.mipLevels = image.arrayLayers = 1;
-            image.samples = VK_SAMPLE_COUNT_1_BIT;
-            image.tiling = VK_IMAGE_TILING_OPTIMAL;
-            image.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-            require(vkCreateImage(device, &image, nullptr, &page.image), "create glyph image");
-            vkGetImageMemoryRequirements(device, page.image, &requirements);
-            allocation.allocationSize = requirements.size;
-            allocation.memoryTypeIndex = memory_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-            require(vkAllocateMemory(device, &allocation, nullptr, &page.memory), "allocate glyph image");
-            require(vkBindImageMemory(device, page.image, page.memory, 0), "bind glyph image memory");
-            VkImageViewCreateInfo view{};
-            view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-            view.image = page.image;
-            view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            view.format = image.format;
-            view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            require(vkCreateImageView(device, &view, nullptr, &page.view), "create glyph view");
+            auto& page = glyph_pages[upload.image.value];
+            if (!page.view) create_glyph_page(page, upload.image, page_size);
+            const bool kept = page.recorded || page.written;
             VkImageMemoryBarrier barrier{};
             barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
             barrier.image = page.image;
-            barrier.subresourceRange = view.subresourceRange;
+            barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
             barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            barrier.oldLayout = kept ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
             barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
             barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            vkCmdPipelineBarrier(slot.layers, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
-                                 nullptr, 0, nullptr, 1, &barrier);
+            // The frame in flight may still sample the page's other glyphs.
+            vkCmdPipelineBarrier(slot.layers,
+                                 kept ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                 VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
             VkBufferImageCopy copy{};
+            copy.bufferOffset = offset;
             copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            copy.imageExtent = image.extent;
-            vkCmdCopyBufferToImage(slot.layers, page.staging, page.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+            copy.imageOffset = {std::int32_t(upload.x), std::int32_t(upload.y), 0};
+            copy.imageExtent = {upload.width, upload.height, 1};
+            vkCmdCopyBufferToImage(slot.layers, staging.buffer, page.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
                                    &copy);
             barrier.oldLayout = barrier.newLayout;
             barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -946,12 +955,41 @@ struct App {
             barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
             vkCmdPipelineBarrier(slot.layers, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
                                  0, nullptr, 0, nullptr, 1, &barrier);
-            const auto diagnostics = renderer->bind_image(page.handle, page.view, sampler);
-            if (!diagnostics.empty()) {
-                print(diagnostics);
-                throw std::runtime_error("Menu glyph image binding rejected");
-            }
-            page.bound = true;
+            page.recorded = true;
+            offset += upload.coverage.size() * 4;
+        }
+        vkUnmapMemory(device, staging.memory);
+    }
+    void create_glyph_page(GlyphPage& page, kumihimo::ImageHandle handle, std::uint32_t size) {
+        VkImageCreateInfo image{};
+        image.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        image.imageType = VK_IMAGE_TYPE_2D;
+        image.format = VK_FORMAT_R8G8B8A8_UNORM;
+        image.extent = {size, size, 1};
+        image.mipLevels = image.arrayLayers = 1;
+        image.samples = VK_SAMPLE_COUNT_1_BIT;
+        image.tiling = VK_IMAGE_TILING_OPTIMAL;
+        image.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        require(vkCreateImage(device, &image, nullptr, &page.image), "create glyph image");
+        VkMemoryRequirements requirements;
+        vkGetImageMemoryRequirements(device, page.image, &requirements);
+        VkMemoryAllocateInfo allocation{};
+        allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        allocation.allocationSize = requirements.size;
+        allocation.memoryTypeIndex = memory_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        require(vkAllocateMemory(device, &allocation, nullptr, &page.memory), "allocate glyph image");
+        require(vkBindImageMemory(device, page.image, page.memory, 0), "bind glyph image memory");
+        VkImageViewCreateInfo view{};
+        view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        view.image = page.image;
+        view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        view.format = image.format;
+        view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        require(vkCreateImageView(device, &view, nullptr, &page.view), "create glyph view");
+        const auto diagnostics = renderer->bind_image(handle, page.view, sampler);
+        if (!diagnostics.empty()) {
+            print(diagnostics);
+            throw std::runtime_error("Menu glyph image binding rejected");
         }
     }
     void destroy_images() {
@@ -965,8 +1003,8 @@ struct App {
     // Resize/DPI update point: idle the queue, retire, recreate, then lay out at the new size.
     void recreate_swapchain() {
         require(vkDeviceWaitIdle(device), "wait idle before swapchain recreation");
-        renderer->retire(last_frame);
-        for (auto& slot : slots) clear_atlas(slot);
+        retire(last_frame);
+        for (auto& slot : slots) release_staging(slot);
         VkSurfaceCapabilitiesKHR capabilities;
         require(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &capabilities),
                 "query surface capabilities");
@@ -1072,7 +1110,13 @@ struct App {
                 renderer->retire(last_frame);
                 renderer.reset();
             }
-            for (auto& slot : slots) clear_atlas(slot, false);
+            for (auto& slot : slots) release_staging(slot);
+            for (const auto& [handle, page] : glyph_pages) {
+                if (page.view) vkDestroyImageView(device, page.view, nullptr);
+                if (page.image) vkDestroyImage(device, page.image, nullptr);
+                if (page.memory) vkFreeMemory(device, page.memory, nullptr);
+            }
+            glyph_pages.clear();
             if (sampler) vkDestroySampler(device, sampler, nullptr);
             if (mosaic.view) vkDestroyImageView(device, mosaic.view, nullptr);
             if (mosaic.image) vkDestroyImage(device, mosaic.image, nullptr);
@@ -1174,8 +1218,8 @@ struct App {
         auto& slot = slots[slot_index];
         require(vkWaitForFences(device, 1, &slot.fence, VK_TRUE, UINT64_MAX), "wait frame fence");
         // A fence signal covers earlier submissions on this queue, so every frame <= slot.frame completed.
-        renderer->retire(slot.frame);
-        clear_atlas(slot);
+        retire(slot.frame);
+        release_staging(slot);
         if (!held_image) {
             std::uint32_t next = 0;
             const auto acquired =
@@ -1191,7 +1235,7 @@ struct App {
         auto& target = images[index];
         if (target.fence && target.fence != slot.fence) {
             require(vkWaitForFences(device, 1, &target.fence, VK_TRUE, UINT64_MAX), "wait image fence");
-            renderer->retire(target.frame);
+            retire(target.frame);
         }
         // The recorded frame starts after the waits for the GPU and the swapchain, which are not the menu's work.
         const bool profiled = profiler && menu_frame;
@@ -1209,16 +1253,14 @@ struct App {
         const bool mosaic_uploaded = mosaic.recorded;
         const auto accepted_frame = last_frame;
         upload_mosaic(slot.layers);
-        std::optional<kumihimo::GlyphAtlasFrame> atlas;
+        for (auto& [handle, page] : glyph_pages) page.recorded = false; // A dropped frame's commands never ran.
+        std::optional<kumihimo::GlyphAtlasUpdate> atlas;
         if (menu.glyph_cache) {
             const auto stage =
                 kumihimo::profile_stage(profiler ? &*profiler : nullptr, kumihimo::CpuStage::render_prepare);
-            atlas = take(kumihimo::prepare_glyph_atlas(
-                             menu.paint(), *menu.glyph_cache, scale, {1 + slot_index * atlas_pages_per_slot},
-                             {256, atlas_pages_per_slot, 4096}, profiler ? &*profiler : nullptr),
-                         "Menu glyph preparation rejected");
-            upload_atlas(slot, *atlas);
-            atlas->pages.clear(); // GPU copies own coverage now; CPU page lifetime cannot affect presentation.
+            atlas =
+                prepare(*menu_atlas, menu.paint(), "Menu glyph preparation rejected", profiler ? &*profiler : nullptr);
+            upload_glyphs(slot, atlas->uploads, menu_atlas_limits.page_size);
         }
         VkClearValue clear{};
         clear.color.float32[3] = 1;
@@ -1271,9 +1313,15 @@ struct App {
                 fail("Menu badge did not execute its registered shaped fill");
             if (stats.layers != 2 || stats.backdrop_blurs != 1)
                 fail("Menu preview pill and glass did not record their layer passes and blurred backdrop");
-            for (const auto& page : slot.atlas) {
-                const auto unbound = renderer->unbind_image(page.handle);
-                const auto rebound = renderer->bind_image(page.handle, page.view, sampler);
+            std::set<std::uint64_t> drawn;
+            if (atlas)
+                for (const auto& command : atlas->draw_list.commands)
+                    if (const auto* image = std::get_if<kumihimo::DrawImage>(&command);
+                        image && glyph_pages.contains(image->image.value))
+                        drawn.insert(image->image.value);
+            for (const auto page : drawn) {
+                const auto unbound = renderer->unbind_image({page});
+                const auto rebound = renderer->bind_image({page}, glyph_pages.at(page).view, sampler);
                 const auto live = [](const auto& errors) {
                     return errors.size() == 1 && errors[0].code == "resource_in_use";
                 };
@@ -1317,6 +1365,9 @@ struct App {
         held_image.reset();
         target.fence = slot.fence;
         slot.frame = target.frame = last_frame;
+        for (auto& [handle, page] : glyph_pages) page.written |= page.recorded;
+        if (menu_atlas) menu_atlas->submitted(slot.frame);
+        if (view_atlas) view_atlas->submitted(slot.frame);
         VkPresentInfoKHR present{};
         present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
         present.waitSemaphoreCount = 1;
@@ -1336,7 +1387,7 @@ struct App {
             clock_recording->presented(menu, frame);
         if (capture) {
             require(vkWaitForFences(device, 1, &slot.fence, VK_TRUE, UINT64_MAX), "wait capture fence");
-            renderer->retire(slot.frame);
+            retire(slot.frame);
             verify_capture();
         }
     }
@@ -1347,7 +1398,7 @@ struct App {
         ++submit_errors;
         for (auto dropped = accepted_frame + 1; dropped <= last_frame; ++dropped) renderer->abandon(dropped);
         require(vkDeviceWaitIdle(device), "wait idle after a rejected frame");
-        renderer->retire(last_frame);
+        retire(last_frame);
         std::string reason;
         for (const auto& diagnostic : diagnostics)
             reason += diagnostic.code + '\n' + diagnostic.path + '\n' + diagnostic.message + '\n';
@@ -1399,11 +1450,9 @@ struct App {
 #ifdef KUMIHIMO_MENU_PERFORMANCE
         if (!performance) return {};
         refresh_view();
-        auto atlas = take(kumihimo::prepare_glyph_atlas(performance->runtime().frame(), performance->glyphs(), scale,
-                                                        {first_view_page + slot_index * view_pages_per_slot},
-                                                        {512, view_pages_per_slot, 8192}),
-                          "Performance view glyph preparation rejected");
-        upload_atlas(slot, atlas);
+        auto atlas =
+            prepare(*view_atlas, performance->runtime().frame(), "Performance view glyph preparation rejected");
+        upload_glyphs(slot, atlas.uploads, view_atlas_limits.page_size);
         if (overload == Overload::view) atlas.draw_list = overloaded(std::move(atlas.draw_list));
         auto diagnostics = renderer->submit({last_frame + 1, window_size(), scale}, atlas.draw_list);
         if (diagnostics.empty()) {
@@ -3278,6 +3327,8 @@ int wmain(int argc, wchar_t** argv) {
                                                     "show-credits", "show-credits", "quit-game"})
             app.fail("Unexpected host action sequence");
     }
+    if (app.smoke && app.glyph_frames && app.glyph_upload_frames * 2 >= app.glyph_frames)
+        app.fail("Frames uploaded glyphs that the atlas already held");
     if (validation_errors) app.fail(std::to_string(validation_errors) + " Vulkan validation errors");
     if (app.submit_errors || app.input_errors) app.fail("Rejected renderer submissions or input events");
     if (app.failure.empty() && app.clock_recording) {
@@ -3299,9 +3350,12 @@ int wmain(int argc, wchar_t** argv) {
         std::cout << "; UI reload smoke passed with " << app.view_reloads << " reloaded views, " << app.view_rejections
                   << " refused views and " << app.captures << " verified captures";
     else if (app.performance_smoke)
-        std::cout << "; performance smoke passed";
+        std::cout << "; performance smoke passed with new glyphs in " << app.glyph_upload_frames << " of "
+                  << app.glyph_frames << " frames";
     else if (app.smoke)
         std::cout << "; native mouse/cancel/clip/keyboard/gamepad/scroll smoke passed at scales 1, 1.5 and 1.25 with "
                   << app.captures << " verified captures";
+    if (app.menu_atlas)
+        std::cout << "; new glyphs in " << app.glyph_upload_frames << " of " << app.glyph_frames << " frames";
     std::cout << ".\n";
 }

@@ -38,7 +38,7 @@
 namespace vulkan_menu {
 
 inline constexpr std::uint32_t frames_in_flight = 2;
-inline constexpr std::uint32_t atlas_pages_per_slot = 16;
+inline constexpr std::uint32_t atlas_pages = 16; // The handles from 1 on.
 // The menu's view, read at startup and, with hot reload, again whenever it is saved, and the tile image it imports,
 // which the host reads once.
 inline constexpr const char* menu_view = KUMIHIMO_MENU_SOURCE_DIR "/menu.kumihimo";
@@ -172,7 +172,7 @@ struct Menu {
     // The theme's `grout` variable supplies the shader's grout parameter and that fallback through the view's token.
     // A glint sweeps the tiles at `mosaic_rate` radians per host second.
     static constexpr std::string_view mosaic = shaders::fills::mosaic::identity;
-    static constexpr kumihimo::ImageHandle mosaic_tiles{atlas_pages_per_slot * frames_in_flight + 1};
+    static constexpr kumihimo::ImageHandle mosaic_tiles{atlas_pages + 1};
     static constexpr std::uint32_t mosaic_cells = 8;
     static constexpr kumihimo::Color grout = rgb(28, 30, 38), glint{1, .95f, .8f, .6f};
     static constexpr float mosaic_phase = 0, mosaic_rate = 1.7f;
