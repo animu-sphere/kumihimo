@@ -3848,6 +3848,50 @@ view V {
     check(reports(load(wrong), "view_value", wrong, "fade"), "Another word must be rejected");
 }
 
+// `letter_spacing` on an element and in a style, by value or token, spaces a text as the same C++ declaration does.
+void letter_spacings() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(token tracking: number = 3
+
+style Spaced {
+    letter_spacing: token(tracking)
+}
+
+view V {
+    Column {
+        id: root
+        align: start
+        Text { id: styled  text: "ABCD"  style: Spaced }
+        Text { id: written  text: "ABCD"  letter_spacing: -2 }
+        Column { id: group  letter_spacing: 1  Text { id: inherited  text: "ABCD" } }
+    }
+}
+)view";
+    namespace ui = kumihimo::authoring;
+    Runtime app({.viewport = {200, 200}, .text = &text}), cpp({.viewport = {200, 200}, .text = &text});
+    take(app.mount(take(Runtime::load_view(source, "spaced.kumihimo"))));
+    const auto spaced = [](std::string id, std::optional<float> spacing) {
+        return ui::Text("ABCD", {.id = std::move(id), .style = {.text = {.letter_spacing = spacing}}});
+    };
+    take(cpp.mount([&] {
+        return ui::Column(
+            {spaced("styled", 3.f), spaced("written", -2.f),
+             ui::Column({spaced("inherited", {})}, {.id = "group", .style = {.text = {.letter_spacing = 1.f}}})},
+            {.id = "root", .style = {.align = Align::start}});
+    }));
+    const auto element = [](Runtime& from, std::string_view id) {
+        const auto& inspection = from.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index];
+    };
+    for (const auto& [id, width] : {std::pair{"styled", 44.f}, {"written", 24.f}, {"inherited", 36.f}})
+        check(element(app, id).style.text == element(cpp, id).style.text &&
+                  element(app, id).geometry->border_box == element(cpp, id).geometry->border_box &&
+                  element(app, id).geometry->border_box.size.width == width,
+              std::string("The view and C++ space alike: ") + id);
+    const std::string wrong = "view V { Text { text: \"a\"  letter_spacing: \"wide\" } }";
+    check(reports(load(wrong), "view_value", wrong, "\"wide\""), "A string must be rejected");
+}
+
 // `color_matrix` takes saturation and brightness in order, twelve numbers or `none`, and a transition eases it.
 void color_matrices() {
     PlaceholderTextShaper text;
@@ -10532,6 +10576,7 @@ int main() {
         border_gradients();
         masks();
         text_overflows();
+        letter_spacings();
         color_matrices();
         gradient_values();
         shader_textures();

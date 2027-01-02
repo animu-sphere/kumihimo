@@ -174,6 +174,7 @@ template<class Target> void copy_declared(const StyleDeclarations& d, Target& s)
     set(d.text.size, s.text.size);
     set(d.text.line_height, s.text.line_height);
     set(d.text.weight, s.text.weight);
+    set(d.text.letter_spacing, s.text.letter_spacing);
     set(d.text_overflow, s.text_overflow);
     set(d.color, s.color);
 }

@@ -667,7 +667,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
     }
     s.corner_radius = real(o.at("corner_radius"), path + "/corner_radius");
     const auto text_path = path + "/text";
-    const auto& text = object(o.at("text"), text_path, {"font", "size", "line_height", "weight"});
+    const auto& text = object(o.at("text"), text_path, {"font", "size", "line_height", "weight"}, {"letter_spacing"});
     s.text.font = {unsigned32(text.at("font"), text_path + "/font")};
     s.text.size = real(text.at("size"), text_path + "/size");
     if (!keyword(text.at("line_height"), text_path + "/line_height", "normal"))
@@ -675,6 +675,8 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
     s.text.weight =
         static_cast<std::uint16_t>(integer(text.at("weight"), text_path + "/weight", 0,
                                            std::numeric_limits<std::uint16_t>::max(), "an unsigned 16-bit integer"));
+    if (const auto field = text.find("letter_spacing"); field != text.end())
+        s.text.letter_spacing = real(field->second, text_path + "/letter_spacing");
     s.color = color(o.at("color"), path + "/color");
     return s;
 }
@@ -1231,34 +1233,35 @@ JsonValue gradient_json(const Gradient& value) {
         value);
 }
 JsonValue style_json(const ResolvedStyle& s) {
-    Object result{
-        {"display", name(s.display, display_names)},
-        {"direction", name(s.direction, direction_names)},
-        {"justify", name(s.justify, justify_names)},
-        {"align", name(s.align, align_names)},
-        {"overflow", name(s.overflow, overflow_names)},
-        {"width", dimension_json(s.width)},
-        {"height", dimension_json(s.height)},
-        {"min_width", real_json(s.min_width)},
-        {"min_height", real_json(s.min_height)},
-        {"max_width", maximum_json(s.max_width)},
-        {"max_height", maximum_json(s.max_height)},
-        {"margin", edges_json(s.margin)},
-        {"border", edges_json(s.border)},
-        {"padding", edges_json(s.padding)},
-        {"gap", real_json(s.gap)},
-        {"grow", real_json(s.grow)},
-        {"shrink", real_json(s.shrink)},
-        {"visibility", name(s.visibility, visibility_names)},
-        {"opacity", real_json(s.opacity)},
-        {"background", color_json(s.background)},
-        {"border_color", color_json(s.border_color)},
-        {"corner_radius", real_json(s.corner_radius)},
-        {"text", JsonValue{Object{{"font", number(s.text.font.value)},
-                                  {"size", real_json(s.text.size)},
-                                  {"line_height", s.text.line_height ? real_json(*s.text.line_height) : text("normal")},
-                                  {"weight", number(s.text.weight)}}}},
-        {"color", color_json(s.color)}};
+    Object text_style{{"font", number(s.text.font.value)},
+                      {"size", real_json(s.text.size)},
+                      {"line_height", s.text.line_height ? real_json(*s.text.line_height) : text("normal")},
+                      {"weight", number(s.text.weight)}};
+    if (s.text.letter_spacing != 0) text_style["letter_spacing"] = real_json(s.text.letter_spacing);
+    Object result{{"display", name(s.display, display_names)},
+                  {"direction", name(s.direction, direction_names)},
+                  {"justify", name(s.justify, justify_names)},
+                  {"align", name(s.align, align_names)},
+                  {"overflow", name(s.overflow, overflow_names)},
+                  {"width", dimension_json(s.width)},
+                  {"height", dimension_json(s.height)},
+                  {"min_width", real_json(s.min_width)},
+                  {"min_height", real_json(s.min_height)},
+                  {"max_width", maximum_json(s.max_width)},
+                  {"max_height", maximum_json(s.max_height)},
+                  {"margin", edges_json(s.margin)},
+                  {"border", edges_json(s.border)},
+                  {"padding", edges_json(s.padding)},
+                  {"gap", real_json(s.gap)},
+                  {"grow", real_json(s.grow)},
+                  {"shrink", real_json(s.shrink)},
+                  {"visibility", name(s.visibility, visibility_names)},
+                  {"opacity", real_json(s.opacity)},
+                  {"background", color_json(s.background)},
+                  {"border_color", color_json(s.border_color)},
+                  {"corner_radius", real_json(s.corner_radius)},
+                  {"text", JsonValue{std::move(text_style)}},
+                  {"color", color_json(s.color)}};
     if (s.flex_wrap != FlexWrap::no_wrap) result["flex_wrap"] = name(s.flex_wrap, wrap_names);
     if (s.align_content != AlignContent::stretch) result["align_content"] = name(s.align_content, align_content_names);
     if (s.align_self != AlignSelf::automatic) result["align_self"] = name(s.align_self, align_self_names);

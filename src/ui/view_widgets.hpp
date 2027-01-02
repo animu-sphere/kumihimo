@@ -59,6 +59,7 @@ inline constexpr P element_properties[] = {
      .type = identifier,
      .accepts = "a name or a string the host registered as a font, or a font the file imports"},
     {.name = "font_size", .type = number, .accepts = "points"},
+    {.name = "letter_spacing", .type = number, .accepts = "units added after every character"},
     {.name = "font_role", .type = keyword, .accepts = "ui, heading, caption, mono, numeric or icon"},
     {.name = "text_overflow",
      .type = keyword,

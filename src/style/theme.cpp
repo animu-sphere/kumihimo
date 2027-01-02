@@ -108,6 +108,7 @@ Assignment assign(StyleDeclarations& d, std::string_view property, const ThemeVa
     FIELD("text/size", text.size)
     FIELD("text/line_height", text.line_height)
     FIELD("text/weight", text.weight)
+    FIELD("text/letter_spacing", text.letter_spacing)
     FIELD("color", color)
 #undef FIELD
     // One field of the outline: it refines the outline the same rule declares or binds, or makes a default one, so a

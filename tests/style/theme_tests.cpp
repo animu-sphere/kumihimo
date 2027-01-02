@@ -113,6 +113,7 @@ void exact_types_and_destinations() {
         {"text/size", 24.0f},
         {"text/line_height", std::optional<float>{28.0f}},
         {"text/weight", std::uint16_t{600}},
+        {"text/letter_spacing", 1.5f},
         {"color", blue},
         {"stack_horizontal", Align::end},
         {"stack_vertical", Align::center},
@@ -175,7 +176,7 @@ void exact_types_and_destinations() {
     expected.child_presence = ChildPresence{{1, Easing::linear}, {2, Easing::ease_in}};
     expected.border_color = green;
     expected.corner_radius = 4;
-    expected.text = {FontId{9}, 24, 28.0f, 600};
+    expected.text = {FontId{9}, 24, 28.0f, 600, 1.5f};
     expected.color = blue;
     expected.stack_horizontal = Align::end;
     expected.stack_vertical = Align::center;

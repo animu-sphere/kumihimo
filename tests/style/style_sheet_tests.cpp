@@ -301,6 +301,12 @@ void test_backdrop_blur() {
               has(validate(StyleDeclarations{.text_overflow = static_cast<TextOverflow>(2)}, "/style"), "unknown_value",
                   "/style/text_overflow"),
           "Text overflow is local and checked");
+    StyleSheet spaced{{{S::of_id("panel"), {.text = {.letter_spacing = -1.5f}}}}};
+    check(resolve(*tree, spaced)["panel"].text.letter_spacing == -1.5f &&
+              resolve(*tree, spaced)["a"].text.letter_spacing == -1.5f &&
+              has(validate(StyleDeclarations{.text = {.letter_spacing = std::nanf("")}}, "/style"), "invalid_number",
+                  "/style/text/letter_spacing"),
+          "Letter spacing is inherited with the text and checked");
 }
 
 void test_outlines() {

@@ -79,6 +79,40 @@ void wrapping() {
     check(shaper.shape("ABCDE", style, {width - .1f}).value->metrics.lines == 2, "A narrower width must wrap");
 }
 
+// Every character takes the spacing, the last of a line too, and a mark stays with its letter.
+void letter_spacing() {
+    kumihimo::PlaceholderTextShaper shaper;
+    kumihimo::TextStyle style;
+    style.size = 20; // Advance 10.
+    style.letter_spacing = 4;
+    const auto x = [&](std::string_view text, std::size_t glyph) {
+        return shaper.shape(text, style).value->glyphs.at(glyph).position.x;
+    };
+    const auto width = [&](std::string_view text) { return shaper.measure(text, style).value->size.width; };
+    check(width("ABC") == 42 && x("ABC", 2) == 28 && width("AB\nC") == 28 && width("") == 0,
+          "Spacing must follow every character");
+    check(x("e\xcc\x81x", 1) == 10 && x("e\xcc\x81x", 2) == 24 && width("e\xcc\x81x") == 38,
+          "Spacing must not divide a letter from its mark");
+    check(width("A\xe2\x80\x8b"
+                "B") == 38 &&
+              width("\t") == 10,
+          "Control characters must take no spacing");
+    // Wrapping counts it: two characters fit 28 and not 27.
+    check(shaper.shape("ABCD", style, {28.f}).value->metrics.lines == 2 &&
+              shaper.shape("ABCD", style, {27.f}).value->metrics.lines == 4 &&
+              shaper.shape("ABCD", style, {28.f}).value->glyphs[3].position.x == 14,
+          "Wrapping must count letter spacing");
+    style.letter_spacing = -3;
+    check(width("ABC") == 21 && x("ABC", 2) == 14, "Negative spacing must close letters up");
+    style.letter_spacing = -50;
+    check(width("ABC") == 0 && x("ABC", 2) == 0, "Negative spacing must not run the pen backwards");
+    for (const float wrong : {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+        style.letter_spacing = wrong;
+        check(has(shaper.measure("x", style).diagnostics, "invalid_number", "/style/letter_spacing"),
+              "Nonfinite spacing accepted");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -86,6 +120,7 @@ int main() {
         placeholder_metrics();
         failures();
         wrapping();
+        letter_spacing();
         std::cout << "Placeholder text measurement/shaping agreement and failure checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
