@@ -12,6 +12,7 @@
 #include <kumihimo/style/shadow.hpp>
 #include <kumihimo/style/transition.hpp>
 #include <kumihimo/text/text.hpp>
+#include <kumihimo/text/text_overflow.hpp>
 #include <kumihimo/ui/document.hpp>
 #include <concepts>
 #include <cstddef>
@@ -156,6 +157,7 @@ struct ResolvedStyle {
 
     // Text
     TextStyle text;
+    TextOverflow text_overflow = TextOverflow::wrap; // Of this Text; not inherited.
     Color color{0, 0, 0, 1};
 
     // Placement within a Stack parent's content box; does not affect this node's children.

@@ -159,6 +159,24 @@ void composition() {
           "A root location shows only its text");
 }
 
+void ellipsis() {
+    const auto props = [](TextOverflow overflow) {
+        return ui::BreadcrumbProps{.node = {.id = "path"}, .item = {.style = {.text_overflow = overflow}}};
+    };
+    const Fixture f({{"scene", "Scene", "go.scene"}, {"lights", "Lights beside the long wall"}},
+                    props(TextOverflow::ellipsis), {200, 120});
+    const auto path = f.border("path"), last = f.border("path-lights"), first = f.border("path-scene");
+    check(last.origin.x + last.size.width <= path.origin.x + path.size.width + .01f && first.size.width == 48 &&
+              last.size.height == first.size.height &&
+              std::get<std::string>(f.node("path-lights").properties.at("text")) == "Lights beside the long wall",
+          "A current step that ends with an ellipsis narrows to its path, keeps its text and leaves the others whole");
+    const Fixture wide({{"scene", "Scene", "go.scene"}, {"lights", "Lights"}}, props(TextOverflow::ellipsis)),
+        plain({{"scene", "Scene", "go.scene"}, {"lights", "Lights"}});
+    check(wide.border("path-scene") == plain.border("path-scene") &&
+              wide.border("path-lights") == plain.border("path-lights"),
+          "Steps that fit keep their width");
+}
+
 void overflow() {
     // Four steps shown of five: Scene, the overflow, Lights, Key light and Fill.
     Fixture f(sample(), {.node = {.id = "path"}, .max_items = 4, .overflow_action = "path.more"});
@@ -363,6 +381,7 @@ void cpu_frame() {
 int main() {
     try {
         composition();
+        ellipsis();
         overflow();
         diagnostics();
         semantics();

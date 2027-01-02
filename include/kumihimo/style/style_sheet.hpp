@@ -54,6 +54,7 @@ struct StyleDeclarations {
     std::optional<Color> border_color;
     std::optional<float> corner_radius;
     TextDeclarations text;
+    std::optional<TextOverflow> text_overflow;
     std::optional<Color> color;
     std::optional<Align> stack_horizontal;
     std::optional<Align> stack_vertical;

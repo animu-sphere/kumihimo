@@ -547,8 +547,14 @@ private:
                                .shrink = 1.f,
                                .width_layouts =
                                    std::vector<WidthLayout>{{.below = 640, .direction = FlexDirection::column}}}}),
-                ui::Row({text("synced", "Synced just now", "Muted"), spacer("footer-spacer"),
-                         text("version", "v0.9", "Muted")},
+                ui::Row({text("synced", "Synced just now", "Muted"),
+                         // The path ends with an ellipsis where the window is too narrow for it.
+                         ui::Text("C:/projects/atlas/\xe3\x83\x87\xe3\x82\xb6\xe3\x82\xa4\xe3\x83\xb3/"
+                                  "website/landing-page/hero-image.png",
+                                  {.id = "location",
+                                   .classes = {style("Muted")},
+                                   .style = {.shrink = 1.f, .text_overflow = TextOverflow::ellipsis}}),
+                         spacer("footer-spacer"), text("version", "v0.9", "Muted")},
                         {.id = "footer",
                          .classes = {style("Bar")},
                          .style = {.align = Align::center,

@@ -134,6 +134,17 @@ Text without kanji, iteration marks or hiragana keeps the default boundaries. Th
 
 Geometry assumes left-to-right rows: glyphs are ordered by cluster without bidirectional reordering, and a ligature is divided without the caret positions a font may declare for it. It reports byte offsets and paints nothing itself; hosts pass ranges and carets to [paint](rendering.md#implemented-paint-generation) as `TextEditingPaint`. The [TextEditor](../guides/text-editor.md) host, its pointer caret placement and the Inspector's IME candidate placement use it. [Caret checks](../../tests/text/text_caret_tests.cpp) cover hard, empty and trailing lines, UTF-8 stops, wrapped rows, clamped lookups, ranges through breaks and wraps, ligatures, offset marks, grapheme clusters and diagnostic pass-through. [Real-font checks](../../tests/text/text_geometry_tests.cpp) compare the measured width, drawn glyphs, caret stops, hit testing and selection of marks, ligatures and mixed Latin and Japanese text with each other, on both shapers, four faces and three widths.
 
+## Implemented ellipsis
+
+[text_overflow.hpp](../../include/kumihimo/text/text_overflow.hpp) defines `TextOverflow`, what a Text does with a line that is wider than its room: `wrap`, the default, or `ellipsis`. The [style field](styling.md#implemented-resolved-style-contract) `text_overflow` selects it per Text, in C++ and [`.kumihimo`](ui-model.md#implemented-kumihimo-views), and is not inherited. `measure_text` and `shape_text` apply it over any `TextShaper`, so a host's own shaper needs no change; layout measures and paint shapes through them, and both give the same metrics.
+
+- **Lines.** Only LF starts a line, and each line is cut by itself. One that fits is the shaper's own result. Another keeps the [grapheme clusters](#implemented-grapheme-clusters) that fit before an ellipsis, without the spaces that would end them. What is kept is shaped again with its ellipsis, so a cut through a ligature draws the letters that remain.
+- **Ellipsis.** It is `…` (U+2026), or three periods where the font stack has no glyph for that. Its glyphs carry the cluster of the first byte they hide; every other cluster is an offset into the whole text.
+- **Width.** A cut text is as wide as its room, so a box sized to the measurement cuts it at the same place again. The ellipsis alone is the least that shows, overflowing a narrower room, and is the text's [min-content width](layout.md#implemented-intrinsic-sizing). The natural width stays that of the whole text, so in a Row the text needs `shrink` to narrow.
+- **Meaning.** The node's text is never changed: semantics, inspection, snapshots and agents read all of it.
+
+Limits: the cut is at the end only, not in the middle or at the start of a path, and there is no limit of several lines. [Caret geometry](#implemented-caret-geometry) does not know about the cut, so the value of a text field or editor keeps `wrap`. The [ellipsis checks](../../tests/text/text_overflow_tests.cpp) cover cuts, offsets, lines, narrow widths, a font without the character, failures, and layout and paint; the [real-font checks](../../tests/text/text_geometry_tests.cpp) cover them on both font shapers.
+
 ## Implemented grayscale raster and cache contract
 
 [glyph_cache.hpp](../../include/kumihimo/text/glyph_cache.hpp) defines `GlyphRasterizer`, `GlyphRasterRequest`, owned `GlyphBitmap`, and `GlyphCache` in core, without font-library or backend dependencies. [FontShaper](../../modules/fonts/include/kumihimo/fonts/font_shaper.hpp) implements the rasterizer in the optional fonts module over the same registered faces as shaping. Operations are single-threaded and non-reentrant; the host applies font changes at update points and reshapes affected runs. A run does not encode a face revision, so old glyph indices must not be submitted against a replaced face.
@@ -256,7 +267,7 @@ Snapshot and agent-driven tests declare a font profile: fixed redistributable fo
 
 Measurement and paint must use compatible shaping and line-break results. Asset replacement and font fallback changes invalidate both geometry and glyph resources as appropriate; incremental reuse follows the proposal below.
 
-Proposed letter spacing and truncation keep this agreement: measurement, paint, hit testing, selection and the caret read one layout result. An ellipsis is presentation only. The complete string stays the node's text in semantics, inspection and copying, and a cut never falls inside a grapheme cluster.
+Proposed letter spacing keeps this agreement, as the [ellipsis](#implemented-ellipsis) does for measurement and paint: measurement, paint, hit testing, selection and the caret read one layout result.
 
 ## Proposed incremental text invalidation
 

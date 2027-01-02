@@ -3804,6 +3804,50 @@ view V {
     }
 }
 
+// `text_overflow` on an element, in a style and for a part cuts a text as the same C++ declaration does.
+void text_overflows() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(style Cut {
+    text_overflow: ellipsis
+    hover { text_overflow: wrap }
+}
+
+view V {
+    Column {
+        id: root
+        Text { id: styled  text: "Hello wide world"  style: Cut }
+        Text { id: written  text: "Hello wide world"  text_overflow: ellipsis }
+        Text { id: wrapped  text: "Hello wide world" }
+    }
+}
+)view";
+    namespace ui = kumihimo::authoring;
+    Runtime app({.viewport = {100, 200}, .text = &text}), cpp({.viewport = {100, 200}, .text = &text});
+    take(app.mount(take(Runtime::load_view(source, "cut.kumihimo"))));
+    const auto cut = [](std::string id) {
+        return ui::Text("Hello wide world", {.id = std::move(id), .style = {.text_overflow = TextOverflow::ellipsis}});
+    };
+    take(cpp.mount([&] {
+        return ui::Column({cut("styled"), cut("written"), ui::Text("Hello wide world", {.id = "wrapped"})},
+                          {.id = "root"});
+    }));
+    const auto element = [](Runtime& from, std::string_view id) {
+        const auto& inspection = from.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index];
+    };
+    for (const auto* id : {"styled", "written", "wrapped"})
+        check(element(app, id).style.text_overflow == element(cpp, id).style.text_overflow &&
+                  element(app, id).geometry->border_box == element(cpp, id).geometry->border_box,
+              std::string("The view and C++ cut alike: ") + id);
+    check(element(app, "styled").geometry->border_box.size == Size{100, 20} &&
+              element(app, "wrapped").geometry->border_box.size.height == 40,
+          "An ellipsis keeps one line where the text would wrap");
+    (void)take(app.dispatch({std::chrono::microseconds(1), PointerMove{{1}, {20, 10}}}, CommandSource::pointer));
+    check(element(app, "styled").style.text_overflow == TextOverflow::wrap, "A state can wrap the text again");
+    const std::string wrong = "view V { Text { text: \"a\"  text_overflow: fade } }";
+    check(reports(load(wrong), "view_value", wrong, "fade"), "Another word must be rejected");
+}
+
 // `color_matrix` takes saturation and brightness in order, twelve numbers or `none`, and a transition eases it.
 void color_matrices() {
     PlaceholderTextShaper text;
@@ -10487,6 +10531,7 @@ int main() {
         gradients();
         border_gradients();
         masks();
+        text_overflows();
         color_matrices();
         gradient_values();
         shader_textures();

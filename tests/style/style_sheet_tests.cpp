@@ -295,6 +295,12 @@ void test_backdrop_blur() {
     check(has(validate(StyleDeclarations{.clip_shape = static_cast<ClipShape>(2)}, "/style"), "unknown_value",
               "/style/clip_shape"),
           "Unknown clip shapes must report the declaration");
+    StyleSheet cut{{{S::of_id("panel"), {.text_overflow = TextOverflow::ellipsis}}}};
+    check(resolve(*tree, cut)["panel"].text_overflow == TextOverflow::ellipsis &&
+              resolve(*tree, cut)["a"].text_overflow == TextOverflow::wrap &&
+              has(validate(StyleDeclarations{.text_overflow = static_cast<TextOverflow>(2)}, "/style"), "unknown_value",
+                  "/style/text_overflow"),
+          "Text overflow is local and checked");
 }
 
 void test_outlines() {

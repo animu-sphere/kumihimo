@@ -45,6 +45,7 @@ add_library(kumihimo_core
     src/text/text_boundary.cpp
     src/text/line_breaks.cpp
     src/text/text_caret.cpp
+    src/text/text_overflow.cpp
     src/text/glyph_cache.cpp
     src/input/event.cpp
     src/input/text_edit.cpp

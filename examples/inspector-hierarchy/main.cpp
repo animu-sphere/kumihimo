@@ -1136,21 +1136,10 @@ PaletteView palette_view(const State& state, const CommandSnapshot& commands) {
 }
 // The Breadcrumb steps from Scene, the root, to the shown item, named by their current display names. Every
 // other item is Scene's child, so an item's path is Scene and the item; Scene's own path is Scene alone. An item
-// whose name was erased shows its ID, as the Selected button does. A step shows at most path_step_scalars
-// characters and ends a longer name with an ellipsis, so the path stays one short line.
-constexpr std::size_t path_step_scalars = 32;
+// whose name was erased shows its ID, as the Selected button does. The Breadcrumb ends names that do not fit with
+// an ellipsis, so the path stays one line.
 std::vector<ui::BreadcrumbItem> item_path(const State& state) {
-    const auto text = [](const Item& item) {
-        if (item.name.text.empty()) return item.id;
-        const auto& name = item.name.text;
-        std::size_t scalars = 0;
-        for (std::size_t i = 0; i < name.size(); ++i) {
-            // Count lead bytes; the accepted name is valid UTF-8.
-            if ((static_cast<unsigned char>(name[i]) & 0xc0) == 0x80) continue;
-            if (++scalars > path_step_scalars) return name.substr(0, i) + "\xe2\x80\xa6"; // U+2026
-        }
-        return name;
-    };
+    const auto text = [](const Item& item) { return item.name.text.empty() ? item.id : item.name.text; };
     const auto& root = state.items.front();
     const auto& shown = state.item();
     if (shown.id == root.id) return {{root.id, text(root)}};
@@ -1218,6 +1207,8 @@ StyleSheet appearance(const State& state, const std::optional<ui::CollectionDrag
           {.border_color = Color{.55f, .72f, 1, 1}, .outline = Outline{1.5f, 1.f, {.2f, .4f, .85f, 1}}}},
          {StyleSelector::of_id("enabled"),
           {.background = state.item().enabled ? Color{.88f, .94f, 1, 1} : Color{1, 1, 1, 1}}},
+         // A name longer than its row ends with an ellipsis; the name editor and semantics have all of it.
+         {StyleSelector::of_class("hierarchy::label"), {.shrink = 1.f, .text_overflow = TextOverflow::ellipsis}},
          {StyleSelector::of_id("hierarchy-title"), {.text = {.size = 14.f}, .color = Color{.32f, .4f, .54f, 1}}},
          // The search box keeps a fixed height, so the tree below takes the rest of the pane.
          {StyleSelector::of_id("search"),
@@ -1738,7 +1729,9 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
         // Every step reserves a transparent border for the focus color, so the current one lines up.
         ui::Breadcrumb("Item path", item_path(state),
                        {.node = {.id = "path"},
-                        .item = {.style = {.border = Edges{1, 1, 1, 1}, .border_color = Color{0, 0, 0, 0}}}}),
+                        .item = {.style = {.border = Edges{1, 1, 1, 1},
+                                           .border_color = Color{0, 0, 0, 0},
+                                           .text_overflow = TextOverflow::ellipsis}}}),
         // Names the shown item and how many others are selected; activating it keeps the selection. It is as wide
         // as its label, wrapping no narrower than its min-content width in a narrow pane, instead of stretching across the card.
         ui::Button("Selected: " + item.id +
@@ -1831,6 +1824,7 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
     const bool empty = rows.empty();
     std::vector<ui::Element> tree{ui::TreeView("Hierarchy", ui::MultipleSelection{std::move(shown)}, std::move(rows),
                                                {.node = {.id = "hierarchy",
+                                                         .classes = {"hierarchy"},
                                                          .style = {.border = Edges{1, 1, 1, 1},
                                                                    .padding = Edges{8, 8, 8, 8},
                                                                    .gap = 4.f,
@@ -4304,8 +4298,14 @@ void breadcrumb_smoke() {
     require(steps() == Steps{"*Scene", "|", "Main camera"}, "The current location shows the renamed item");
     input(KeyDown{Key::a, {.control = true}});
     input(kumihimo::TextInput{std::string(31, 'c') + "\xe3\x81\x82\xe3\x81\x84"});
-    require(steps() == Steps{"*Scene", "|", std::string(31, 'c') + "\xe3\x81\x82\xe2\x80\xa6"},
-            "A name longer than 32 characters ends with an ellipsis at a character boundary");
+    require(steps() == Steps{"*Scene", "|", std::string(31, 'c') + "\xe3\x81\x82\xe3\x81\x84"},
+            "A long name stays whole in the path's semantics");
+    const auto one_line = [&](std::string_view id, std::string_view within) {
+        const auto text = app.view.box(id).border_box, room = app.view.box(within).content_box();
+        return text.size.height < 30 && text.origin.x + text.size.width <= room.origin.x + room.size.width + .01f;
+    };
+    require(one_line("path-camera", "path") && one_line("hierarchy-label-camera", "hierarchy-item-camera"),
+            "A long name stays on one line inside its path and its row");
     input(KeyDown{Key::a, {.control = true}});
     input(KeyDown{Key::backspace});
     require(app.state.item().name.text.empty() && steps() == Steps{"*Scene", "|", "camera"},
@@ -8935,6 +8935,15 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          recorder.tick(360ms);
      },
      ReplayAnimation::clock, true},
+    {"long-names", "Camera renamed to a long Japanese and Latin name in a 492x384 window, cut by its row and its path",
+     [](App& app, SnapshotRecorder& recorder) {
+         recorder.resize({492, 360 + status_bar_height});
+         app.action("hierarchy-item-camera");
+         app.action("tool-rename");
+         app.input({0us, KeyDown{Key::a, {.control = true}}});
+         app.input({0us, kumihimo::TextInput{"\xe5\xb1\x8b\xe4\xb8\x8a\xe3\x82\xab\xe3\x83\xa1\xe3\x83\xa9 "
+                                             "rooftop camera with a wide office view"}});
+     }},
     {"narrow", "Smallest supported 492x384 window with wrapped Inspector controls",
      [](App&, SnapshotRecorder& recorder) { recorder.resize({492, 360 + status_bar_height}); }},
 };

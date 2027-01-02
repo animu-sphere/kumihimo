@@ -302,7 +302,7 @@ private:
         if (node.kind != NodeKind::text || node_text(node) == node_text(before)) return true;
         const auto& pass = *prior_->pass;
         for (auto i = pass.starts[at]; i < pass.starts[at + 1]; ++i) {
-            const auto measured = text_.measure(node_text(node), styles_[index].text, {pass.texts[i].width});
+            const auto measured = measured_at(index, node, pass.texts[i].width);
             if (!measured) return false;
             if (*measured.value == pass.texts[i].metrics) continue;
             measured_.add(index, {index, pass.texts[i].width, *measured.value});
@@ -1050,6 +1050,9 @@ private:
         return sizes;
     }
 
+    Result<TextMetrics> measured_at(std::uint32_t index, const UiNode& node, std::optional<float> width) {
+        return measure_text(text_, node_text(node), styles_[index].text, {width}, styles_[index].text_overflow);
+    }
     // A Text node's metrics at one width constraint. Successful measurements are kept for the pass, so measuring,
     // aligning and placing a node at a width it was already measured at asks the shaper once.
     TextMetrics metrics(std::uint32_t index, const UiNode& node, std::optional<float> width = std::nullopt) {
@@ -1062,7 +1065,7 @@ private:
             return *earlier;
         }
         ++measures_[index];
-        auto measured = text_.measure(node_text(node), styles_[index].text, {width});
+        auto measured = measured_at(index, node, width);
         if (measured) {
             measured_.add(index, {index, width, *measured.value});
             return *measured.value;
@@ -1085,6 +1088,7 @@ private:
             if (pass.texts[i].width != width) continue;
             const bool same =
                 clean_[index] || (prior_->styles[at].text == styles_[index].text &&
+                                  prior_->styles[at].text_overflow == styles_[index].text_overflow &&
                                   (prior_->tree == &tree_ || node_text(prior_node(at)) == node_text(node)));
             return same ? &pass.texts[i].metrics : nullptr;
         }
@@ -1823,7 +1827,8 @@ std::optional<LayoutResult> repeat_layout(const PriorLayout& prior, const Layout
         for (const auto& [index, width, metrics] : prior.pass->texts) {
             const auto text = node_text(node(*input.tree, index));
             if ((text != node_text(node(*prior.tree, index))) != differing) continue;
-            const auto measured = input.text->measure(text, input.styles[index].text, {width});
+            const auto measured =
+                measure_text(*input.text, text, input.styles[index].text, {width}, input.styles[index].text_overflow);
             if (!measured || *measured.value != metrics) return std::nullopt;
         }
     }
