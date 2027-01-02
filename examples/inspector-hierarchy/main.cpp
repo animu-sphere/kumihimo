@@ -51,9 +51,7 @@
 #include "../settings-starter/native_win32.hpp"
 #include "file_dialog_win32.hpp"
 #endif
-#ifndef KUMIHIMO_EXAMPLE_LIBRARY
 #include "reference_fonts.hpp"
-#endif
 
 using namespace kumihimo;
 using namespace std::chrono_literals;
