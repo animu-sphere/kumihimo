@@ -46,7 +46,6 @@
 #include "screen.hpp"
 #elif defined(_WIN32)
 #include "../settings-starter/native_win32.hpp"
-#include "clipboard_win32.hpp"
 #include "file_dialog_win32.hpp"
 #endif
 #ifndef KUMIHIMO_EXAMPLE_LIBRARY
@@ -9085,7 +9084,7 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
 
 std::string snapshot_usage() {
     std::string usage =
-        "Usage: kumihimo_inspector_hierarchy [--native | --native-smoke |\n"
+        "Usage: kumihimo_inspector_hierarchy [--native | --native-smoke | --clipboard-smoke |\n"
         "                                    --snapshot <scenario> <directory> [--explain-layout] |\n"
         "                                    --capabilities <scenario> <file> | --semantic-diff <scenario> <file> |\n"
         "                                    --export <scenario> <directory> |\n"
@@ -9460,15 +9459,17 @@ int snapshot_scenarios_registered(std::span<char* const> names) {
 }
 
 #ifdef _WIN32
-int native(bool smoke, const reference_fonts::Fonts* fonts) {
+int native(std::string_view mode, const reference_fonts::Fonts* fonts) {
+    const bool smoke = mode != "--native", exchange = mode == "--clipboard-smoke";
+    if (exchange) settings_native::require_private_clipboard();
     App app(default_extra_items, nullptr, fonts ? fonts->shaper.get() : nullptr, settings_native::double_click_time());
     settings_native::Glyphs glyphs;
     GlyphCache cache(fonts ? *fonts->rasterizer : static_cast<GlyphRasterizer&>(glyphs));
     CpuFrameCapture frames(&cache);
     app.prepare_paint = [&](const UiDrawList& paint) { return prepare_glyph_atlas(paint, cache, 1, {1}).diagnostics; };
     settings_native::Window window;
-    app.clipboard_read = [&] { return inspector_clipboard::read(window.handle); };
-    app.clipboard_write = [&](std::string_view text) { return inspector_clipboard::write(window.handle, text); };
+    app.clipboard_read = [&] { return settings_native::clipboard::read(window.handle); };
+    app.clipboard_write = [&](std::string_view text) { return settings_native::clipboard::write(window.handle, text); };
     app.file_dialog = [&](const ui::FileDialogRequest& request) {
         return inspector_file_dialog::choose(window.handle, request);
     };
@@ -9555,6 +9556,24 @@ int native(bool smoke, const reference_fonts::Fonts* fonts) {
     window.resize_cursor = [&](Point point) { return app.horizontal_cursor(point); };
     window.vertical_resize_cursor = [&](Point point) { return app.vertical_cursor(point); };
     window.text_cursor = [&](Point point) { return app.text_cursor(point); };
+    // Notes exchange text with another process through the Windows clipboard.
+    const auto exchange_notes = [&](settings_native::Window& host) {
+        const auto notes = [&]() -> const TextEditState& { return app.state.item().notes; };
+        app.focus_id("notes");
+        host.control('A');
+        host.control('V');
+        require(!notes().text.empty() && notes().text.find('\r') == std::string::npos &&
+                    notes().text.find('\n') != std::string::npos && app.feedback.empty(),
+                "Notes must take the lines another process copied");
+        host.message(WM_CHAR, '!');
+        const auto text = notes().text;
+        host.control('A');
+        host.control('C');
+        require(notes().text == text && take(settings_native::clipboard::read(host.handle)).size() > text.size(),
+                "Copy must keep the notes and write CRLF line breaks");
+        host.control('X');
+        require(notes().text.empty() && app.feedback.empty(), "Cut must empty the notes once they are copied");
+    };
     auto verify = [&](settings_native::Window& host) {
         // Exercise key mapping without changing the user's live OS clipboard.
         std::string clipboard;
@@ -9563,32 +9582,19 @@ int native(bool smoke, const reference_fonts::Fonts* fonts) {
             clipboard = text;
             return std::vector<Diagnostic>{};
         };
-        auto control_key = [&](WPARAM key, LPARAM flags = 1) {
-            BYTE original[256]{}, modified[256]{};
-            require(GetKeyboardState(original) != FALSE, "Cannot read smoke keyboard state");
-            std::copy(std::begin(original), std::end(original), std::begin(modified));
-            modified[VK_CONTROL] = 0x80;
-            require(SetKeyboardState(modified) != FALSE, "Cannot inject smoke Control key");
-            try {
-                host.message(WM_KEYDOWN, key, flags);
-            } catch (...) {
-                SetKeyboardState(original);
-                throw;
-            }
-            require(SetKeyboardState(original) != FALSE, "Cannot restore smoke keyboard state");
-        };
+        const auto control_key = [&](WPARAM key, LPARAM flags = 1) { host.control(key, flags); };
         const std::wstring unicode{L'\x65e5', L'\x672c', L'\xd83d', L'\xde00'};
         const char* japanese = "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"; // Japanese kanji
         kumihimo::GlyphRasterRequest wide{{0}, 0x65e5, 16 * 64}, narrow{{0}, 'N', 16 * 64};
         require(take(glyphs.rasterize(wide)).width == 2 * take(glyphs.rasterize(narrow)).width,
                 "Native glyphs must give wide Japanese scalars two cells");
         const std::string utf8 = "\xe6\x97\xa5\xe6\x9c\xac\xf0\x9f\x98\x80";
-        require(take(inspector_clipboard::decode(unicode)) == utf8 &&
-                    take(inspector_clipboard::encode(utf8)) == unicode &&
-                    !inspector_clipboard::decode(std::wstring{L'\xd800'}) &&
-                    !inspector_clipboard::encode(std::string("\xc0\xaf", 2)) &&
-                    !inspector_clipboard::decode(std::wstring(1400, L'\x65e5')) &&
-                    !inspector_clipboard::encode(std::string("a\0b", 3)),
+        require(take(settings_native::clipboard::decode(unicode)) == utf8 &&
+                    take(settings_native::clipboard::encode(utf8)) == unicode &&
+                    !settings_native::clipboard::decode(std::wstring{L'\xd800'}) &&
+                    !settings_native::clipboard::encode(std::string("\xc0\xaf", 2)) &&
+                    !settings_native::clipboard::decode(std::wstring(1400, L'\x65e5')) &&
+                    !settings_native::clipboard::encode(std::string("a\0b", 3)),
                 "Native clipboard conversion must preserve Unicode and reject invalid or oversized values");
         auto click = [&](const char* id) {
             const auto point = host.physical(app.view.reachable(id));
@@ -10125,6 +10131,7 @@ int native(bool smoke, const reference_fonts::Fonts* fonts) {
         require(!app.state.palette && app.focused_on("search"), "Native Escape must close the command palette");
         std::cout << "Inspector native injected-message smoke passed: " << host.presentations << " presentations.\n";
     };
+    if (exchange) return window.run(exchange_notes);
     if (smoke) return window.run(verify);
     return window.run();
 }
@@ -10161,10 +10168,11 @@ int main(int argc, char** argv) {
             return smoke_cases_registered({argv + 2, static_cast<std::size_t>(argc - 2)});
         if (argc >= 3 && std::string_view(argv[1]) == "--snapshot-scenarios")
             return snapshot_scenarios_registered({argv + 2, static_cast<std::size_t>(argc - 2)});
-        require(argc == 2 && (std::string_view(argv[1]) == "--native" || std::string_view(argv[1]) == "--native-smoke"),
+        const std::string_view mode = argc == 2 ? argv[1] : "";
+        require(mode == "--native" || mode == "--native-smoke" || mode == "--clipboard-smoke",
                 snapshot_usage().c_str());
 #ifdef _WIN32
-        return native(std::string_view(argv[1]) == "--native-smoke", fonts);
+        return native(argv[1], fonts);
 #else
         throw std::runtime_error("The Inspector native host currently requires Windows");
 #endif

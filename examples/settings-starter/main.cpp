@@ -201,7 +201,7 @@ struct RunOptions {
     const ui::LoadedView* view = nullptr; // Mounted instead of the C++ composition.
     ui::ViewSources sources;              // The view's files, which the reload check saves and watches.
     std::ostream* out = nullptr;          // Receives the observed names and the summary.
-    std::string_view native;              // "--native" or "--native-smoke" opens a window instead of the script.
+    std::string_view native;              // "--native" or one of its smokes opens a window instead of the script.
     const char* record = nullptr;         // Where the scripted sequence's Replay JSON recording is saved.
     std::function<void(std::string_view, Size, const UiDrawList&)> frame_observer = [](auto, auto, const auto&) {};
     std::string_view agent; // "--agent-stdio" or "--agent-mcp" serves the form to the parent process instead.
@@ -277,12 +277,23 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     const auto sheet = application_styles();
     PlaceholderTextShaper text;
     // One runtime lifetime; these weak state and derived handles expire with it.
-    // The application's clipboard, kept in memory; a desktop host would read and write the platform's instead.
+    // The clipboard of the scripted session and of the native smoke, kept in memory. The window uses the platform's.
     std::string clipboard;
+    ui::RuntimeClipboard clipboard_service{[&]() -> Result<std::string> { return {clipboard, {}}; },
+                                           [&](std::string_view copied) {
+                                               clipboard = copied;
+                                               return std::vector<Diagnostic>{};
+                                           }};
     auto double_click_time = TextPointerDispatcher::default_double_click_time;
     // The window shows the caret and selection; the scripted session's frames are compared with its recording's.
     std::optional<ui::TextEditingLook> text_editing;
 #ifdef _WIN32
+    HWND clipboard_owner = nullptr; // The window, once it is open.
+    if (options.native == "--clipboard-smoke") settings_native::require_private_clipboard();
+    if (native && options.native != "--native-smoke")
+        clipboard_service = {
+            [&] { return settings_native::clipboard::read(clipboard_owner); },
+            [&](std::string_view copied) { return settings_native::clipboard::write(clipboard_owner, copied); }};
     if (native) {
         double_click_time = settings_native::double_click_time();
         text_editing = {.blink = settings_native::caret_blink()};
@@ -291,11 +302,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     ui::Runtime app({.viewport = viewport,
                      .text = &text,
                      .sheet = &sheet,
-                     .clipboard = {[&]() -> Result<std::string> { return {clipboard, {}}; },
-                                   [&](std::string_view copied) {
-                                       clipboard = copied;
-                                       return std::vector<Diagnostic>{};
-                                   }},
+                     .clipboard = clipboard_service,
                      .double_click_time = double_click_time,
                      .text_editing = text_editing});
     // The draft and UI state the form is composed from. Commands stage changes to them, and the runtime
@@ -451,8 +458,13 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                              (key && key->key == Key::escape && key->modifiers == Modifiers{} && !key->repeat);
         if (theme_open.read() && dismiss && !app.captured())
             commands += take(app.activate("theme-trigger", source)).executions.size();
-        else
-            commands += take(app.dispatch(event, source)).executions.size();
+        else {
+            const auto update = take(app.dispatch(event, source));
+            commands += update.executions.size();
+            // Such as a clipboard without text, which changes nothing.
+            for (const auto& diagnostic : update.diagnostics)
+                std::cerr << diagnostic.code << ": " << diagnostic.message << '\n';
+        }
         settle();
         require(output_volume == volume.read(), "The output volume did not follow the accepted volume");
     };
@@ -484,7 +496,10 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
         GlyphCache native_cache(glyphs);
         CpuFrameCapture native_frames(&native_cache);
         settings_native::Window window;
-        window.input = input;
+        window.input = [&](InputEvent event, CommandSource source) {
+            clipboard_owner = window.handle;
+            input(std::move(event), source);
+        };
         const auto origin = std::chrono::steady_clock::now();
         const auto clock = [origin] {
             return std::chrono::duration<double>(std::chrono::steady_clock::now() - origin).count();
@@ -758,6 +773,28 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                 << native_window.presentations << " presentations\n";
         };
         if (options.native == "--native-smoke") return window.run(smoke);
+        // The username exchanges text with another process through the Windows clipboard.
+        if (options.native == "--clipboard-smoke")
+            return window.run([&](settings_native::Window& native_window) {
+                for (int i = 0; i < 24 && app.focused() != "username"; ++i)
+                    native_window.message(WM_KEYDOWN, VK_TAB, 1);
+                focused("username");
+                const auto before = username.read().text;
+                native_window.message(WM_KEYDOWN, VK_END, 1);
+                native_window.control('V');
+                const auto pasted = username.read().text;
+                require(pasted.size() > before.size() && pasted.starts_with(before),
+                        "The username did not take the text another process copied");
+                native_window.control('Z');
+                require(username.read().text == before, "Undo did not remove the pasted text");
+                native_window.control('Y');
+                native_window.message(WM_CHAR, '!');
+                native_window.control('A');
+                native_window.control('C');
+                require(username.read().text == pasted + "!" &&
+                            take(settings_native::clipboard::read(native_window.handle)) == pasted + "!",
+                        "Copy did not reach the Windows clipboard");
+            });
         // With --watch, a save to settings.kumihimo or a file it imports reloads the view in the open window; a
         // rejected save prints where it went wrong and the window keeps the view it shows.
         std::size_t revision = 0;
@@ -1675,7 +1712,8 @@ int kumihimo::examples::run_settings_starter(const FrameObserver& observer) {
 int main(int argc, char** argv) {
     try {
         const bool native =
-            argc == 2 && (std::string_view(argv[1]) == "--native" || std::string_view(argv[1]) == "--native-smoke");
+            argc == 2 && (std::string_view(argv[1]) == "--native" || std::string_view(argv[1]) == "--native-smoke" ||
+                          std::string_view(argv[1]) == "--clipboard-smoke");
         // --watch opens the window on settings.kumihimo and reloads it whenever it or a file it imports is saved.
         const bool watching = argc == 2 && std::string_view(argv[1]) == "--watch";
         // --record <file> saves the scripted sequence as a Replay JSON recording.
@@ -1687,9 +1725,10 @@ int main(int argc, char** argv) {
         const bool window = argc == 4 && std::string_view(argv[1]) == "--native";
         const std::string_view agent_name =
             (argc == 3 || window) && std::string_view(argv[argc - 2]) == "--agent-local" ? argv[argc - 1] : "";
-        require(argc == 1 || native || watching || record || agent || !agent_name.empty(),
-                "Usage: settings_starter [--native | --native-smoke | --watch | --record <file> | --agent-stdio | "
-                "--agent-mcp | [--native] --agent-local <name>]");
+        require(
+            argc == 1 || native || watching || record || agent || !agent_name.empty(),
+            "Usage: settings_starter [--native | --native-smoke | --clipboard-smoke | --watch | --record <file> | --agent-stdio | "
+            "--agent-mcp | [--native] --agent-local <name>]");
 #ifndef SETTINGS_STARTER_AGENT_RPC
         require(!agent && agent_name.empty(), "This build has no kumihimo::agent_rpc");
 #endif

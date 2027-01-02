@@ -9,6 +9,7 @@
 #include <imm.h>
 #include <kumihimo/input/caret_blink.hpp>
 #include <kumihimo/input/event.hpp>
+#include <kumihimo/input/text_edit.hpp>
 #include <kumihimo/commands/commands.hpp>
 #include <kumihimo/render/cpu_renderer.hpp>
 #ifdef _MSC_VER
@@ -17,11 +18,14 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <exception>
 #include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace settings_native {
 // The user's double-click setting, for RuntimeOptions::double_click_time.
@@ -34,8 +38,128 @@ inline kumihimo::CaretBlinkOptions caret_blink() {
         options.timeout = seconds(timeout);
     return options;
 }
+// The Windows clipboard as RuntimeOptions::clipboard takes it: bounded Unicode text, LF line breaks in the application
+// and CRLF on the clipboard. Failures return diagnostics.
+namespace clipboard {
+inline std::vector<kumihimo::Diagnostic> error(std::string code, std::string message) {
+    return {{std::move(code), kumihimo::Severity::error, "/clipboard", std::move(message)}};
+}
+inline kumihimo::Result<std::string> decode(std::wstring_view text) {
+    if (text.size() > kumihimo::max_text_edit_bytes)
+        return {std::nullopt, error("text_too_long", "Clipboard text exceeds 4096 UTF-16 units.")};
+    if (text.empty()) return {std::string{}, {}};
+    const auto count = static_cast<int>(text.size());
+    const int size =
+        WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), count, nullptr, 0, nullptr, nullptr);
+    if (!size) return {std::nullopt, error("invalid_utf16", "Clipboard text has invalid UTF-16.")};
+    if (size > kumihimo::max_text_edit_bytes)
+        return {std::nullopt, error("text_too_long", "Clipboard text exceeds 4096 UTF-8 bytes.")};
+    std::string result(size, '\0');
+    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), count, result.data(), size, nullptr, nullptr) !=
+        size)
+        return {std::nullopt, error("clipboard_conversion", "Cannot convert clipboard text to UTF-8.")};
+    return {std::move(result), {}};
+}
+inline kumihimo::Result<std::wstring> encode(std::string_view text) {
+    if (text.size() > kumihimo::max_text_edit_bytes)
+        return {std::nullopt, error("text_too_long", "Copy exceeds 4096 UTF-8 bytes.")};
+    if (text.find('\0') != std::string_view::npos)
+        return {std::nullopt, error("clipboard_nul", "Copy contains an embedded NUL.")};
+    if (text.empty()) return {std::wstring{}, {}};
+    const auto count = static_cast<int>(text.size());
+    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), count, nullptr, 0);
+    if (!size) return {std::nullopt, error("invalid_utf8", "Copy has invalid UTF-8.")};
+    std::wstring result(size, L'\0');
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), count, result.data(), size) != size)
+        return {std::nullopt, error("clipboard_conversion", "Cannot convert copy to UTF-16.")};
+    return {std::move(result), {}};
+}
+struct Access {
+    bool opened = false;
+    // Another application, such as a clipboard history, can hold the clipboard for a moment.
+    explicit Access(HWND owner) {
+        for (int attempt = 0; attempt < 10 && !opened; ++attempt) {
+            if (attempt) Sleep(10);
+            opened = OpenClipboard(owner) != FALSE;
+        }
+    }
+    ~Access() {
+        if (opened) CloseClipboard();
+    }
+    Access(const Access&) = delete;
+    Access& operator=(const Access&) = delete;
+};
+struct Memory {
+    HGLOBAL handle;
+    ~Memory() {
+        if (handle) GlobalFree(handle);
+    }
+};
+struct Lock {
+    HGLOBAL handle;
+    void* data;
+    explicit Lock(HGLOBAL memory) : handle(memory), data(GlobalLock(memory)) {}
+    ~Lock() {
+        if (data) GlobalUnlock(handle);
+    }
+    Lock(const Lock&) = delete;
+    Lock& operator=(const Lock&) = delete;
+};
+inline kumihimo::Result<std::string> read(HWND owner) {
+    Access access(owner);
+    if (!access.opened) return {std::nullopt, error("clipboard_unavailable", "Cannot open the Windows clipboard.")};
+    const auto data = GetClipboardData(CF_UNICODETEXT);
+    if (!data) return {std::nullopt, error("clipboard_format", "Clipboard has no Unicode text.")};
+    const auto bytes = GlobalSize(data);
+    Lock locked(data);
+    const auto* text = static_cast<const wchar_t*>(locked.data);
+    if (!text) return {std::nullopt, error("clipboard_unavailable", "Cannot lock clipboard text.")};
+    // Bound the scan and allocation even when another application supplies malformed data.
+    const auto capacity = std::min<std::size_t>(bytes / sizeof(wchar_t), kumihimo::max_text_edit_bytes + 1);
+    const auto end = std::find(text, text + capacity, L'\0');
+    return end == text + capacity
+               ? kumihimo::Result<std::string>{std::nullopt, error("clipboard_bounds",
+                                                                   "Clipboard text is oversized or unterminated.")}
+               : decode({text, static_cast<std::size_t>(end - text)});
+}
+inline std::vector<kumihimo::Diagnostic> write(HWND owner, std::string_view text) {
+    auto converted = encode(text);
+    if (!converted) return std::move(converted.diagnostics);
+    // Windows text uses CRLF line breaks; multiple-line notes copy with LF.
+    std::wstring lines;
+    lines.reserve(converted.value->size());
+    for (const auto unit : *converted.value) {
+        if (unit == L'\n') lines += L'\r';
+        lines += unit;
+    }
+    *converted.value = std::move(lines);
+    const auto bytes = (converted.value->size() + 1) * sizeof(wchar_t);
+    Memory memory{GlobalAlloc(GMEM_MOVEABLE, bytes)};
+    if (!memory.handle) return error("clipboard_memory", "Cannot allocate clipboard text.");
+    {
+        Lock locked(memory.handle);
+        if (!locked.data) return error("clipboard_memory", "Cannot lock copy memory.");
+        std::memcpy(locked.data, converted.value->c_str(), bytes);
+    }
+    Access access(owner);
+    if (!access.opened) return error("clipboard_unavailable", "Cannot open the Windows clipboard.");
+    if (!EmptyClipboard() || !SetClipboardData(CF_UNICODETEXT, memory.handle))
+        return error("clipboard_write", "Cannot publish Unicode text to the Windows clipboard.");
+    memory.handle = nullptr; // Successful SetClipboardData transfers ownership to Windows.
+    return {};
+}
+} // namespace clipboard
 inline void check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
+}
+// A smoke that writes the Windows clipboard runs only in a window station of its own, which has a clipboard of its
+// own, so it never replaces what the user copied.
+inline void require_private_clipboard() {
+    wchar_t name[64]{};
+    DWORD bytes = 0;
+    check(GetUserObjectInformationW(GetProcessWindowStation(), UOI_NAME, name, sizeof(name), &bytes) != FALSE &&
+              std::wstring_view(name) != L"WinSta0",
+          "Run --clipboard-smoke through kumihimo_clipboard_exchange, which keeps the user's clipboard out of it");
 }
 
 // The starter retains placeholder scalar metrics. GDI supplies readable fixed-cell
@@ -195,6 +319,21 @@ public:
         if (failure) std::rethrow_exception(failure);
         UpdateWindow(handle);
         if (failure) std::rethrow_exception(failure);
+    }
+    // A key with Control held, for a smoke; the thread's keyboard state returns to what it was.
+    void control(WPARAM key, LPARAM flags = 1) {
+        BYTE original[256]{}, modified[256]{};
+        check(GetKeyboardState(original) != FALSE, "Cannot read smoke keyboard state");
+        std::copy(std::begin(original), std::end(original), std::begin(modified));
+        modified[VK_CONTROL] = 0x80;
+        check(SetKeyboardState(modified) != FALSE, "Cannot inject smoke Control key");
+        try {
+            message(WM_KEYDOWN, key, flags);
+        } catch (...) {
+            SetKeyboardState(original);
+            throw;
+        }
+        check(SetKeyboardState(original) != FALSE, "Cannot restore smoke keyboard state");
     }
     // From any thread while the window is open: calls `poll` soon instead of at its next interval.
     void wake() const { PostMessageW(handle, WM_TIMER, poll_timer, 0); }

@@ -8,7 +8,7 @@
 #include <windows.h>
 #include <shobjidl.h>
 #include <kumihimo/ui/authoring.hpp>
-#include "clipboard_win32.hpp"
+#include "../settings-starter/native_win32.hpp"
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -75,15 +75,15 @@ inline kumihimo::Result<std::optional<std::string>> choose(HWND owner,
     if (FAILED(dialog->SetOptions(flags)))
         return {std::nullopt, error("file_dialog_options", "Cannot set the file chooser options.")};
     if (!options.title.empty())
-        if (auto title = inspector_clipboard::encode(options.title)) dialog->SetTitle(title.value->c_str());
+        if (auto title = settings_native::clipboard::encode(options.title)) dialog->SetTitle(title.value->c_str());
     // Filter names and "*.png;*.jpg" patterns; the specs point into these strings.
     std::vector<std::wstring> names, patterns;
     for (const auto& filter : options.filters) {
-        auto name = inspector_clipboard::encode(filter.label);
+        auto name = settings_native::clipboard::encode(filter.label);
         if (!name) return {std::nullopt, std::move(name.diagnostics)};
         std::string pattern;
         for (const auto& extension : filter.extensions) pattern += (pattern.empty() ? "*." : ";*.") + extension;
-        auto wide = inspector_clipboard::encode(pattern.empty() ? "*.*" : pattern);
+        auto wide = settings_native::clipboard::encode(pattern.empty() ? "*.*" : pattern);
         if (!wide) return {std::nullopt, std::move(wide.diagnostics)};
         names.push_back(std::move(*name.value));
         patterns.push_back(std::move(*wide.value));
@@ -113,7 +113,7 @@ inline kumihimo::Result<std::optional<std::string>> choose(HWND owner,
     PWSTR chosen = nullptr;
     if (FAILED(result->GetDisplayName(SIGDN_FILESYSPATH, &chosen)) || !chosen)
         return {std::nullopt, error("file_dialog_result", "The chosen item has no file system path.")};
-    auto text = inspector_clipboard::decode(chosen);
+    auto text = settings_native::clipboard::decode(chosen);
     CoTaskMemFree(chosen);
     if (!text) return {std::nullopt, std::move(text.diagnostics)};
     return {std::optional<std::string>(std::move(*text.value)), {}};
