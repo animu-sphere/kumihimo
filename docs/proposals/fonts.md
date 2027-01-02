@@ -28,7 +28,7 @@ Most of the stack this direction describes already exists. Each slice reuses it 
 | Basic shaping and rasterization without external libraries | [`BuiltinFontShaper`](../architecture/text.md#implemented-builtin-font-shaper) in `kumihimo::fonts_builtin`, over vendored stb_truetype, with the same families and aliases | — |
 | Registry and resolver | Faces, fallback stacks, [families and logical aliases](../architecture/text.md#implemented-family-and-logical-alias-selection) in one registry both shapers share through `FontRegistrar`; [font roles](../architecture/text.md#implemented-font-roles) as theme variables; sealed [profiles](../architecture/text.md#implemented-in-process-font-profile) | — |
 | Glyph cache | [`GlyphCache`](../architecture/text.md#implemented-grayscale-raster-and-cache-contract) in core | Variation, hinting and render-mode keys when those policies become configurable |
-| Atlas | [Frame-local glyph atlas](../architecture/rendering.md#implemented-frame-local-glyph-atlas) | Persistent pages, the [dynamic font atlas](#dynamic-font-atlas) |
+| Atlas | [Frame-local](../architecture/rendering.md#implemented-frame-local-glyph-atlas) and [persistent](../architecture/rendering.md#implemented-persistent-glyph-atlas) glyph atlas | The persistent one in the windowed hosts, [prewarming](#dynamic-font-atlas) |
 | Determinism | [Font profile JSON](../architecture/text.md#implemented-font-profile-json), identified by digest in [Replay](../architecture/replay.md#implemented-replay-json-v1) | Backend identity, now that two backends exist |
 | Installed package | The `fonts` and `fonts_builtin` [package components](installed-sdk.md#package-components); the core archive carries `fonts_builtin`, and a second archive [bundles HarfBuzz and FreeType](../guides/development.md#bundled-font-dependencies) with `fonts` | The remaining [binary SDK](#binary-sdk) items |
 | Bundled fonts | Inter and JetBrains Mono compiled into the [`default_fonts`](../architecture/text.md#implemented-default-fonts) library with a manifest and license texts, registered with their roles by `register_default_fonts`; the optional [Japanese pack](../architecture/text.md#implemented-japanese-font-pack) of Noto Sans JP files registered on top; Noto Sans and Noto Sans JP are also [test fixtures](../reference/dependencies.md#adopted-text-choices) | — |
@@ -197,15 +197,9 @@ Font addition, DPI change, theme change and font reload each define their invali
 
 ## Dynamic font atlas
 
-Following Dear ImGui's dynamic atlas, glyphs are generated on demand:
+Glyphs are generated on demand, following Dear ImGui's dynamic atlas. The [persistent glyph atlas](../architecture/rendering.md#implemented-persistent-glyph-atlas) owns the contract for pages, uploads, eviction and frames in flight. The windowed hosts do not use it yet.
 
-1. Shape the text into glyph runs.
-2. Look up the glyph cache.
-3. Rasterize only misses and place them in the atlas.
-4. Upload the dirty regions.
-5. The draw list refers to a drawable atlas generation.
-
-Multiple pages, a capacity limit, eviction and optional prewarming follow. Regions or textures the GPU still reads are never overwritten or destroyed; relocation synchronizes with the Vulkan backend's frames in flight and protects old references with fences. Generation can stay synchronous at first; asynchronous generation follows measurements. The [glyph raster strategy](../architecture/text.md#proposed-glyph-raster-strategy) owns the page and placement rules this must keep.
+Optional prewarming can follow, and asynchronous generation follows measurements. The [glyph raster strategy](../architecture/text.md#proposed-glyph-raster-strategy) owns the page and placement rules this must keep.
 
 ## Unicode and text editing
 

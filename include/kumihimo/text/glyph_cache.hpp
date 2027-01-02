@@ -73,6 +73,7 @@ public:
     GlyphCache& operator=(GlyphCache&&) noexcept;
 
     Result<std::shared_ptr<const GlyphBitmap>> get(const GlyphRasterRequest&);
+    std::uint64_t face_revision(FontId) const; // The rasterizer's.
     void clear();
     GlyphCacheUsage usage() const;
     GlyphCacheActivity activity() const;

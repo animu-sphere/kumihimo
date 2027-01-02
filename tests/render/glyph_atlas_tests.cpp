@@ -5,6 +5,8 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <map>
+#include <random>
 
 using namespace kumihimo;
 using kumihimo::test::check;
@@ -257,6 +259,210 @@ void failures() {
     check(!oversize && has(oversize.diagnostics, "glyph_atlas_size", "/commands/2/run/glyphs/0"),
           "Oversize bitmap accepted");
 }
+// A rasterizer whose glyphs differ in size and in every revision.
+struct Varied : GlyphRasterizer {
+    std::uint64_t revision = 1;
+    unsigned calls = 0;
+    std::uint64_t face_revision(FontId) const override { return revision; }
+    Result<GlyphBitmap> rasterize(const GlyphRasterRequest& request) override {
+        ++calls;
+        if (request.glyph == 0) return {GlyphBitmap{}, {}};
+        GlyphBitmap bitmap{1 + request.glyph % 5, 1 + request.glyph % 7, 0, 0, {}};
+        for (std::uint32_t i = 0; i < bitmap.width * bitmap.height; ++i)
+            bitmap.coverage.push_back(std::uint8_t(1 + (request.glyph * 31 + i * 7 + revision * 101) % 255));
+        return {std::move(bitmap), {}};
+    }
+};
+UiDrawList text_of(const std::vector<std::uint32_t>& glyphs) {
+    GlyphRun run{{0}, 20, {}, {}};
+    for (const auto glyph : glyphs)
+        run.glyphs.push_back({glyph, std::uint32_t(run.glyphs.size()), {float(run.glyphs.size()) * 8, 10}, {0}});
+    return {{DrawGlyphRun{{0, 0}, run, {1, 1, 1, 1}}}};
+}
+// A host's images, and the texels that each of its unretired frames reads.
+struct Host {
+    std::uint32_t size;
+    std::map<std::uint64_t, std::vector<std::uint8_t>> images;
+    struct Read {
+        std::uint64_t frame, image;
+        std::uint32_t x, y, width, height;
+    };
+    std::vector<Read> reads;
+    std::uint64_t frame = 0;
+
+    void upload(const GlyphAtlasUpload& upload) {
+        check(upload.coverage.size() == std::size_t(upload.width) * upload.height && upload.x + upload.width <= size &&
+                  upload.y + upload.height <= size,
+              "An upload must lie on its page");
+        for (const auto& read : reads)
+            check(read.image != upload.image.value || read.x >= upload.x + upload.width ||
+                      upload.x >= read.x + read.width || read.y >= upload.y + upload.height ||
+                      upload.y >= read.y + read.height,
+                  "An upload must not touch texels that an unretired frame reads");
+        // New images hold anything, so what is drawn must have been uploaded.
+        auto& image = images.try_emplace(upload.image.value, std::size_t(size) * size, std::uint8_t(77)).first->second;
+        for (std::uint32_t row = 0; row < upload.height; ++row)
+            std::copy_n(upload.coverage.begin() + std::size_t(row) * upload.width, upload.width,
+                        image.begin() + std::size_t(upload.y + row) * size + upload.x);
+    }
+    // The texels an image samples with linear filtering, whose ink begins one texel in.
+    std::vector<std::uint8_t> sampled(const DrawImage& draw, bool live) {
+        const auto texel = [&](float at) { return std::uint32_t(std::lround(at * float(size))); };
+        const std::uint32_t x = texel(draw.source.origin.x) - 1, y = texel(draw.source.origin.y) - 1,
+                            width = texel(draw.source.size.width) + 2, height = texel(draw.source.size.height) + 2;
+        if (live) reads.push_back({frame, draw.image.value, x, y, width, height});
+        std::vector<std::uint8_t> texels;
+        for (std::uint32_t row = 0; row < height; ++row)
+            texels.insert(texels.end(), images.at(draw.image.value).begin() + std::size_t(y + row) * size + x,
+                          images.at(draw.image.value).begin() + std::size_t(y + row) * size + x + width);
+        return texels;
+    }
+    // Draws one frame and compares it with the frame-local atlas of the same list.
+    void draw(const GlyphAtlasUpdate& update, const UiDrawList& list, GlyphCache& cache) {
+        ++frame;
+        for (const auto& item : update.uploads) upload(item);
+        const auto expected = std::move(*prepare_glyph_atlas(list, cache, 1, {1}, {size, 64, 4096}).value);
+        Host local{size, {}, {}};
+        for (const auto& page : expected.pages) local.images[page.image.value] = page.coverage;
+        check(update.draw_list.commands.size() == expected.draw_list.commands.size(), "Every glyph must be drawn");
+        for (std::size_t i = 0; i < expected.draw_list.commands.size(); ++i) {
+            const auto& mine = std::get<DrawImage>(update.draw_list.commands[i]);
+            const auto& theirs = std::get<DrawImage>(expected.draw_list.commands[i]);
+            check(mine.rect == theirs.rect && mine.tint == theirs.tint &&
+                      sampled(mine, true) == local.sampled(theirs, false),
+                  "A glyph must look as in an atlas of its own frame");
+        }
+    }
+    void retire(std::uint64_t completed) {
+        std::erase_if(reads, [&](const Read& read) { return read.frame <= completed; });
+    }
+};
+void kept_pages() {
+    Varied rasterizer;
+    GlyphCache cache(rasterizer);
+    GlyphAtlas atlas(cache, {10}, {16, 2, 64});
+    Host host{16, {}, {}};
+    const auto first = text_of({1, 2, 0, 1});
+    const auto cold = std::move(*atlas.prepare(first, 1).value);
+    check(cold.uploads.size() == 1 && cold.uploads[0].image.value == 10 && cold.uploads[0].width == 4 + 5 &&
+              cold.uploads[0].height == 5,
+          "Glyphs side by side must be one upload");
+    check(*atlas.prepare(first, 1).value == cold, "What was not submitted must be uploaded again");
+    host.draw(cold, first, cache);
+    atlas.submitted(host.frame);
+
+    auto profiler = std::move(*FrameProfiler::create({.enabled = true}).value);
+    profiler.begin();
+    const auto warm = std::move(*atlas.prepare(first, 1, &profiler).value);
+    (void)profiler.end(FrameOutcome::accepted);
+    check(warm.uploads.empty() && warm.draw_list == cold.draw_list, "A warm frame must upload nothing");
+    const auto counted = profiler.snapshot(1).frames.back();
+    check(counted.counter(WorkCounter::glyph_misses) == 0 && counted.counter(WorkCounter::atlas_glyphs) == 2 &&
+              counted.counter(WorkCounter::atlas_pages) == 1 && counted.counter(WorkCounter::atlas_bytes) == 256 &&
+              counted.counter(WorkCounter::atlas_used_bytes) == 4 * 4 + 5 * 5,
+          "The counters must tell what the pages hold");
+    host.draw(warm, first, cache);
+    atlas.submitted(host.frame);
+
+    const auto more = text_of({2, 3});
+    const auto added = std::move(*atlas.prepare(more, 1).value);
+    check(added.uploads.size() == 1 && added.uploads[0].width == 6, "Only the new glyph must be uploaded");
+    host.draw(added, more, cache);
+    atlas.submitted(host.frame);
+
+    // A replaced face uploads its glyphs elsewhere while the old ones are still drawn.
+    rasterizer.revision = 2;
+    const auto replaced = std::move(*atlas.prepare(first, 1).value);
+    check(!replaced.uploads.empty(), "A replaced face must upload its glyphs again");
+    host.draw(replaced, first, cache);
+    atlas.submitted(host.frame);
+
+    atlas.reset();
+    host = Host{16, {}, {}};
+    const auto again = std::move(*atlas.prepare(first, 1).value);
+    check(!again.uploads.empty() && again.uploads[0].image.value == 10, "After a reset every glyph is new");
+    host.draw(again, first, cache);
+}
+void emptied_pages() {
+    Varied rasterizer;
+    GlyphCache cache(rasterizer);
+    // Glyph 19 takes 7x8 texels with its gutter: two fill the upper half of a 16x16 page, and four the whole of it.
+    const auto big = [](std::uint32_t n) { return 19 + n * 35; };
+    GlyphAtlas atlas(cache, {1}, {16, 1, 64});
+    const auto one = text_of({big(0), big(1)}), two = text_of({big(2), big(3)}), three = text_of({big(4), big(5)});
+    check(bool(atlas.prepare(one, 1)), "The first glyphs must fit");
+    atlas.submitted(1);
+    check(bool(atlas.prepare(two, 1)), "The next glyphs must fit beside them");
+    atlas.submitted(2);
+    check(has(atlas.prepare(three, 1).diagnostics, "glyph_atlas_busy", "/commands/0/run/glyphs/0"),
+          "A page that unretired frames read must not be emptied");
+    atlas.retire(1);
+    check(has(atlas.prepare(three, 1).diagnostics, "glyph_atlas_busy", "/commands/0/run/glyphs/0"),
+          "Every frame that used the page must retire");
+    atlas.retire(2);
+    const auto reused = atlas.prepare(three, 1);
+    check(reused && reused.value->uploads.size() == 1 && reused.value->uploads[0].x == 0 &&
+              reused.value->uploads[0].y == 0,
+          "A retired page must be used again from its start");
+    atlas.submitted(3);
+    atlas.retire(3);
+    // The page holds glyphs this list needs and some it does not, so all of them are placed anew.
+    const auto mixed = text_of({big(4), big(0), big(1), big(2)});
+    const auto placed = atlas.prepare(mixed, 1);
+    check(placed && placed.value->draw_list.commands.size() == 4, "A list that fits an empty atlas must prepare");
+    const auto five = text_of({big(0), big(1), big(2), big(3), big(4)});
+    check(has(atlas.prepare(five, 1).diagnostics, "glyph_atlas_full", "/commands/0/run/glyphs/4"),
+          "A list that fits no empty atlas must say so");
+    check(bool(atlas.prepare(mixed, 1)), "A failure must leave the atlas usable");
+
+    GlyphAtlas pages(cache, {1}, {16, 2, 64});
+    const auto full = text_of({big(0), big(1), big(2), big(3)}), other = text_of({big(4), big(5), big(6), big(7)});
+    (void)*pages.prepare(full, 1).value;
+    pages.submitted(1);
+    (void)*pages.prepare(other, 1).value;
+    pages.submitted(2);
+    (void)*pages.prepare(full, 1).value;
+    pages.submitted(3);
+    pages.retire(3);
+    const auto next = pages.prepare(text_of({big(8)}), 1);
+    check(next && next.value->uploads.size() == 1 && next.value->uploads[0].image.value == 2,
+          "The least recently used page must go first");
+}
+// Frames of changing text, two or three in flight, with faces replaced and frames dropped, in a small atlas.
+void frames_in_flight() {
+    Varied rasterizer;
+    GlyphCache cache(rasterizer, {512, 32});
+    GlyphAtlas atlas(cache, {1}, {32, 3, 256});
+    Host host{32, {}, {}};
+    std::mt19937 random(7);
+    std::size_t busy = 0, warm = 0, drawn = 0;
+    for (int step = 0; step < 3000; ++step) {
+        if (step % 97 == 0) ++rasterizer.revision;
+        // A window of glyph IDs that drifts, so most of a frame is what the last one had.
+        std::vector<std::uint32_t> glyphs;
+        for (std::uint32_t i = 0; i < 20; ++i) glyphs.push_back(std::uint32_t(step) / 20 + random() % 24);
+        const auto list = text_of(glyphs);
+        auto update = atlas.prepare(list, 1);
+        if (!update) {
+            check(has(update.diagnostics, "glyph_atlas_busy", update.diagnostics.back().path), "Only frames may block");
+            ++busy;
+            host.retire(host.frame);
+            atlas.retire(host.frame);
+            update = atlas.prepare(list, 1);
+            check(bool(update), "A list that fits must prepare once its frames retired");
+        }
+        if (random() % 8 == 0) continue; // The host drops the frame.
+        host.draw(*update.value, list, cache);
+        atlas.submitted(host.frame);
+        ++drawn;
+        warm += update.value->uploads.empty();
+        if (const auto behind = 1 + random() % 2; host.frame > behind) {
+            host.retire(host.frame - behind);
+            atlas.retire(host.frame - behind);
+        }
+    }
+    check(busy > 0 && warm > drawn / 4, "The frames must meet a full atlas and reuse a warm one");
+}
 }
 int main() {
     try {
@@ -266,6 +472,9 @@ int main() {
         scrolled_text();
         clipped_glyphs();
         failures();
+        kept_pages();
+        emptied_pages();
+        frames_in_flight();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

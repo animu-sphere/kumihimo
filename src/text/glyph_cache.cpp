@@ -110,6 +110,7 @@ Result<std::shared_ptr<const GlyphBitmap>> GlyphCache::get(const GlyphRasterRequ
     return {std::move(bitmap), std::move(raster.diagnostics)};
 }
 
+std::uint64_t GlyphCache::face_revision(FontId font) const { return impl_->rasterizer.face_revision(font); }
 void GlyphCache::clear() {
     impl_->entries.clear();
     impl_->usage = {};
