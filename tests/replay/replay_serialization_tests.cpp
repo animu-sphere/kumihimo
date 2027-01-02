@@ -459,6 +459,7 @@ void text_editing_round_trips() {
     using namespace std::chrono_literals;
     auto source = recording();
     kumihimo::ReplayTextEditing full{.node = "start-label", .caret = 3, .begin = 1, .end = 3, .composing = true};
+    full.clauses = {{1, 2, true}, {2, 3}};
     full.caret_color = {1, 0, 0, 1};
     full.range_color = {0, 1, 0, .5f};
     full.blink = {5us, 530'000us, 5'000'000us};
@@ -476,6 +477,13 @@ void text_editing_round_trips() {
     const auto unknown = kumihimo::load_replay(changed(json, "{\"caret\":0,", "{\"caret\":0,\"text\":\"a\","));
     check(!unknown && has(unknown.diagnostics, "unknown_field", "/steps/0/text_editing/text"),
           "An unknown editing field must be rejected");
+    check(json.find("\"clauses\":[{\"begin\":1,\"end\":2,\"target\":true},{\"begin\":2,\"end\":3}]") !=
+              std::string::npos,
+          "Clauses must be written in order, with the target marked");
+    auto divided = source;
+    std::get<kumihimo::ReplayEditing>(divided.steps[2]).text_editing->clauses = {{1, 2}};
+    check(has(kumihimo::save_replay(divided).diagnostics, "invalid_clauses", "/steps/2/text_editing/clauses"),
+          "Clauses that do not divide the preedit must be rejected");
     auto invalid = source;
     auto& wrong = *std::get<kumihimo::ReplayReload>(invalid.steps[3]).text_editing;
     wrong.node.clear();

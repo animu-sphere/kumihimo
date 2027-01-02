@@ -520,7 +520,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
             if (!target || !revealed(geometry(*target))) return {};
             return geometry(*target).border_box;
         };
-        // The runtime routes IME sessions to the focused text field and places the candidate window at its caret.
+        // The runtime routes IME sessions to the focused text field and says where the IME's windows belong.
         window.editing = [&] { return app.editing(); };
         window.composition = [&](settings_native::Window::ImeEvent event) {
             using Kind = settings_native::Window::ImeKind;
@@ -529,10 +529,11 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                               : event.kind == Kind::update ? Step::update
                               : event.kind == Kind::commit ? Step::commit
                                                            : Step::cancel;
-            take(app.ime({step, std::move(event.text), event.caret}));
+            take(app.ime({step, std::move(event.text), event.caret, std::move(event.clauses)}));
             settle();
         };
         window.caret = [&] { return app.caret(); };
+        window.candidate_anchor = [&] { return app.candidate_anchor(); };
         window.resized = [&](Size available) {
             take(app.resize(available));
             settle();

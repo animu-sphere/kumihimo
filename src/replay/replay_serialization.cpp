@@ -725,13 +725,23 @@ std::optional<ReplayTextEditing> text_editing(const Object& o, const std::string
     if (found == o.end()) return std::nullopt;
     const auto at = path + "/text_editing";
     const auto& editing = object(found->second, at, {"node", "caret"},
-                                 {"begin", "end", "composing", "caret_color", "range_color", "blink"});
+                                 {"begin", "end", "composing", "clauses", "caret_color", "range_color", "blink"});
     ReplayTextEditing result;
     result.node = string(editing.at("node"), at + "/node");
     result.caret = unsigned32(editing.at("caret"), at + "/caret");
     if (editing.contains("begin")) result.begin = unsigned32(editing.at("begin"), at + "/begin");
     if (editing.contains("end")) result.end = unsigned32(editing.at("end"), at + "/end");
     if (editing.contains("composing")) result.composing = boolean(editing.at("composing"), at + "/composing");
+    if (editing.contains("clauses")) {
+        const auto& clauses = array(editing.at("clauses"), at + "/clauses");
+        for (std::size_t i = 0; i < clauses.size(); ++i) {
+            const auto where = at + "/clauses/" + std::to_string(i);
+            const auto& clause = object(clauses[i], where, {"begin", "end"}, {"target"});
+            result.clauses.push_back({unsigned32(clause.at("begin"), where + "/begin"),
+                                      unsigned32(clause.at("end"), where + "/end"),
+                                      clause.contains("target") && boolean(clause.at("target"), where + "/target")});
+        }
+    }
     if (editing.contains("caret_color")) result.caret_color = color(editing.at("caret_color"), at + "/caret_color");
     if (editing.contains("range_color")) result.range_color = color(editing.at("range_color"), at + "/range_color");
     if (editing.contains("blink")) {
@@ -1597,6 +1607,16 @@ void write_editing(Object& result, const std::optional<ReplayTextEditing>& editi
     if (editing->begin) value["begin"] = number(editing->begin);
     if (editing->end) value["end"] = number(editing->end);
     if (editing->composing) value["composing"] = JsonValue{true};
+    if (!editing->clauses.empty()) {
+        Array clauses;
+        for (const auto& clause : editing->clauses) {
+            Object written{{"begin", number(static_cast<double>(clause.begin))},
+                           {"end", number(static_cast<double>(clause.end))}};
+            if (clause.target) written["target"] = JsonValue{true};
+            clauses.push_back(JsonValue{std::move(written)});
+        }
+        value["clauses"] = JsonValue{std::move(clauses)};
+    }
     if (editing->caret_color) value["caret_color"] = color_json(*editing->caret_color);
     if (editing->range_color) value["range_color"] = color_json(*editing->range_color);
     if (editing->blink) {

@@ -296,7 +296,7 @@ struct RuntimeClipboard {
 };
 
 // How the runtime paints the caret and the selection of the focused text field. While a composition is open, its
-// preedit is underlined in the caret's color instead of a selection.
+// preedit is underlined in the caret's color instead of a selection, its clauses one by one (preedit_underlines).
 struct TextEditingLook {
     std::optional<Color> caret; // The color of the field's text when absent, so it follows the theme.
     Color selection{.2f, .4f, .85f, .3f};
@@ -404,14 +404,15 @@ struct RuntimeUpdate {
     std::vector<Diagnostic> diagnostics;
 };
 
-// One step of a platform IME session as the host normalizes it: start, a whole replacement preedit with its caret, the
-// result text to commit, or cancel. The host converts platform strings to UTF-8 and UTF-16 offsets to UTF-8 byte
+// One step of a platform IME session as the host normalizes it: start, a whole replacement preedit with its caret and
+// clauses, the result text to commit, or cancel. The host converts platform strings to UTF-8 and UTF-16 offsets to UTF-8 byte
 // offsets first, and delivers each result once: as a commit, never also as TextInput.
 struct ImeStep {
     enum class Kind : std::uint8_t { start, update, commit, cancel };
     Kind kind = Kind::start;
     std::string text;      // An update's preedit or a commit's result.
     std::size_t caret = 0; // An update's caret: a UTF-8 byte offset at a scalar boundary within its preedit.
+    std::vector<PreeditClause> clauses; // How an update's preedit divides, in offsets within it; empty when unknown.
 };
 
 // Joins one session, its commands and the full-tree presentation stages for an ordinary application on its
@@ -793,9 +794,12 @@ public:
     // Author ID of the text field holding the open composition; absent when none is open.
     std::optional<std::string> composing() const;
     // The caret rectangle in root coordinates in the composing text field, else the focused one, as its value Text
-    // presents it with any preedit, for the host to place the platform's composition and candidate windows; absent without
+    // presents it with any preedit, for the host to place the platform's composition window; absent without
     // such a field or when its value Text is not laid out.
     std::optional<Rect> caret() const;
+    // What the platform's candidate window belongs beside, in root coordinates: the first row of the clause being
+    // converted, or the caret() while there is none.
+    std::optional<Rect> candidate_anchor() const;
     // For a host whose platform reports another caret setting while it runs, as RuntimeOptions::text_editing gave it.
     void caret_blink(CaretBlinkOptions);
     // Author ID of the Slider, SplitPane, scrollbar, reordering collection or DockSpace whose drag holds a pointer, of

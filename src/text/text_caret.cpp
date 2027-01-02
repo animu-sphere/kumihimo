@@ -106,6 +106,35 @@ std::vector<Rect> text_underlines(std::vector<Rect> rows) {
     return rows;
 }
 
+bool divides_preedit(std::span<const PreeditClause> clauses, std::size_t begin, std::size_t end) {
+    if (clauses.empty()) return true;
+    for (const auto& clause : clauses) {
+        if (clause.begin != begin || clause.end <= clause.begin) return false;
+        begin = clause.end;
+    }
+    return begin == end && std::ranges::count(clauses, true, &PreeditClause::target) <= 1;
+}
+
+std::vector<Rect> preedit_underlines(const TextCaretLayout& carets, std::size_t begin, std::size_t end,
+                                     std::span<const PreeditClause> clauses) {
+    if (clauses.empty()) return text_underlines(carets.range(begin, end));
+    constexpr float gap = 2;
+    const bool converting = std::ranges::find(clauses, true, &PreeditClause::target) != clauses.end();
+    std::vector<Rect> result;
+    for (const auto& clause : clauses) {
+        auto rows = text_underlines(carets.range(clause.begin, clause.end));
+        if (converting && !clause.target)
+            for (auto& row : rows) {
+                row.origin.y += row.size.height / 2;
+                row.size.height /= 2;
+            }
+        if (!rows.empty() && &clause != &clauses.back() && rows.back().size.width > 2 * gap)
+            rows.back().size.width -= gap;
+        result.insert(result.end(), rows.begin(), rows.end());
+    }
+    return result;
+}
+
 Result<TextCaretLayout> layout_text_carets(TextShaper& shaper, std::string_view utf8, const TextStyle& style,
                                            const TextConstraints& constraints) {
     auto shaped = shaper.shape(utf8, style, constraints);

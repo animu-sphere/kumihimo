@@ -551,6 +551,17 @@ void editing_paint() {
     check(rects.size() == 2 && rects[0].rect.size == Size{16, 2} && rects[0].color == rects[1].color &&
               rects[1].rect == *app.caret(),
           "A preedit must be underlined");
+    check(app.candidate_anchor() == app.caret(), "Candidates must open beside the caret before a conversion");
+    (void)take(app.ime({ImeStep::Kind::update, "abc", 3, {{0, 1, true}, {1, 3}}}));
+    (void)take(plain.ime({ImeStep::Kind::update, "abc", 3, {{0, 1, true}, {1, 3}}}));
+    rects = added();
+    check(rects.size() == 3 && rects[0].rect.size == Size{6, 2} && rects[1].rect.size == Size{16, 1} &&
+              rects[1].rect.origin.x == rects[0].rect.origin.x + 8,
+          "Clauses must be underlined by themselves, the converted one more strongly");
+    const auto anchor = *app.candidate_anchor();
+    check(anchor.origin == Point{rects[0].rect.origin.x, app.caret()->origin.y} && anchor.size.width == 8 &&
+              anchor.size.height == app.caret()->size.height,
+          "Candidates must open beside the clause being converted");
     (void)take(app.ime({ImeStep::Kind::cancel}));
     (void)take(plain.ime({ImeStep::Kind::cancel}));
 
@@ -577,6 +588,8 @@ void editing_paint() {
     (void)take(app.ime({ImeStep::Kind::start}));
     (void)take(app.ime({ImeStep::Kind::update, "ab", 1}));
     check(played_frame(), "Playback must underline a preedit");
+    (void)take(app.ime({ImeStep::Kind::update, "abc", 1, {{0, 1}, {1, 3, true}}}));
+    check(played_frame(), "Playback must underline the clauses of a preedit");
     (void)take(app.ime({ImeStep::Kind::cancel}));
     (void)take(plain.ime({ImeStep::Kind::start}));
     (void)take(plain.ime({ImeStep::Kind::cancel}));
