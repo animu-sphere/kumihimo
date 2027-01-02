@@ -460,7 +460,7 @@ A file of `style` and `token` declarations and imports alone is a style module, 
 | Token type | Fields |
 | --- | --- |
 | `color` | `background`, `color`, `border_color`, `outline_color`, a shader fill's, shape's or effect's color parameters, and a shader fill's `fallback` |
-| `number` | `gap`, `corner_radius`, `grow`, `font_size`, `outline_width`, `outline_offset`, and a shader fill's, shape's or effect's number parameters |
+| `number` | `gap`, `corner_radius`, `grow`, `font_size`, `letter_spacing`, `outline_width`, `outline_offset`, and a shader fill's, shape's or effect's number parameters |
 | `edges` | `padding`, `margin`, `border` (one, two or four numbers) |
 | `size` | `width`, `height` (points, a percentage, `min_content`, `max_content` or `fit_content`) |
 | `font` | `font` (a name the host registered or a font the file imports) |
@@ -549,6 +549,8 @@ The stops, separated by commas, are two or more colors, each a hex color, `rgb(.
 `color_matrix` [recolors the element and its descendants](rendering.md#implemented-layer-color-matrices) as one group, in an element or a style and its state, part and variant blocks. It takes `saturation(<amount>)` and `brightness(<amount>)`, one or more applied in order, each with a number from 0 to 16; the twelve numbers of a C++ `ColorMatrix`; or `none`. `color_matrix: saturation(0) brightness(0.6)` in a `disabled` block grays and dims whatever the control paints, and `transition { color_matrix: 150ms }` eases it. The amounts are written out: a name there is `view_syntax`, and an amount or a value out of range is `view_value`.
 
 `text_overflow: ellipsis` keeps a Text on one line that [ends with an ellipsis](text.md#implemented-ellipsis) where it does not fit, and `wrap` is the default; it is also written in a style and its state, part and variant blocks. In a Row, give the Text `shrink: 1` so that it narrows.
+
+`letter_spacing: 1.5` adds that many points [after every character](text.md#implemented-letter-spacing) of the element's text and of its descendants', and a negative number closes letters up; it is also written in a style and its state, part and variant blocks, where it takes a `number` token.
 
 `blur: 6` [blurs the element and its descendants](rendering.md#implemented-layer-blur) as one group by a radius from 0, the default, to 64 points, also in a style and its blocks; `backdrop_blur` blurs what is behind the element. `transition { blur: 200ms }` eases it.
 

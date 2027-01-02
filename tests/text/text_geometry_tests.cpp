@@ -53,10 +53,14 @@ GlyphRun shaped(TextShaper& shaper, std::string_view text, FontId font) {
     check(bool(result), "Shaping failed: " + std::string(text));
     return std::move(*result.value);
 }
-TextCaretLayout carets(TextShaper& shaper, std::string_view text, FontId font, const TextConstraints& width = {}) {
-    auto result = layout_text_carets(shaper, text, style_of(font), width);
+TextCaretLayout carets(TextShaper& shaper, std::string_view text, const TextStyle& style,
+                       const TextConstraints& width = {}) {
+    auto result = layout_text_carets(shaper, text, style, width);
     check(bool(result), "Caret layout failed: " + std::string(text));
     return std::move(*result.value);
+}
+TextCaretLayout carets(TextShaper& shaper, std::string_view text, FontId font, const TextConstraints& width = {}) {
+    return carets(shaper, text, style_of(font), width);
 }
 void check_stops(const TextCaretLayout& layout, const std::vector<TextCaretStop>& expected, const std::string& name) {
     const auto& stops = layout.lines.at(0).stops;
@@ -67,7 +71,7 @@ void check_stops(const TextCaretLayout& layout, const std::vector<TextCaretStop>
 }
 
 // What every text has to satisfy on every face, whole and wrapped.
-void agreement(TextShaper& shaper, const std::string& backend) {
+void agreement(TextShaper& shaper, const std::string& backend, float spacing) {
     const std::string texts[] = {
         "office affine ->=> fi",
         "q\xcc\x83 x\xcc\xa3y l\xcc\x83l W\xcd\x9c e\xcc\x81\xcc\xa3",
@@ -80,11 +84,13 @@ void agreement(TextShaper& shaper, const std::string& backend) {
             for (const std::optional<float> width :
                  {std::optional<float>{}, std::optional<float>{260.f}, std::optional<float>{0.f}}) {
                 const auto name = backend + " font " + std::to_string(font.value) + " width " +
-                                  std::to_string(width.value_or(-1)) + ": " + text;
-                const auto style = style_of(font);
+                                  std::to_string(width.value_or(-1)) + " spacing " + std::to_string(spacing) + ": " +
+                                  text;
+                auto style = style_of(font);
+                style.letter_spacing = spacing;
                 const auto run = shaper.shape(text, style, {width});
                 const auto measured = shaper.measure(text, style, {width});
-                const auto layout = carets(shaper, text, font, {width});
+                const auto layout = carets(shaper, text, style, {width});
                 check(run && measured && run.value->metrics == *measured.value, name + ": measurement differs");
                 check(layout.lines.size() == run.value->metrics.lines, name + ": rows differ");
                 float widest = 0;
@@ -195,6 +201,39 @@ void ellipses(TextShaper& shaper, const std::string& backend) {
             }
 }
 
+// Spacing moves every character by the same step, draws the letters of a ligature apart and keeps marks in place.
+void letter_spacing(TextShaper& shaper, const std::string& backend) {
+    for (const auto font : {noto, japanese, inter, mono})
+        for (const std::string text : {"office", "a->b", "xe\xcc\x81q\xcc\x83x\xcc\xa3", "AV 日本語 か\xe3\x82\x99x"}) {
+            const auto name = backend + " font " + std::to_string(font.value) + " spaced: " + text;
+            // A spacing too small to see still draws the letters apart, so only the step differs.
+            auto tight = style_of(font), wide = tight;
+            tight.letter_spacing = 1e-6f;
+            wide.letter_spacing = 10;
+            const auto a = carets(shaper, text, tight), b = carets(shaper, text, wide);
+            const auto &from = a.lines[0].stops, &to = b.lines[0].stops;
+            check(from.size() == to.size(), name + ": stops differ");
+            for (std::size_t i = 0; i < from.size(); ++i)
+                check(near(to[i].x, from[i].x + 10.f * static_cast<float>(i)),
+                      name + ": stop " + std::to_string(i) + " is at " + std::to_string(to[i].x));
+            const auto before = *shaper.shape(text, tight).value, after = *shaper.shape(text, wide).value;
+            check(before.glyphs.size() == after.glyphs.size(), name + ": glyphs differ");
+            for (std::size_t i = 0; i < after.glyphs.size(); ++i) {
+                const auto& glyph = after.glyphs[i];
+                const auto moved = b.caret(glyph.cluster).origin.x - a.caret(glyph.cluster).origin.x;
+                check(glyph.id == before.glyphs[i].id && near(glyph.position.x - before.glyphs[i].position.x, moved),
+                      name + ": a glyph left its character");
+            }
+            const auto cut = shape_text(shaper, text, wide, {200.f}, TextOverflow::ellipsis);
+            check(cut && !exceeds(cut.value->metrics.size.width, 200), name + ": the ellipsis ignores the spacing");
+        }
+    auto style = style_of(noto);
+    style.letter_spacing = 10;
+    check(shaper.shape("office", style).value->glyphs.size() == 6, backend + ": spaced letters still join");
+    style.letter_spacing = -500;
+    check(near(shaper.measure("office", style).value->size.width, 0), backend + ": the pen runs backwards");
+}
+
 struct Drawn {
     std::uint32_t font, cluster;
     bool missing;
@@ -243,9 +282,13 @@ int main() {
         fallback(builtin, "Builtin");
         ellipses(advanced, "Advanced");
         ellipses(builtin, "Builtin");
-        agreement(advanced, "Advanced");
-        agreement(builtin, "Builtin");
-        std::cout << "Mark, ligature, fallback and caret geometry checks passed on both shapers.\n";
+        letter_spacing(advanced, "Advanced");
+        letter_spacing(builtin, "Builtin");
+        for (const float spacing : {0.f, 7.5f, -4.f}) {
+            agreement(advanced, "Advanced", spacing);
+            agreement(builtin, "Builtin", spacing);
+        }
+        std::cout << "Mark, ligature, fallback, letter spacing and caret geometry checks passed on both shapers.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

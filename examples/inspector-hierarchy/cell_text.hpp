@@ -46,38 +46,47 @@ public:
         run.metrics.line_height = line;
         run.metrics.baseline = (line - style.size) / 2 + style.size * PlaceholderTextShaper::ascent_em;
         std::uint32_t lines = 1;
-        std::size_t column = 0, widest = 0;
+        std::size_t column = 0;
+        float spaced = 0, spacing = 0; // Letter spacing before the pen, and after the cluster being placed.
+        float widest = 0;
         std::size_t cluster_end = 0; // Of the grapheme cluster being placed, which stays on one line.
+        const auto end_line = [&] {
+            widest = std::max(widest, static_cast<float>(column) * advance + spaced);
+            column = 0;
+            spaced = 0;
+        };
         for (std::size_t i = 0; i < utf8.size();) {
             const auto start = static_cast<std::uint32_t>(i);
             const auto scalar = decode(utf8, i);
             if (scalar == '\n') {
-                widest = std::max(widest, column);
-                column = 0;
+                end_line();
                 ++lines;
                 continue;
             }
             const auto width = cells(scalar);
-            if (constraints.max_width && start >= cluster_end) {
+            if ((constraints.max_width || style.letter_spacing != 0) && start >= cluster_end) {
                 cluster_end = kumihimo::text_grapheme_right(utf8, start);
                 std::size_t whole = 0;
                 for (std::size_t at = start; at < cluster_end;) whole += cells(decode(utf8, at));
-                if (column > 0 &&
-                    kumihimo::exceeds(static_cast<float>(column + whole) * advance, *constraints.max_width)) {
-                    widest = std::max(widest, column);
-                    column = 0;
+                spacing = kumihimo::letter_spacing_after(utf8.substr(start, cluster_end - start), style,
+                                                         static_cast<float>(whole) * advance);
+                if (constraints.max_width && column > 0 &&
+                    kumihimo::exceeds(static_cast<float>(column + whole) * advance + spaced + spacing,
+                                      *constraints.max_width)) {
+                    end_line();
                     ++lines;
                 }
             }
-            run.glyphs.push_back(
-                {scalar,
-                 start,
-                 {static_cast<float>(column) * advance, run.metrics.baseline + static_cast<float>(lines - 1) * line},
-                 style.font});
+            run.glyphs.push_back({scalar,
+                                  start,
+                                  {static_cast<float>(column) * advance + spaced,
+                                   run.metrics.baseline + static_cast<float>(lines - 1) * line},
+                                  style.font});
             column += width;
+            if (i == cluster_end) spaced += spacing;
         }
-        widest = std::max(widest, column);
-        run.metrics.size = {static_cast<float>(widest) * advance, static_cast<float>(lines) * line};
+        end_line();
+        run.metrics.size = {widest, static_cast<float>(lines) * line};
         run.metrics.lines = lines;
         return {std::move(run), {}};
     }

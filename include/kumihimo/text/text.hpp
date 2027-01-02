@@ -30,6 +30,7 @@ struct TextStyle {
     float size = 16;                  // Logical units per em; finite and positive.
     std::optional<float> line_height; // Logical units; absent selects the shaper's default.
     std::uint16_t weight = 400;       // 1-1000.
+    float letter_spacing = 0;         // Logical units added after every character; finite, and may be negative.
     bool operator==(const TextStyle&) const = default;
 };
 
@@ -109,6 +110,10 @@ protected:
 };
 
 std::vector<Diagnostic> validate(const TextStyle&, std::string_view path = "");
+// What `letter_spacing` adds after one grapheme cluster that is `advance` wide: nothing after a control character, such
+// as a tab or a zero width space, and a negative spacing takes back at most the advance. Every shaper of the library
+// spaces by this rule, and a host's own shaper that supports spacing does too, in measurement and shaping alike.
+float letter_spacing_after(std::string_view cluster, const TextStyle&, float advance);
 // Input checks shared by every shaper: style errors under /style, width errors under
 // /constraints, then text_too_long (above 4 GiB) or invalid_utf8 at /text.
 std::vector<Diagnostic> validate_text_input(std::string_view utf8, const TextStyle&, const TextConstraints& = {});

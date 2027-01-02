@@ -1,6 +1,7 @@
 #include <kumihimo/text/text.hpp>
 #include <kumihimo/text/text_boundary.hpp>
 #include "../detail/decode_scalar.hpp"
+#include "../detail/letter_spacing.hpp"
 #include "../detail/style_checks.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
@@ -22,6 +23,15 @@ void detail::check_text_style(const TextStyle& style, const Path& path, std::vec
     if (style.line_height) check.positive(*style.line_height, path + "/line_height");
     if (style.weight < 1 || style.weight > 1000)
         check.error("out_of_range", path + "/weight", "Expected a font weight in [1, 1000].");
+    check.finite(style.letter_spacing, path + "/letter_spacing");
+}
+
+float letter_spacing_after(std::string_view cluster, const TextStyle& style, float advance) {
+    std::size_t at = 0;
+    if (style.letter_spacing == 0 || cluster.empty() ||
+        !detail::takes_letter_spacing(detail::decode_scalar(cluster, at)))
+        return 0;
+    return std::max(style.letter_spacing, -advance);
 }
 
 std::vector<Diagnostic> validate(const TextStyle& style, std::string_view path) {
@@ -54,35 +64,43 @@ Result<GlyphRun> PlaceholderTextShaper::shape(std::string_view utf8, const TextS
     run.metrics.baseline = (line - style.size) / 2 + style.size * ascent_em;
     std::uint32_t lines = 1;
     std::size_t column = 0;
-    std::size_t widest = 0;
+    float spaced = 0, spacing = 0; // Letter spacing before the pen, and after the cluster being placed.
+    float widest = 0;
     std::size_t cluster_end = 0; // Of the grapheme cluster being placed, which stays on one line.
+    const auto end_line = [&] {
+        widest = std::max(widest, static_cast<float>(column) * advance + spaced);
+        column = 0;
+        spaced = 0;
+    };
     for (std::size_t i = 0; i < utf8.size();) {
         const auto start = static_cast<std::uint32_t>(i);
         const auto scalar = static_cast<std::uint32_t>(detail::decode_scalar(utf8, i));
         if (scalar == '\n') {
-            widest = std::max(widest, column);
-            column = 0;
+            end_line();
             ++lines;
             continue;
         }
-        if (constraints.max_width && start >= cluster_end) {
+        if ((constraints.max_width || style.letter_spacing != 0) && start >= cluster_end) {
             cluster_end = text_grapheme_right(utf8, start);
-            const auto width = scalars(utf8.substr(start, cluster_end - start));
-            if (column > 0 && exceeds(static_cast<float>(column + width) * advance, *constraints.max_width)) {
-                widest = std::max(widest, column);
-                column = 0;
+            const auto cluster = utf8.substr(start, cluster_end - start);
+            const auto width = scalars(cluster);
+            spacing = letter_spacing_after(cluster, style, static_cast<float>(width) * advance);
+            if (constraints.max_width && column > 0 &&
+                exceeds(static_cast<float>(column + width) * advance + spaced + spacing, *constraints.max_width)) {
+                end_line();
                 ++lines;
             }
         }
-        run.glyphs.push_back(
-            {scalar,
-             start,
-             {static_cast<float>(column) * advance, run.metrics.baseline + static_cast<float>(lines - 1) * line},
-             style.font});
+        run.glyphs.push_back({scalar,
+                              start,
+                              {static_cast<float>(column) * advance + spaced,
+                               run.metrics.baseline + static_cast<float>(lines - 1) * line},
+                              style.font});
         ++column;
+        if (i == cluster_end) spaced += spacing;
     }
-    widest = std::max(widest, column);
-    run.metrics.size = {static_cast<float>(widest) * advance, static_cast<float>(lines) * line};
+    end_line();
+    run.metrics.size = {widest, static_cast<float>(lines) * line};
     run.metrics.lines = lines;
     return {std::move(run), {}};
 }

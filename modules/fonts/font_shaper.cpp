@@ -1,6 +1,7 @@
 #include <kumihimo/fonts/font_shaper.hpp>
 #include "../../src/detail/font_registry.hpp"
 #include "../../src/detail/grapheme_breaks.hpp"
+#include "../../src/detail/letter_spacing.hpp"
 #include <kumihimo/text/text_boundary.hpp>
 #include <hb-ot.h>
 #include <hb.h>
@@ -9,6 +10,7 @@
 #include FT_OUTLINE_H
 #include FT_PARAMETER_TAGS_H
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cmath>
 #include <cstdint>
@@ -61,6 +63,7 @@ struct Shaped {
     hb_position_t advance;
     hb_position_t x_offset;
     hb_position_t y_offset;
+    double extra = 0; // Letter spacing after the glyph, in logical units.
 };
 
 std::vector<Diagnostic> invalid_font(std::string message) {
@@ -122,6 +125,7 @@ double advance_width(const std::vector<Shaped>& glyphs, double size) {
     }
     double width = 0;
     for (const auto& [face, units] : advances) width += units * (size / face->upem);
+    for (const auto& glyph : glyphs) width += glyph.extra;
     return width;
 }
 
@@ -148,9 +152,10 @@ struct FontShaper::Impl {
     }
 
     // Shapes line[begin, end) with the rest of the line as context and appends its glyphs; an
-    // invalid direction is guessed from the text. Returns false when the buffer cannot hold it.
+    // invalid direction is guessed from the text. `apart` keeps letters from joining into optional
+    // ligatures. Returns false when the buffer cannot hold it.
     bool shape_segment(const Face& face, FontId font, std::string_view line, std::uint32_t begin, std::uint32_t end,
-                       hb_direction_t direction, std::vector<Shaped>& out) {
+                       hb_direction_t direction, bool apart, std::vector<Shaped>& out) {
         hb_buffer_t* segment = buffer.get();
         hb_buffer_clear_contents(segment);
         if (line.size() > INT_MAX) return false;
@@ -159,7 +164,13 @@ struct FontShaper::Impl {
         hb_buffer_set_direction(segment, direction);
         hb_buffer_set_language(segment, language);
         hb_buffer_guess_segment_properties(segment);
-        hb_shape(face.font.get(), segment, nullptr, 0);
+        static constexpr std::array<hb_feature_t, 3> separate{{
+            {HB_TAG('l', 'i', 'g', 'a'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
+            {HB_TAG('c', 'l', 'i', 'g'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
+            {HB_TAG('c', 'a', 'l', 't'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
+        }};
+        hb_shape(face.font.get(), segment, apart ? separate.data() : nullptr,
+                 apart ? static_cast<unsigned>(separate.size()) : 0);
         unsigned count = 0;
         const auto* infos = hb_buffer_get_glyph_infos(segment, &count);
         const auto* positions = hb_buffer_get_glyph_positions(segment, nullptr);
@@ -170,16 +181,25 @@ struct FontShaper::Impl {
     }
 
     bool shape_line(const Face& face, FontId font, const std::vector<FontId>& stack, std::string_view text,
-                    std::vector<Shaped>& glyphs, hb_direction_t& direction) {
+                    const TextStyle& style, std::vector<Shaped>& glyphs, hb_direction_t& direction) {
+        if (!shape_faces(face, font, stack, text, style.letter_spacing != 0, glyphs, direction)) return false;
+        detail::space_letters(glyphs, text, style.letter_spacing, [&style](const Shaped& glyph) {
+            return glyph.advance * (static_cast<double>(style.size) / glyph.face->upem);
+        });
+        return true;
+    }
+
+    bool shape_faces(const Face& face, FontId font, const std::vector<FontId>& stack, std::string_view text, bool apart,
+                     std::vector<Shaped>& glyphs, hb_direction_t& direction) {
         glyphs.clear();
         direction = HB_DIRECTION_LTR;
         const auto length = static_cast<std::uint32_t>(text.size());
         if (length == 0) return true;
-        if (!shape_segment(face, font, text, 0, length, HB_DIRECTION_INVALID, glyphs)) return false;
+        if (!shape_segment(face, font, text, 0, length, HB_DIRECTION_INVALID, apart, glyphs)) return false;
         direction = hb_buffer_get_direction(buffer.get());
         const auto replace = [&](const Face& with, FontId id, const Range& range) {
             std::vector<Shaped> replacement;
-            if (!shape_segment(with, id, text, range.first, range.second, direction, replacement)) return false;
+            if (!shape_segment(with, id, text, range.first, range.second, direction, apart, replacement)) return false;
             const auto inside = [&range](const Shaped& glyph) {
                 return glyph.cluster >= range.first && glyph.cluster < range.second;
             };
@@ -399,7 +419,7 @@ Result<GlyphRun> FontShaper::shape(std::string_view utf8, const TextStyle& style
         do {
             const auto remaining = text.substr(consumed);
             hb_direction_t direction;
-            if (!impl_->shape_line(face, primary, fallbacks, remaining, glyphs, direction)) return too_long();
+            if (!impl_->shape_line(face, primary, fallbacks, remaining, style, glyphs, direction)) return too_long();
             if (constraints.max_width && direction != HB_DIRECTION_LTR)
                 return {std::nullopt,
                         {{"unsupported_wrapping_direction",
@@ -425,7 +445,7 @@ Result<GlyphRun> FontShaper::shape(std::string_view utf8, const TextStyle& style
                     const auto opportunity = breaks[consumed + boundary];
                     if (opportunity == TextBreak::prohibited) continue;
                     std::vector<Shaped> candidate;
-                    if (!impl_->shape_line(face, primary, fallbacks, remaining.substr(0, boundary), candidate,
+                    if (!impl_->shape_line(face, primary, fallbacks, remaining.substr(0, boundary), style, candidate,
                                            direction))
                         return too_long();
                     const bool overflow =
@@ -450,8 +470,9 @@ Result<GlyphRun> FontShaper::shape(std::string_view utf8, const TextStyle& style
             // Pens accumulate per face in font units and are scaled per glyph, so measurement
             // involves no accumulated rounding even when a line mixes faces.
             pens.clear();
-            const auto pen_x = [&pens, size](const Face* current, std::int64_t offset) {
-                double x = 0;
+            double spaced = 0;
+            const auto pen_x = [&pens, &spaced, size](const Face* current, std::int64_t offset) {
+                double x = spaced;
                 for (const auto& [owner, units] : pens)
                     x += static_cast<double>(units + (owner == current ? offset : 0)) * (size / owner->upem);
                 return x;
@@ -468,6 +489,7 @@ Result<GlyphRun> FontShaper::shape(std::string_view utf8, const TextStyle& style
                                        pen_y - static_cast<float>(glyph.y_offset * (size / glyph.face->upem))},
                                       FontId{glyph.font}});
                 pen->second += glyph.advance;
+                spaced += glyph.extra;
             }
             widest = std::max(widest, pen_x(nullptr, 0));
             ++lines;

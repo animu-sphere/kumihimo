@@ -2241,7 +2241,7 @@ struct detail::ViewLoader {
     // color of a border or an outline take a color or a gradient, every other property one type.
     static std::vector<std::pair<std::string_view, TokenDeclaration::Type>> token_fields(std::string_view name) {
         using T = TokenDeclaration::Type;
-        static constexpr std::array<std::tuple<std::string_view, std::string_view, T>, 21> fields{{
+        static constexpr std::array<std::tuple<std::string_view, std::string_view, T>, 22> fields{{
             {"background", "background", T::color},
             {"background", "background_gradient", T::gradient},
             {"color", "color", T::color},
@@ -2251,6 +2251,7 @@ struct detail::ViewLoader {
             {"corner_radius", "corner_radius", T::number},
             {"grow", "grow", T::number},
             {"font_size", "text/size", T::number},
+            {"letter_spacing", "text/letter_spacing", T::number},
             {"padding", "padding", T::edges},
             {"margin", "margin", T::edges},
             {"border", "border", T::edges},
@@ -2525,6 +2526,8 @@ struct detail::ViewLoader {
                 if (const auto found = font(*value, property.value.span)) style.text.font = *found;
         } else if (name == "font_size") {
             if (const auto value = number(property)) style.text.size = *value;
+        } else if (name == "letter_spacing") {
+            if (const auto value = number(property)) style.text.letter_spacing = *value;
         } else if (name == "font_role") {
             if (const auto value = keyword(property, font_role_words)) props.font_role = *value;
         } else if (name == "text_overflow") {

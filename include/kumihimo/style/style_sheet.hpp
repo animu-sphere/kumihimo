@@ -20,6 +20,7 @@ struct TextDeclarations {
     std::optional<float> size;
     std::optional<std::optional<float>> line_height; // Set to an empty optional to select the shaper default.
     std::optional<std::uint16_t> weight;
+    std::optional<float> letter_spacing;
     bool operator==(const TextDeclarations&) const = default;
 };
 

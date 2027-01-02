@@ -2,6 +2,7 @@
 #include "../../src/detail/decode_scalar.hpp"
 #include "../../src/detail/font_registry.hpp"
 #include "../../src/detail/grapheme_breaks.hpp"
+#include "../../src/detail/letter_spacing.hpp"
 #include <kumihimo/text/text_boundary.hpp>
 #include <algorithm>
 #include <cmath>
@@ -59,6 +60,7 @@ struct Shaped {
     std::int32_t advance;
     std::int32_t kern;
     std::int32_t offset;
+    double extra = 0; // Letter spacing after the glyph, in logical units.
 };
 
 std::vector<Diagnostic> invalid_font(std::string message) {
@@ -125,22 +127,30 @@ public:
         if (at == pens_.end()) at = pens_.insert(pens_.end(), {face, 0});
         at->second += units;
     }
+    void add(double extra) { extra_ += extra; }
     double x() const {
-        double x = 0;
+        double x = extra_;
         for (const auto& [face, units] : pens_) x += static_cast<double>(units) * (size_ / face->upem);
         return x;
     }
-    void clear() { pens_.clear(); }
+    void clear() {
+        pens_.clear();
+        extra_ = 0;
+    }
 
 private:
     double size_;
+    double extra_ = 0;
     std::vector<std::pair<const Face*, std::int64_t>> pens_;
 };
 
 // Width of glyphs[begin, end) as one line: every advance, and the kerning between them.
 double line_width(const std::vector<Shaped>& glyphs, std::size_t begin, std::size_t end, double size) {
     Pens pens(size);
-    for (auto i = begin; i < end; ++i) pens.add(glyphs[i].face, glyphs[i].advance + (i + 1 < end ? glyphs[i].kern : 0));
+    for (auto i = begin; i < end; ++i) {
+        pens.add(glyphs[i].face, glyphs[i].advance + (i + 1 < end ? glyphs[i].kern : 0));
+        pens.add(glyphs[i].extra);
+    }
     return pens.x();
 }
 
@@ -153,7 +163,7 @@ struct BuiltinFontShaper::Impl {
 
     // Glyphs of one LF-free line, in logical order, with clusters relative to the line.
     std::vector<Shaped> shape_line(const Face& primary, FontId font, const std::vector<FontId>& stack,
-                                   std::string_view text) const {
+                                   std::string_view text, const TextStyle& style) const {
         std::vector<Shaped> glyphs;
         const auto glyph_of = [](const Face& face, char32_t c) {
             return std::max(stbtt_FindGlyphIndex(&face.info, static_cast<int>(c)), 0);
@@ -218,6 +228,9 @@ struct BuiltinFontShaper::Impl {
             if (glyphs[i].face == glyphs[i + 1].face && glyphs[i].id && glyphs[i + 1].id)
                 glyphs[i].kern = stbtt_GetGlyphKernAdvance(&glyphs[i].face->info, static_cast<int>(glyphs[i].id),
                                                            static_cast<int>(glyphs[i + 1].id));
+        detail::space_letters(glyphs, text, style.letter_spacing, [&style](const Shaped& glyph) {
+            return (glyph.advance + glyph.kern) * (static_cast<double>(style.size) / glyph.face->upem);
+        });
         return glyphs;
     }
 };
@@ -387,7 +400,7 @@ Result<GlyphRun> BuiltinFontShaper::shape(std::string_view utf8, const TextStyle
     for (std::size_t start = 0;;) {
         const auto end = utf8.find('\n', start);
         const auto text = utf8.substr(start, (end == std::string_view::npos ? utf8.size() : end) - start);
-        const auto glyphs = impl_->shape_line(face, primary, fallbacks, text);
+        const auto glyphs = impl_->shape_line(face, primary, fallbacks, text, style);
         const auto length = static_cast<std::uint32_t>(text.size());
         std::uint32_t consumed = 0;
         std::vector<TextBreak> breaks; // Of `text`, once a line is too wide.
@@ -431,6 +444,7 @@ Result<GlyphRun> BuiltinFontShaper::shape(std::string_view utf8, const TextStyle
                                       {static_cast<float>(pens.x() + glyph.offset * (size / glyph.face->upem)), pen_y},
                                       FontId{glyph.font}});
                 pens.add(glyph.face, glyph.advance + (i + 1 < last ? glyph.kern : 0));
+                pens.add(glyph.extra);
             }
             widest = std::max(widest, pens.x());
             ++lines;

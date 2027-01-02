@@ -552,6 +552,7 @@ void composition_styles_round_trip() {
     source.styles[1].backdrop_blur = 3.f;
     source.styles[1].clip_shape = kumihimo::ClipShape::background;
     source.styles[1].text_overflow = kumihimo::TextOverflow::ellipsis;
+    source.styles[1].text.letter_spacing = -.5f;
     source.steps.push_back(kumihimo::ReplayReload{source.document, source.styles});
     std::get<kumihimo::ReplayReload>(source.steps.back()).styles[1].backdrop_blur = 7.5f;
     source.steps.push_back(kumihimo::InputEvent{1us, kumihimo::FocusNext{}});
@@ -578,12 +579,16 @@ void composition_styles_round_trip() {
         kumihimo::load_replay(changed(json, "\"text_overflow\":\"ellipsis\"", "\"text_overflow\":\"fade\""));
     check(!invalid_cut && has(invalid_cut.diagnostics, "unknown_value", "/steps/0/styles/1/text_overflow"),
           "Unknown encoded text overflows must report their field");
+    const auto invalid_spacing =
+        kumihimo::load_replay(changed(json, "\"letter_spacing\":-0.5", "\"letter_spacing\":\"wide\""));
+    check(!invalid_spacing && has(invalid_spacing.diagnostics, "schema_type", "/steps/0/styles/1/text/letter_spacing"),
+          "Encoded letter spacing must be a number");
     source.version = kumihimo::replay_host_version;
     check(load(save(source)) == source, "Composition must round-trip under host-state replay v2");
     const auto legacy = save(recording());
     check(legacy.find("composition") == std::string::npos && legacy.find("backdrop_blur") == std::string::npos &&
               legacy.find("clip_shape") == std::string::npos && legacy.find("text_overflow") == std::string::npos &&
-              load(legacy) == recording(),
+              legacy.find("letter_spacing") == std::string::npos && load(legacy) == recording(),
           "Default composition and blur must preserve legacy canonical recordings");
 }
 

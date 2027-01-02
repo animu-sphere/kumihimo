@@ -26,6 +26,7 @@ style Bar {
 // The application's name in the header.
 style Brand {
     font_size: 16
+    letter_spacing: 1.5
     color: token(accent)
 }
 
