@@ -15,6 +15,7 @@
 #include <kumihimo/input/popup.hpp>
 #include <kumihimo/input/scroll.hpp>
 #include <kumihimo/input/split_pane.hpp>
+#include <kumihimo/input/caret_blink.hpp>
 #include <kumihimo/input/text_pointer.hpp>
 #include <kumihimo/inspection/capabilities.hpp>
 #include <kumihimo/inspection/semantic_diff.hpp>
@@ -2272,8 +2273,17 @@ public:
     StyleTransitions transitions;
     LayoutTransitions moves; // Rows and tabs glide to their new places.
     PresenceTransitions presence;
+    // Blinks the focused text field's caret in presented frames; the accepted paint always shows it.
+    CaretBlink caret_blink;
 
 private:
+    // The field and the revision of its text that the caret blinks for.
+    struct CaretKey {
+        TextField field;
+        std::uint64_t owner = 0, revision = 0;
+        bool operator==(const CaretKey&) const = default;
+    };
+    std::optional<CaretKey> caret_shown;
     StyleSheet sheet = appearance(state, {}); // The first presentation's; later states bring their own.
     // The runtime records into the benchmark's profiler when it profiles, otherwise into the Inspector's own, which
     // the Performance panel shows and which stays off until a host starts capture.
@@ -2867,8 +2877,24 @@ public:
         const auto text = properties.find("text");
         return text != properties.end() && text->second == Property{feedback};
     }
+    // Whether the caret is in the hidden part of its blink at `now`. It starts again, shown, from the first frame
+    // that presents it in another field or after an edit or a move.
+    bool caret_hidden(double now) {
+        std::optional<CaretKey> key;
+        if (const auto field = focused_text(view.focused); field && !view.editing.empty()) {
+            const auto& text = text_field(state, *field);
+            key = {*field, text.owner, text.revision};
+        }
+        if (key != caret_shown) caret_blink.restart(now);
+        caret_shown = key;
+        return key && !caret_blink.visible(now);
+    }
+    // When the caret next appears or disappears by itself, as of the frame presented at `now`.
+    std::optional<double> caret_changes_at(double now) const {
+        return caret_shown ? caret_blink.changes_at(now) : std::nullopt;
+    }
     // The paint list to present at host time `now`, in nondecreasing seconds: the accepted view's own paint
-    // unless a transition is running. Each call takes the current view's styles as the targets, so a change
+    // unless a transition is running or the caret is hidden. Each call takes the current view's styles as the targets, so a change
     // starts easing from the frame that first presents it.
     const UiDrawList& present(double now) {
         require(transitions.update(*view.tree, view.styles, now).empty(), "Accepted styles must be presentable");
@@ -2878,11 +2904,15 @@ public:
         const bool moving = moves.running(now);
         const bool geometry = transitions.geometry_running(now) || moving;
         const bool styling = transitions.running(now) || moving;
-        if (!styling && presence_initialized && !notices_presented && state.notices.empty()) return view.paint;
+        const bool hidden = caret_hidden(now);
+        if (!styling && !hidden && presence_initialized && !notices_presented && state.notices.empty())
+            return view.paint;
         auto shown_styles =
             styling ? transitions.present(now) : std::vector<ResolvedStyle>(view.styles.begin(), view.styles.end());
         if (moving) shown_styles = moves.present(shown_styles, now);
-        const auto paint_frame = [&](const LayoutResult& layout, std::span<const TextEditingPaint> editing) {
+        const auto paint_frame = [&](const LayoutResult& layout, std::vector<TextEditingPaint> editing) {
+            if (hidden)
+                for (auto& field : editing) field.caret.reset();
             auto paint = build_paint_list({view.tree, shown_styles, &layout, &text, now, editing}, presence);
             if (paint) {
                 presence_initialized = true;
@@ -2907,7 +2937,7 @@ public:
             return presented;
         }
         auto paint = paint_frame(*view.layout, view.editing);
-        if (!paint || (!styling && !presence.running(now))) return view.paint;
+        if (!paint || (!styling && !hidden && !presence.running(now))) return view.paint;
         presented = std::move(*paint.value);
         return presented;
     }
@@ -7596,7 +7626,42 @@ void notes_smoke() {
     const auto selected = presented.range(2, 7);
     require(selected.size() == 1 && painted(selected[0]) && painted(presented.caret(7)),
             "The focused notes must paint the selection and the caret");
+    // The caret blinks in presented frames from the first one that shows it, and a move shows it again. The selection
+    // and the accepted paint stay as they are.
+    double now = 100;
+    const auto shows = [&](const UiDrawList& paint, Rect rect) {
+        rect.origin = {presented_at.x + rect.origin.x, presented_at.y + rect.origin.y};
+        return std::any_of(paint.commands.begin(), paint.commands.end(), [&](const DrawCommand& command) {
+            const auto* fill = std::get_if<DrawRect>(&command);
+            return fill && fill->rect == rect;
+        });
+    };
+    app.present(now - 50); // Settles what the edits above eased.
+    app.present(now - 40);
+    input(KeyDown{Key::right, {.shift = true}});
+    input(KeyDown{Key::left, {.shift = true}});
+    const double blink = CaretBlinkOptions{}.interval;
+    require(shows(app.present(now), presented.caret(7)) && app.caret_changes_at(now) == now + blink &&
+                !app.animating(now),
+            "The first frame must show the caret and need the next one only when it hides");
+    const auto hidden = app.present(now + blink);
+    require(!shows(hidden, presented.caret(7)) && shows(hidden, selected[0]) && painted(presented.caret(7)) &&
+                hidden.commands.size() + 1 == app.view.paint.commands.size(),
+            "A hidden caret must leave everything else in the frame");
+    require(&app.present(now + 2 * blink) == &app.view.paint, "The caret must appear again");
+    now += 3 * blink;
+    app.present(now);
+    input(KeyDown{Key::left, {.shift = true}});
+    require(shows(app.present(now), presented.caret(6)) && app.caret_changes_at(now) == now + blink,
+            "A moved caret must show at once");
+    now += 20;
+    require(&app.present(now) == &app.view.paint && !app.caret_changes_at(now),
+            "Blinking must stop, with the caret shown, when nothing is typed");
+    input(KeyDown{Key::right, {.shift = true}});
+    app.present(now);
     app.focus_id("position-z");
+    app.present(now + 1);
+    require(!app.caret_changes_at(now + 1), "Without a focused text field no caret blinks");
     require(!painted(selected[0]) && !painted(presented.caret(7)) &&
                 !app.text_cursor(app.view.reachable("position-z-field")) &&
                 !app.text_cursor(app.view.reachable("notes-label")),
@@ -9406,6 +9471,7 @@ int native(bool smoke, const reference_fonts::Fonts* fonts) {
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - origin).count();
     };
     window.settings_changed = [&] {
+        app.caret_blink = CaretBlink(settings_native::caret_blink());
         BOOL animations = TRUE;
         if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0) == FALSE) animations = TRUE;
         app.prefer(smoke || animations != FALSE ? Motion::full : Motion::none);
@@ -9422,6 +9488,10 @@ int native(bool smoke, const reference_fonts::Fonts* fonts) {
     };
     // Even a slow raster pass must get a final settled frame after an intermediate sample.
     window.animating = [&] { return app.working() || app.waiting() || app.animating(sampled_time); };
+    window.changes_in = [&]() -> std::optional<double> {
+        const auto at = app.caret_changes_at(sampled_time);
+        return at ? std::optional(*at - clock()) : std::nullopt;
+    };
     // The Performance panel records the window's runtime updates from launch and shows them about every 100 ms
     // while it is shown and live.
     app.profile({.enabled = true});
@@ -9514,6 +9584,39 @@ int native(bool smoke, const reference_fonts::Fonts* fonts) {
             require(host.presentations == settled, "The frame timer must stop once the fade settles");
             const auto away = host.physical(app.view.center("actions"));
             host.message(WM_MOUSEMOVE, 0, MAKELPARAM(away.x, away.y));
+        }
+        // A focused caret blinks on one timer per change, then rests shown without further presentations.
+        {
+            const auto focused = app.focused_id();
+            app.caret_blink = CaretBlink({.interval = .2, .timeout = .6});
+            app.focus_id("name");
+            int changes = 0;
+            bool shown = true;
+            const auto pump = [&](double seconds, auto until) {
+                const auto deadline = clock() + seconds;
+                while (!until() && clock() < deadline) {
+                    MSG queued{};
+                    while (PeekMessageW(&queued, nullptr, 0, 0, PM_REMOVE)) {
+                        TranslateMessage(&queued);
+                        DispatchMessageW(&queued);
+                        if (const bool now = app.caret_blink.visible(sampled_time); now != shown) {
+                            shown = now;
+                            ++changes;
+                        }
+                    }
+                    MsgWaitForMultipleObjects(0, nullptr, FALSE, 5, QS_ALLINPUT);
+                }
+            };
+            InvalidateRect(host.handle, nullptr, FALSE);
+            UpdateWindow(host.handle);
+            pump(5, [&] { return !app.caret_changes_at(sampled_time) && !app.animating(sampled_time); });
+            require(changes >= 2 && shown && !app.caret_changes_at(sampled_time),
+                    "A native caret must blink by itself and then stay shown");
+            const auto settled = host.presentations;
+            pump(.5, [] { return false; });
+            require(host.presentations == settled, "A resting caret must present nothing more");
+            app.caret_blink = CaretBlink(settings_native::caret_blink());
+            if (focused) app.focus_id(*focused);
         }
         // An item check advances on the frame timer from its first presentation until it finishes, then the
         // timer stops; its progress publishes ordinary views in between.
