@@ -1,5 +1,6 @@
 #include <kumihimo/fonts/font_shaper.hpp>
 #include "../../src/detail/font_registry.hpp"
+#include "../../src/detail/grapheme_breaks.hpp"
 #include <kumihimo/text/text_boundary.hpp>
 #include <hb-ot.h>
 #include <hb.h>
@@ -71,21 +72,39 @@ bool has_table(hb_face_t* face, hb_tag_t tag) {
     return hb_blob_get_length(table.get()) > 0;
 }
 
-// Byte ranges of a line, in logical order, whose clusters contain glyph 0. Clusters are
-// monotone in one shaped segment, so each range is one contiguous span of glyphs.
-std::vector<std::pair<std::uint32_t, std::uint32_t>> missing_ranges(const std::vector<Shaped>& glyphs,
-                                                                    std::uint32_t length) {
+using Range = std::pair<std::uint32_t, std::uint32_t>;
+
+// Byte ranges of a line, in logical order, whose clusters contain glyph 0: one for each cluster, or
+// `joined` with those beside it. A shaped cluster that begins inside a grapheme cluster counts with the
+// one before it, so a range never divides what one face has to draw. Clusters are monotone in one shaped
+// segment, so each range is one contiguous span of glyphs.
+std::vector<Range> missing_ranges(const std::vector<Shaped>& glyphs, std::string_view text, bool joined) {
+    if (std::ranges::none_of(glyphs, [](const Shaped& glyph) { return glyph.id == 0; })) return {};
+    const auto length = static_cast<std::uint32_t>(text.size());
     std::vector<std::pair<std::uint32_t, bool>> clusters;
     for (const auto& glyph : glyphs) {
         if (clusters.empty() || clusters.back().first != glyph.cluster) clusters.push_back({glyph.cluster, false});
         clusters.back().second = clusters.back().second || glyph.id == 0;
     }
     std::sort(clusters.begin(), clusters.end());
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges;
+    std::size_t kept = 0, read = 0, begun = 0; // `begun`: the start of the last grapheme cluster read.
+    detail::GraphemeBreaks breaks;
+    for (const auto& cluster : clusters) {
+        while (read <= cluster.first && read < text.size()) {
+            const auto at = read;
+            if (breaks.begins(detail::grapheme_properties_of(detail::decode_scalar(text, read)))) begun = at;
+        }
+        if (kept && begun != cluster.first)
+            clusters[kept - 1].second = clusters[kept - 1].second || cluster.second;
+        else
+            clusters[kept++] = cluster;
+    }
+    clusters.resize(kept);
+    std::vector<Range> ranges;
     for (std::size_t i = 0; i < clusters.size(); ++i) {
         if (!clusters[i].second) continue;
         const auto end = i + 1 < clusters.size() ? clusters[i + 1].first : length;
-        if (!ranges.empty() && ranges.back().second == clusters[i].first)
+        if (joined && !ranges.empty() && ranges.back().second == clusters[i].first)
             ranges.back().second = end;
         else
             ranges.push_back({clusters[i].first, end});
@@ -158,19 +177,33 @@ struct FontShaper::Impl {
         if (length == 0) return true;
         if (!shape_segment(face, font, text, 0, length, HB_DIRECTION_INVALID, glyphs)) return false;
         direction = hb_buffer_get_direction(buffer.get());
-        for (const auto fallback : stack) {
-            const auto ranges = missing_ranges(glyphs, length);
-            if (ranges.empty()) break;
-            const Face& next = faces.at(fallback.value);
-            for (const auto& [begin, finish] : ranges) {
-                std::vector<Shaped> replacement;
-                if (!shape_segment(next, fallback, text, begin, finish, direction, replacement)) return false;
-                const auto inside = [begin, finish](const Shaped& glyph) {
-                    return glyph.cluster >= begin && glyph.cluster < finish;
-                };
-                const auto first = std::find_if(glyphs.begin(), glyphs.end(), inside);
-                const auto at = glyphs.erase(first, std::find_if_not(first, glyphs.end(), inside));
-                glyphs.insert(at, replacement.begin(), replacement.end());
+        const auto replace = [&](const Face& with, FontId id, const Range& range) {
+            std::vector<Shaped> replacement;
+            if (!shape_segment(with, id, text, range.first, range.second, direction, replacement)) return false;
+            const auto inside = [&range](const Shaped& glyph) {
+                return glyph.cluster >= range.first && glyph.cluster < range.second;
+            };
+            const auto first = std::find_if(glyphs.begin(), glyphs.end(), inside);
+            const auto at = glyphs.erase(first, std::find_if_not(first, glyphs.end(), inside));
+            glyphs.insert(at, replacement.begin(), replacement.end());
+            return true;
+        };
+        for (const auto fallback : stack)
+            for (const auto& range : missing_ranges(glyphs, text, true))
+                if (!replace(faces.at(fallback.value), fallback, range)) return false;
+        if (stack.empty()) return true;
+        // No face maps all of these clusters. The first that maps the first scalar draws the cluster, so a
+        // mark that is missing everywhere does not take its letter with it.
+        for (const auto& range : missing_ranges(glyphs, text, false)) {
+            std::size_t at = range.first;
+            const auto scalar = detail::decode_scalar(text, at);
+            for (std::size_t i = 0; i < stack.size(); ++i) { // The last face drew it already.
+                const auto id = i ? stack[i - 1] : font;
+                const Face& candidate = i ? faces.at(id.value) : face;
+                hb_codepoint_t glyph = 0;
+                if (!hb_font_get_nominal_glyph(candidate.font.get(), scalar, &glyph)) continue;
+                if (!replace(candidate, id, range)) return false;
+                break;
             }
         }
         return true;

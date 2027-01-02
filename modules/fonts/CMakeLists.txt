@@ -95,4 +95,14 @@ if(BUILD_TESTING AND KUMIHIMO_BUILD_TESTING AND TARGET kumihimo_fonts_builtin)
         target_compile_options(kumihimo_font_backend_parity_tests PRIVATE /W4 /permissive-)
     endif()
     kumihimo_add_check(font_backend_parity kumihimo_font_backend_parity_tests contract fonts)
+    # Shaped clusters, caret stops and drawn glyphs of marks, ligatures and mixed text on both backends.
+    add_executable(kumihimo_text_geometry_tests ../../tests/text/text_geometry_tests.cpp)
+    target_link_libraries(kumihimo_text_geometry_tests PRIVATE kumihimo::fonts kumihimo::fonts_builtin)
+    target_compile_definitions(kumihimo_text_geometry_tests PRIVATE
+        KUMIHIMO_FONT_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures/fonts"
+        KUMIHIMO_BUNDLED_FONT_DIR="${PROJECT_SOURCE_DIR}/third_party/fonts")
+    if(MSVC)
+        target_compile_options(kumihimo_text_geometry_tests PRIVATE /W4 /permissive-)
+    endif()
+    kumihimo_add_check(text_geometry kumihimo_text_geometry_tests contract fonts)
 endif()

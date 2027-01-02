@@ -30,7 +30,7 @@ A move to the left skips the preceding spaces and then goes to the start of the 
 
 ## Caret geometry
 
-`layout_text_carets(shaper, text, style, constraints)` in `<kumihimo/text/text_caret.hpp>` returns the `TextCaretLayout` of one Text box. Pass the same text, resolved `TextStyle` and content width that layout and paint use. Each `TextCaretLine` is one visual row: LF ends a hard line and wrapping ends a soft one, which is where the next row begins. Stops are shaped cluster starts that also begin a grapheme cluster, plus each hard line's end, with x taken from glyph pen positions or the line's measured advance.
+`layout_text_carets(shaper, text, style, constraints)` in `<kumihimo/text/text_caret.hpp>` returns the `TextCaretLayout` of one Text box. Pass the same text, resolved `TextStyle` and content width that layout and paint use. Each `TextCaretLine` is one visual row: LF ends a hard line and wrapping ends a soft one, which is where the next row begins. Stops are grapheme cluster starts, also between the letters of a ligature, plus each hard line's end, with x taken from glyph pen positions or the line's measured advance.
 
 - `line_of(offset)` returns the presenting row; a wrap boundary belongs to the following row.
 - `caret(offset)` is a 1-unit-wide, line-height-tall rectangle relative to the Text box, for candidate-window placement or a host-drawn caret.
@@ -38,7 +38,7 @@ A move to the left skips the preceding spaces and then goes to the start of the 
 - `line_end(row)` is the last offset that presents on that row: a soft row ends at its last stop.
 - `range(begin, end)` returns one rectangle per row presenting part of the byte range, in either order. A row continued by the range reaches its `right` edge, the measured end of its text; a selected LF adds half a line height, so selected breaks and empty rows stay visible.
 
-Geometry assumes left-to-right rows and does not reorder bidirectional text; offsets inside a cluster present at the cluster start.
+Geometry assumes left-to-right rows and does not reorder bidirectional text; offsets inside a grapheme cluster present at its start.
 
 ## Paint the caret and selection
 

@@ -91,6 +91,30 @@ public:
     int measures = 0;
 };
 
+// A shaper that draws "ab" with a mark over each letter, above and to the left of it.
+class MarkShaper final : public TextShaper {
+public:
+    Result<TextMetrics> measure(std::string_view, const TextStyle&, const TextConstraints&) override {
+        return {TextMetrics{{20, 10}, 8, 10, 1}, {}};
+    }
+    Result<GlyphRun> shape(std::string_view, const TextStyle& style, const TextConstraints&) override {
+        return {GlyphRun{style.font,
+                         style.size,
+                         {{1, 0, {0, 8}, {}}, {9, 0, {-2, 1}, {}}, {2, 3, {10, 8}, {}}, {9, 3, {7, 14}, {}}},
+                         {{20, 10}, 8, 10, 1}},
+                {}};
+    }
+};
+void offset_marks() {
+    MarkShaper shaper;
+    const auto layout = take(layout_text_carets(shaper,
+                                                "a\xcc\x81"
+                                                "b\xcc\x81",
+                                                {}));
+    check(layout.lines == std::vector<TextCaretLine>{{0, 6, true, 0, Stops{{0, 0}, {3, 10}, {6, 20}}, 20}},
+          "A mark moved the caret or started a row");
+}
+
 // The placeholder gives each scalar its own cluster, as a font without the needed glyph does.
 void grapheme_clusters() {
     PlaceholderTextShaper shaper;
@@ -107,10 +131,10 @@ void grapheme_clusters() {
 void clusters_and_failures() {
     LigatureShaper ligature;
     const auto layout = take(layout_text_carets(ligature, "fix", {}));
-    check(layout.lines == std::vector<TextCaretLine>{{0, 3, true, 0, Stops{{0, 0}, {2, 12}, {3, 21}}, 21}} &&
+    check(layout.lines == std::vector<TextCaretLine>{{0, 3, true, 0, Stops{{0, 0}, {1, 6}, {2, 12}, {3, 21}}, 21}} &&
               ligature.measures == 1,
-          "Stops use cluster starts and one measured line end");
-    check(layout.caret(1).origin.x == 0, "An offset inside a cluster presents at the cluster start");
+          "Stops use cluster starts, divided ligatures and one measured line end");
+    check(layout.caret(1).origin.x == 6 && layout.offset_at(0, 5) == 1, "The caret stops inside a ligature");
     check(has(layout_text_carets(ligature, "other", {}).diagnostics, "unexpected", "/text"),
           "Shaping diagnostics pass through");
     PlaceholderTextShaper shaper;
@@ -126,6 +150,7 @@ int main() {
         wrapped_lines();
         grapheme_clusters();
         clusters_and_failures();
+        offset_marks();
         std::cout << "Text caret line, stop, wrap and lookup checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

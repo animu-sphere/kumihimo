@@ -216,7 +216,7 @@ Multiple pages, a capacity limit, eviction and optional prewarming follow. Regio
 | Word boundaries | [Implemented](../architecture/text.md#implemented-word-boundaries) from UAX #29 with a Japanese tailoring; a dictionary is not planned |
 | Bidirectional text | UAX #9 as a separate work item |
 | Line breaking | [Implemented](../architecture/text.md#implemented-line-breaking) from UAX #14; looser Japanese rules, hanging punctuation and hyphenation stay open |
-| Font fallback | Respects clusters and scripts; never splits combining sequences |
+| Font fallback | [Implemented](../architecture/text.md#implemented-font-shaper) for clusters: one face draws a letter and its marks; choosing faces by script stays open |
 | IME | Composition range, candidate position, commit and cancel integrated with host input |
 | Emoji and color glyphs | A limited set of formats; unsupported formats are stated |
 
