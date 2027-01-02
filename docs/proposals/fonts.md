@@ -213,7 +213,7 @@ Multiple pages, a capacity limit, eviction and optional prewarming follow. Regio
 | --- | --- |
 | UTF-8 validation | Document how invalid sequences are handled |
 | Grapheme segmentation | [Implemented](../architecture/text.md#implemented-grapheme-clusters) for the caret, deletion and selection; wrapping follows with line breaking |
-| Word boundaries | UAX #29, tailored so that a run of kanji, of hiragana or of katakana is one word, without a dictionary |
+| Word boundaries | [Implemented](../architecture/text.md#implemented-word-boundaries) from UAX #29 with a Japanese tailoring; a dictionary is not planned |
 | Bidirectional text | UAX #9 as a separate work item |
 | Line breaking | UAX #14 and Japanese line-break rules in stages, beyond the [menu wrapping profile](../architecture/text.md#implemented-menu-wrapping-profile) |
 | Font fallback | Respects clusters and scripts; never splits combining sequences |

@@ -7629,6 +7629,15 @@ void notes_smoke() {
     input(KeyDown{Key::backspace});
     require(notes().text.empty(), "Backspace must remove a letter with its mark");
 
+    // Word keys stop where the script changes: settings (kanji), wo, change (kanji), suru.
+    const std::string settings = "\xe8\xa8\xad\xe5\xae\x9a", wo = "\xe3\x82\x92", change = "\xe5\xa4\x89\xe6\x9b\xb4";
+    const std::string suru = "\xe3\x81\x99\xe3\x82\x8b";
+    replace(settings + wo + change + suru);
+    input(KeyDown{Key::left, {.control = true}});
+    require(notes().caret == 15, "Ctrl+Left must stop before the last run of hiragana");
+    input(KeyDown{Key::backspace, {.control = true}});
+    require(notes().text == settings + wo + suru && notes().caret == 9, "Ctrl+Backspace must remove one run of kanji");
+
     // Japanese composition presents in the notes and places candidates on the caret's row.
     replace("ab\ncd");
     executions = app.executions;

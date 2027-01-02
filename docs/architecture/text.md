@@ -125,6 +125,15 @@ Without the pack, `日本語 UI / GPU 16.67 ms` in the ui role shapes its Latin 
 
 The rules are in [grapheme_breaks.hpp](../../src/detail/grapheme_breaks.hpp), without tailoring, over a 30 KB table [generated](../../third_party/unicode/README.md) from the Unicode Character Database. [Boundary checks](../../tests/text/text_boundary_tests.cpp) run all 853 cases of the published `GraphemeBreakTest.txt` through the three functions at every byte offset.
 
+## Implemented word boundaries
+
+Word moves and erasure of [editing](input.md#implemented-logical-string-editing) use the word boundaries of UAX #29, as the same Unicode version defines them, in [word_breaks.hpp](../../src/detail/word_breaks.hpp) over a 40 KB generated table. One tailoring is always on, as the default rules break between all kanji and all hiragana:
+
+- A run of scalars of the Han script is one word, with the iteration marks `々` and `〻`; so is a run of Hiragana. Katakana already is by default.
+- Marks that both kana share, such as the long vowel mark `ー`, continue a hiragana word when they follow one.
+
+Text without kanji, iteration marks or hiragana keeps the default boundaries. The iteration marks are letters by default, so the tailoring also parts them from a Latin word beside them. There is no dictionary, so words of two scripts such as `見る` or `一ヶ月` are split, and a run of Thai, Lao, Khmer or Myanmar letters is crossed as a whole. The boundaries have no public function of their own; `text_word_left` and `text_word_right` in [text_edit.hpp](../../include/kumihimo/input/text_edit.hpp) give what a move reaches. [Boundary checks](../../tests/text/text_boundary_tests.cpp) run all 1944 cases of the published `WordBreakTest.txt` without the tailoring, and compare the tailored boundaries with them.
+
 ## Implemented caret geometry
 
 [text_caret.hpp](../../include/kumihimo/text/text_caret.hpp) derives logical caret geometry for one Text box from any `TextShaper`. `layout_text_carets(shaper, utf8, style, constraints)` shapes once with the supplied constraints, which callers keep equal to layout and paint, and measures each hard line without constraints; shaper diagnostics pass through unchanged.

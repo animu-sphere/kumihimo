@@ -1,4 +1,5 @@
 #include <kumihimo/text/text_boundary.hpp>
+#include "../../src/detail/word_breaks.hpp"
 #include "../check.hpp"
 #include <algorithm>
 #include <fstream>
@@ -43,12 +44,12 @@ void agrees(const std::string& text, const std::vector<std::size_t>& boundaries,
     }
 }
 
-// The published conformance test, whose lines read "÷ 0020 × 0308 ÷ # comment".
-void conformance() {
-    std::ifstream file(KUMIHIMO_UNICODE_DIR "/GraphemeBreakTest.txt", std::ios::binary);
+// Runs `each(text, boundaries, line)` for a published conformance test, whose lines read
+// "÷ 0020 × 0308 ÷ # comment".
+template<class Each> void conformance(const std::string& name, std::size_t expected, Each each) {
+    std::ifstream file(KUMIHIMO_UNICODE_DIR "/" + name + ".txt", std::ios::binary);
     std::string line;
-    check(std::getline(file, line) &&
-              line.starts_with("# GraphemeBreakTest-" + std::string(text_unicode_version) + ".txt"),
+    check(std::getline(file, line) && line.starts_with("# " + name + "-" + std::string(text_unicode_version) + ".txt"),
           "The conformance test names the version of the tables");
     std::size_t cases = 0;
     while (std::getline(file, line)) {
@@ -62,10 +63,52 @@ void conformance() {
                 append(text, static_cast<std::uint32_t>(std::stoul(token, nullptr, 16)));
         }
         if (boundaries.empty()) continue;
-        agrees(text, boundaries, line);
+        each(text, boundaries, line);
         ++cases;
     }
-    check(cases == 853, "Every published case ran");
+    check(cases == expected, "Every published case ran");
+}
+
+std::vector<std::size_t> words(const std::string& text, detail::WordTailoring tailoring) {
+    std::vector<std::size_t> boundaries;
+    for (const auto& scalar : detail::word_breaks(text, tailoring))
+        if (scalar.boundary) boundaries.push_back(scalar.offset);
+    boundaries.push_back(text.size());
+    return boundaries;
+}
+
+void word_conformance(const std::string& text, const std::vector<std::size_t>& boundaries, const std::string& line) {
+    check(words(text, detail::WordTailoring::none) == boundaries, line + ": words");
+    // In these cases the tailoring only joins, and only in text that holds kanji or hiragana.
+    const auto tailored = words(text, detail::WordTailoring::japanese);
+    bool japanese = false;
+    for (std::size_t at = 0; at < text.size();) {
+        const auto script = detail::word_properties_of(detail::decode_scalar(text, at)).script;
+        japanese = japanese || script == detail::WordScript::han || script == detail::WordScript::hiragana;
+    }
+    check(japanese ? std::includes(boundaries.begin(), boundaries.end(), tailored.begin(), tailored.end())
+                   : tailored == boundaries,
+          line + ": tailored words");
+}
+
+// Splits `text` at its tailored word boundaries.
+std::vector<std::string> split(const std::string& text) {
+    const auto boundaries = words(text, detail::WordTailoring::japanese);
+    std::vector<std::string> parts;
+    for (std::size_t i = 1; i < boundaries.size(); ++i)
+        parts.push_back(text.substr(boundaries[i - 1], boundaries[i] - boundaries[i - 1]));
+    return parts;
+}
+
+void japanese_words() {
+    using Parts = std::vector<std::string>;
+    check(split("設定を変更する") == Parts{"設定", "を", "変更", "する"}, "Runs of kanji and hiragana are words");
+    check(split("スーパーらーめん") == Parts{"スーパー", "らーめん"},
+          "A long vowel mark belongs to the kana before it");
+    check(split("時々ｶﾞﾗｽを見る") == Parts{"時々", "ｶﾞﾗｽ", "を", "見", "る"}, "Iteration marks and halfwidth kana");
+    check(split("a々") == Parts{"a", "々"}, "An iteration mark is no Latin letter");
+    check(split("か\xe3\x82\x99き") == Parts{"か\xe3\x82\x99き"}, "A combining voiced mark stays in its run");
+    check(split("第3章Viewを2.5倍") == Parts{"第", "3", "章", "View", "を", "2.5", "倍"}, "Mixed text");
 }
 
 void bounds() {
@@ -96,9 +139,11 @@ void bounds() {
 
 int main() {
     try {
-        conformance();
+        conformance("GraphemeBreakTest", 853, agrees);
+        conformance("WordBreakTest", 1944, word_conformance);
+        japanese_words();
         bounds();
-        std::cout << "Grapheme cluster conformance and bounds checks passed.\n";
+        std::cout << "Grapheme cluster and word conformance, Japanese word and bounds checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
