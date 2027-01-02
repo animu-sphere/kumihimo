@@ -14,7 +14,7 @@ The interface is a C++ API first. JSON-RPC and MCP carry it to other processes a
 | --- | --- | --- |
 | Read the UI | [Semantic snapshots](../architecture/semantics.md#implemented-semantic-snapshot-contract) and [inspection](../architecture/inspection.md#implemented-prototype-capture-and-target-resolution) | Reading layout and properties through a session |
 | Find and operate a control | [Queries, actions and outcomes](../architecture/agent-api.md#implemented-queries-and-actions) | None |
-| See what changed and what is possible | [Revisions, changes and the schema](../architecture/agent-api.md#implemented-revisions-and-schema) | Application components in the schema, from the [shared widget schema](../roadmap/backlog.md#p1--custom-widgets-and-extensibility) |
+| See what changed and what is possible | [Revisions, changes and the schema](../architecture/agent-api.md#implemented-revisions-and-schema) | Application components in the schema, from the [shared widget schema](../roadmap/current.md) |
 | Verify | [Invariants](../architecture/agent-api.md#implemented-verification) and [pictures](../architecture/agent-api.md#implemented-pictures) through a session, [recording and playback](../architecture/agent-api.md#implemented-recording-and-playback), [snapshot bundles](../architecture/inspection.md#implemented-snapshot-bundle-tooling), all without a window | Bundles from another process |
 
 ## Layers

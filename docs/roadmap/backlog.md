@@ -13,7 +13,7 @@ Unselected, unfinished candidates. [Current](current.md) owns selected work, the
 
 ## Order across areas
 
-The framework is built on [components and styles](../architecture/ui-model.md#implemented-kumihimo-views) in this dependency order. A step says which candidates come first when several could be chosen; it is not a release plan, and identity, accessibility and input contracts are considered from the first step rather than left to a later one.
+The framework is built on [components and styles](../architecture/ui-model.md#implemented-kumihimo-views) in this dependency order. A step says which candidates come first when several could be chosen; it is not a release plan and does not order the milestone that [current](current.md) selected, and identity, accessibility and input contracts are considered from the first step rather than left to a later one.
 
 1. **Reactive updates and the design system**: [stage invalidation](#reactive-evaluation-and-presentation), [motion tokens](#tokens-and-widget-looks) and [transactional reload](#authoring-and-tooling).
 2. **Interaction and meaning**: context under [reactive composition](#authoring-and-tooling), [overlays, focus, event routing and gestures](#p0--overlay-focus-and-interaction), and [commands and semantics](#p1--accessibility-and-os-integration) shared by people, programs and agents.
@@ -96,17 +96,16 @@ Done when, for every visual rendering row: the slice matches the CPU reference w
 
 ## P0 — Overlay, focus and interaction
 
-Treat popups, modals and drags as contracts over input, focus and lifetime on the [Portal](../architecture/layout.md#implemented-portals) layers, not as paint stacked on top, under the [overlays proposal](../proposals/overlays-and-portals.md).
+What [current](current.md) leaves out of its editor workspace. Treat popups, modals and drags as contracts over input, focus and lifetime on the [Portal](../architecture/layout.md#implemented-portals) layers, not as paint stacked on top, under the [overlays proposal](../proposals/overlays-and-portals.md).
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Nested overlays and focus scopes | A Tab order of its own for a [floating panel](../guides/floating-panel.md) where an application needs one; outside-press and parent-removal rules between several open layers of different kinds | A tool panel can keep Tab inside it; dismissing or removing one of several nested layers restores focus and closes what it held, with owner checks, also after a rejected update |
-| Anchored placement | Anchors in a layer that does not also declare the popup, and popups anchored to popups beyond [MenuBar submenus](../guides/menu-bar.md#submenus), keeping the [side flip and boundary shift](../architecture/layout.md#implemented-anchored-popups) | Such a popup follows its anchor through scrolling, transforms, DPI changes, anchor loss and edge collisions, with owner checks |
-| Menus and command palette | [Menu/ContextMenu](../guides/menu-context.md) submenus, hover delay and pointer path, and [MenuBar](../guides/menu-bar.md) access keys; palette argument prompts, history and filtered reuse ([proposal](../proposals/command-palette.md)) | An Inspector or editor workflow is operable by pointer and keyboard and restores focus after dismissal |
+| Anchored placement | Anchors in a layer that does not also declare the popup, beyond the submenus [current](current.md) selects, keeping the [side flip and boundary shift](../architecture/layout.md#implemented-anchored-popups) | Such a popup follows its anchor through scrolling, transforms, DPI changes, anchor loss and edge collisions, with owner checks |
+| Command palette | Argument prompts, history and filtered reuse ([proposal](../proposals/command-palette.md)) | A command with a required argument is run from the palette by keyboard alone, and a recent one is found first |
 | Event routing and gestures | [Capture, target and bubble order](../architecture/input.md#proposed-event-routing) where one binding owner per event is not enough; long press, double click outside text fields, pan/pinch or marquee selection where a concrete widget needs them, with explicit conflict and cancellation rules | Pointer capture, focus, removal and competing scrolls, drags and clicks produce defined results with owner checks |
 | Explicit interaction states | Named states and transitions for compound controls, such as a select, menu, dialog or drag, where several booleans can disagree; a single boolean stays a boolean | One control's open, closing, cancelled and rejected paths are listed and tested as transitions, with unchanged behavior elsewhere |
 | Drag and drop | Multi-item and cross-collection drags, auto-scroll while dragging, keyboard and semantic drags, reorderable presentation | Accepted, rejected and cancelled moves keep stable keys, selection and history |
-| [Docking](../guides/docking.md) and floating panels | Raising a [floating panel](../guides/floating-panel.md) by a press, resizing it, moving it by key, and docking one or floating a docked panel; closing and reopening docked panels, keyboard docking, saved layouts, tab closing, reordering and overflow; multi-window docking once host windows are explicit | A workspace saves and restores its layout; panel identity and focus survive moves; host window lifetime is explicit |
+| [Docking](../guides/docking.md) | Reordering tabs within a group and tabs that do not fit; windows of their own for panels once host windows are explicit | A group with more tabs than fit reaches each of them; host window lifetime is explicit |
 
 External OS drags are under [OS integration](#p1--accessibility-and-os-integration).
 
@@ -131,7 +130,7 @@ What the v0.13.0 text milestone left out. These candidates build on its segmenta
 | Advanced font rendering (F8) | Color glyphs in stated formats, variable fonts, MSDF for scaled and transformed text, and OpenType features; font asset metadata under [font licensing](../reference/dependencies.md#font-licensing) | The selected feature is pinned in deterministic font fixtures, and small text keeps its grayscale rasters |
 | Font packs and system fonts | Packs for further languages and emoji, and lookup of the operating system's fonts, each an explicit opt-in | A host adds a pack or turns lookup on; nothing downloads, and verification runs never use system fonts |
 | Text paint and effects | Gradients, outlines, glow and shadows on glyphs through the shared [paint](#paint-images-and-color) and [effects](#effects-and-composition), and per-glyph transforms at presentation | A heading or HUD label is decorated without changing its text, layout, caret or semantics |
-| [RichText](../guides/rich-text.md) and MarkdownView | Italic and decorations, wrapping inside long words and links; selection, copying and inline content; structured Markdown | A document or conversational message displays and copies predictably; links and content boundaries are safe |
+| [RichText](../guides/rich-text.md) and MarkdownView | Italic and decorations, wrapping inside long words and links; selection and copying; structured Markdown | A document or conversational message displays and copies predictably; links and content boundaries are safe |
 | CodeEditor | Line numbers, token highlighting, diagnostics, search/replace and indentation on TextEditor, on a text base shared with RichText; completion and folding as needed; for `.kumihimo` and Slang first | A `.kumihimo` or Slang source is edited and its diagnostics located without a separate text engine |
 
 ### Localization and international layout
@@ -153,21 +152,18 @@ Motion is a reproducible change of state on the explicit host clock, under the [
 | Keyframes and composition | Keyframe animation, sequence and parallel composition, springs, custom curves for shader parameter tracks; `.kumihimo` `animation` declarations | A reference HUD reproduces timed observations and interruption behavior |
 | Clips in turned boxes | Clipping, scrolling and backdrop blur inside a rotated or skewed [box](../architecture/layout.md#implemented-box-transforms), when an application needs one | A turned card clips its image and takes input only where the image shows |
 | Enter, exit and stagger | Enter and exit beyond the implemented [fades](../architecture/styling.md#implemented-enter-and-exit-animation), staggered lists, visibility-aware frame requests for style transitions and fades | A list that inserts and removes items animates them, and removed items take no input |
-| Interruption and gestures | Reversal and interruption midway, gesture-driven animation | Reversing a running transition and following a drag stay continuous and deterministic |
+| Gesture-driven animation | Presentation that follows a drag and continues from it on release; transitions and fades already [retarget without a jump](../architecture/styling.md#implemented-property-transitions) | Following, releasing and reversing a drag stay continuous and deterministic |
 | Shape morphing | Interpolating compatible geometry or explicit SDF parameters, with defined interruption and bounds | A morphing badge interrupts cleanly and keeps its bounds |
 | Shared element transitions | After the motion foundation above is stable | An element moves between two screens with consistent identity |
 | Lottie playback | Bounded shape and keyframe playback for a concrete consumer, without full format compatibility | The consumer's assets play deterministically within the declared subset |
 
 ## P1 — Custom widgets and extensibility
 
-A custom widget takes part in the same contracts as a built-in one, without core gaining code specific to any widget. Reuse the existing authoring, input, styling, animation, overlay and semantic contracts; there is no separate widget runtime.
+[Current](current.md) selects the custom widget contract, the first control template and the shared widget schema. What remains reuses the same authoring, input, styling, animation, overlay and semantic contracts; there is no separate widget runtime.
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Behavior and presentation | Reusable interaction contracts; custom paint and content without exposing private node structure | Default and custom presentations produce equivalent value, focus, command and semantic results; cancellation and rejection work in both |
-| Control templates | Replacing a widget's generated structure, not only its parts' looks, under the [proposed template rules](../architecture/styling.md#proposed-control-templates), one representative widget at a time | A Slider with a replaced template keeps its input, focus, command and semantic results; a template without a required part is rejected at its location |
-| Custom widget contract | Extension points for properties, state and bindings, layout, input and paint or shader; how a widget joins semantics, parts, styles, inspection and Replay; its lifetime, ownership and errors written down; registration in C++ and use from `.kumihimo` | A representative custom widget, such as the [CurveEditor](#graphics-and-tool-widgets), gets identity, props, commands, diagnostics and semantic observations equivalent to a built-in one, with no second registration or execution model |
-| Shared widget schema | Descriptors registered by the code that owns each widget; Inspector, Path-finder and agent metadata and custom widgets from the same descriptors | A tool reads kinds, properties and types without a table of its own |
+| Further control templates | Templates for widgets after the [first one](current.md), one at a time as a consumer needs them, under the [proposed template rules](../architecture/styling.md#proposed-control-templates) | The widget keeps its input, focus, command and semantic results under a replaced template |
 | Component lifecycle and fault containment | [Lifecycle conveniences](../proposals/automatic-component-lifecycle.md) with deterministic mount, dispose and resource release; [contained UI fallback](../proposals/error-boundaries.md); [owned async resources](../proposals/async-resources.md) with cancellation and stale-result rejection | A keyed row creates state, survives reorder, is removed, rejects late completion and is recreated; a failed subtree shows its fallback while the rest stays usable |
 
 ## P1 — Application components
@@ -178,9 +174,9 @@ Everyday controls and containers, chosen from [Settings](../integrations/setting
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| [NumberInput](../guides/text-number-input.md) / [VectorInput](../guides/vector-input.md) | The shared caret painting and pointer placement in number fields, numeric range semantics, increment/decrement actions, unit/step handling, modifier-scaled or vertical scrubbing; linked vector fields | Inspector transform editing supports precise and coarse changes with one accepted history operation per gesture |
+| [NumberInput](../guides/text-number-input.md) / [VectorInput](../guides/vector-input.md) | The shared caret painting and pointer placement in number fields, unit/step handling, modifier-scaled or vertical scrubbing; linked vector fields | Inspector transform editing supports precise and coarse changes with one accepted history operation per gesture |
 | Mixed-value property editing | Shared Inspector properties across a selection, with distinct mixed and unset states and an explicit multi-target change policy | Mixed values display correctly; a rejected group edit keeps the earlier accepted values under the chosen transaction contract |
-| [ColorPicker](../guides/color-picker.md) | Hex or numeric channel entry, alpha, revert on Escape, numeric range semantics for its area and strip; further color spaces or HDR when rendering permits | Numeric and pointer edits agree; cancel restores the original value; color-space conversion is tested |
+| [ColorPicker](../guides/color-picker.md) | Hex or numeric channel entry, alpha, revert on Escape; further color spaces or HDR when rendering permits | Numeric and pointer edits agree; cancel restores the original value; color-space conversion is tested |
 | Choice and validation | Multiple selection, type-ahead and option groups for ComboBox, Autocomplete, TagInput, field validation feedback and recoverable rejection feedback for a non-text operation; asynchronous suggestions through existing resource ownership | Keyboard and semantic selection, stale-suggestion rejection and invalid values work without shadow state; an invalid field has a token-driven look, shown in the UI Kit |
 | Range and specialized inputs | RangeSlider, KeyBindingInput, DatePicker/TimePicker, AssetPicker and [FilePathInput](../guides/file-path-input.md) follow-ups | Range constraints, conflicts, host resources and cancellation are explicit for the selected control |
 
@@ -194,14 +190,13 @@ Everyday controls and containers, chosen from [Settings](../integrations/setting
 
 ## P1 — Accessibility and OS integration
 
-The semantic tree and ordinary action path reach the operating system. Each adapter validates its own platform and lifetime boundary on the shared [semantics](../architecture/semantics.md), [commands](../architecture/commands.md) and [inspection](../architecture/inspection.md).
+The semantic tree and ordinary action path reach the operating system. [Current](current.md) selects the Windows adapter with the semantics it needs, keyboard-only operation and contrast. Each adapter validates its own platform and lifetime boundary on the shared [semantics](../architecture/semantics.md), [commands](../architecture/commands.md) and [inspection](../architecture/inspection.md).
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Native accessibility | The semantic tree on the operating system's accessibility API, starting with one platform | A screen reader names, navigates and activates the reference applications' controls |
-| Semantic completeness | Missing roles, range values, actions and relations, such as a [Tooltip](../guides/popup-tooltip.md)'s text with its anchor, for compound and custom-presented controls | Semantic actions use the ordinary validated change path and expose equivalent accepted state |
+| Further native accessibility | Platforms after Windows; text ranges, so that a screen reader follows the caret and the selection inside a text field | Each platform has its own validation with a screen reader; the caret, a selection and an edit are read out in a text field |
 | Command contract | Descriptors that state whether an operation can be undone, and one descriptor behind buttons, menus, toolbars, shortcuts, the palette and external requests, under the [proposed registry](../architecture/commands.md#proposed-command-registry) | One command run from each of those sources has the same arguments, eligibility, result and errors |
-| Keyboard, contrast and DPI | Keyboard-only operation of the reference applications, contrast of the shipped themes and DPI changes | Each reference application completes its main operation with the keyboard alone; contrast and DPI checks run on its snapshots |
+| DPI checks | DPI changes of the reference applications' windows | Checks at several scales run on their snapshots |
 | Command history | The shortcuts and history rules for changes other than text that the [Inspector](../guides/inspector-hierarchy.md#undo-and-redo) keeps for itself, usable by other hosts | A second application undoes and redoes its commands, with one entry per accepted change and none for a rejected one |
 | OS drag and drop and clipboard types | External OS drags; asynchronous clipboard results and types other than plain text, beyond [moves within one collection](../architecture/input.md#implemented-collection-item-dragging), [typed pointer drags between nodes](../architecture/input.md#implemented-typed-drag-and-drop) and the runtime's synchronous [plain-text clipboard](../architecture/ui-model.md#implemented-c-runtime-facade) | A file dropped from the OS reaches a typed drop target through a host adapter; a late or failed paste is rejected without changing accepted state |
 | Application shells | Consumer-driven native windows and menus, resources, context and extension boundaries as the application needs them | The selected shell feature has an explicit host lifetime |
@@ -219,7 +214,7 @@ Specialized, GPU-native and developer-tool widgets on the shared UI model. Write
 | Node editor | [Graph-editor](../integrations/graph-editor.md) stages on the canvas primitives: nodes, ports and connections; graph drag, history and clipboard; spatial indexing, culling and LOD; subgraphs, layout providers, profiling and deterministic agent operations | Stages follow a domain application's requirements |
 | Timeline / KeyframeEditor | Time-axis navigation, tracks, key selection and movement, interpolation and scrubbing | An animation consumer edits keys and seeks through the host clock with consistent preview and history |
 | GradientEditor | Stable keyed stops, adding, removing and moving them, color and alpha editing, interpolation and preview | A material or theme consumer edits a gradient through the existing paint contract; reordering and cancellation keep identity |
-| CurveEditor | Control points, interpolation, tangent handles, pan/zoom and snapping | An animation or parameter-mapping consumer edits and samples a curve consistently; undo and replay are verified |
+| CurveEditor follow-ups | Tangent handles, pan/zoom and snapping, beyond the editor that [current](current.md) builds as its custom widget | An animation or parameter-mapping consumer edits a long curve precisely |
 | Plots and ProfilerView | Area and scatter plots, histograms, waveforms and profiling tracks beyond the [LinePlot and StackedBarPlot](../guides/line-plot.md), and stacked bars in `.kumihimo` | A representative live workload displays and inspects data with measured update and render costs and deterministic sample input |
 | ShaderPreview and shader tools | A preview beside the [shader parameter editor](../guides/property-reflection.md#edit-shader-parameters), texture parameter selection | A graphics application edits its shaders' parameters live and keeps the last accepted values and paint on rejection |
 | Viewport composition | Gizmos and a virtual joystick on an [external texture](../guides/external-texture.md) viewport | A graphics host composes them with correct coordinates, focus and input |
@@ -268,7 +263,7 @@ Join the [C++ authoring API](../proposals/cpp-authoring.md), [`.kumihimo` source
 | --- | --- | --- |
 | C++ API | [Props and modifier rules](../proposals/cpp-authoring.md#proposed-props-and-modifier-rules) with tested equivalence, replacement, order and defaults; [bindings](../proposals/cpp-authoring.md#proposed-typed-binding) for SearchableComboBox and collections | Settings and the Inspector are written and run without runtime internals or dispatchers of their own; equivalent props and modifiers normalize alike |
 | Reactive composition | `When` / `Match`, scoped context such as theme and locale, command scopes, on the [component scopes](../architecture/ui-model.md#implemented-component-scopes-and-instance-state) | A toggled branch has defined lifetime and focus movement; context resolves to the nearest provider, updates and disposes per scope |
-| Reload foundation | Candidate preparation, accept/reject, last known good, state migration, broader reload migration; [style-only reload](../proposals/live-reload.md#reload-control) that keeps the tree | State preservation and continued operation on failure pass over existing JSON/IR; a file fixed after a rejected reload is accepted |
+| Reload foundation | Beyond [reloading a mounted view](../architecture/ui-model.md#implemented-kumihimo-views), which keeps the last accepted one: declared migration or reset where a state's type or a component changed, and [style-only reload](../proposals/live-reload.md#reload-control) that keeps the tree | An incompatible state is migrated or reset by a declared rule, or the edit is rejected; a style-only reload equals a full one |
 | Live loading | A reusable file watching adapter beyond the [Settings starter's view watch](../guides/settings-starter.md#reload-an-edited-view), operating-system notifications instead of polling, HMR adapters, revisions tied to Replay | A second host, such as the Inspector, reloads its views through the shared adapter; the Web host takes HMR updates |
 | Slang and styles | Named C++ styles that lower to the shared cascade as `.kumihimo` styles do ([proposal](../proposals/cpp-authoring.md#proposed-widgets-interaction-styles-and-themes)); shader sources watched and accepted in one transaction with the views that use them, on the renderer-side [replacement](../architecture/rendering.md#implemented-shader-hot-reload) | A C++ style resolves as the same `.kumihimo` style does; an edit to a shader and its view is accepted or rejected as one, and a rejected one keeps the last good paint |
 | Editing and reproduction | Replay of reloads, the Path-finder connection and broader editor transports | Accepted changes reproduce; conflicting edits are rejected |
@@ -280,7 +275,7 @@ The [language proposal](../proposals/kumihimo-language.md) holds the design and 
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Structured values | Record and list literals, records in props, lists inside records, and shader resources in views and as command arguments | Inspector collection operations use no shadow state and replay correctly |
+| Structured values | Record and list literals, a single record as a prop, lists inside records, and imported shaders as command arguments | Inspector collection operations use no shadow state and replay correctly |
 | Per-item editing | A control in a `for` that shows a value of its item and requests a command with the new value, such as a Slider per record; [per-row selection](../guides/table.md#select-a-row) covers choosing one entry to edit | A host edits every entry of a list it owns in place, with no state per item |
 | Language tooling | A language server on the compiler's resolver and the published widget descriptors, beside `kumihimo_view check` | An editor locates the errors CI's check reports, at the same places |
 | Source-aware editing | Source maps, comment-preserving CST or structured patches, revision checks | Path-finder applies a minimal edit and rejects a conflicting one |
@@ -373,7 +368,6 @@ The [PR Core / main Integration split](../guides/development.md#ci-scopes-and-re
 | Required checks | Changes after validating replacement coverage under the [testing policy](../guides/testing.md#measurement-and-safe-reduction) |
 | Public header includes | Fewer or lighter includes, measured one header at a time; [precompiling](https://github.com/animu-sphere/kumihimo/blob/fde66994902f2bdb8b98570944db60b6402bbadc/docs/reference/support-matrix.md#local-precompiled-header-measurement-2026-11-30) changed what some checks mean |
 | Inspector smoke cost | Debug cost spread over style resolution, layout, document validation and property lookup ([profile](https://github.com/animu-sphere/kumihimo/blob/fde66994902f2bdb8b98570944db60b6402bbadc/docs/reference/support-matrix.md#debug-inspector-cost-2026-11-30)), if `history`, `notes` and `material` are to leave the extended checks |
-| PR build generator | The PR workflow builds with Visual Studio and no compiler cache, which it must not write from untrusted code; Ninja alone shortened [Integration](https://github.com/animu-sphere/kumihimo/blob/fde66994902f2bdb8b98570944db60b6402bbadc/docs/reference/support-matrix.md#hosted-generator-comparison-2026-11-30) builds by about 30 % |
 
 Done when, for every row: a measurement shows the saving and the replacement coverage.
 
